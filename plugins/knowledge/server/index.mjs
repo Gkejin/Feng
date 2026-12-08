@@ -444,9 +444,13 @@ export default function apply(ctx, resources) {
     ]);
     const 默认 = 创建默认范围配置(KNOWLEDGE_BASE_ROOT);
     const 配置 = await storedRangeConfig(默认);
-    const 索引范围 = 配置.索引范围.map((项) => ({ ...项 }));
+    // 打包后默认范围按 app.asar 里的程序根目录拼，拼出来的目录不存在；早先已写进库里的这类范围一并去掉。
+    const 索引范围 = 配置.索引范围
+      .filter((项) => !insideAppArchive(String(项.根目录 ?? '')))
+      .map((项) => ({ ...项 }));
     const { roots } = await knowledgeScope();
     for (const 根目录 of roots) {
+      if (insideAppArchive(根目录)) continue;
       const 绝对 = resolve(根目录);
       if (索引范围.some((项) => within(resolve(String(项.根目录 ?? '')), 绝对))) continue;
       索引范围.push({ 名称: '资料文件夹', 根目录: 绝对, 遍历: '递归' });
@@ -497,7 +501,13 @@ export default function apply(ctx, resources) {
       const mod = await import('../../../apps/知识库/src/范围默认值.ts');
       for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']) {
         const root = item['根目录'];
-        if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+        if (
+          typeof root === 'string' &&
+          root !== '' &&
+          !insideAppArchive(root) &&
+          !roots.includes(root)
+        )
+          roots.push(root);
       }
     } catch {
       // 打包后没有 apps/知识库 源码，退回只按资料文件夹搜。
@@ -511,6 +521,11 @@ export default function apply(ctx, resources) {
       if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
     }
     return { directory, roots };
+  }
+
+  /** 路径落在打包后的 app.asar 里：那是程序自己的只读包，不是用户的资料。 */
+  function insideAppArchive(path) {
+    return /[\\/]app\.asar(?:[\\/]|$)/iu.test(path);
   }
 
   function within(root, path) {
