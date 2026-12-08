@@ -846,8 +846,8 @@ export function SettingsPage({
                   data-testid="settings-memory-entry"
                   onClick={onOpenMemory}
                 >
-                  <span>记忆管理</span>
-                  <span>规则、便签和项目资料</span>
+                  <span>打开记忆管理</span>
+                  <span>规则、便签和项目资料在这里看和改</span>
                 </button>
               )}
               <DispatchRules />

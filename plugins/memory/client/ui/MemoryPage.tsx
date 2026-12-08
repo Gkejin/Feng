@@ -416,7 +416,7 @@ export function MemoryPage({
     void refreshRules().catch(() => undefined);
   }, [refreshRules]);
 
-  // 「新对话带上规则」就是设置里的「加载记忆规则」：在这里开关和在设置页开关是同一项。
+  // 「新对话带上通用记忆」就是设置里的 memory.loadRules，两处同名：在这里开关和在设置页开关是同一项；便签不归它管，始终带上。
   useEffect(() => {
     let active = true;
     void bridge

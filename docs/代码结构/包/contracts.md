@@ -842,28 +842,28 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `THEME_PACKAGE_DEFINITIONS` | 常量 | 46 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
 | `SettingDefinition` | 接口 | 64 |  |
 | `SETTING_DEFINITIONS` | 常量 | 85 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 526 |  |
-| `SettingProblem` | 接口 | 531 |  |
-| `SettingsView` | 接口 | 538 |  |
-| `MemberHealthCheckView` | 接口 | 548 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 557 |  |
-| `MemberHealthReportView` | 接口 | 566 |  |
-| `DispatchMemberView` | 接口 | 571 |  |
-| `DispatchConfigView` | 接口 | 586 |  |
-| `DispatchRestPatch` | 接口 | 596 |  |
-| `DispatchMemberPatch` | 接口 | 604 |  |
-| `SettingsChangeEvent` | 接口 | 619 |  |
-| `SettingsPatchResult` | 接口 | 625 |  |
-| `SettingsRestoreResult` | 接口 | 631 |  |
-| `SettingsRestoreTarget` | 类型 | 636 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 642 |  |
-| `isKnownSetting(key)` | 函数 | 678 |  |
-| `definitionOf(key)` | 函数 | 682 |  |
-| `defaultSettingValues()` | 函数 | 686 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 691 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 709 |  |
-| `isSettingsView(value)` | 函数 | 771 |  |
-| `parseSettingsChange(value)` | 函数 | 786 |  |
+| `SettingVerdict` | 接口 | 528 |  |
+| `SettingProblem` | 接口 | 533 |  |
+| `SettingsView` | 接口 | 540 |  |
+| `MemberHealthCheckView` | 接口 | 550 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 559 |  |
+| `MemberHealthReportView` | 接口 | 568 |  |
+| `DispatchMemberView` | 接口 | 573 |  |
+| `DispatchConfigView` | 接口 | 588 |  |
+| `DispatchRestPatch` | 接口 | 598 |  |
+| `DispatchMemberPatch` | 接口 | 606 |  |
+| `SettingsChangeEvent` | 接口 | 621 |  |
+| `SettingsPatchResult` | 接口 | 627 |  |
+| `SettingsRestoreResult` | 接口 | 633 |  |
+| `SettingsRestoreTarget` | 类型 | 638 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 644 |  |
+| `isKnownSetting(key)` | 函数 | 680 |  |
+| `definitionOf(key)` | 函数 | 684 |  |
+| `defaultSettingValues()` | 函数 | 688 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 693 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 711 |  |
+| `isSettingsView(value)` | 函数 | 773 |  |
+| `parseSettingsChange(value)` | 函数 | 788 |  |
 
 ### `src/slots.ts`
 
@@ -947,17 +947,17 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `readTaskMcpServerFrame(line)` | 函数 | 372 | 客户端把管道上的一行拆成推送帧或回包：没有 id 的推送帧先认，带 id 的照旧当回包配请求。坏行、别的协议、空 id 都回 null（和以前一样丢掉），老客户端不认识的帧也不会打乱应答。 |
 | `writeTaskMcpPush(socket, push, payload)` | 函数 | 394 | 服务端往一条连接写一帧推送：没有 id，认不出 id 的老客户端照旧丢掉，不影响那条连接上的请求/应答。 |
 | `isTaskMcpReadOnlyCommand(command)` | 函数 | 409 | 只读查询（查状态、按编号取、看汇总）：这种命令不回推。等的人自己每拍发的就是这几条，回推会变成「自己叫醒自己」，越等越忙。 |
-| `TaskMcpPushHub` | 接口 | 437 | 订阅处：同一条管道上的连接都挂在这；改完任务中心 publish 一帧，等的人立刻去查。 |
-| `createTaskMcpPushHub()` | 函数 | 446 | 开一处推送订阅：挂监听、摘监听、publish 一帧都在这一份里。 |
-| `sharedTaskMcpPushHub()` | 函数 | 478 |  |
-| `TaskMcpDispatchNoticePayload` | 接口 | 496 | 派活通知推送的载荷：派活插件那条提醒，加上这件活的编号。 |
-| `parseTaskMcpDispatchNoticePayload(value)` | 函数 | 505 | 解析派活通知载荷：表外种类、缺了的必填项都回 null，taskId 可缺省按空串收下，坏载荷不叫醒等的人。 |
-| `serveTaskMcpConnection(socket, handlers, expectedToken, hub)` | 函数 | 534 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。带 subscribe 的帧是订阅推送：回一条回执后，这条连接往后还会收到没有 id 的推送帧。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
-| `TaskMcpPushStream` | 接口 | 675 | 订阅推送的一头：连接一直活着就等推送；断了就一直等，不再空转把等的人叫醒。 |
-| `OpenTaskMcpPushStreamOptions` | 接口 | 696 | 订阅推送要给的几项：管道、令牌、只等哪件活、回执等多久。 |
-| `TASK_MCP_PUSH_ACK_TIMEOUT_MS` | 常量 | 709 | 默认等订阅回执多久：老版本的风不会理订阅，等这么久就退回按间隔查。 |
-| `openTaskMcpPushStream(options)` | 函数 | 730 | 订阅任务中心推送：连上管道发一条订阅帧，回执说行就回一条能等的流；连不上、这条管道不支持推送（老版本的风、回执报错、等不到回执）都回 null，调用方照旧按间隔查。 |
-| `resolveTaskMcpPushTarget(env)` | 函数 | 850 | 等的人自己算该连哪条管道：FENG_MCP_PIPE 最优先，其次数据文件夹里基座地址文件记的管道；令牌只在基座还活着时用地址文件那份，老外壳那份不验令牌就发空令牌。 |
+| `TaskMcpPushHub` | 接口 | 461 | 订阅处：同一条管道上的连接都挂在这；改完任务中心 publish 一帧，等的人立刻去查。 |
+| `createTaskMcpPushHub()` | 函数 | 470 | 开一处推送订阅：挂监听、摘监听、publish 一帧都在这一份里。 |
+| `sharedTaskMcpPushHub()` | 函数 | 502 |  |
+| `TaskMcpDispatchNoticePayload` | 接口 | 520 | 派活通知推送的载荷：派活插件那条提醒，加上这件活的编号。 |
+| `parseTaskMcpDispatchNoticePayload(value)` | 函数 | 529 | 解析派活通知载荷：表外种类、缺了的必填项都回 null，taskId 可缺省按空串收下，坏载荷不叫醒等的人。 |
+| `serveTaskMcpConnection(socket, handlers, expectedToken, hub)` | 函数 | 558 | 一条管道连接的处理：一行一个 JSON，按 id 配回包。带 subscribe 的帧是订阅推送：回一条回执后，这条连接往后还会收到没有 id 的推送帧。外壳和基座各开自己的 net.Server，收下连接后都交给这一份，免得协议写两遍。 |
+| `TaskMcpPushStream` | 接口 | 699 | 订阅推送的一头：连接一直活着就等推送；断了就一直等，不再空转把等的人叫醒。 |
+| `OpenTaskMcpPushStreamOptions` | 接口 | 720 | 订阅推送要给的几项：管道、令牌、只等哪件活、回执等多久。 |
+| `TASK_MCP_PUSH_ACK_TIMEOUT_MS` | 常量 | 733 | 默认等订阅回执多久：老版本的风不会理订阅，等这么久就退回按间隔查。 |
+| `openTaskMcpPushStream(options)` | 函数 | 754 | 订阅任务中心推送：连上管道发一条订阅帧，回执说行就回一条能等的流；连不上、这条管道不支持推送（老版本的风、回执报错、等不到回执）都回 null，调用方照旧按间隔查。 |
+| `resolveTaskMcpPushTarget(env)` | 函数 | 874 | 等的人自己算该连哪条管道：FENG_MCP_PIPE 最优先，其次数据文件夹里基座地址文件记的管道；令牌只在基座还活着时用地址文件那份，老外壳那份不验令牌就发空令牌。 |
 
 ### `src/user-extensions.ts`
 

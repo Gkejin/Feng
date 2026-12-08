@@ -241,8 +241,10 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '记忆',
     kind: 'boolean',
     defaultValue: false,
-    aliases: ['加载记忆规则', '勾选规则文本', '规则文本'],
-    description: '打开后，新对话的第一条消息会带上规则文本',
+    // 头一个别名是设置页上显示的名字，跟记忆页那个开关同名；老叫法留作别名，老配置和搜索都靠它。
+    // 说明限 20 字：打开后新对话的第一条消息带上通用记忆（记忆文件夹里的规则文本），便签不归这个开关管。
+    aliases: ['新对话带上通用记忆', '加载记忆规则', '勾选规则文本', '规则文本'],
+    description: '通用记忆即规则文本，便签始终带上',
   },
   {
     key: 'memory.rulesPath',
