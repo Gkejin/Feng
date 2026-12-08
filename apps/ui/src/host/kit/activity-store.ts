@@ -3,6 +3,7 @@
  * 线上只有 groups/state：通知三类、群后端记下的用量（报没报 token、估算、币种）和压缩次数都在里面。
  * usage/updated、context/compacted 只从测试事件进来，跟群状态落同一段。已读是本地快照，标看过不删条目。
  */
+import { createContext, useContext, useMemo } from 'react';
 import type { PluginHost } from '../define';
 import { formatUsageCost } from '../../../../../packages/usage/src/index.mjs';
 import { asDict, count, list, text } from './read';
@@ -169,6 +170,13 @@ export interface ActivityState {
   readonly compactSeen: ReadonlySet<string>;
   readonly noUsage: ReadonlySet<string>;
   readonly env: Readonly<Record<string, MemberEnv>>;
+  /** 右栏「对话概览」按对话取：成员编号 → 成员会话号（群对话~成员）→ 那一段的环境、用量。 */
+  readonly envBySession: Readonly<Record<string, Readonly<Record<string, MemberEnv>>>>;
+  readonly usageBySession: Readonly<Record<string, Readonly<Record<string, UsageRow>>>>;
+  /** 报过用量却没报 token 数的成员会话号。 */
+  readonly noUsageSessions: ReadonlySet<string>;
+  /** 成员会话号 → 压缩次数；群状态每次推全部记录，照全量重数。 */
+  readonly compactsBySession: Readonly<Record<string, number>>;
   /** 按账号的额度行：外壳把额度窗口和当前账号并进群状态，界面直接读这一份。 */
   readonly quotaRows: readonly QuotaRow[];
   readonly undo: readonly string[];
@@ -182,6 +190,10 @@ const EMPTY: ActivityState = {
   items: [],
   usage: {},
   env: {},
+  envBySession: {},
+  usageBySession: {},
+  noUsageSessions: new Set<string>(),
+  compactsBySession: {},
   quotaRows: [],
   compacts: {},
   lastCompactAt: {},
@@ -206,6 +218,35 @@ function compactTally(): CompactionTally {
     lastCompactAt: state.lastCompactAt,
     seen: state.compactSeen,
   };
+}
+
+function memberEnvOf(record: Record<string, unknown>): MemberEnv {
+  return {
+    sessionId: text(record['sessionId']),
+    cwd: text(record['cwd']),
+    model: text(record['model']),
+    permissionMode: text(record['permissionMode']),
+    at: count(record['at'], 0),
+  };
+}
+
+/** 群后端给每个成员在每段对话里开一条会话，会话号写成「群对话号~成员编号」（groups/timeline.mjs memberSessionKey）。 */
+export function memberSessionKey(conversationId: string, memberId: string): string {
+  return `${conversationId}~${memberId}`;
+}
+
+/** 一段对话里各成员的那一份：成员编号 → 这段对话的值；没有对话号（临时新对话）时一份都没有。 */
+export function ofConversation<T>(
+  bySession: Readonly<Record<string, Readonly<Record<string, T>>>>,
+  conversationId: string,
+): Readonly<Record<string, T>> {
+  const result: Record<string, T> = {};
+  if (conversationId === '') return result;
+  for (const [memberId, sessions] of Object.entries(bySession)) {
+    const value = sessions[memberSessionKey(conversationId, memberId)];
+    if (value !== undefined) result[memberId] = value;
+  }
+  return result;
 }
 
 /** 群状态里的压缩记录编号在 id，单独推来的压缩事件可能写在 compactionId。 */
@@ -295,27 +336,48 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
     for (const [memberId, raw] of Object.entries(asDict(view['byMember']))) {
       applyUsage(memberId, asDict(raw), usage, noUsage);
     }
-    const tally = tallyCompactions(
-      compactTally(),
-      list(view['context']).map((raw) => compactionRecord(asDict(raw))),
-    );
+    const compactions = list(view['context']).map((raw) => asDict(raw));
+    const tally = tallyCompactions(compactTally(), compactions.map(compactionRecord));
     const env: Record<string, MemberEnv> = {};
     for (const [memberId, raw] of Object.entries(asDict(state['env']))) {
-      const record = asDict(raw);
-      env[memberId] = {
-        sessionId: text(record['sessionId']),
-        cwd: text(record['cwd']),
-        model: text(record['model']),
-        permissionMode: text(record['permissionMode']),
-        at: count(record['at'], 0),
-      };
+      env[memberId] = memberEnvOf(asDict(raw));
     }
+    // 按对话的几份每次都是全量，照这次推来的重建，不和上一份合并。
+    const envBySession: Record<string, Record<string, MemberEnv>> = {};
+    for (const [memberId, sessions] of Object.entries(asDict(state['envBySession']))) {
+      const rows: Record<string, MemberEnv> = {};
+      for (const [sessionKey, raw] of Object.entries(asDict(sessions))) {
+        rows[sessionKey] = memberEnvOf(asDict(raw));
+      }
+      envBySession[memberId] = rows;
+    }
+    const usageBySession: Record<string, Record<string, UsageRow>> = {};
+    const noUsageSessions = new Set<string>();
+    for (const [memberId, sessions] of Object.entries(asDict(view['bySession']))) {
+      const rows: Record<string, UsageRow> = {};
+      for (const [sessionKey, raw] of Object.entries(asDict(sessions))) {
+        applyUsage(sessionKey, asDict(raw), rows, noUsageSessions);
+      }
+      usageBySession[memberId] = rows;
+    }
+    // 按会话的压缩次数照这次推来的全部记录重数：把成员会话号当「成员」交给同一个按编号去重的计数。
+    const sessionTally = tallyCompactions(
+      { compacts: {}, lastCompactAt: {}, seen: new Set<string>() },
+      compactions.map((record) => ({
+        ...compactionRecord(record),
+        memberId: text(record['sessionId']),
+      })),
+    );
     const quotaRows =
       state['quota'] === undefined ? store.getState().quotaRows : quotaRowsFromRaw(state['quota']);
     store.setState({
       items,
       usage,
       env,
+      envBySession,
+      usageBySession,
+      noUsageSessions,
+      compactsBySession: sessionTally.compacts,
       noUsage,
       names,
       groupNames,
@@ -389,28 +451,96 @@ export function useActivityOpenRequest(): number {
   return useStore(store, (state) => state.openRequest);
 }
 
+/**
+ * 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；
+ * 没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。
+ */
+export const UsageScope = createContext<string | null>(null);
+
+/** 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 */
+export function usageRowIn(
+  state: ActivityState,
+  memberId: string,
+  scope: string | null,
+): UsageRow | undefined {
+  return scope === null
+    ? state.usage[memberId]
+    : state.usageBySession[memberId]?.[memberSessionKey(scope, memberId)];
+}
+
+/** 这个成员报过用量却没报 token 数没有，范围同上。 */
+export function noUsageIn(state: ActivityState, memberId: string, scope: string | null): boolean {
+  return scope === null
+    ? state.noUsage.has(memberId)
+    : state.noUsageSessions.has(memberSessionKey(scope, memberId));
+}
+
+/** 这个成员压缩过几次，范围同上。 */
+export function compactCountIn(
+  state: ActivityState,
+  memberId: string,
+  scope: string | null,
+): number {
+  return scope === null
+    ? (state.compacts[memberId] ?? 0)
+    : (state.compactsBySession[memberSessionKey(scope, memberId)] ?? 0);
+}
+
 export function useUsageRow(memberId: string): UsageRow | undefined {
-  return useStore(store, (state) => state.usage[memberId]);
+  const scope = useContext(UsageScope);
+  return useStore(store, (state) => usageRowIn(state, memberId, scope));
 }
 
 export function useNoUsage(memberId: string): boolean {
-  return useStore(store, (state) => state.noUsage.has(memberId));
+  const scope = useContext(UsageScope);
+  return useStore(store, (state) => noUsageIn(state, memberId, scope));
 }
 
 export function useCompactCount(memberId: string): number {
-  return useStore(store, (state) => state.compacts[memberId] ?? 0);
+  const scope = useContext(UsageScope);
+  return useStore(store, (state) => compactCountIn(state, memberId, scope));
 }
 
+/** 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 */
 export function useUsageByMember(): ActivityState['usage'] {
   return useStore(store, (state) => state.usage);
 }
 
+/** 这段对话里各成员的用量。 */
+export function useConversationUsage(conversationId: string): Readonly<Record<string, UsageRow>> {
+  const bySession = useStore(store, (state) => state.usageBySession);
+  return useMemo(() => ofConversation(bySession, conversationId), [bySession, conversationId]);
+}
+
+/** 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 */
 export function useMemberEnv(): ActivityState['env'] {
   return useStore(store, (state) => state.env);
 }
 
+/** 这段对话里各成员的环境。 */
+export function useConversationEnv(conversationId: string): Readonly<Record<string, MemberEnv>> {
+  const bySession = useStore(store, (state) => state.envBySession);
+  return useMemo(() => ofConversation(bySession, conversationId), [bySession, conversationId]);
+}
+
+/** 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 */
 export function useNoUsageMembers(): ActivityState['noUsage'] {
   return useStore(store, (state) => state.noUsage);
+}
+
+/** 这段对话里报过用量却没报 token 数的成员。 */
+export function useConversationNoUsage(conversationId: string): readonly string[] {
+  const sessions = useStore(store, (state) => state.noUsageSessions);
+  return useMemo(() => noUsageMembersOf(sessions, conversationId), [sessions, conversationId]);
+}
+
+/** 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 */
+export function noUsageMembersOf(sessions: ReadonlySet<string>, conversationId: string): string[] {
+  if (conversationId === '') return [];
+  const prefix = memberSessionKey(conversationId, '');
+  return [...sessions]
+    .filter((key) => key.startsWith(prefix) && key.length > prefix.length)
+    .map((key) => key.slice(prefix.length));
 }
 
 /** 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 */

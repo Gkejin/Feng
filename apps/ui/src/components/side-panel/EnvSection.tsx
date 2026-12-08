@@ -1,5 +1,6 @@
 import { memberDisplayName, useMemberLook, useService, WORKSPACE } from '@host';
-import { useMemberEnv } from '../../host/kit/activity-store';
+import { useConversationEnv } from '../../host/kit/activity-store';
+import { useShownConversation } from './shown-conversation';
 import './side-panel.css';
 
 /** 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 */
@@ -34,12 +35,13 @@ function EnvRow({ label, value, title }: { label: string; value: string; title?:
 }
 
 /**
- * 右栏第一组「环境」：每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。
- * 数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。
+ * 右栏第一组「工作环境」：这次对话里每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。
+ * 数据来自群后端转进 groups/state 的 envBySession（acp-driver 的 session/env，按成员会话号记），
+ * 只取中栏正在看的那段对话；状态栏照旧看每个成员最新的一份。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function EnvSection() {
-  const env = useMemberEnv();
+  const env = useConversationEnv(useShownConversation());
   const look = useMemberLook(useService(WORKSPACE));
   const members = Object.entries(env).sort(([, a], [, b]) => b.at - a.at);
   return (
@@ -49,7 +51,7 @@ export function EnvSection() {
         {members.length > 0 && <span>{members.length}</span>}
       </h3>
       {members.length === 0 ? (
-        <p className="side-empty">成员开始干活后，这里会显示它在哪个文件夹、用的模型和权限</p>
+        <p className="side-empty">这次对话还没有成员报告在哪个文件夹干活</p>
       ) : (
         <div className="side-cards">
           {members.map(([memberId, item]) => (

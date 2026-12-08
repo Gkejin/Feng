@@ -3,11 +3,11 @@ import type { WorktreeUndoItem } from '@feng/contracts';
 import { visibleChanges, worktreesLoaded } from './ChangesSection';
 
 // 撤回清单里也留着已合并、已撤销、已失效和明确不可撤回的条目；右栏只列这次还能撤的改动。
-function undo(
-  id: string,
-  createdAt: number,
-  overrides: Partial<WorktreeUndoItem> = {},
-): WorktreeUndoItem {
+// 记录默认都是正在看的这段对话（HERE）派活时写下的。
+const HERE = 'conv-here';
+
+/** 加对话号之前写下的旧记录：没有 conversationId 这一项。 */
+function legacyUndo(id: string, createdAt: number): WorktreeUndoItem {
   return {
     id,
     worktreeId: 'w-1',
@@ -26,8 +26,15 @@ function undo(
     createdAt,
     deadline: createdAt + 60_000,
     undoneAt: null,
-    ...overrides,
   };
+}
+
+function undo(
+  id: string,
+  createdAt: number,
+  overrides: Partial<WorktreeUndoItem> = {},
+): WorktreeUndoItem {
+  return { ...legacyUndo(id, createdAt), conversationId: HERE, ...overrides };
 }
 
 describe('右栏更改组：能撤回的改动', () => {
@@ -41,19 +48,53 @@ describe('右栏更改组：能撤回的改动', () => {
       undo('explicit', 600, { undoable: true }),
     ];
 
-    expect(visibleChanges(items).map((item) => item.id)).toEqual(['explicit', 'keep']);
+    expect(visibleChanges(items, HERE).map((item) => item.id)).toEqual(['explicit', 'keep']);
   });
 
   it('新的在前，按 createdAt 倒序排，不改动传进来的数组', () => {
     const items = [undo('middle', 20), undo('oldest', 10), undo('newest', 30)];
 
-    expect(visibleChanges(items).map((item) => item.id)).toEqual(['newest', 'middle', 'oldest']);
+    expect(visibleChanges(items, HERE).map((item) => item.id)).toEqual([
+      'newest',
+      'middle',
+      'oldest',
+    ]);
     expect(items.map((item) => item.id)).toEqual(['middle', 'oldest', 'newest']);
   });
 
   it('没有能撤回的改动时是空数组', () => {
-    expect(visibleChanges([])).toEqual([]);
-    expect(visibleChanges([undo('merged', 1, { state: 'merged' })])).toEqual([]);
+    expect(visibleChanges([], HERE)).toEqual([]);
+    expect(visibleChanges([undo('merged', 1, { state: 'merged' })], HERE)).toEqual([]);
+  });
+});
+
+// 右栏标题是「对话概览」：改动文件只列中栏正在看的那段对话里派活改的，切对话就换。
+describe('右栏更改组：只列这次对话的改动', () => {
+  it('两段对话的改动混在一起，取哪段只得哪段', () => {
+    const items = [
+      undo('here-old', 10),
+      undo('there', 20, { conversationId: 'conv-there' }),
+      undo('here-new', 30),
+    ];
+
+    expect(visibleChanges(items, HERE).map((item) => item.id)).toEqual(['here-new', 'here-old']);
+    expect(visibleChanges(items, 'conv-there').map((item) => item.id)).toEqual(['there']);
+  });
+
+  it('没记对话号的旧记录不列，它们只在撤回中心里看', () => {
+    const items = [
+      legacyUndo('legacy', 10),
+      undo('blank', 20, { conversationId: '' }),
+      undo('kept', 30),
+    ];
+
+    expect(visibleChanges(items, HERE).map((item) => item.id)).toEqual(['kept']);
+  });
+
+  it('临时新对话还没有对话号，一条都不列', () => {
+    const items = [undo('kept', 30), undo('blank', 20, { conversationId: '' })];
+
+    expect(visibleChanges(items, '')).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { parseWorktreesStateEvent, type WorktreeUndoItem } from '@feng/contracts';
 import { useRuntime, useRuntimeState } from '../../host/react';
+import { useShownConversation } from './shown-conversation';
 import './side-panel.css';
 
 /** 右栏只列最近几条，全部的在撤回中心里看。 */
@@ -18,10 +19,23 @@ export function worktreesLoaded(loaded: ReadonlySet<string> | null | undefined):
   return loaded?.has(WORKTREES_PLUGIN_ID) === true;
 }
 
-/** 还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。 */
-export function visibleChanges(items: readonly WorktreeUndoItem[]): WorktreeUndoItem[] {
+/**
+ * 这次对话里还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。
+ * 只认派活时记下的对话号：别的对话的、没记对话号的旧记录都不列，它们在撤回中心里看；
+ * 临时新对话还没有对话号，一条都不列。
+ */
+export function visibleChanges(
+  items: readonly WorktreeUndoItem[],
+  conversationId: string,
+): WorktreeUndoItem[] {
+  if (conversationId === '') return [];
   return items
-    .filter((item) => item.state === 'available' && item.undoable !== false)
+    .filter(
+      (item) =>
+        item.conversationId === conversationId &&
+        item.state === 'available' &&
+        item.undoable !== false,
+    )
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -39,7 +53,7 @@ function LineCount({ item }: { item: WorktreeUndoItem }) {
 }
 
 /**
- * 右栏第四组「改动文件」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。
+ * 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。
  * 点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。
  * 主会话直接改的文件不经工作副本，没有记录，先不列。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
@@ -49,6 +63,7 @@ export function ChangesSection() {
   const [items, setItems] = useState<readonly WorktreeUndoItem[]>([]);
   const [notice, setNotice] = useState('');
   const ready = useRuntimeState((state) => worktreesLoaded(state.backendPlugins));
+  const conversationId = useShownConversation();
 
   useEffect(() => {
     const off = window.fengApp.onPluginEvent((event) => {
@@ -65,7 +80,7 @@ export function ChangesSection() {
     void window.fengApp.worktreesCommand({ op: 'undoHistory' }).catch(() => undefined);
   }, [ready]);
 
-  const changes = visibleChanges(items);
+  const changes = visibleChanges(items, conversationId);
   // 撤回中心是能单独关的插件：关着时命令没人接，右栏只说一句，不报错也不弹窗。
   // 点某一行时带上它的编号：撤回中心打开后接「undo:编号」，把那一条摆到眼前。
   const open = (item?: WorktreeUndoItem) => {
@@ -107,7 +122,7 @@ export function ChangesSection() {
           {changes.length > CHANGES_SHOWN && (
             <li>
               <button type="button" className="side-more" onClick={() => open()}>
-                在撤回中心看全部 {changes.length} 个文件
+                还有 {changes.length - CHANGES_SHOWN} 个文件，到撤回中心看
               </button>
             </li>
           )}
