@@ -620,7 +620,34 @@
   line-height: var(--leading-sm);
 }
 
-/* 窗口内共用提示条：底部居中、读完后要关的播报不自己消失；状态与失败只换语义令牌。 */
+/*
+ * 提示条栈：窗口里只挂一个。同时出几条时从状态栏上方 8 起往上依次排开、间距 8，新来的贴近状态栏，
+ * 谁也不盖住谁的「关上」。栈本身不挡鼠标，每条自己能点；进了栈的提示条不再各自固定定位，只留样子。
+ */
+.notice-stack {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--statusbar-height) + var(--space-2));
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.notice-stack > .app-notice {
+  position: static;
+  transform: none;
+  pointer-events: auto;
+}
+
+/*
+ * 窗口内共用提示条：底部居中、读完后要关的播报不自己消失；状态与失败只换语义令牌。
+ * 下面的固定定位只给没进栈的用：没挂栈的独立页、长在弹窗抽屉这类比栈高的层里的、恢复横幅里那条
+ * 命令失败；位置和进栈后单独一条时一样。
+ */
 .app-notice {
   position: fixed;
   left: 50%;

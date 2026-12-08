@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
+import { NoticeFrame } from './NoticeStack';
 
-/** 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义。 */
+/** 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 */
 export interface NoticeBarProps {
   readonly text: string;
   readonly tone?: 'neutral' | 'danger' | 'warning';
@@ -42,8 +43,9 @@ export function NoticeBar({
   onClose,
   className,
 }: NoticeBarProps) {
+  // 外框管放哪：有栈就进栈排开，没栈或长在弹窗这类比栈高的层里就原地出；这里只管样子，不用钩子。
   return (
-    <div
+    <NoticeFrame
       className={['app-notice', tone === 'neutral' ? '' : 'is-' + tone, className ?? '']
         .filter(Boolean)
         .join(' ')}
@@ -73,6 +75,6 @@ export function NoticeBar({
           关上
         </button>
       ) : null}
-    </div>
+    </NoticeFrame>
   );
 }

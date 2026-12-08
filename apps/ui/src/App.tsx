@@ -29,6 +29,7 @@ import { dispatchPaletteItems } from './components/status/dispatch-commands';
 import { DispatchPauseNotice, useDispatchPause } from './components/status/DispatchPause';
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
+import { InNoticeStack, NoticeStack } from './components/status/NoticeStack';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { useRecoveryViews } from './components/recovery/recovery-state';
 import {
@@ -610,12 +611,15 @@ export function App() {
         />
       ))}
       {recoveryViews.length === 0 && commandFailure !== null && (
-        <CommandFailureBanner
-          failure={commandFailure}
-          onRetry={retryCommand}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onDismiss={() => setCommandFailure(null)}
-        />
+        // 命令失败那条也是提示条的样子，和别的提示条进同一个栈排开，不互相盖住。
+        <InNoticeStack>
+          <CommandFailureBanner
+            failure={commandFailure}
+            onRetry={retryCommand}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onDismiss={() => setCommandFailure(null)}
+          />
+        </InNoticeStack>
       )}
       {justRecovered && (
         <NoticeBar className="app-recovered-notice" text="已回到正常启动" role="status" />
@@ -727,6 +731,8 @@ export function App() {
       {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
       <CommandPalette open={paletteOpen} items={paletteItems} onClose={closePalette} />
       <Slot name="app.overlay" />
+      {/* 窗口里所有提示条都经门户排进这一个栈，同时出几条时往上依次排开 */}
+      <NoticeStack />
     </div>
   );
 }
