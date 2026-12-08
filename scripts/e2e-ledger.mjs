@@ -12,6 +12,7 @@
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
  *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
  *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
+ *                                              在途按六种状态用 detail: full 翻页查全；
  *                                              连任务中心认 FENG_DATA_DIR 或 --数据，从那里读基座令牌
  *
  * 账本放 docs/测试状态/账本.json，跟着仓库走；docs/ 的改动不算进任何指纹，记账不会让别的测试失效。
@@ -259,6 +260,7 @@ function shardOf(list, arg) {
 }
 
 const MAX_PER_CARD = 4;
+const IN_FLIGHT_STATUSES = ['open', 'claimed', 'submitted', 'stuck', 'replan', 'lost'];
 const STOP_WHEN = '根因在写范围外的产品代码';
 
 function groupKeyOf(spec, declarations) {
@@ -359,6 +361,45 @@ export async function taskCenterToken({ dataRoot, repoRoot, env, ensureBasePipeA
   return access.address.token;
 }
 
+/**
+ * 按在途状态查全任务中心：六种状态各查一次，detail full，按 nextCursor 翻完，按编号去重。
+ * @param {(name: string, args: Record<string, unknown>) => Promise<any>} call
+ * @returns {Promise<Array<{id: string, title: string, status: string, writeScope: string[] | string}>>}
+ */
+export async function listInFlightTasks(call) {
+  const byId = new Map();
+  for (const status of IN_FLIGHT_STATUSES) {
+    const seenCursors = new Set();
+    let cursor;
+    for (;;) {
+      const out = await call('task_list', {
+        status,
+        detail: 'full',
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const task of Array.isArray(out?.tasks) ? out.tasks : []) {
+        if (task === null || typeof task !== 'object') continue;
+        const id = task.id ?? task.taskId;
+        const key = id === undefined || id === null ? JSON.stringify(task) : String(id);
+        if (byId.has(key)) continue;
+        byId.set(key, {
+          id: key,
+          title: typeof task.title === 'string' ? task.title : '',
+          status: typeof task.status === 'string' ? task.status : status,
+          writeScope: task.writeScope ?? task.write_scope ?? task.scope ?? [],
+        });
+      }
+      const next = out?.nextCursor;
+      if (typeof next !== 'string' && typeof next !== 'number') break;
+      const nextText = String(next);
+      if (nextText === '' || seenCursors.has(nextText)) break;
+      seenCursors.add(nextText);
+      cursor = nextText;
+    }
+  }
+  return [...byId.values()];
+}
+
 /** 连任务中心管道，包成 list/publish 客户端：协议和命令构造都复用现成的 MCP 服务。 */
 async function taskCenterClient(dataRoot, root) {
   const [{ createMcpServer }, { connectPipeBridge }, { ensureBasePipeAddress }] = await Promise.all(
@@ -401,8 +442,7 @@ async function taskCenterClient(dataRoot, root) {
   };
   return {
     async list() {
-      const out = await call('task_list', {});
-      return Array.isArray(out.tasks) ? out.tasks : [];
+      return listInFlightTasks(call);
     },
     async publish(card) {
       await call('task_publish', card);

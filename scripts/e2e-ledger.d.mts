@@ -32,6 +32,18 @@ export function taskCenterToken(options: {
     options: BasePipeEnsureOptions,
   ) => Promise<{ address: { token: string } } | null>;
 }): Promise<string>;
+export interface TaskListTask {
+  id: string;
+  title: string;
+  status: string;
+  writeScope?: string[] | string;
+}
+export function listInFlightTasks(
+  call: (
+    name: string,
+    args: Record<string, unknown>,
+  ) => Promise<{ tasks?: unknown[]; nextCursor?: string | number }>,
+): Promise<TaskListTask[]>;
 export interface RepairCard {
   title: string;
   repoPath: string;

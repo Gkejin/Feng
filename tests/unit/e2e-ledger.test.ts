@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cardsToPublish,
   fingerprints,
+  listInFlightTasks,
   pending,
   resultsFromReport,
   runChuKa,
@@ -131,6 +132,67 @@ describe('没过端到端出修复卡', () => {
       { title: '修端到端：tests/e2e/c.spec.ts', status: 'cancelled' },
     ]);
     expect(cards.map((card) => card.title)).toEqual(['修端到端：tests/e2e/c.spec.ts']);
+  });
+  it('写范围里的在途卡在第二页也挡住：六种状态翻页查全、按编号去重', async () => {
+    const calls: { status?: unknown; detail?: unknown; cursor?: unknown }[] = [];
+    const call = (name: string, args: Record<string, unknown>) => {
+      expect(name).toBe('task_list');
+      calls.push(args);
+      const { status, cursor } = args as { status?: string; cursor?: string };
+      if (status !== 'claimed') return Promise.resolve({ tasks: [] });
+      if (cursor === undefined) {
+        return Promise.resolve({
+          tasks: [{ id: 'a', title: '另一件事', status: 'claimed', writeScope: [] }],
+          nextCursor: '1',
+        });
+      }
+      return Promise.resolve({
+        tasks: [
+          {
+            id: 'b',
+            title: '另一件在途的活',
+            status: 'claimed',
+            writeScope: ['tests/e2e/a.spec.ts'],
+          },
+          {
+            id: 'b',
+            title: '另一件在途的活',
+            status: 'claimed',
+            writeScope: ['tests/e2e/a.spec.ts'],
+          },
+        ],
+      });
+    };
+    const tasks = await listInFlightTasks(call);
+    expect(calls.map((args) => [args.status, args.detail, args.cursor])).toEqual([
+      ['open', 'full', undefined],
+      ['claimed', 'full', undefined],
+      ['claimed', 'full', '1'],
+      ['submitted', 'full', undefined],
+      ['stuck', 'full', undefined],
+      ['replan', 'full', undefined],
+      ['lost', 'full', undefined],
+    ]);
+    expect(tasks.map((task) => task.id)).toEqual(['a', 'b']);
+    const published: RepairCard[] = [];
+    const client: TaskClient = {
+      list: () => Promise.resolve(tasks),
+      publish: (card) => {
+        published.push(card);
+        return Promise.resolve({});
+      },
+    };
+    const result = await runChuKa({
+      root: 'D:/repo',
+      ledger,
+      declarations: decl,
+      client,
+      listOnly: true,
+      log: () => undefined,
+    });
+    expect(result.cards.map((card) => card.title)).toEqual(['修端到端：tests/e2e/c.spec.ts']);
+    expect(result.blocked).toBe(1);
+    expect(published).toEqual([]);
   });
   it('同块按覆盖范围第一条归组，每张最多 4 套', () => {
     const specs = ['z1', 'z2', 'z3', 'z4', 'z5'].map((n) => `tests/e2e/${n}.spec.ts`);
