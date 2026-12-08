@@ -83,6 +83,39 @@ const RELATED_TESTS_ON_RETURN = RELATED_TESTS.replace(
 /** 所有件都带：临时脚本放系统临时目录交回前删；脚本和测试不放后台跑。 */
 const TEMP_AND_NO_BACKGROUND =
   '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」；脚本和测试不放后台跑（不用 nohup、start、末尾 &），不调大 Node 堆上限；一条命令跑超过 8 分钟或卡里停下条件写的时限，停掉它并交回写卡在哪。';
+/** 打包/关口/测试版/换版卡追加的本机轻量增量指引：只在命中时注入，不给普通开发卡添冗余。 */
+const LOCAL_TEST_BUILD_GUIDANCE =
+  '本机测试更新先看仓库根 AGENTS.md 测试版条款：只检改动部分与受影响单测、只用轻量增量 npx pnpm 出测试版出差量包，禁止跑全量单测、全量端到端或重压完整包。';
+const LOCAL_TEST_GUIDANCE_TYPE = /打包|关口/u;
+const LOCAL_TEST_GUIDANCE_TEXT = /出测试版|换版/u;
+const LOCAL_TEST_GUIDANCE_BAN =
+  /(?:禁止|严禁|不许|不得|不能|不要|不用|不必|无需|切勿|勿|别|非|不是|不)[^。；，,\n]{0,8}(?:出测试版|换版)/gu;
+const FORMAL_RELEASE_BAN =
+  /(?:禁止|严禁|不许|不得|不能|不要|不用|不必|无需|切勿|勿|别|非|不是|不)[^。；，,\n]{0,8}(?:正式版|对外发布|推送)/gu;
+const FORMAL_RELEASE_HINT = /正式版|对外发布|推送/u;
+const CARD_TYPE_LINE = /^\s*(?:任务类型|类型)\s*[：:]\s*(.+)$/u;
+const CARD_TITLE_OR_GOAL_LINE =
+  /^\s*(?:任务\s+\S+（第\s*\d+\s*版）\s*[：:]|【任务卡】\s*|(?:标题|目标|要做成)\s*[：:])\s*(.+)$/u;
+
+/** 判断是否需要给执行成员在卡头追加本机测试版轻量增量指引（放行正式对外发布卡与普通开发卡）。 */
+function needsLocalTestBuildGuidance(card, task) {
+  const types = [];
+  const titleGoals = [];
+  if (typeof task?.taskType === 'string' && task.taskType !== '') types.push(task.taskType);
+  if (typeof task?.title === 'string' && task.title !== '') titleGoals.push(task.title);
+  if (typeof task?.goal === 'string' && task.goal !== '') titleGoals.push(task.goal);
+  for (const line of String(card ?? '').split(/\r?\n/u)) {
+    const typeMatch = CARD_TYPE_LINE.exec(line);
+    if (typeMatch !== null) types.push(typeMatch[1]);
+    const headerMatch = CARD_TITLE_OR_GOAL_LINE.exec(line);
+    if (headerMatch !== null) titleGoals.push(headerMatch[1]);
+  }
+  const metaText = [...types, ...titleGoals].join('\n');
+  if (FORMAL_RELEASE_HINT.test(metaText.replace(FORMAL_RELEASE_BAN, ''))) return false;
+  if (LOCAL_TEST_GUIDANCE_TYPE.test(types.join('\n'))) return true;
+  const targetText = titleGoals.join('\n').replace(LOCAL_TEST_GUIDANCE_BAN, '');
+  return LOCAL_TEST_GUIDANCE_TEXT.test(targetText);
+}
 
 /**
  * 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：
@@ -123,6 +156,12 @@ export async function cardWithRules(memberId, card, task) {
   );
   head.push(TEMP_AND_NO_BACKGROUND);
   head.push('单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。');
+  if (
+    needsLocalTestBuildGuidance(card, task) &&
+    !String(card ?? '').includes(LOCAL_TEST_BUILD_GUIDANCE)
+  ) {
+    head.push(LOCAL_TEST_BUILD_GUIDANCE);
+  }
   let text = `${head.join('\n')}\n${card}`;
   if (typeof task?.cwd === 'string' && task.cwd !== '') {
     const exists = typeof task?.exists === 'function' ? task.exists : async () => false;

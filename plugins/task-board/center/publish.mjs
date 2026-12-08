@@ -165,6 +165,214 @@ function checkCardVoice(task, onlyFields) {
 }
 
 /**
+ * 本机测试更新轻量增量拦截：打包/关口/测试/验收类任务，或标题/目标/步骤/验收涉及「测试版」「换版」「本机测试」
+ * 且不是正式版/对外发布/推送时，拦下全量单测、全量端到端、全仓检查、从零重装依赖、另建副本重装
+ * 以及不带目标文件的全量 vitest run / playwright test（避开「不跑…」「禁止…」这类正确禁令）。
+ */
+const LOCAL_TEST_INCREMENTAL_ERROR =
+  '本机测试更新禁止写全量检查或重装依赖，请先看项目 AGENTS.md 与测试规范『什么时候测、什么时候打包』，改用轻量增量检查与 npx pnpm 出测试版';
+const LOCAL_TEST_TASK_TYPE = /打包|关口|测试|验收/u;
+const LOCAL_TEST_TEXT_HINT = /测试版|换版|本机测试/u;
+const FORMAL_RELEASE_BAN =
+  /(?:禁止|严禁|不许|不得|不能|不要|不用|不必|无需|切勿|勿|别|非|不是|不)[^。；，,\n]{0,8}(?:正式版|对外发布|推送)/gu;
+const FORMAL_RELEASE_HINT = /正式版|对外发布|推送/u;
+const LOCAL_TEST_PHRASES = [
+  [/全量单(?:元)?测/gu, '全量单测'],
+  [/全量端到端/gu, '全量端到端'],
+  [/全仓检查/gu, '全仓检查'],
+  [/从零重装依赖/gu, '从零重装依赖'],
+  [/另建副本重装/gu, '另建副本重装'],
+];
+const FULL_CMD_PATTERN = /(?<![A-Za-z0-9_.-])(vitest\s+run|playwright\s+test)(?![A-Za-z0-9_.-])/giu;
+const CLAUSE_BREAK = /[\n。；，,！!？?;]/u;
+const DOUBLE_NEG_FORCE =
+  /(?:禁止|严禁|不许|不得|不能|不可|不要|不用|别|切勿|勿|不)\s*(?:跳过|省去|省略|免去|免|漏掉?|忘记?|缺|少跑?)/u;
+const NEG_WORD_PATTERN =
+  /(?:禁止|严禁|不许|不得|不能|不可|不要|不用|不必|无需|切勿|杜绝|避免|而非|而不是|不是|免去|跳过|省去|勿|别|免|不)/gu;
+const NEG_BREAK_AFTER =
+  /(?:漏|忘|省略?|缺|少跑|但|不过|而是|仍需|仍要|还要|必须|务必|改跑|改为|并跑|并且|然后|接着|再跑|先跑)/u;
+const SINGLE_NEG_WORDS = new Set(['不', '别', '勿', '免']);
+const SINGLE_NEG_FOLLOW =
+  /^(?:[\s「『“"'`([【（]*)(?:再|要|得|能|可|会|去|许|用|必|应|需要|适合|建议|允许|跑|执行|运行|做|写|走|带|装|重装|测|查|检|在|于|对|本机|任何|整套|全量|全仓|从零|另建|不带|npx|pnpm|vitest|playwright)/iu;
+const VITEST_VALUE_FLAGS = new Set([
+  '-c',
+  '--config',
+  '-r',
+  '--root',
+  '--dir',
+  '--mode',
+  '--reporter',
+  '--reporters',
+  '--outputfile',
+  '--environment',
+  '--pool',
+  '--maxworkers',
+  '--minworkers',
+  '--maxthreads',
+  '--minthreads',
+  '--testtimeout',
+  '--hooktimeout',
+  '--teardowntimeout',
+  '--bail',
+  '--retry',
+  '--sequence',
+  '--shard',
+  '--project',
+  '--coverage.provider',
+  '--exclude',
+  '--include',
+  '-t',
+  '--testnamepattern',
+]);
+const PLAYWRIGHT_VALUE_FLAGS = new Set([
+  '-c',
+  '--config',
+  '--reporter',
+  '--output',
+  '--workers',
+  '-j',
+  '--retries',
+  '--repeat-each',
+  '--timeout',
+  '--global-timeout',
+  '--max-failures',
+  '-x',
+  '--shard',
+  '--project',
+  '--tsconfig',
+  '--trace',
+  '-g',
+  '--grep',
+  '-gv',
+  '--grep-invert',
+]);
+const VITEST_FILTER_FLAGS = new Set(['-t', '--testnamepattern']);
+const PLAYWRIGHT_FILTER_FLAGS = new Set(['-g', '--grep']);
+const INCREMENTAL_WATCH_FIELDS = new Set(['taskType', 'title', 'goal', 'steps', 'notes', 'verify']);
+
+/** 判断命中位置在同一小句内是否处于「不跑 / 禁止 / 严禁」这类正确禁令语境里。 */
+function isNegatedAt(text, index) {
+  let start = index;
+  while (start > 0 && !CLAUSE_BREAK.test(text[start - 1])) start -= 1;
+  const prefix = text.slice(start, index);
+  const matches = [...prefix.matchAll(NEG_WORD_PATTERN)];
+  if (matches.length === 0) return false;
+  const last = matches.at(-1);
+  const word = last[0];
+  const beforeLast = prefix.slice(0, last.index);
+  // 「不能跳过」「不要省去」这类双重否定是在要求执行，不算禁令。
+  if (
+    (word === '跳过' || word === '省去' || word === '免去' || word === '免') &&
+    /(?:禁止|严禁|不许|不得|不能|不可|不要|不用|别|切勿|勿|不)\s*$/u.test(beforeLast)
+  ) {
+    return false;
+  }
+  const afterNeg = prefix.slice(last.index + word.length);
+  if (afterNeg.length > 36) return false;
+  if (NEG_BREAK_AFTER.test(afterNeg)) return false;
+  if (DOUBLE_NEG_FORCE.test(prefix.slice(last.index))) return false;
+  if (SINGLE_NEG_WORDS.has(word) && afterNeg !== '' && !SINGLE_NEG_FOLLOW.test(afterNeg)) {
+    return false;
+  }
+  return true;
+}
+
+/** 切分命令行参数，保留带引号的完整参数并在中文标点或命令分隔符处截断。 */
+function commandTokensAfter(tail) {
+  const stopMatch = /[\r\n`。；，,！!？?）)」】>|;]|&&|\|\|/u.exec(tail);
+  const segment = stopMatch === null ? tail : tail.slice(0, stopMatch.index);
+  const tokens = [];
+  const tokenPattern = /"([^"]*)"|'([^']*)'|(\S+)/gu;
+  for (const match of segment.matchAll(tokenPattern)) {
+    const raw = (match[1] ?? match[2] ?? match[3] ?? '').replace(/^['"`]+|['"`]+$/gu, '');
+    if (raw !== '') tokens.push(raw);
+  }
+  return tokens;
+}
+
+/** 判断 vitest run / playwright test 后面是否带了目标文件或定向过滤参数。 */
+function hasCommandTarget(kind, tail) {
+  const valueFlags = kind === 'vitest' ? VITEST_VALUE_FLAGS : PLAYWRIGHT_VALUE_FLAGS;
+  const filterFlags = kind === 'vitest' ? VITEST_FILTER_FLAGS : PLAYWRIGHT_FILTER_FLAGS;
+  const tokens = commandTokensAfter(tail);
+  let afterDoubleDash = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!afterDoubleDash && token === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && token.startsWith('-')) {
+      const eq = token.indexOf('=');
+      const flag = (eq >= 0 ? token.slice(0, eq) : token).toLowerCase();
+      if (filterFlags.has(flag)) return true;
+      if (eq < 0 && valueFlags.has(flag)) i += 1;
+      continue;
+    }
+    // 纯中文解释语（不含路径分隔符和扩展名点）说明命令参数已经结束。
+    if (!/[/.\\]/u.test(token) && /[\u4e00-\u9fff]/u.test(token)) break;
+    return true;
+  }
+  return false;
+}
+
+/** 提取单段文字里违反本机轻量增量规范的写法（跳过否定禁令语境）。 */
+function localTestViolations(text) {
+  const source = String(text ?? '');
+  const hits = new Set();
+  for (const [pattern, label] of LOCAL_TEST_PHRASES) {
+    pattern.lastIndex = 0;
+    for (const match of source.matchAll(pattern)) {
+      if (!isNegatedAt(source, match.index)) {
+        hits.add(label);
+        break;
+      }
+    }
+  }
+  FULL_CMD_PATTERN.lastIndex = 0;
+  for (const match of source.matchAll(FULL_CMD_PATTERN)) {
+    if (isNegatedAt(source, match.index)) continue;
+    const isVitest = match[1].toLowerCase().startsWith('vitest');
+    const tail = source.slice(match.index + match[0].length);
+    if (!hasCommandTarget(isVitest ? 'vitest' : 'playwright', tail)) {
+      hits.add(isVitest ? '全量 vitest run' : '全量 playwright test');
+    }
+  }
+  return [...hits];
+}
+
+/** 判断这件任务是否属于本机测试更新轻量增量拦截范围（且不是正式版/对外发布/推送）。 */
+function isLocalTestIncrementalScope(task) {
+  const scopeParts = [
+    str(task.title),
+    str(task.goal),
+    ...(Array.isArray(task.steps) ? task.steps.map(str) : []),
+    str(task.verify),
+  ];
+  const allText = [str(task.taskType), ...scopeParts, str(task.notes)].join('\n');
+  if (FORMAL_RELEASE_HINT.test(allText.replace(FORMAL_RELEASE_BAN, ''))) return false;
+  if (LOCAL_TEST_TASK_TYPE.test(str(task.taskType))) return true;
+  // 发卡人明确标了 heavy: false（不是重活，卡里谈到的测试/出测试版只是顺带提到，如整理文档）不拦。
+  if (task.heavy === false) return false;
+  return LOCAL_TEST_TEXT_HINT.test(scopeParts.join('\n'));
+}
+
+/** 本机测试更新轻量增量校验：干净返回空串，违规返回带 AGENTS.md 指路的报错串。 */
+function checkLocalTestIncremental(task, onlyFields) {
+  if (!isLocalTestIncrementalScope(task)) return '';
+  const problems = [];
+  for (const [field, label] of VOICE_FIELDS) {
+    if (onlyFields && !onlyFields.includes(field)) continue;
+    const value = task[field];
+    const parts = Array.isArray(value) ? value : [value];
+    const hits = new Set();
+    for (const part of parts) for (const hit of localTestViolations(part)) hits.add(hit);
+    if (hits.size > 0) problems.push(`${label}里写了「${[...hits].join('」「')}」`);
+  }
+  return problems.length === 0 ? '' : `${LOCAL_TEST_INCREMENTAL_ERROR}（${problems.join('；')}）`;
+}
+
+/**
  * 缺目标、步骤、怎么验，或改代码却没写范围，就不让发布：需求含糊先问清楚再派
  * （用户 2026-11-28 的派活设置：思考能力很弱的模型照着也能做好）。
  */
@@ -297,6 +505,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
   }
   const voiceBad = checkCardVoice(task);
   if (voiceBad !== '') return fail(voiceBad);
+  const incrementalBad = checkLocalTestIncremental(task);
+  if (incrementalBad !== '') return fail(incrementalBad);
   const missing = missingFields(task);
   // 界面（用户身份）发来的只要求写标题：目标、步骤、怎么验、写范围写得粗的先进待主助手拆，
   // 标 needsSplit、状态照常待领，但派活程序不自动派它，等主助手补全。
@@ -400,8 +610,16 @@ export function edit(center, actor, input, now) {
     const broad = sharedScopeHit(next.writeScope, next.repoPath);
     if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
   }
-  const voiceBad = checkCardVoice(next, Object.keys(changes));
+  const changedKeys = Object.keys(changes);
+  const voiceBad = checkCardVoice(next, changedKeys);
   if (voiceBad !== '') return fail(voiceBad);
+  if (changedKeys.some((key) => INCREMENTAL_WATCH_FIELDS.has(key))) {
+    const enteredScope =
+      'taskType' in changes ||
+      (!isLocalTestIncrementalScope(task) && isLocalTestIncrementalScope(next));
+    const incrementalBad = checkLocalTestIncremental(next, enteredScope ? undefined : changedKeys);
+    if (incrementalBad !== '') return fail(incrementalBad);
+  }
   const missing = next.container ? [] : missingFields(next);
   if (missing.length > 0) return fail(`改完还缺${missing.join('、')}，不能这样改`);
   const cycle = checkDependsOn(center, next);
