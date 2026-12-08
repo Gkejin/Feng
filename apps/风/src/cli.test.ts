@@ -2784,35 +2784,74 @@ describe('命令行挂任务中心', () => {
     });
   });
 
-  it('空闲超时满次数整件停下也放回队里，原因写空闲超时中断', async () => {
-    const bridge = fakeTaskBridge();
+  it('挂任务中心时首包重发用尽只报警挂起不擅自放回，直到收到上级停会话指令才停', async () => {
+    const calls: TaskCommand[] = [];
+    const ticker = manualTicker();
     const lines: string[] = [];
-    // 一直不发流事件：两次都被看门狗按空闲超时掐断，催促次数用满，这一件整件停下。
-    const code = await runWithTask(
+    let exhausted = false;
+    let stopIssued = false;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        if (
+          sent.payload.action === 'watchAlert' &&
+          sent.payload.input.kind === 'watchdog_retries_exhausted'
+        ) {
+          exhausted = true;
+        }
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && exhausted && !stopIssued
+            ? {
+                seq: 1,
+                action: 'stop_session',
+                guidance: '上游长时间无响应，上级叫停并放回重派',
+                requeue: true,
+              }
+            : undefined;
+        if (watchCommand !== undefined) stopIssued = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const running = runWithTask(
       { taskId: 't12' },
       {
-        streamFn: () => createAssistantMessageEventStream(),
+        streamFn: (_model, _context, opts) => {
+          const stream = createAssistantMessageEventStream();
+          opts?.signal?.addEventListener(
+            'abort',
+            () => {
+              stream.push({
+                type: 'error',
+                reason: 'aborted',
+                error: { ...replyOf(''), stopReason: 'aborted', errorMessage: 'aborted' },
+              });
+            },
+            { once: true },
+          );
+          return stream;
+        },
         taskBridge: bridge,
         timeoutMs: 10,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
         log: (line) => lines.push(line),
       },
     );
 
+    // 等重发用尽并报出 retries_exhausted 预警：此时绝不擅自 requeue。
+    for (let i = 0; i < 40 && !exhausted; i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(exhausted).toBe(true);
+    expect(actionsOf(calls)).not.toContain('requeue');
+
+    // 上级经下一次心跳下发 stop_session 指令后，才优雅停下放回。
+    ticker.tick();
+    const code = await running;
     expect(code).toBe(1);
-    expect(actionsOf(bridge.calls).filter((action) => action !== 'watchAlert')).toEqual([
-      'startBySelf',
-      'requeue',
-    ]);
-    expect(
-      taskCalls(bridge.calls).find((call) => call.payload.action === 'requeue')?.payload.input,
-    ).toMatchObject({
-      taskId: 't12',
-      reason: '空闲超时中断',
-    });
-    const events = lines.map(parseLog);
-    expect(events.some((event) => event.type === 'error' && event.reason === 'idle-timeout')).toBe(
-      true,
-    );
+    expect(actionsOf(calls)).toContain('requeue');
   });
 
   it('请求超上限是程序自己判出来的中断，照旧放回队里', async () => {

@@ -685,4 +685,69 @@ describe('看门狗原因上报与只报警挂起', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(onAlert).toHaveBeenCalledTimes(before);
   });
+
+  it('alertOnlyOnIdle 下首包重发用尽后只周期报警不擅停，上游晚到后正常完成', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let calls = 0;
+    let lastAborted = false;
+    let pushLateReply: (() => void) | undefined;
+    const inner: StreamFn = (_m, _c, opts) => {
+      calls += 1;
+      const isLast = calls === 3;
+      if (isLast) {
+        opts?.signal?.addEventListener('abort', () => {
+          lastAborted = true;
+        });
+      }
+      const stream = createAssistantMessageEventStream();
+      if (isLast) {
+        pushLateReply = () => {
+          stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+          stream.push({
+            type: 'text_delta',
+            contentIndex: 0,
+            delta: '排队后吐字',
+            partial: assistantMessage('排队后吐字', 'stop'),
+          });
+          stream.push({
+            type: 'done',
+            reason: 'stop',
+            message: assistantMessage('排队后吐字', 'stop'),
+          });
+        };
+      }
+      return stream;
+    };
+
+    const stream = await withIdleWatchdog(inner, {
+      alertOnlyOnIdle: true,
+      onIdle,
+      onAlert,
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    // 前两次重发换路由，第三次重发用尽后再满两个窗口：只周期报 retries_exhausted，不掐连接、不调 onIdle。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS * 4);
+    expect(calls).toBe(3);
+    expect(lastAborted).toBe(false);
+    expect(onIdle).not.toHaveBeenCalled();
+    expect(onAlert.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual([
+      'first_event_retry',
+      'first_event_retry',
+      'retries_exhausted',
+      'retries_exhausted',
+    ]);
+    expect((onAlert.mock.calls[2][0] as { reason: string }).reason).toContain('保持连接');
+
+    // 上游随后终于吐字，流正常完成。
+    await vi.advanceTimersByTimeAsync(10_000);
+    pushLateReply?.();
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('排队后吐字');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
 });

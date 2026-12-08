@@ -15,10 +15,10 @@ import {
 } from '@earendil-works/pi-ai';
 import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 
-/** 首个流事件超时（连接级卡死，一个流事件都没到）：150 秒一到就中止这次请求并重发。 */
-export const FIRST_EVENT_TIMEOUT_MS = 150_000;
+/** 首个流事件超时（连接级卡死，一个流事件都没到）：5 分钟一到就中止这次请求并重发换路由，避免误杀高峰期带工具长排队请求。 */
+export const FIRST_EVENT_TIMEOUT_MS = 300_000;
 
-/** 每次模型请求的空闲看门狗默认时长：按首个流事件超时 150 秒算。 */
+/** 每次模型请求的空闲看门狗默认时长：按首个流事件超时 5 分钟算。 */
 export const DEFAULT_WATCHDOG_MS = FIRST_EVENT_TIMEOUT_MS;
 
 /** 首个事件超时最多重发同一请求几次，超过后按现有空闲超时流程走。 */
@@ -247,7 +247,7 @@ export interface WatchdogOptions {
   /** 首包后每满这个时长没有新事件就报一次警，默认 3 分钟。 */
   postFirstEventAlertMs?: number;
   /**
-   * 只报警不擅停：为 true 时首包后空闲只周期性报警，不中止请求、不回调 onIdle；
+   * 只报警不擅停：为 true 时首包前重发用尽与首包后空闲都只周期性报警，不再擅自按空闲超时中止任务、不回调 onIdle；
    * 只有外部 signal 中止或流自己恢复（done/error）才结束。默认 false 保持旧行为。
    */
   alertOnlyOnIdle?: boolean;
@@ -339,11 +339,12 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
           return;
         }
         if (timer !== undefined) clearTimer(timer);
+        const remainingIdleMs = Math.max(1, postFirstEventMs - (Date.now() - postFirstEventAt));
         timer = setTimer(
           onTimer,
           alertOnlyOnIdle
             ? postFirstEventAlertMs
-            : Math.min(postFirstEventAlertMs, postFirstEventMs),
+            : Math.min(postFirstEventAlertMs, remainingIdleMs),
         );
         return;
       }
@@ -367,7 +368,17 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
         void startAttempt();
         return;
       }
-      // 重发次数用尽：按现有空闲超时流程走。
+      if (alertOnlyOnIdle) {
+        // 接入上级时重发次数用尽也不擅自按空闲超时停掉整件任务，只周期上报预警、保持连接等待上级指令或上游回话。
+        alert(
+          'retries_exhausted',
+          `首个内容事件重发 ${MAX_FIRST_EVENT_RETRIES} 次后仍未到（已等 ${Date.now() - attemptStartedAt} 毫秒），仅报警、保持连接等待上级定夺`,
+        );
+        if (timer !== undefined) clearTimer(timer);
+        timer = setTimer(onTimer, preFirstEventMs);
+        return;
+      }
+      // 重发次数用尽（无上级独立模式）：按现有空闲超时流程走。
       alert(
         'retries_exhausted',
         `首个内容事件重发 ${MAX_FIRST_EVENT_RETRIES} 次后仍未到，按 ${Date.now() - attemptStartedAt} 毫秒空闲超时收尾`,
