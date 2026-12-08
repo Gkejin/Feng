@@ -20,7 +20,6 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const E2E_DIR = 'tests/e2e';
 const DECLARATION = /^\/\/ 覆盖：(.+)$/u;
 const ALL = '全部';
-const BATCH_SIZE = 40;
 
 /** 有改动就跑的冒烟组：插件都起得来、主界面布局、对话、执行条、设置页。全量只在 GitHub 上跑。 */
 export const SMOKE_E2E = [
@@ -527,61 +526,29 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-/** 分批执行带文件路径参数的命令，避免 Windows 命令行超长。 */
-function runInBatches(command, beforeArgs, files, afterArgs = []) {
-  for (let index = 0; index < files.length; index += BATCH_SIZE) {
-    const batch = files.slice(index, index + BATCH_SIZE);
-    run(command, [...beforeArgs, ...batch, ...afterArgs]);
-  }
-}
-
+/**
+ * 测试版出包只跑提交时查不到的两样：受影响的类型检查（跨文件牵连）和冒烟端到端（整个程序装起来主流程通不通）。
+ * 代码规范、格式、单测每次提交时已由提交钩子和卡的验收命令查过，出包时不再重查（用户 2026-12-08 选「去掉重复的检查」：
+ * 两天 533 个提交攒成一次出包，重查 744 个文件花了十几分钟）。改过的端到端用例文件也不再一并带上，只跑冒烟组。
+ */
 function runTestBuildChecks(base) {
   const { source, files: changed } = changedForTestBuild(base);
   const plan = planTestBuildChecks(changed);
-  const unitPlan = planTestBuildUnitCommand(base, plan.unitTargets);
+  const smoke = plan.e2eSpecs.filter((spec) => SMOKE_E2E.includes(spec));
   console.log(`起点（测试版增量）：${source}，共 ${changed.length} 个变动文件`);
   console.log(
     `类型检查：${plan.tsconfigs.length === 0 ? '跳过（无 TS/JS 改动）' : `跑 ${plan.tsconfigs.length} 份：${plan.tsconfigs.join('、')}`}`,
   );
+  console.log('代码规范、格式、单测：提交时已查过，测试版不重查');
   console.log(
-    `ESLint：${plan.eslintFiles.length === 0 ? '跳过' : `检查 ${plan.eslintFiles.length} 个变动文件`}`,
-  );
-  console.log(
-    `Prettier：${plan.prettierFiles.length === 0 ? '跳过' : `检查 ${plan.prettierFiles.length} 个变动文件`}`,
-  );
-  console.log(
-    unitPlan.mode === 'skip'
-      ? '单测：跳过（无代码改动）'
-      : unitPlan.mode === 'changed'
-        ? `单测：vitest --changed ${(base ?? '').slice(0, 7)}（单次运行，${plan.unitTargets.length} 个变动文件）`
-        : `单测：vitest related（无基线回退，${unitPlan.files.length} 个变动文件）`,
-  );
-  console.log(
-    `端到端：${plan.e2eSpecs.length === 0 ? '不用跑' : `跑 ${plan.e2eSpecs.length} 份：${plan.e2eSpecs.join('、')}`}`,
+    `端到端：${smoke.length === 0 ? '不用跑' : `冒烟 ${smoke.length} 份：${smoke.join('、')}`}`,
   );
 
   for (const tsconfig of plan.tsconfigs) {
     run('tsc', ['-p', tsconfig, '--noEmit']);
   }
-  runInBatches('eslint', ['-c', 'config/eslint.config.js', '--no-warn-ignored'], plan.eslintFiles);
-  runInBatches(
-    'prettier',
-    ['--config', 'config/.prettierrc', '--ignore-path', 'config/.prettierignore', '--check'],
-    plan.prettierFiles,
-  );
-  if (unitPlan.mode === 'changed') {
-    run(unitPlan.command, unitPlan.args);
-  } else if (unitPlan.mode === 'related') {
-    runInBatches(unitPlan.command, ['related'], unitPlan.files, [
-      '--run',
-      '--config',
-      'config/vitest.config.ts',
-      '--coverage=false',
-      '--passWithNoTests',
-    ]);
-  }
-  if (plan.e2eSpecs.length > 0) {
-    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...plan.e2eSpecs]);
+  if (smoke.length > 0) {
+    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...smoke]);
   }
 }
 
