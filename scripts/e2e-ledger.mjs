@@ -10,6 +10,7 @@
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
  *   node scripts/e2e-ledger.mjs 跑 [--分片 2/5] [文件名…]   只跑待测的那些（给了文件名就只在这几个里挑），跑完记进账本
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
+ *   node scripts/e2e-ledger.mjs 出卡 [--只列]     给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）
  *
  * 账本放 docs/测试状态/账本.json，跟着仓库走；docs/ 的改动不算进任何指纹，记账不会让别的测试失效。
  */
@@ -255,9 +256,140 @@ function shardOf(list, arg) {
   return list.filter((_, i) => i % total === index - 1);
 }
 
-function main() {
+/**
+ * 账本里没过、且任务中心没有在途修复卡的端到端，各出一张修复卡。
+ * existingTasks 是 task_list 回的任务：同标题、状态非 accepted/cancelled 的算在途，挡住不重复发。
+ */
+export function cardsToPublish(ledger, declarations, root, existingTasks = []) {
+  const ended = new Set(['accepted', 'cancelled']);
+  const busy = new Set(
+    (Array.isArray(existingTasks) ? existingTasks : [])
+      .filter((task) => typeof task?.title === 'string' && !ended.has(task.status))
+      .map((task) => task.title),
+  );
+  const cards = [];
+  for (const spec of Object.keys(ledger.specs ?? {}).sort()) {
+    const entry = ledger.specs[spec];
+    if (entry === undefined || entry.result !== '没过') continue;
+    const title = `修端到端：${spec}`;
+    if (busy.has(title)) continue;
+    const covers = declarations.get(spec);
+    const all = covers === ALL;
+    cards.push({
+      title,
+      repoPath: root,
+      writeScope: [spec, ...(all || !Array.isArray(covers) ? [] : covers)],
+      verify: `npx playwright test --config config/playwright.config.ts ${spec}`,
+      heavy: true,
+      notes: `账本记没过：提交 ${entry.commit ?? ''}，时间 ${entry.at ?? ''}`,
+      ...(all ? { stopWhen: '根因在写范围外就停下交回写明在哪' } : {}),
+    });
+  }
+  return cards;
+}
+
+/** 连任务中心管道，包成 list/publish 客户端：协议和命令构造都复用现成的 MCP 服务。 */
+async function taskCenterClient() {
+  const [{ createMcpServer }, { connectPipeBridge, defaultTaskMcpPipePath }] = await Promise.all([
+    import('../plugins/dispatch/mcp/core.mjs'),
+    import('../plugins/dispatch/mcp/server.mjs'),
+  ]);
+  const bridge = await connectPipeBridge(await defaultTaskMcpPipePath());
+  const server = createMcpServer({ sendCommand: (command) => bridge.sendCommand(command) });
+  await server.handleMessage({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-06-18' },
+  });
+  await server.handleMessage({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  let id = 1;
+  const call = async (name, args) => {
+    const reply = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: ++id,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    });
+    const text = reply?.result?.content?.[0]?.text;
+    if (reply?.error !== undefined || reply?.result?.isError === true || text === undefined) {
+      throw new Error(
+        `任务中心 ${name} 失败：${text ?? JSON.stringify(reply?.error ?? reply?.result)}`,
+      );
+    }
+    return JSON.parse(text);
+  };
+  return {
+    async list() {
+      const out = await call('task_list', {});
+      return Array.isArray(out.tasks) ? out.tasks : [];
+    },
+    async publish(card) {
+      await call('task_publish', card);
+    },
+    close: () => bridge.close(),
+  };
+}
+
+/** 出卡：listOnly 只列不发；客户端为 null 时不查在途（只列且连不上管道时）。 */
+export async function runChuKa({
+  root,
+  ledger,
+  declarations,
+  client,
+  listOnly = false,
+  log = console.log,
+}) {
+  const existing = client === null ? [] : await client.list();
+  const all = cardsToPublish(ledger, declarations, root);
+  const cards = cardsToPublish(ledger, declarations, root, existing);
+  const blocked = all.length - cards.length;
+  log(
+    `账本没过 ${all.length} 套：在途修复卡挡掉 ${blocked} 套，${listOnly ? '只列不发' : '要发'} ${cards.length} 张`,
+  );
+  for (const card of cards) {
+    log(`${card.title}｜verify: ${card.verify}｜writeScope: ${card.writeScope.join(', ')}`);
+  }
+  const published = [];
+  if (!listOnly) {
+    for (const card of cards) {
+      await client.publish(card);
+      published.push(card.title);
+    }
+  }
+  return { cards, published, blocked };
+}
+
+async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const root = ROOT;
+  if (command === '出卡') {
+    const listOnly = rest.includes('--只列');
+    const ledger = readLedger(root);
+    const { declarations } = readDeclarations(root);
+    let client = null;
+    try {
+      client = await taskCenterClient();
+    } catch (error) {
+      if (!listOnly) throw error;
+      console.error(
+        `连不上任务中心，只列账本候选（没查在途）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    try {
+      const { published, blocked } = await runChuKa({
+        root,
+        ledger,
+        declarations,
+        client,
+        listOnly,
+      });
+      if (!listOnly) console.log(`出了 ${published.length} 张修复卡，挡掉 ${blocked} 套`);
+      return;
+    } finally {
+      client?.close?.();
+    }
+  }
   const prints = currentPrints(root);
   if (command === '待测') {
     const list = pending(prints, readLedger(root));
@@ -328,8 +460,15 @@ function main() {
     process.exitCode = run.status === 0 && failed.length === 0 ? 0 : 1;
     return;
   }
-  console.error('用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总');
+  console.error(
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 出卡 [--只列]',
+  );
   process.exitCode = 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}

@@ -17,3 +17,30 @@ export function pending(prints: ReadonlyMap<string, string>, ledger: Ledger): st
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
 export function summaryMarkdown(ledger: Ledger, prints: ReadonlyMap<string, string>): string;
+export interface RepairCard {
+  title: string;
+  repoPath: string;
+  writeScope: string[];
+  verify: string;
+  heavy: boolean;
+  notes: string;
+  stopWhen?: string;
+}
+export interface TaskClient {
+  list(): Promise<Array<{ title: string; status: string }>>;
+  publish(card: RepairCard): Promise<unknown>;
+}
+export function cardsToPublish(
+  ledger: Ledger,
+  declarations: ReadonlyMap<string, readonly string[] | '全部'>,
+  root: string,
+  existingTasks?: ReadonlyArray<{ title: string; status?: string }>,
+): RepairCard[];
+export function runChuKa(options: {
+  root: string;
+  ledger: Ledger;
+  declarations: ReadonlyMap<string, readonly string[] | '全部'>;
+  client: TaskClient | null;
+  listOnly?: boolean;
+  log?: (message: string) => void;
+}): Promise<{ cards: RepairCard[]; published: string[]; blocked: number }>;

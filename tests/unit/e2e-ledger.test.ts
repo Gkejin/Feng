@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cardsToPublish,
   fingerprints,
   pending,
   resultsFromReport,
+  runChuKa,
   type Ledger,
+  type RepairCard,
+  type TaskClient,
 } from '../../scripts/e2e-ledger.mjs';
 
 const declarations = new Map<string, string[] | '全部'>([
@@ -75,5 +79,89 @@ describe('测过账本的指纹', () => {
     });
     expect(byFile.get('tests/e2e/a.spec.ts')?.failed).toBe(true);
     expect(byFile.get('tests/e2e/b.spec.ts')?.failed).toBe(false);
+  });
+});
+
+describe('没过端到端出修复卡', () => {
+  const ledger: Ledger = {
+    specs: {
+      'tests/e2e/a.spec.ts': { result: '没过', at: '2026-12-10T00:00:00.000Z', commit: 'abc123' },
+      'tests/e2e/b.spec.ts': {
+        result: '过',
+        fingerprint: 'x',
+        at: '2026-12-09T00:00:00.000Z',
+        commit: 'bbb',
+      },
+      'tests/e2e/c.spec.ts': { result: '没过', at: '2026-12-11T00:00:00.000Z', commit: 'def456' },
+    },
+  };
+  const decl = new Map<string, string[] | '全部'>([
+    ['tests/e2e/a.spec.ts', ['plugins/dispatch']],
+    ['tests/e2e/b.spec.ts', '全部'],
+    ['tests/e2e/c.spec.ts', '全部'],
+  ]);
+
+  it('只给没过且没在途同标题卡的出卡，字段照登记写', () => {
+    const cards = cardsToPublish(ledger, decl, 'D:/repo');
+    expect(cards.map((card) => card.title)).toEqual([
+      '修端到端：tests/e2e/a.spec.ts',
+      '修端到端：tests/e2e/c.spec.ts',
+    ]);
+    expect(cards[0]).toMatchObject({
+      repoPath: 'D:/repo',
+      writeScope: ['tests/e2e/a.spec.ts', 'plugins/dispatch'],
+      verify: 'npx playwright test --config config/playwright.config.ts tests/e2e/a.spec.ts',
+      heavy: true,
+    });
+    expect(cards[0]!.notes).toContain('abc123');
+    expect(cards[0]!.stopWhen).toBeUndefined();
+    expect(cards[1]!.writeScope).toEqual(['tests/e2e/c.spec.ts']);
+    expect(cards[1]!.stopWhen).toBe('根因在写范围外就停下交回写明在哪');
+  });
+
+  it('同标题在途卡挡住，已结束的不挡', () => {
+    const cards = cardsToPublish(ledger, decl, 'D:/repo', [
+      { title: '修端到端：tests/e2e/a.spec.ts', status: 'claimed' },
+      { title: '修端到端：tests/e2e/c.spec.ts', status: 'cancelled' },
+    ]);
+    expect(cards.map((card) => card.title)).toEqual(['修端到端：tests/e2e/c.spec.ts']);
+  });
+
+  it('假客户端：只列不发，发过一遍再跑不重复发', async () => {
+    const tasks: { title: string; status: string }[] = [];
+    const sent: RepairCard[] = [];
+    const client: TaskClient = {
+      list: () => Promise.resolve(tasks.slice()),
+      publish: (card) => {
+        sent.push(card);
+        tasks.push({ title: card.title, status: 'open' });
+        return Promise.resolve({});
+      },
+    };
+    const logs: string[] = [];
+    const log = (message: string) => {
+      logs.push(message);
+    };
+    const preview = await runChuKa({
+      root: 'D:/repo',
+      ledger,
+      declarations: decl,
+      client,
+      listOnly: true,
+      log,
+    });
+    expect(preview.cards.map((card) => card.title)).toEqual([
+      '修端到端：tests/e2e/a.spec.ts',
+      '修端到端：tests/e2e/c.spec.ts',
+    ]);
+    expect(sent).toEqual([]);
+    expect(logs.some((line) => line.includes('只列不发'))).toBe(true);
+    const first = await runChuKa({ root: 'D:/repo', ledger, declarations: decl, client, log });
+    expect(first.published).toEqual(preview.cards.map((card) => card.title));
+    expect(sent.length).toBe(2);
+    const second = await runChuKa({ root: 'D:/repo', ledger, declarations: decl, client, log });
+    expect(second.published).toEqual([]);
+    expect(second.blocked).toBe(2);
+    expect(sent.length).toBe(2);
   });
 });
