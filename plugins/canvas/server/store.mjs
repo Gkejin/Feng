@@ -235,10 +235,8 @@ export async function saveCanvas(fs, root, name, canvas) {
   try {
     await fs.mkdir(paths.dir, { recursive: true });
     await fs.mkdir(paths.assets, { recursive: true });
-    if (typeof fs.rename === 'function') {
-      const tmp = paths.file + '.tmp';
-      await fs.writeText(tmp, text);
-      await fs.rename(tmp, paths.file);
+    if (typeof fs.writeTextAtomic === 'function') {
+      await fs.writeTextAtomic(paths.file, text);
     } else {
       await fs.writeText(paths.file, text);
     }

@@ -212,7 +212,7 @@ export default function apply(ctx, resources) {
           if (typeof scopedFs.readBytes !== 'function') {
             return { ok: false, error: '文件读取能力不支持读字节' };
           }
-          const bytes = await scopedFs.readBytes(abs);
+          const bytes = await scopedFs.readBytes(abs, { maxBytes: MAX_ASSET_BYTES });
           const base64 = Buffer.from(bytes).toString('base64');
           return { ok: true, dataUrl: `data:${mime};base64,${base64}` };
         } catch (error) {

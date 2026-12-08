@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 interface ScopedFsLike {
   readText(path: string): Promise<string>;
-  readBytes?(path: string): Promise<Uint8Array>;
+  readBytes?(path: string, options?: { maxBytes?: number }): Promise<Uint8Array>;
   size(path: string): Promise<number>;
   writeText(path: string, text: string): Promise<void>;
+  writeTextAtomic?(path: string, text: string): Promise<void>;
   writeBytes?(path: string, bytes: Uint8Array): Promise<void>;
   setSize?(path: string, size: number): void;
   list(path: string): Promise<string[]>;
@@ -47,8 +48,14 @@ const { default: apply } = (await import(serverUrl)) as {
   default: (ctx: AppCtx, resources: Resources) => () => void;
 };
 const storeUrl = new URL('../../plugins/canvas/server/store.mjs', import.meta.url).href;
-const { canvasPaths } = (await import(storeUrl)) as {
+const { canvasPaths, saveCanvas } = (await import(storeUrl)) as {
   canvasPaths: (root: string, name: string) => { dir: string; file: string; assets: string };
+  saveCanvas: (
+    fs: ScopedFsLike,
+    root: string,
+    name: string,
+    canvas: { nodes: unknown[]; edges: unknown[] },
+  ) => Promise<{ ok: boolean; error?: string }>;
 };
 
 const DATA_DIR = resolve('C:/fake-data');
@@ -456,5 +463,63 @@ describe('canvas.export', () => {
       await h.send('ex6', 'canvas.export', { name: '甲', files: [{ base64: 'YWJj' }] }),
     ).toMatchObject({ ok: false, error: '参数不对' });
     expect(h.askHost).not.toHaveBeenCalled();
+  });
+});
+
+describe('画布存盘原子写 / 素材读字节上限', () => {
+  it('saveCanvas：有 writeTextAtomic 时走它，不留 .tmp 残留', async () => {
+    const fs = makeFs();
+    const originalWriteText = fs.writeText.bind(fs);
+    fs.writeTextAtomic = (p, text) => originalWriteText(p, text);
+    fs.writeText = () => Promise.reject(new Error('不该走普通写'));
+    const paths = canvasPaths(ROOT, '原子画布');
+    const canvas = {
+      nodes: [{ id: 'n1', type: 'text', position: { x: 0, y: 0 }, data: {} }],
+      edges: [],
+    };
+    const result = await saveCanvas(fs, ROOT, '原子画布', canvas);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const saved = JSON.parse(await fs.readText(paths.file)) as { nodes: unknown[] };
+    expect(saved.nodes).toEqual(canvas.nodes);
+    expect(await fs.exists(paths.file + '.tmp')).toBe(false);
+  });
+
+  it('saveCanvas：writeTextAtomic 抛错时画布.json 仍是旧内容、没有 .tmp 残留', async () => {
+    const fs = makeFs();
+    const paths = canvasPaths(ROOT, '旧画布');
+    const oldText = '{"version":1,"name":"旧画布","old":true}';
+    await fs.writeText(paths.file, oldText);
+    fs.writeTextAtomic = () => Promise.reject(new Error('原子写失败'));
+    const result = await saveCanvas(fs, ROOT, '旧画布', { nodes: [], edges: [] });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toContain('原子写失败');
+    expect(await fs.readText(paths.file)).toBe(oldText);
+    expect(await fs.exists(paths.file + '.tmp')).toBe(false);
+  });
+
+  it('canvas.asset：readBytes 带 maxBytes，读的瞬间被换大也按上限拒绝', async () => {
+    const h = setup();
+    const abs = join(canvasPaths(ROOT, '甲').dir, '素材', 'growing.png');
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    await h.fs.writeBytes!(abs, bytes);
+    h.fs.setSize!(abs, bytes.length);
+    h.fs.readBytes = (_p, options) => {
+      // 模拟 size() 查过之后文件被换成超过上限的大图：
+      // 只有带了 maxBytes，底层才会按上限拒绝；没带就整个读进来。
+      const swappedSize = 30 * 1024 * 1024 + 1;
+      if (options && typeof options.maxBytes === 'number' && swappedSize > options.maxBytes) {
+        return Promise.reject(new Error('图片超过 30 MB'));
+      }
+      return Promise.resolve(bytes);
+    };
+    const reply = await h.send('as-grow', 'canvas.asset', {
+      name: '甲',
+      path: '素材/growing.png',
+    });
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toContain('30 MB');
+    expect(reply.dataUrl).toBeUndefined();
   });
 });
