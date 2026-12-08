@@ -1,6 +1,12 @@
 /** 认领、租约、心跳、放回和失联：谁领走这件、租多久、报平安、放回队里、失联后还能不能补交。 */
 
-import { STATUS, STATUS_LABELS, LEASE_MS, SELF_LEASE_MS } from './constants.mjs';
+import {
+  STATUS,
+  STATUS_LABELS,
+  LEASE_MS,
+  SELF_LEASE_MS,
+  WATCH_ALERT_REPEAT_MS,
+} from './constants.mjs';
 import { clone, contentFingerprint, isLeaf, isRecord, str, strings } from './core.mjs';
 import { scopesOverlap } from './scope.mjs';
 import { HOLDING, touchScheduler } from './publish.mjs';
@@ -13,6 +19,7 @@ import {
   event,
   fail,
   markRealActivity,
+  clearWatchAlert,
 } from '../center.mjs';
 
 /**
@@ -249,6 +256,7 @@ export function renew(center, actor, input, now) {
   found.task.claim.leaseUntil = now + (found.task.claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
   // 报进展是真动静：看门狗的 5 分钟从这里重新算。
   markRealActivity(found.task.claim, now);
+  clearWatchAlert(found.task, now);
   const note = str(found.record.note);
   const who = found.task.claim.memberId;
   const changed = note !== '' && found.task.progress?.text !== note;
@@ -290,6 +298,11 @@ export function heartbeat(center, actor, input, now) {
     markRealActivity(claim, now);
     claim.sessionActivityAt = now;
   }
+  if (record.activity === true || record.sessionActivity === true) clearWatchAlert(task, now);
+  const ack = Number(record.ackCommandSeq);
+  if (Number.isFinite(ack) && claim.watchCommand !== undefined && ack >= claim.watchCommand.seq) {
+    delete claim.watchCommand;
+  }
   const doing = str(record.doing);
   if (doing !== '') {
     const since = Number.isFinite(record.doingSince)
@@ -316,7 +329,11 @@ export function heartbeat(center, actor, input, now) {
     claim.hung = false;
     claim.hungNotified = false;
   }
-  return done(task, []);
+  const result = done(task, []);
+  return {
+    ...result,
+    watchCommand: claim.watchCommand === undefined ? null : { ...claim.watchCommand },
+  };
 }
 
 /**
@@ -338,4 +355,37 @@ export function attachWorktree(center, actor, input, now) {
   };
   found.task.updatedAt = now;
   return done(found.task, []);
+}
+
+/** 外部看门狗（验收超时这类）只写结构化预警并发 watch_alert 事件：不改状态、不清领取记录、不放开写范围，也不强杀进程。 */
+export function watchAlert(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['executor', 'dispatcher', 'scheduler']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.claim == null) return fail('这件没有领取记录，报不了看门狗预警');
+  const kind = str(record.kind) || 'watch';
+  const reason = str(record.reason) || kind;
+  const detail = str(record.detail) || '看门狗预警，请上级定夺';
+  const previous = task.claim.watchAlert;
+  const same = str(previous?.kind) === kind && str(previous?.reason) === reason;
+  const since = Number.isFinite(record.since) ? record.since : now;
+  task.claim.watchAlert = {
+    kind,
+    reason,
+    detail,
+    since,
+    notifiedAt: now,
+    repeatCount: same ? (Number(previous?.repeatCount) || 1) + 1 : 1,
+    snoozeUntil: now + WATCH_ALERT_REPEAT_MS,
+    ...(Number.isFinite(record.elapsedMs) ? { elapsedMs: record.elapsedMs } : {}),
+    ...(typeof record.tailOutput === 'string' ? { tailOutput: record.tailOutput } : {}),
+    ...(typeof record.command === 'string' || Array.isArray(record.command)
+      ? { command: record.command }
+      : {}),
+  };
+  task.updatedAt = now;
+  const alertEvent = event(task.id, actor, 'watch_alert', detail, now);
+  return done(task, [{ ...alertEvent, requiresSupervisor: true, autoKilled: false }]);
 }

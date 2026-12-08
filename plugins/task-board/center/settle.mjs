@@ -7,6 +7,7 @@ import {
   EXIT_TAIL_LIMIT,
   MAX_REJECTS,
   MAX_SESSION_FAILURES,
+  DEFAULT_WATCH_EXTEND_MS,
 } from './constants.mjs';
 import { childrenOf, isLeaf, isRecord, str } from './core.mjs';
 import { FINAL, touchScheduler } from './publish.mjs';
@@ -340,18 +341,23 @@ export function reassign(center, actor, input, now) {
   }
   // 主会话自己接了又做不下去的，也从这里放回队里。
   const selfClaimed = !isUser && task.status === STATUS.claimed && task.claim?.bySelf === true;
+  // 看门狗只报警不改状态：进行中的件被挂了预警，上级据此把活放回队里重新安排，不用等系统先改失联。
+  const watchdogAlerted =
+    !isUser && task.status === STATUS.claimed && task.claim?.watchAlert != null;
   const movable = [STATUS.stuck, STATUS.replan, STATUS.lost, STATUS.open].includes(task.status);
-  if (!selfClaimed && !movable) {
+  if (!selfClaimed && !watchdogAlerted && !movable) {
     return fail(`这件是「${STATUS_LABELS[task.status]}」，不能换人`);
   }
   // 界面用户忽略点名，只放回队里；调度的 point 照旧。
   const memberId = isUser ? '' : str(record.memberId);
-  if (selfClaimed) closeSegment(task, now);
+  // 看门狗预警后放回去原人接着做：没点名就钉回原成员，别人先领写范围撞上的那件，不抢他正在做的活。
+  const originalMember = str(task.claim?.memberId);
+  if (selfClaimed || watchdogAlerted) closeSegment(task, now);
   task.status = STATUS.open;
   task.claim = null;
   // 放回队里（换人或不换）就不再是停下等人接着派：停住记号清掉。
   task.held = false;
-  task.pinnedMember = memberId;
+  task.pinnedMember = memberId !== '' ? memberId : watchdogAlerted ? originalMember : '';
   if (memberId !== '' && memberId !== task.lastMemberId) task.attempt = 0;
   // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
   if (memberId !== '') task.failures = task.failures.filter((item) => item.memberId !== memberId);
@@ -519,4 +525,49 @@ export function recordUsage(center, actor, input, now) {
   };
   task.updatedAt = now;
   return done(task, []);
+}
+
+export function watchDecision(center, actor, input, now) {
+  const denied = checkRole(center, actor, ['scheduler', 'dispatcher']);
+  if (denied !== '') return fail(denied);
+  const record = isRecord(input) ? input : {};
+  const task = center.tasks.get(str(record.taskId));
+  if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
+  if (task.claim == null) return fail('这件没有领取记录，下不了看门狗指令');
+  const decision = str(record.decision);
+  if (!['continue', 'stop_command', 'stop_session'].includes(decision)) {
+    return fail('看门狗处置只能是继续、停命令或停会话');
+  }
+  const guidance = str(record.guidance);
+  if (decision === 'continue') {
+    const given = Number(record.extendMs);
+    const extendMs = Number.isFinite(given) && given > 0 ? given : DEFAULT_WATCH_EXTEND_MS;
+    const alert = task.claim.watchAlert ?? {
+      kind: 'watch',
+      reason: 'watch',
+      detail: str(record.reason) || '继续做',
+      since: now,
+      notifiedAt: now,
+      repeatCount: 0,
+      snoozeUntil: now + extendMs,
+    };
+    alert.notifiedAt = now;
+    alert.snoozeUntil = now + extendMs;
+    task.claim.watchAlert = alert;
+  } else {
+    const seq = (Number(task.claim.watchCommand?.seq) || 0) + 1;
+    task.claim.watchCommand = {
+      seq,
+      action: decision,
+      guidance,
+      issuedAt: now,
+      ...(decision === 'stop_session' ? { requeue: record.requeue === true } : {}),
+    };
+  }
+  const text =
+    decision === 'continue'
+      ? '看门狗预警后继续做，顺延重复提醒'
+      : `下发${decision === 'stop_command' ? '停命令' : '停会话'}指令（第 ${task.claim.watchCommand.seq} 号）`;
+  task.updatedAt = now;
+  return done(task, [event(task.id, actor, 'watch_decision', text, now)]);
 }

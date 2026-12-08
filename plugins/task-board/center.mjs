@@ -6,6 +6,7 @@
 
 import { STATUS, STATUS_LABELS } from './center/constants.mjs';
 import { clone, isRecord, str } from './center/core.mjs';
+import { submit as submitAction } from './center/submit.mjs';
 
 export {
   STATUS,
@@ -28,6 +29,8 @@ export {
   TITLE_MAX,
   REVIEW_NUDGE_MS,
   AUTO_ACCEPT_SAMPLE,
+  WATCH_ALERT_REPEAT_MS,
+  DEFAULT_WATCH_EXTEND_MS,
 } from './center/constants.mjs';
 
 export { normalizeScopePath, scopesOverlap, outOfScope } from './center/scope.mjs';
@@ -49,9 +52,10 @@ export {
   release,
   renew,
   heartbeat,
+  watchAlert,
   attachWorktree,
 } from './center/claim.mjs';
-export { commitChecked, machineEligible, submit } from './center/submit.mjs';
+export { commitChecked, machineEligible } from './center/submit.mjs';
 export {
   stuck,
   accept,
@@ -62,6 +66,7 @@ export {
   sessionFailed,
   processExited,
   recordUsage,
+  watchDecision,
   settleFrom,
 } from './center/settle.mjs';
 
@@ -295,6 +300,24 @@ export function lostClaimOf(claim) {
  */
 export function markRealActivity(claim, now) {
   if (claim != null) claim.lastRealAt = now;
+}
+
+/** 正常有新进展或交回时清掉旧预警；没消费的 watchCommand 留着，等心跳带 ackCommandSeq 来清。 */
+export function clearWatchAlert(task, now) {
+  if (task?.claim?.watchAlert === undefined) return false;
+  delete task.claim.watchAlert;
+  task.updatedAt = now;
+  return true;
+}
+
+/** 交回也是真进展：预警留在 claim 上没意义，交回前先清；旧指令不动。 */
+export function submit(center, actor, input, now) {
+  const result = submitAction(center, actor, input, now);
+  if (result.ok === true) {
+    const task = center.tasks.get(result.task?.id ?? '');
+    if (clearWatchAlert(task, now)) result.task = clone(task);
+  }
+  return result;
 }
 
 /**

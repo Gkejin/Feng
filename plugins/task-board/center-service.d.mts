@@ -4,7 +4,7 @@ export interface ExecCapability {
   run(
     command: string,
     args: readonly string[],
-    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+    options?: { readonly cwd?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
   ): Promise<{
     code: number | null;
     stdout: string;
@@ -46,6 +46,8 @@ export interface CenterService {
   requeue(actor: Actor, input: unknown): ActionResult;
   mergeDone(actor: Actor, input: unknown): ActionResult;
   current(actor: Actor, input: unknown): ActionResult;
+  watchAlert(actor: Actor, input: unknown): ActionResult;
+  watchDecision(actor: Actor, input: unknown): ActionResult;
 }
 
 export function createCenterService(options?: {
@@ -55,4 +57,11 @@ export function createCenterService(options?: {
   exec?: ExecCapability | null;
   /** 是否启用异步核真/自动验收等后台任务，默认 true；关库直写桥传 false。 */
   backgroundTasks?: boolean;
+  /** 验收超时到点只发预警；终止权在外部 signal，这里只通知上级。 */
+  onTimeoutAlert?: (alert: {
+    taskId: string;
+    command: readonly string[];
+    elapsedMs: number;
+    tailOutput: string;
+  }) => void;
 }): CenterService;

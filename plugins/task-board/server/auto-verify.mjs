@@ -46,6 +46,10 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+function strOf(value) {
+  return typeof value === 'string' ? value : '';
+}
+
 /**
  * 把一段文字切成命令参数：引号里的算一个参数，空白分开参数；
  * 碰上 shell 组合符号（&&、|、>、$ 这类）整条不认，碰上说明文字就到命令末尾为止。
@@ -153,7 +157,8 @@ function quoteCommandPart(value) {
  * 跑一条命令：起进程走入口注入的基座执行器（固定 windowsHide，不弹黑框），到点结束进程按没验过算。
  * Windows 上 npx/pnpm 是 .cmd，和基座其他插件一样经 cmd.exe 起；参数先查 shell 符号，不让改命令行含义。
  */
-function runOne(command, cwd, timeoutMs, exec) {
+function runOne(command, cwd, options) {
+  const { exec, timeoutMs, onTimeoutAlert, signal, taskId } = options;
   const file = command[0];
   const args = command.slice(1);
   if (typeof file !== 'string' || file === '') {
@@ -169,18 +174,46 @@ function runOne(command, cwd, timeoutMs, exec) {
     runFile = 'cmd.exe';
     runArgs = ['/d', '/s', '/c', '"' + inner + '"'];
   }
+  let alerted = false;
+  let timer = null;
+  const clearAlertTimer = () => {
+    if (timer !== null) {
+      globalThis.clearTimeout(timer);
+      timer = null;
+    }
+  };
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = globalThis.setTimeout(() => {
+      alerted = true;
+      if (typeof onTimeoutAlert !== 'function') return;
+      try {
+        onTimeoutAlert({ taskId, command: [...command], elapsedMs: timeoutMs, tailOutput: '' });
+      } catch {
+        // 报警失败也不动验收进程。
+      }
+    }, timeoutMs);
+  }
   return Promise.resolve()
-    .then(() => exec.run(runFile, runArgs, { cwd, timeoutMs }))
+    .then(() => exec.run(runFile, runArgs, { cwd, ...(signal === undefined ? {} : { signal }) }))
     .then((result) => {
       const output = [result?.stdout, result?.stderr]
         .filter((piece) => typeof piece === 'string' && piece !== '')
         .join('\n')
         .trim();
-      if (result?.timedOut === true) {
+      clearAlertTimer();
+      if (signal?.aborted === true || result?.timedOut === true) {
+        return {
+          ok: false,
+          output: '被外部 signal 终止，验收没过。' + (output === '' ? '' : '\n' + output),
+        };
+      }
+      if (alerted) {
         return {
           ok: false,
           output:
-            durationText(timeoutMs) + '到点停，进程已结束。' + (output === '' ? '' : '\n' + output),
+            durationText(timeoutMs) +
+            '还没跑完，已报警请上级定夺，没强杀进程。' +
+            (output === '' ? '' : '\n' + output),
         };
       }
       return { ok: result?.code === 0, output: output.slice(-OUTPUT_LIMIT) };
@@ -189,11 +222,11 @@ function runOne(command, cwd, timeoutMs, exec) {
 }
 
 /** 按卡上的顺序一条条跑：一条不过就停，后面的不跑。 */
-async function runInOrder(commands, cwd, timeoutMs, exec) {
+async function runInOrder(commands, cwd, options) {
   const lines = [];
   for (const command of commands) {
     const text = command.join(' ');
-    const result = await runOne(command, cwd, timeoutMs, exec);
+    const result = await runOne(command, cwd, options);
     if (!result.ok) {
       lines.push('不通过：' + text);
       if (result.output !== '') lines.push(result.output);
@@ -240,15 +273,18 @@ export function runVerify(task, options = {}) {
       ? options.timeoutMs
       : VERIFY_TIMEOUT_MS;
   const exec = options.exec ?? execForVerify;
+  const onTimeoutAlert = options.onTimeoutAlert;
+  const signal = options.signal;
   if (!isExecLike(exec)) {
     return Promise.resolve({
       pass: false,
       output: '没有受控命令执行能力：起进程由基座执行器提供，验收没跑。',
     });
   }
+  const runOptions = { exec, timeoutMs, onTimeoutAlert, signal, taskId: strOf(task?.id) };
   const job = queue.then(
-    () => runInOrder(commands, dir, timeoutMs, exec),
-    () => runInOrder(commands, dir, timeoutMs, exec),
+    () => runInOrder(commands, dir, runOptions),
+    () => runInOrder(commands, dir, runOptions),
   );
   queue = job.then(
     () => undefined,

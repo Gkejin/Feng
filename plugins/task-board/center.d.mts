@@ -32,6 +32,31 @@ export interface TaskClaim {
   doingSince?: number;
   doingTimeoutMs?: number;
   pid?: number | string;
+  /** 看门狗预警：只提醒上级，不改状态、不清领取记录、不放开写范围。 */
+  watchAlert?: WatchAlert | null;
+  /** 上级下发、成员心跳领取的指令：消费后带 ackCommandSeq 回报清掉。 */
+  watchCommand?: WatchCommand | null;
+}
+
+/** 看门狗或成员上报的结构化预警。 */
+export interface WatchAlert {
+  kind: string;
+  reason: string;
+  detail: string;
+  since: number;
+  notifiedAt: number;
+  repeatCount: number;
+  /** 这个时刻之前不重复提醒；watchDecision(continue) 会顺延。 */
+  snoozeUntil: number;
+}
+
+/** 上级下发、成员消费的处置指令。 */
+export interface WatchCommand {
+  seq: number;
+  action: 'stop_command' | 'stop_session';
+  guidance: string;
+  issuedAt: number;
+  requeue?: boolean;
 }
 
 export interface TaskFailure {
@@ -254,6 +279,8 @@ export const SCHEDULER_AWAY_MS: number;
 export const COMMANDER_IDLE_MS: number;
 export const TITLE_MAX: number;
 export const REVIEW_NUDGE_MS: number;
+export const WATCH_ALERT_REPEAT_MS: number;
+export const DEFAULT_WATCH_EXTEND_MS: number;
 
 export function normalizeScopePath(path: string): string;
 export function scopesOverlap(
@@ -270,7 +297,19 @@ export function edit(center: Center, actor: Actor, input: unknown, now: number):
 export function cancel(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function claim(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function renew(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
-export function heartbeat(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function heartbeat(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult & { watchCommand?: WatchCommand | null };
+export function watchAlert(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function watchDecision(
+  center: Center,
+  actor: Actor,
+  input: unknown,
+  now: number,
+): ActionResult;
 export function attachWorktree(
   center: Center,
   actor: Actor,

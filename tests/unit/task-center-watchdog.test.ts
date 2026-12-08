@@ -10,6 +10,7 @@ const {
   LEASE_MS,
   mergeDone,
   nextWatchDeadline,
+  processExited,
   publish,
   REAL_ACTIVITY_LOST_MS,
   renew,
@@ -18,6 +19,7 @@ const {
   startBySelf,
   submit,
   sweep,
+  WATCH_ALERT_REPEAT_MS,
 } = (await import('../../plugins/task-board/center.mjs')) as unknown as {
   accept: (center: Center, actor: Actor, input: object, now: number) => Result;
   attachWorktree: (center: Center, actor: Actor, input: object, now: number) => Result;
@@ -27,6 +29,7 @@ const {
   LEASE_MS: number;
   mergeDone: (center: Center, actor: Actor, input: object, now: number) => Result;
   nextWatchDeadline: (center: Center | { tasks: Task[] }, now: number) => number | null;
+  processExited: (center: Center, actor: Actor, input: object, now: number) => Result;
   publish: (center: Center, actor: Actor, input: object, now: number) => Result;
   REAL_ACTIVITY_LOST_MS: number;
   renew: (center: Center, actor: Actor, input: object, now: number) => Result;
@@ -35,6 +38,7 @@ const {
   startBySelf: (center: Center, actor: Actor, input: object, now: number) => Result;
   submit: (center: Center, actor: Actor, input: object, now: number) => Result;
   sweep: (center: Center, now: number) => Result;
+  WATCH_ALERT_REPEAT_MS: number;
 };
 
 interface Claim {
@@ -148,10 +152,16 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(
       heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, NOW + 4 * MINUTE).error,
     ).toBe('');
-    const result = sweep(center, NOW + 20 * MINUTE + 1);
+    const at = NOW + 20 * MINUTE + 1;
+    const result = sweep(center, at);
     expect(result.changed).toEqual([id]);
-    expect(result.events[0]?.text).toBe('20 分钟没有进展（正在 跑整套界面），标失联、放开文件');
-    expect(nextWatchDeadline(center, NOW + 20 * MINUTE + 1)).toBe(null);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.['watchAlert']).toMatchObject({
+      kind: 'doing_timeout',
+      repeatCount: 1,
+    });
+    expect(nextWatchDeadline(center, at)).toBe(at + WATCH_ALERT_REPEAT_MS);
   });
 
   it('主会话自己接的按 4 小时租期挂，不按成员的 5 分钟', () => {
@@ -168,7 +178,10 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(nextWatchDeadline(center, NOW)).toBe(NOW + SELF_LEASE_MS);
     expect(sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1).changed).toEqual([]);
     expect(center.tasks.get(id)?.status).toBe('claimed');
-    expect(sweep(center, NOW + SELF_LEASE_MS + 1).changed).toEqual([id]);
+    const result = sweep(center, NOW + SELF_LEASE_MS + 1);
+    expect(result.changed).toEqual([id]);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('待验收该催、改动该再并的时刻也算到期：催过、次数用完就不再等', () => {
@@ -258,13 +271,11 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     expect(center.tasks.get('t4')?.claim?.leaseUntil).toBe(NOW + LEASE_MS);
     const deadline = nextWatchDeadline(center, NOW)!;
     expect(deadline).toBe(NOW + LEASE_MS);
-    // 到那一刻醒来就判失联、放开写范围，不再永久占着。
+    // 到那一刻醒来只报警，领取记录和写范围都还在。
     expect(sweep(center, deadline).changed).toEqual(['t3', 't4']);
-    expect(center.tasks.get('t3')?.status).toBe('lost');
-    expect(center.tasks.get('t4')?.status).toBe('lost');
-    expect(center.tasks.get('t3')?.claim).toBe(null);
-    expect(center.tasks.get('t4')?.claim).toBe(null);
-    expect(nextWatchDeadline(center, deadline)).toBe(null);
+    expect(center.tasks.get('t3')?.status).toBe('claimed');
+    expect(center.tasks.get('t4')?.status).toBe('claimed');
+    expect(nextWatchDeadline(center, deadline)).toBe(deadline + WATCH_ALERT_REPEAT_MS);
   });
 
   it('viewCenter 的整份（tasks 是数组）也能算到期：服务端不必拿到内部 Map', () => {
@@ -285,10 +296,11 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     }
     expect(nextWatchDeadline(center, NOW + 4 * MINUTE)).toBe(NOW + REAL_ACTIVITY_LOST_MS);
     expect(sweep(center, NOW + REAL_ACTIVITY_LOST_MS).changed).toEqual([]);
-    const killed = sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1);
-    expect(killed.changed).toEqual([id]);
-    expect(killed.events[0]?.text).toContain('没有真动静');
-    expect(center.tasks.get(id)?.status).toBe('lost');
+    const alerted = sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1);
+    expect(alerted.changed).toEqual([id]);
+    expect(alerted.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(alerted.events[0]?.text).toContain('没有真动静');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('带 15 分钟 doing 的慢命令：第 8 分钟不按 5 分钟误杀，第 16 分钟判失联', () => {
@@ -322,10 +334,9 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     // 16 分钟：超过它自己声明的 15 分钟，当场判失联，不再往后等。
     const late = sweep(center, NOW + 16 * MINUTE);
     expect(late.changed).toEqual([id]);
-    expect(late.events[0]?.text).toBe(
-      '15 分钟没有进展（正在 bash 等 Gemini 深度研究），标失联、放开文件',
-    );
-    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(late.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(late.events[0]?.text).toContain('15 分钟没有进展');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('声明的时限最多认 30 分钟：报 1 小时也按 30 分钟判', () => {
@@ -341,9 +352,10 @@ describe('任务中心：外部超时看门狗该在什么时候唤醒', () => {
     ).toBe('');
     expect(nextWatchDeadline(center, NOW + 2 * MINUTE)).toBe(NOW + 30 * MINUTE);
     expect(sweep(center, NOW + 30 * MINUTE).changed).toEqual([]);
-    const killed = sweep(center, NOW + 30 * MINUTE + 1);
-    expect(killed.changed).toEqual([id]);
-    expect(killed.events[0]?.text).toBe('30 分钟没有进展（正在 跑长命令），标失联、放开文件');
+    const alerted = sweep(center, NOW + 30 * MINUTE + 1);
+    expect(alerted.changed).toEqual([id]);
+    expect(alerted.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(alerted.events[0]?.text).toContain('30 分钟没有进展');
   });
 
   it('工具跑完报空 doing：长命令的窗口当场收掉，真动静刷到跑完那一刻', () => {
@@ -394,13 +406,13 @@ describe('任务中心：到声明时限时按心跳续租，失联后还能补�
       expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
     }
     // 第 10 分钟整到点：心跳还在，成员还在跑，不判失联，窗口从这一刻往后推。
-    const renewed = sweep(center, NOW + 10 * MINUTE + 1);
-    expect(renewed.changed).toEqual([id]);
-    expect(renewed.events).toEqual([]);
+    const alerted = sweep(center, NOW + 10 * MINUTE + 1);
+    expect(alerted.changed).toEqual([id]);
+    expect(alerted.events.map((item) => item.kind)).toEqual(['watch_alert']);
     expect(center.tasks.get(id)?.status).toBe('claimed');
-    expect(center.tasks.get(id)?.claim?.['doingSince']).toBe(NOW + 10 * MINUTE + 1);
-    // 下一次到期就是续租时刻加上这一步声明的 10 分钟，看门狗按这个点唤醒。
-    expect(nextWatchDeadline(center, NOW + 10 * MINUTE + 1)).toBe(NOW + 20 * MINUTE + 1);
+    expect(center.tasks.get(id)?.claim?.['doingSince']).toBe(NOW);
+    const at = NOW + 10 * MINUTE + 1;
+    expect(nextWatchDeadline(center, at)).toBe(at + WATCH_ALERT_REPEAT_MS);
     // 心跳接着报：续上的窗口里也不判失联。
     for (let at = NOW + 11 * MINUTE; at <= NOW + 15 * MINUTE; at += 30_000) {
       expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
@@ -424,19 +436,26 @@ describe('任务中心：到声明时限时按心跳续租，失联后还能补�
     for (let at = NOW + 30_000; at <= NOW + 9 * MINUTE; at += 30_000) {
       expect(heartbeat(center, executor, { taskId: id, doing: '跑整套界面' }, at).error).toBe('');
     }
-    const killed = sweep(center, NOW + 15 * MINUTE + 1);
-    expect(killed.changed).toEqual([id]);
-    expect(killed.events[0]?.text).toBe('10 分钟没有进展（正在 跑整套界面），标失联、放开文件');
-    expect(center.tasks.get(id)?.status).toBe('lost');
-    expect(center.tasks.get(id)?.claim).toBe(null);
+    const alerted = sweep(center, NOW + 15 * MINUTE + 1);
+    expect(alerted.changed).toEqual([id]);
+    expect(alerted.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(alerted.events[0]?.text).toContain('10 分钟没有进展');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim).not.toBeNull();
   });
 
   it('失联后同一个会话带同一代际号补交：转待验收，不再只留在会话记录里', () => {
     const center = createCenter();
     const id = claimedAt(center);
     const epoch = center.tasks.get(id)?.['claimEpoch'];
-    // 看门狗按 30 分钟没动静判失联，领取记录清掉。
-    expect(sweep(center, NOW + 30 * MINUTE + 1).changed).toEqual([id]);
+    // 真进程退出才标失联、留下领取现场；超时预警本身不清 claim。
+    const exited = processExited(
+      center,
+      dispatcher,
+      { taskId: id, reason: '进程退出', tail: '' },
+      NOW + 30 * MINUTE + 1,
+    );
+    expect(exited.error).toBe('');
     expect(center.tasks.get(id)?.status).toBe('lost');
     const late = NOW + 32 * MINUTE;
     // 别的会话、代际号对不上、不带会话的补交照旧拒。

@@ -37,6 +37,8 @@ import {
   touchScheduler,
   viewCenter,
   commitChecked,
+  watchAlert,
+  watchDecision,
 } from './center.mjs';
 import { checkCommits, runGitWith } from './server/commit-check.mjs';
 import { commitsIn } from './center/submit.mjs';
@@ -70,6 +72,8 @@ const ACTIONS = {
   recordUsage,
   mergeDone,
   current,
+  watchAlert,
+  watchDecision,
   commanderTake,
   commanderRelease,
   commanderBeat,
@@ -153,6 +157,7 @@ export function createCenterService({
   onChange = () => undefined,
   exec = null,
   backgroundTasks = true,
+  onTimeoutAlert = () => undefined,
 } = {}) {
   /** 异步核提交号的 git 能力：基座注入的受控执行器，不在这里起进程。 */
   const runGit = runGitWith(exec);
@@ -163,6 +168,8 @@ export function createCenterService({
   let storeBroken = false;
   /** 服务收尾标志：dispose 后异步核真/自动验收不再碰库。 */
   let disposed = false;
+  /** 外部 signal：只有卸载/收尾才终止还在跑的验收进程，超时本身不发终止信号。 */
+  const verifyAbort = new globalThis.AbortController();
   let center;
   /** 同一请求的重放回执：带 requestId 的请求只应用一次，重复的回上次结果，不重跑、不重复记事件。 */
   const appliedResults = new Map();
@@ -444,7 +451,31 @@ export function createCenterService({
     let verdict = { pass: false, output: '' };
     try {
       const runVerify = await loadVerifyRunner();
-      verdict = await runVerify(picked);
+      verdict = await runVerify(picked, {
+        signal: verifyAbort.signal,
+        onTimeoutAlert: (alert) => {
+          if (disposed || !backgroundTasks) return;
+          const minutes = Math.round(Number(alert?.elapsedMs ?? 0) / 60_000);
+          const command = Array.isArray(alert?.command) ? alert.command.join(' ') : '';
+          commit(undefined, () =>
+            watchAlert(
+              center,
+              { role: 'dispatcher' },
+              {
+                taskId: picked.id,
+                kind: 'verify_timeout',
+                reason: 'verify_timeout',
+                detail: `验收命令 ${minutes} 分钟还没跑完，已报警请上级定夺，未强杀进程${command === '' ? '' : `：${command}`}`,
+                command,
+                elapsedMs: Number(alert?.elapsedMs) || 0,
+                tailOutput: typeof alert?.tailOutput === 'string' ? alert.tailOutput : '',
+              },
+              now(),
+            ),
+          );
+          onTimeoutAlert(alert);
+        },
+      });
     } catch (error) {
       verdict = {
         pass: false,
@@ -567,6 +598,8 @@ export function createCenterService({
     /** 服务收尾：置 disposed，异步核真/自动验收不再碰库；插件卸载时调。 */
     dispose() {
       disposed = true;
+      // 只有外部收尾能终止验收进程：超时报警本身不动它。
+      verifyAbort.abort();
     },
     /** 重读库、重建内存中心：命令发现任务不在内存里时先调这个。 */
     reload,

@@ -206,6 +206,16 @@ export default async function apply(ctx, resources) {
       emitState();
       void queueDiary();
     },
+    onTimeoutAlert: (alert) => {
+      const command = Array.isArray(alert?.command) ? alert.command.join(' ') : '';
+      ctx.emit('dispatch/notice', {
+        type: 'dispatch/notice',
+        pluginId: PLUGIN_ID,
+        kind: 'warning',
+        message: `验收超时预警：任务 ${String(alert?.taskId ?? '')} 的命令还没跑完（${command}），只报警、未强杀`,
+        at: Date.now(),
+      });
+    },
   });
 
   async function writeDiaryIfEnabled() {

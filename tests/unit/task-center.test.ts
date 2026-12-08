@@ -39,6 +39,9 @@ import {
   taskCard,
   TITLE_MAX,
   viewCenter,
+  watchAlert,
+  watchDecision,
+  WATCH_ALERT_REPEAT_MS,
   type ActionResult,
   type Center,
   type CenterSnapshot,
@@ -1125,7 +1128,7 @@ describe('任务中心：交、验收、退回', () => {
 });
 
 describe('任务中心：断线、失败、调度不在', () => {
-  it('到点没续租的标失联，放开文件，撞范围的那件就能领了', () => {
+  it('到点没续租只报警、不释放写范围；上级放回后撞范围的那件才能领', () => {
     const center = createCenter();
     const first = published(center, { writeScope: ['src'] });
     const second = published(center, { writeScope: ['src/a'] });
@@ -1133,9 +1136,15 @@ describe('任务中心：断线、失败、调度不在', () => {
     expect(sweep(center, NOW + LEASE_MS - 1).changed).toEqual([]);
     const result = sweep(center, NOW + LEASE_MS + 1);
     expect(result.changed).toEqual([first]);
-    expect(center.tasks.get(first)).toMatchObject({ status: 'lost', lastMemberId: 'feng' });
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(center.tasks.get(first)).toMatchObject({ status: 'claimed', lastMemberId: 'feng' });
+    expect(center.tasks.get(first)?.claim?.watchAlert?.kind).toBe('lease_expired');
     expect(
-      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + LEASE_MS + 2).task
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + LEASE_MS + 2).ok,
+    ).toBe(false);
+    expect(reassign(center, scheduler, { taskId: first }, NOW + LEASE_MS + 3).ok).toBe(true);
+    expect(
+      claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + LEASE_MS + 4).task
         ?.id,
     ).toBe(second);
   });
@@ -1390,16 +1399,18 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(sweep(center, NOW + HUNG_AFTER_MS).changed).toEqual([]);
     const first = sweep(center, NOW + HUNG_AFTER_MS + 1);
     expect(first.changed).toEqual([id]);
-    expect(first.events.map((item) => item.kind)).toEqual(['hung']);
+    expect(first.events.map((item) => item.kind)).toEqual(['watch_alert']);
     expect(first.events[0]?.text).toBe('90 秒没报平安，疑似卡死');
+    expect(first.events[0]).toMatchObject({ requiresSupervisor: true, autoKilled: false });
     expect(center.tasks.get(id)?.status).toBe('claimed');
     expect(center.tasks.get(id)?.claim).toMatchObject({ hung: true });
     expect(sweep(center, NOW + HUNG_AFTER_MS + 2).events).toEqual([]);
 
     expect(heartbeat(center, executor, { taskId: id }, NOW + HUNG_AFTER_MS + 3).error).toBe('');
     expect(center.tasks.get(id)?.claim?.hung).toBe(false);
-    const again = sweep(center, NOW + 2 * HUNG_AFTER_MS + 4);
-    expect(again.events.map((item) => item.kind)).toEqual(['hung']);
+    const again = sweep(center, NOW + HUNG_AFTER_MS + 1 + WATCH_ALERT_REPEAT_MS + 1);
+    expect(again.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(center.tasks.get(id)?.claim?.watchAlert?.repeatCount).toBe(1);
     expect(center.tasks.get(id)?.status).toBe('claimed');
     expect(center.tasks.get(id)?.claim).not.toBeNull();
   });
@@ -1418,9 +1429,10 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(sweep(center, NOW + REAL_ACTIVITY_LOST_MS).changed).toEqual([]);
     const result = sweep(center, NOW + REAL_ACTIVITY_LOST_MS + 1);
     expect(result.changed).toEqual([id]);
-    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
     expect(result.events[0]?.text).toContain('没有真动静');
-    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.watchAlert?.kind).toBe('no_real_activity');
   });
 
   it('正在做的那一步超过它自己的超时：判失联、放开文件，不只是一条提醒', () => {
@@ -1438,9 +1450,10 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(center.tasks.get(id)?.status).toBe('claimed');
     const late = sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1);
     expect(late.changed).toEqual([id]);
-    expect(late.events.map((item) => item.kind)).toEqual(['lost']);
-    expect(late.events[0]?.text).toBe('10 分钟没有进展（正在 等浏览器），标失联、放开文件');
-    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
+    expect(late.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(late.events[0]?.text).toContain('10 分钟没有进展');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.watchAlert?.kind).toBe('doing_timeout');
   });
 
   it('换了正在做的事重新算那一步的超时：前一步的 10 分钟不追着这一步算', () => {
@@ -1467,8 +1480,9 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(sweep(center, NOW + DEFAULT_DOING_TIMEOUT_MS + 1).events).toEqual([]);
     expect(center.tasks.get(id)?.status).toBe('claimed');
     const late = sweep(center, switchedAt + DEFAULT_DOING_TIMEOUT_MS + 1);
-    expect(late.events.map((item) => item.kind)).toEqual(['lost']);
-    expect(late.events[0]?.text).toBe('10 分钟没有进展（正在 等接口），标失联、放开文件');
+    expect(late.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(late.events[0]?.text).toContain('10 分钟没有进展');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('看门狗按最近的真动静到点：报平安不往后推，任务结了就不再等它', () => {
@@ -1483,10 +1497,11 @@ describe('任务中心：报平安和进程退出判存活', () => {
       true,
     );
     expect(nextWatchDeadline(center, NOW + 90_000)).toBe(NOW + 90_000 + REAL_ACTIVITY_LOST_MS);
-    // 判失联以后队列空了：没有要等的时刻。
-    sweep(center, NOW + 90_000 + REAL_ACTIVITY_LOST_MS + 1);
-    expect(center.tasks.get(id)?.status).toBe('lost');
-    expect(nextWatchDeadline(center, NOW + 90_000 + REAL_ACTIVITY_LOST_MS + 2)).toBe(null);
+    // 到点只报警：看门狗下一次只等顺延到期，不再空转。
+    const at = NOW + 90_000 + REAL_ACTIVITY_LOST_MS + 1;
+    sweep(center, at);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(nextWatchDeadline(center, at + 1)).toBe(at + WATCH_ALERT_REPEAT_MS);
   });
 
   it('没报过平安的照旧 30 分钟没续租标失联', () => {
@@ -1497,8 +1512,8 @@ describe('任务中心：报平安和进程退出判存活', () => {
     expect(sweep(center, NOW + LEASE_MS - 1).changed).toEqual([]);
     const result = sweep(center, NOW + LEASE_MS + 1);
     expect(result.changed).toEqual([id]);
-    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
-    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 });
 
@@ -1628,11 +1643,12 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     expect(center.tasks.get(id)?.status).toBe('claimed');
     const result = sweep(center, NOW + HUNG_RELEASE_MS + 1);
     expect(result.changed).toEqual([id]);
-    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
     expect(result.events[0]?.text).toContain('报过平安');
-    expect(center.tasks.get(id)).toMatchObject({ status: 'lost', claim: null });
-    // 放开文件后调度放回队里，别人就能领。
-    expect(reassign(center, scheduler, { taskId: id }, NOW + HUNG_RELEASE_MS + 2).ok).toBe(true);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim).not.toBeNull();
+    // 上级把这件放回队里，别人才领得到。
+    expect(requeue(center, dispatcher, { taskId: id }, NOW + HUNG_RELEASE_MS + 2).ok).toBe(true);
     expect(
       claim(center, dispatcher, { memberId: 'marvis', sessionId: 'm1' }, NOW + HUNG_RELEASE_MS + 3)
         .ok,
@@ -1646,9 +1662,9 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     expect(heartbeat(center, executor, { taskId: id }, NOW + MAX_CLAIM_MS).error).toBe('');
     const result = sweep(center, NOW + MAX_CLAIM_MS + 1);
     expect(result.changed).toEqual([id]);
-    expect(result.events.map((item) => item.kind)).toEqual(['lost']);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
     expect(result.events[0]?.text).toContain('12 小时');
-    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
   it('旧会话迟到的交回被代际号挡住：换人以后交、放回、报失败都不算数', () => {
@@ -1726,7 +1742,7 @@ describe('任务中心：心跳失联回收和领取代际号', () => {
     expect(center.tasks.get(id)?.status).toBe('claimed');
     expect(center.tasks.get(other)?.status).toBe('claimed');
     expect(sweep(center, NOW + SELF_LEASE_MS + 11).changed).toContain(id);
-    expect(center.tasks.get(id)?.status).toBe('lost');
+    expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 });
 
@@ -2451,5 +2467,130 @@ describe('任务中心：排队原因按种类给', () => {
     expect(claimed?.status).toBe('claimed');
     expect(claimed?.blockedKind).toBe('');
     expect(claimed?.blockedRefs).toEqual([]);
+  });
+});
+
+describe('任务中心：看门狗预警与上级处置', () => {
+  const executorWatch = { role: 'executor', memberId: 'feng', sessionId: 'feng-s1' } as const;
+
+  function claimedWatch(): { center: Center; id: string } {
+    const center = createCenter();
+    const id = published(center);
+    expect(claim(center, dispatcher, { memberId: 'feng', sessionId: 'feng-s1' }, NOW).ok).toBe(
+      true,
+    );
+    return { center, id };
+  }
+
+  it('watchAlert 只写结构化预警和事件，不改状态也不清领取记录', () => {
+    const { center, id } = claimedWatch();
+    const result = watchAlert(
+      center,
+      executorWatch,
+      {
+        taskId: id,
+        kind: 'verify_timeout',
+        reason: 'verify_timeout',
+        detail: '验收超时，命令还在跑',
+        elapsedMs: 60_000,
+        tailOutput: '末尾几行',
+      },
+      NOW + 1,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_alert']);
+    expect(result.events[0]).toMatchObject({ requiresSupervisor: true, autoKilled: false });
+    expect(result.events[0]?.text).toContain('验收超时');
+    const task = center.tasks.get(id);
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim).not.toBeNull();
+    expect(task?.claim?.watchAlert).toMatchObject({
+      kind: 'verify_timeout',
+      reason: 'verify_timeout',
+      detail: '验收超时，命令还在跑',
+      since: NOW + 1,
+      notifiedAt: NOW + 1,
+      repeatCount: 1,
+      snoozeUntil: NOW + 1 + WATCH_ALERT_REPEAT_MS,
+    });
+  });
+
+  it('watchDecision continue 只顺延预警，不改状态、不替成员续租', () => {
+    const { center, id } = claimedWatch();
+    watchAlert(
+      center,
+      executorWatch,
+      { taskId: id, kind: 'hung', reason: 'heartbeat_90s' },
+      NOW + 1,
+    );
+    const before = center.tasks.get(id)?.claim?.leaseUntil;
+    const result = watchDecision(
+      center,
+      scheduler,
+      { taskId: id, decision: 'continue', extendMs: 2 * 60_000, reason: '还在跑' },
+      NOW + 2,
+    );
+    expect(result.ok).toBe(true);
+    expect(result.events.map((item) => item.kind)).toEqual(['watch_decision']);
+    const alert = center.tasks.get(id)?.claim?.watchAlert;
+    expect(alert).toMatchObject({ notifiedAt: NOW + 2, snoozeUntil: NOW + 2 + 2 * 60_000 });
+    expect(center.tasks.get(id)?.claim?.leaseUntil).toBe(before);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+  });
+
+  it('停命令、停会话写递增指令；心跳带出指令，ackCommandSeq 才清', () => {
+    const { center, id } = claimedWatch();
+    const first = watchDecision(
+      center,
+      scheduler,
+      { taskId: id, decision: 'stop_command', guidance: '停掉当前命令' },
+      NOW + 3,
+    );
+    expect(first.events.map((item) => item.kind)).toEqual(['watch_decision']);
+    expect(center.tasks.get(id)?.claim?.watchCommand).toEqual({
+      seq: 1,
+      action: 'stop_command',
+      guidance: '停掉当前命令',
+      issuedAt: NOW + 3,
+    });
+    const beat = heartbeat(center, executorWatch, { taskId: id }, NOW + 4);
+    expect(beat.watchCommand).toMatchObject({ seq: 1, action: 'stop_command' });
+
+    watchDecision(
+      center,
+      scheduler,
+      { taskId: id, decision: 'stop_session', guidance: '收掉会话', requeue: true },
+      NOW + 5,
+    );
+    expect(center.tasks.get(id)?.claim?.watchCommand).toMatchObject({
+      seq: 2,
+      action: 'stop_session',
+      requeue: true,
+    });
+    const ack = heartbeat(center, executorWatch, { taskId: id, ackCommandSeq: 2 }, NOW + 6);
+    expect(ack.watchCommand).toBe(null);
+    expect(center.tasks.get(id)?.claim?.watchCommand).toBeUndefined();
+  });
+
+  it('真进展清旧预警，但不误清还没 ack 的指令', () => {
+    const { center, id } = claimedWatch();
+    watchAlert(
+      center,
+      executorWatch,
+      { taskId: id, kind: 'hung', reason: 'heartbeat_90s' },
+      NOW + 7,
+    );
+    watchDecision(
+      center,
+      scheduler,
+      { taskId: id, decision: 'stop_command', guidance: '还没消费' },
+      NOW + 8,
+    );
+    heartbeat(center, executorWatch, { taskId: id, activity: true }, NOW + 9);
+    expect(center.tasks.get(id)?.claim?.watchAlert).toBeUndefined();
+    expect(center.tasks.get(id)?.claim?.watchCommand).toMatchObject({
+      seq: 1,
+      action: 'stop_command',
+    });
   });
 });

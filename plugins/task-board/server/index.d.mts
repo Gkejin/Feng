@@ -2,7 +2,7 @@ export interface ExecCapability {
   run(
     command: string,
     args: readonly string[],
-    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+    options?: { readonly cwd?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
   ): Promise<{
     code: number | null;
     stdout: string;

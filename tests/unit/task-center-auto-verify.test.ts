@@ -20,8 +20,15 @@ interface ExecCapability {
   run: (
     command: string,
     args: readonly string[],
-    options?: { readonly cwd?: string; readonly timeoutMs?: number },
+    options?: { readonly cwd?: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
   ) => Promise<ExecResult>;
+}
+
+interface TimeoutAlert {
+  taskId: string;
+  command: string[];
+  elapsedMs: number;
+  tailOutput: string;
 }
 
 interface AutoVerifyModule {
@@ -38,7 +45,7 @@ const { bindVerifyExec, commandsIn, runVerify } = (await import(
   moduleUrl
 )) as unknown as AutoVerifyModule;
 
-/** 单测自己造一个受控执行器：真实走子进程，但实现和基座的 exec.run 对齐（cwd、超时、windowsHide）。 */
+/** 单测自己的受控执行器：只认外部 signal 收进程；timeoutMs 故意不用来杀进程。 */
 function testExec(): ExecCapability {
   return {
     run(command, args, options = {}) {
@@ -56,21 +63,20 @@ function testExec(): ExecCapability {
         }
         let stdout = '';
         let stderr = '';
-        let timedOut = false;
+        let external = false;
         let settled = false;
-        const timer = setTimeout(
-          () => {
-            timedOut = true;
-            child.kill();
-          },
-          typeof options.timeoutMs === 'number' ? options.timeoutMs : 10 * 60 * 1000,
-        );
         const finish = (code: number | null) => {
           if (settled) return;
           settled = true;
-          clearTimeout(timer);
-          resolve({ code, stdout, stderr, timedOut });
+          options.signal?.removeEventListener?.('abort', abort);
+          resolve({ code, stdout, stderr, timedOut: external });
         };
+        const abort = () => {
+          external = true;
+          child.kill();
+        };
+        if (options.signal?.aborted === true) abort();
+        else options.signal?.addEventListener?.('abort', abort, { once: true });
         child.stdout?.on('data', (chunk) => {
           stdout += String(chunk);
         });
@@ -89,10 +95,8 @@ function testExec(): ExecCapability {
   };
 }
 
-// 服务端插件不自己引 child_process：执行器由入口注入，单测也照这条路把假执行器绑进来。
 bindVerifyExec(testExec());
 
-// 测试自己建的临时目录：每个用例一个工作副本，跑完自己删。
 const root = mkdtempSync(join(tmpdir(), 'feng-auto-verify-'));
 let counter = 0;
 
@@ -165,14 +169,39 @@ describe('任务中心：在工作副本里重跑验收命令', () => {
     expect(result.output).toContain('不通过：node --check bad.js');
   });
 
-  it('到点停：超时返回失败，把卡住的进程收掉', async () => {
+  it('到点只报警不强杀：通知上级，命令自己跑完也不算自动通过', async () => {
     const dir = worktree();
-    const verify = '`node -e "setTimeout(() => {}, 60000)"`';
+    const verify = '`node -e "setTimeout(() => {}, 300)"`';
+    const alerts: TimeoutAlert[] = [];
     const result = await runVerify(task(verify, dir), {
       allowed: [['node', '-e']],
-      timeoutMs: 500,
+      timeoutMs: 50,
+      onTimeoutAlert: (alert: TimeoutAlert) => alerts.push(alert),
     });
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ taskId: 'task-1', elapsedMs: 50 });
+    expect(alerts[0]?.command.join(' ')).toContain('setTimeout');
+    expect(typeof alerts[0]?.tailOutput).toBe('string');
     expect(result.pass).toBe(false);
-    expect(result.output).toContain('到点停');
+    expect(result.output).toContain('已报警');
+    expect(result.output).toContain('没强杀');
+  });
+
+  it('只有外部 signal 能终止验收进程', async () => {
+    const dir = worktree();
+    const verify = '`node -e "setTimeout(() => {}, 60000)"`';
+    const controller = new AbortController();
+    const alerts: TimeoutAlert[] = [];
+    const running = runVerify(task(verify, dir), {
+      allowed: [['node', '-e']],
+      timeoutMs: 10 * 60_000,
+      signal: controller.signal,
+      onTimeoutAlert: (alert: TimeoutAlert) => alerts.push(alert),
+    });
+    setTimeout(() => controller.abort(), 50);
+    const result = await running;
+    expect(alerts).toEqual([]);
+    expect(result.pass).toBe(false);
+    expect(result.output).toContain('外部 signal');
   });
 });

@@ -15,6 +15,7 @@ import {
   SCHEDULER_AWAY_MS,
   REVIEW_NUDGE_MS,
   AUTO_ACCEPT_SAMPLE,
+  WATCH_ALERT_REPEAT_MS,
 } from './constants.mjs';
 import { clone, indexForView, str } from './core.mjs';
 import { blockedDetail, blockedReason } from './blocking.mjs';
@@ -22,7 +23,6 @@ import { machineEligible } from './submit.mjs';
 import { touchScheduler } from './publish.mjs';
 import {
   closeSegment,
-  lostClaimOf,
   mergeAttemptsOf,
   event,
   fail,
@@ -68,13 +68,33 @@ function doingDeadlineOf(claim) {
 }
 
 /**
- * 报了平安的会话按心跳判：90 秒没报标疑似卡死（文件先不放）；
+ * 同类预警在 snoozeUntil 之前不重复；过了顺延窗口再提醒一次，记下第几次，仍不改状态。
+ */
+function watchAlertOf(claim, info, now) {
+  const previous = claim.watchAlert;
+  const same = str(previous?.kind) === info.kind && str(previous?.reason) === info.reason;
+  if (same && Number.isFinite(previous?.snoozeUntil) && previous.snoozeUntil > now) return null;
+  const since = Number.isFinite(info.since) ? info.since : now;
+  return {
+    kind: info.kind,
+    reason: info.reason,
+    detail: info.detail,
+    since,
+    notifiedAt: now,
+    repeatCount: same ? (Number(previous?.repeatCount) || 1) + 1 : 1,
+    snoozeUntil: now + WATCH_ALERT_REPEAT_MS,
+  };
+}
+
+/**
+ * 报了平安的会话按心跳判：90 秒没报只发预警、界面标疑似卡死（文件先不放）；
  * 心跳断了很久（HUNG_RELEASE_MS）、租约到期没人续、或者 5 分钟没有真动静（只报平安不算）
- * 都标无响应、放开文件，报过平安也会死；
- * 正在做的那一步超过它自己声明的时限（默认 10 分钟）时先看心跳：心跳还在 REAL_ACTIVITY_LOST_MS 内
- * 就把这一步的窗口和租期往后续（成员还在跑，不判失联）；心跳也断了才算会话死了，当场判失联；
- * 这一段挂了太久（MAX_CLAIM_MS）同样收；
- * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租判，到点标失联、放开文件。
+ * 都只发 watch_alert 预警，不标无响应、不放开文件；报过平安也会死的由上级定夺。
+ * 正在做的那一步超过它自己声明的时限（默认 10 分钟）也只预警；是否继续、停命令、停会话
+ * 由上级用 watchDecision 下指令，看门狗不替它续租、不替它收进程。
+ * 这一段挂了太久（MAX_CLAIM_MS）同样只预警；
+ * 没报过平安的（主脑自己接的、还没升级的会话）照旧按续租时刻预警，不回收。
+ * 唯一仍按失联收的是「进行中却没有领取记录」的坏数据，以及真会话进程退出（processExited）。
  */
 export function sweep(center, now) {
   const changed = [];
@@ -84,17 +104,19 @@ export function sweep(center, now) {
   const markChanged = (task) => {
     if (!changed.some((item) => item.id === task.id)) changed.push(task);
   };
-  /** 标无响应、放开文件：心跳断了的、租期过了的都是这一套，别各写一遍。 */
-  const lose = (task, claim, text) => {
-    closeSegment(task, now);
-    task.status = STATUS.lost;
-    task.lastMemberId = claim.memberId ?? '';
-    task.lastSessionId = claim.sessionId ?? '';
-    task.lastClaim = lostClaimOf(claim);
-    task.claim = null;
+  /** 只写预警、发事件：不改状态、不清 claim、不碰写范围；真进程退出不在这条路上。 */
+  const raise = (task, claim, info) => {
+    const alert = watchAlertOf(claim, info, now);
+    if (alert === null) return;
+    claim.watchAlert = alert;
+    if (info.kind === 'hung') claim.hung = true;
     task.updatedAt = now;
     markChanged(task);
-    events.push(event(task.id, { role: 'system' }, 'lost', text, now));
+    events.push({
+      ...event(task.id, { role: 'system' }, 'watch_alert', info.detail, now),
+      requiresSupervisor: true,
+      autoKilled: false,
+    });
   };
   for (const task of center.tasks.values()) {
     // 改动没并回去的：到点自动再并一次，次数有上限；到上限就留在「已完成、改动没并回去」，
@@ -226,101 +248,88 @@ export function sweep(center, now) {
         ? VIDEO_SESSION_IDLE_STUCK_MS
         : SESSION_IDLE_STUCK_MS;
       if (Number.isFinite(lastSignal) && now - lastSignal > limit) {
-        closeSegment(task, now);
-        task.status = STATUS.stuck;
-        task.stuckReason = `${Math.round((now - lastSignal) / 60_000)} 分钟没有模型请求、思考或输出，判卡住`;
-        task.lastMemberId = claim.memberId ?? '';
-        task.lastSessionId = claim.sessionId ?? '';
-        task.claim = null;
-        task.updatedAt = now;
-        markChanged(task);
-        // 派活收到 no_progress 事件当场发 dispatch/notice，换会话重派或放回队里。
-        events.push(event(task.id, { role: 'system' }, 'no_progress', task.stuckReason, now));
+        const detail = `${Math.round((now - lastSignal) / 60_000)} 分钟没有模型请求、思考或输出，疑似卡住`;
+        raise(task, claim, {
+          kind: 'session_idle',
+          reason: `idle_${limit}`,
+          detail,
+          since: lastSignal,
+        });
         continue;
       }
     }
     if (Number.isFinite(claim.heartbeatAt)) {
-      // 正在等外部命令的那一步：声明了 doing 和 doingSince、还没到自己声明的时限（最多认 30 分钟），
-      // 就以那一步的时限为准，不按 5 分钟没真动静、也不按 5 分钟没报平安判失联——
-      // 长命令跑着时心跳报不上来是常事（等 Gemini 深度研究这类），声明期内它还在正常等，不算失联。
+      // 正在等外部命令的那一步：声明期内仍按那一步的时限看，5 分钟真动静和心跳间隔先压住，
+      // 但到点也只报警；要不要停命令、停会话、继续等，全交给上级的 watchDecision。
       const doing = doingDeadlineOf(claim);
       const waiting = doing !== null && now <= doing.at;
       const alive = claim.bySelf === true ? SELF_LEASE_MS : HUNG_RELEASE_MS;
       const beatGap = now - claim.heartbeatAt;
       const heldFor = Number.isFinite(claim.claimedAt) ? now - claim.claimedAt : 0;
-      // 这一段挂了这么久（12 小时）还没交照样收：再长的声明也不越过它。
       if (claim.bySelf !== true && heldFor > MAX_CLAIM_MS) {
-        lose(
-          task,
-          claim,
-          `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交，标失联、放开文件`,
-        );
+        raise(task, claim, {
+          kind: 'max_claim',
+          reason: 'claim_over_max',
+          detail: `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交，请上级定夺`,
+          since: claim.claimedAt,
+        });
         continue;
       }
-      // 正在做的那一步超过它自己声明的时限（默认 10 分钟）：先看心跳还在不在。
-      // 还在报平安（REAL_ACTIVITY_LOST_MS 内有过心跳）说明会话活着，只是这一步比声明的久：
-      // 从这一刻把这步的窗口和租期往后续，不判失联。12-06 t1149、t1148 是成员还在跑、
-      // 心跳一直报着却被按声明时限判失联，交回、报卡住、放回全被拒；要看的是会话死没死，不是时钟。
-      if (doing !== null && now > doing.at && now - claim.heartbeatAt <= REAL_ACTIVITY_LOST_MS) {
-        claim.doingSince = now;
-        claim.leaseUntil = now + (claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS);
-        task.updatedAt = now;
-        markChanged(task);
-        continue;
-      }
-      // 心跳也断了：会话死了，别等它再报平安。这一步自己说了等多久，一到点立刻判失联，
-      // 不往后拖，也不换成「没报平安」这种说法。
       if (doing !== null && now > doing.at) {
-        lose(
-          task,
-          claim,
-          `${Math.round(doing.timeout / 60_000)} 分钟没有进展（正在 ${doing.doing}），标失联、放开文件`,
-        );
+        raise(task, claim, {
+          kind: 'doing_timeout',
+          reason: doing.doing,
+          detail: `${Math.round(doing.timeout / 60_000)} 分钟没有进展（正在 ${doing.doing}），请上级定夺`,
+          since: doing.since,
+        });
         continue;
       }
-      // 报过平安也会死：心跳断了 HUNG_RELEASE_MS 照样回收，正在等外部命令的声明期内先不算。
-      // 主会话自己接的活按自己的租期（4 小时）判：它一轮常做一两个小时，别按成员的 5 分钟误杀。
       if (!waiting && beatGap > alive) {
-        lose(
-          task,
-          claim,
-          `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报，标失联、放开文件`,
-        );
+        raise(task, claim, {
+          kind: 'heartbeat_lost',
+          reason: 'heartbeat_gap',
+          detail: `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报，请上级定夺`,
+          since: claim.heartbeatAt,
+        });
         continue;
       }
-      // 租约到期也没人续（报进展、报平安都会续）：按失联收，别让续租一停就永远挂在做里。
-      // 正在等外部命令的声明期内先不算，到期时刻以那一步自己声明的时限为准。
       if (!waiting && Number.isFinite(claim.leaseUntil) && claim.leaseUntil <= now) {
-        lose(task, claim, `${claim.memberId} 租约到期没人续，标失联、放开文件`);
+        raise(task, claim, {
+          kind: 'lease_expired',
+          reason: 'lease_expired',
+          detail: `${claim.memberId} 租约到期没人续，请上级定夺`,
+          since: claim.leaseUntil,
+        });
         continue;
       }
-      // 报平安只说明进程还在，不等于在干活：5 分钟没有真动静（领活、报进展、交回）照样判失联。
-      // 正在等外部命令的声明期内不算没动静，长命令有自己的时限，不按 5 分钟误杀。
       const quiet = now - realActivityAt(claim);
       if (!waiting && claim.bySelf !== true && quiet > REAL_ACTIVITY_LOST_MS) {
-        lose(
-          task,
-          claim,
-          `${Math.round(quiet / 60_000)} 分钟没有真动静（只报平安不算），标失联、放开文件`,
-        );
+        raise(task, claim, {
+          kind: 'no_real_activity',
+          reason: 'real_activity_quiet',
+          detail: `${Math.round(quiet / 60_000)} 分钟没有真动静（只报平安不算），请上级定夺`,
+          since: realActivityAt(claim),
+        });
         continue;
       }
-      if (!waiting && now - claim.heartbeatAt > HUNG_AFTER_MS) {
-        if (claim.hung !== true) {
-          claim.hung = true;
-          markChanged(task);
-        }
-        if (claim.hungNotified !== true) {
-          claim.hungNotified = true;
-          markChanged(task);
-          events.push(event(task.id, { role: 'system' }, 'hung', '90 秒没报平安，疑似卡死', now));
-        }
+      if (!waiting && beatGap > HUNG_AFTER_MS) {
+        raise(task, claim, {
+          kind: 'hung',
+          reason: 'heartbeat_90s',
+          detail: '90 秒没报平安，疑似卡死',
+          since: claim.heartbeatAt,
+        });
       }
       continue;
     }
     if (claim.leaseUntil > now) continue;
     const lease = claim.bySelf === true ? SELF_LEASE_MS : LEASE_MS;
-    lose(task, claim, `${claim.memberId} ${lease / 60_000} 分钟没动静，标失联、放开文件`);
+    raise(task, claim, {
+      kind: 'lease_expired',
+      reason: 'lease_expired',
+      detail: `${claim.memberId} ${lease / 60_000} 分钟没动静，请上级定夺`,
+      since: claim.leaseUntil,
+    });
   }
   return { ok: true, error: '', events, changed: changed.map((task) => task.id) };
 }
@@ -349,6 +358,12 @@ export function nextWatchDeadline(center, now) {
       // 进行中却没有领取记录（老存档/坏数据）：下次唤醒当场回收。
       if (claim == null) {
         keep(now);
+        continue;
+      }
+      // 已经报过警又没到顺延时刻：到点再看，不在顺延期里空转或重复提醒。
+      const snooze = Number(claim.watchAlert?.snoozeUntil);
+      if (Number.isFinite(snooze) && snooze > now) {
+        keep(snooze);
         continue;
       }
       const doing = doingDeadlineOf(claim);
