@@ -9,6 +9,7 @@ type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
     acpCommand(payload: { op: string; payload?: Record<string, unknown> }): Promise<unknown>;
     dispatchCommand(payload: Record<string, unknown>): Promise<unknown>;
+    dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown>;
     groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
   };
 };
@@ -47,6 +48,8 @@ interface GroupsStateProbe {
   readonly activeGroupId: string;
   readonly sessions: readonly { readonly id: string; readonly title: string }[];
   readonly messages: readonly GroupMessageProbe[];
+  /** 状态事件只带最新一页消息；listMessages 命令会把它刷新到这一页。 */
+  readonly page?: { readonly messages?: readonly GroupMessageProbe[] };
 }
 
 interface DispatchStateProbe {
@@ -105,6 +108,30 @@ async function dispatch(page: Page, op: string, payload: Record<string, unknown>
     },
     { op, payload },
   );
+}
+
+/**
+ * 点名派活前先把成员登记进派活规则名单：名单里没有的成员不进派活候选，
+ * 没登记就点名派会被当场挡下、任务记成失败，等回话、等交回的断言全都等不到。
+ */
+async function registerMembers(page: Page, memberIds: readonly string[]): Promise<void> {
+  await page.evaluate(async (ids) => {
+    await (window as unknown as TestWindow).fengApp.dispatchRulesCommand({
+      op: 'set',
+      data: {
+        members: ids.map((memberId) => ({
+          memberId,
+          enabled: true,
+          tags: [],
+          maxConcurrent: 1,
+          keepSession: true,
+          modelSelectable: true,
+        })),
+        assignmentRules: [],
+        defaultMemberOrder: [...ids],
+      },
+    });
+  }, memberIds);
 }
 
 async function acp(page: Page, op: string, payload: Record<string, unknown> = {}) {
@@ -285,6 +312,7 @@ test('M9 后端：假成员派活、决策门、交接、按群用量、暂停�
       .poll(async () => (await readDebug(electronApp))?.acpEvents.length ?? 0)
       .toBeGreaterThan(0);
 
+    await registerMembers(page, ['fake-member']);
     await dispatch(page, 'configure', { toneCheckScript: badScript });
     await expect
       .poll(async () => latestDispatch(await readDebug(electronApp))?.toneCheck.scriptPath)
@@ -554,6 +582,7 @@ test('M9 后端：主脑经 MCP 派活给两个成员并汇总群消息', async 
       .toBeGreaterThan(0);
     await groups(page, 'createGroup', { id: groupId, name: 'M9 MCP 汇总群' });
     await groups(page, 'createSession', { id: sessionId, appTitle: 'M9 MCP 汇总' });
+    await registerMembers(page, [memberA, memberB]);
     await dispatch(page, 'configure', { toneCheckScript: toneScript });
     await expect
       .poll(async () => latestDispatch(await readDebug(electronApp))?.toneCheck.scriptPath)
@@ -633,12 +662,16 @@ test('M9 后端：主脑经 MCP 派活给两个成员并汇总群消息', async 
         arguments: { sessionId, groupId, text: summary },
       },
     });
+    // 群状态事件只带最新一页消息（page），整份 messages 只在 listMessages 命令回包里；
+    // 先按会话号拉一页，再在这一页里找主助手发来的那句。
+    await groups(page, 'listMessages', { sessionId });
     await expect
-      .poll(async () =>
-        (latestGroupState(await readDebug(electronApp))?.messages ?? []).some(
+      .poll(async () => {
+        await groups(page, 'listMessages', { sessionId });
+        return (latestGroupState(await readDebug(electronApp))?.page?.messages ?? []).some(
           (message) => message.text === summary,
-        ),
-      )
+        );
+      })
       .toBe(true);
 
     const toneText = readLog(toneLog);

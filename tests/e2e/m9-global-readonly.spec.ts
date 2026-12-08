@@ -7,6 +7,7 @@ import { launchApp } from './helpers/appWindow';
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
     dispatchCommand(payload: Record<string, unknown>): Promise<unknown>;
+    dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown>;
     groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
     approvalCommand(payload: Record<string, unknown>): Promise<unknown>;
   };
@@ -40,6 +41,32 @@ async function dispatch(page: Page, payload: Record<string, unknown>): Promise<v
   await page.evaluate(async (body) => {
     await (window as unknown as TestWindow).fengApp.dispatchCommand(body);
   }, payload);
+}
+
+/**
+ * 点名派给假成员前先把它登记进派活规则名单：名单里没有的成员不进派活候选，
+ * 没登记就派会被当场挡下，成员会话不起，写文件的签条自然也出不来。
+ */
+async function registerFakeMember(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await (window as unknown as TestWindow).fengApp.dispatchRulesCommand({
+      op: 'set',
+      data: {
+        members: [
+          {
+            memberId: 'fake-member',
+            enabled: true,
+            tags: [],
+            maxConcurrent: 1,
+            keepSession: true,
+            modelSelectable: true,
+          },
+        ],
+        assignmentRules: [],
+        defaultMemberOrder: ['fake-member'],
+      },
+    });
+  });
 }
 
 async function groups(page: Page, payload: Record<string, unknown>): Promise<void> {
@@ -219,6 +246,7 @@ test('S29b2 已禁止改文件任务中心写文件出签条，允许改文件�
   const taskFile = join(dataDir ?? '', 'u18-task.txt');
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await registerFakeMember(page);
     await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
     await groups(page, {

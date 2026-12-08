@@ -93,11 +93,42 @@ async function board(page: Page): Promise<Locator> {
   return await openTaskCenter(page);
 }
 
+/**
+ * 点名派给假成员前先把它登记进派活规则名单：名单里没有的成员不进派活候选，
+ * 没登记就派会被派活规则当场挡下，任务一直停在「待领」，后面等交回、等验收的断言全都等不到。
+ */
+async function registerFakeMember(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await (
+      window as unknown as {
+        fengApp: { dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown> };
+      }
+    ).fengApp.dispatchRulesCommand({
+      op: 'set',
+      data: {
+        members: [
+          {
+            memberId: 'fake-member',
+            enabled: true,
+            tags: [],
+            maxConcurrent: 1,
+            keepSession: true,
+            modelSelectable: true,
+          },
+        ],
+        assignmentRules: [],
+        defaultMemberOrder: ['fake-member'],
+      },
+    });
+  });
+}
+
 test('任务中心：发布后派给成员，说完自动交，调度验收通过；界面看得到每一步', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await registerFakeMember(page);
     await schedule(electronApp, 'publish', readOnlyTask('看一眼说明'));
     // 派活每 30 秒也会自己查一次；发布后任务清单一变就派，不用等。
     await expect
@@ -135,6 +166,7 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await registerFakeMember(page);
     await schedule(electronApp, 'publish', readOnlyTask('先等着'));
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
@@ -208,6 +240,7 @@ test('任务中心：通过后排在后面的那件接着在同一个对话里�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await registerFakeMember(page);
     await schedule(electronApp, 'publish', readOnlyTask('先看甲', { id: 'jia' }));
     await schedule(
       electronApp,

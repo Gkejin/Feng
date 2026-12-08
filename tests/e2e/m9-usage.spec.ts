@@ -253,7 +253,10 @@ test('S28b 旧口径只在完全没有按群数据时兜底', async () => {
       },
     ]);
     await openUsage(page);
-    await expect(page.locator('.usage-empty')).toContainText('这段时间还没有用量记录');
+    // 弹层里「订阅额度」和「对话占用」各有自己的空态，两处都叫 .usage-empty：这句只认对话占用那条。
+    await expect(
+      page.locator('[data-kind="usage-popover"]').getByText('这段时间还没有用量记录'),
+    ).toBeVisible();
     await expect(page.locator('.usage-legacy')).toHaveCount(0);
   } finally {
     await electronApp.close();
