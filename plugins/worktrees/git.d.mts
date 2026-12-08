@@ -85,6 +85,11 @@ export function previewMerge(
   targetBranch: string,
   worktreeBranch: string,
 ): Promise<MergePreview>;
+/** 并回预演撞冲突时把目标分支合进副本当前分支；退出码 1 的冲突是预期，返回 { merged: false, conflicts: true }，其他错抛。 */
+export function mergeTargetIntoWorktree(
+  worktreePath: string,
+  targetBranch: string,
+): Promise<{ readonly merged: boolean; readonly conflicts: boolean }>;
 export function workingTreeChanges(
   repoPath: string,
   paths?: readonly string[] | null,

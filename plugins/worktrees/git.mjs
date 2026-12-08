@@ -392,6 +392,22 @@ export async function previewMerge(repoPath, targetBranch, worktreeBranch, optio
   throw gitError(fullArgs, result.code, result.stderr);
 }
 
+/** 并回预演撞冲突时，把目标分支的最新提交合进这份工作副本（合到副本当前分支）。
+ * 退出码 1 是预期里的冲突：冲突标记正好留给原成员去解，返回 { merged: false, conflicts: true }；
+ * 其他退出码（副本里已有没结的合并等）才抛错，由调用方把原因带回去。只在副本里跑，不碰主仓。
+ */
+export async function mergeTargetIntoWorktree(worktreePath, targetBranch) {
+  const args = ['merge', '-m', `并回对齐 ${targetBranch}`, targetBranch];
+  const result = await runGitWithStatus(args, { cwd: worktreePath });
+  if (result.code === 1) {
+    return { merged: false, conflicts: true };
+  }
+  if (result.code !== 0) {
+    throw gitError([...GIT_PREFIX, ...args], result.code, result.stderr);
+  }
+  return { merged: true, conflicts: false };
+}
+
 /** 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 */
 export async function workingTreeChanges(repoPath, paths = null) {
   const args = ['status', '--porcelain'];

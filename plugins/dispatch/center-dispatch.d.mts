@@ -19,6 +19,8 @@ export function emptyReturnDecision(
 export function classifyFailure(title: unknown, body: unknown): string;
 export function stuckReasonOf(reply: unknown): string;
 export function executorPrompt(card: string, continued?: boolean): string;
+/** 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 */
+export function mergeConflictReturnReason(conflictFiles: unknown): string;
 export function returnPrompt(reason: string, card?: string): string;
 export function draftPrompt(card: string): string;
 export function integratePrompt(

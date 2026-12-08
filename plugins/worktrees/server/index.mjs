@@ -11,6 +11,7 @@ import {
   listBranches,
   listWorktrees,
   linkWorktreeDependencies,
+  mergeTargetIntoWorktree,
   mergeWorktree,
   previewMerge,
   removeWorktree,
@@ -1590,6 +1591,7 @@ export default async function apply(ctx, resources) {
     targetBranch,
     branch: row.branch,
     clean: preview.clean,
+    conflict: !preview.clean,
     tree: preview.tree,
     conflicts: [...preview.conflicts],
     stat: diff.stat,
@@ -1597,6 +1599,11 @@ export default async function apply(ctx, resources) {
     ...(message === undefined ? {} : { message }),
   });
 
+  /**
+   * 预演一次并回：merge 这条只算冲突、不标 needs_decision、也不在这里发状态——
+   * 真合并和冲突退回都由 mergeRecord 决定后只发一次状态，派活才不会在预演那条上抢先收到结果。
+   * 手动 previewMerge 仍照旧标 needs_decision、把冲突报出来给人看。
+   */
   const previewRecord = async (payload, op) => {
     const row = findRecord(payload);
     if (row === null) {
@@ -1610,19 +1617,39 @@ export default async function apply(ctx, resources) {
     const errors = preview.clean
       ? []
       : [`预演有冲突，没有并回；冲突文件：${preview.conflicts.join('、')}`];
-    if (!preview.clean) {
+    if (!preview.clean && op !== 'merge') {
       store.setStatus(row.id, 'needs_decision');
     }
-    emitState(op, errors, info);
+    if (op !== 'merge') {
+      emitState(op, errors, info);
+    }
     return { row, targetBranch, preview, diff, info };
   };
 
   const mergeRecord = async (payload) => {
     const prepared = await previewRecord(payload, 'merge');
-    if (prepared === null || !prepared.preview.clean) {
+    if (prepared === null) {
       return;
     }
-    const { row, targetBranch, preview, diff } = prepared;
+    const { row, targetBranch, preview, diff, info } = prepared;
+    if (!preview.clean) {
+      // 并回撞冲突：把原项目最新提交合进副本，冲突标记留在副本里让原成员解；
+      // 副本照旧标 needs_decision 表示还没并回去，但不再停着等主脑——派活接到
+      // conflict 就退回原会话对齐；对齐后再并会走干净那路把状态改成 merged。
+      store.setStatus(row.id, 'needs_decision');
+      let mergeError = '';
+      try {
+        await mergeTargetIntoWorktree(row.worktreePath, targetBranch);
+      } catch (error) {
+        mergeError = messageOf(error);
+      }
+      const reason = `并回撞冲突：在副本里合进原项目最新提交、解冲突、重跑验收；冲突文件：${preview.conflicts.join('、')}`;
+      emitState('merge', [`${reason}${mergeError === '' ? '' : `；合原项目没成：${mergeError}`}`], {
+        ...info,
+        conflict: true,
+      });
+      return;
+    }
     const result = await mergeWorktree({
       repoPath: row.repoPath,
       targetBranch,

@@ -3,7 +3,7 @@
  * 任务中心派活接到派活插件上：拿任务清单的「任务中心」服务、派活规则、成员会话、工作副本和 git，
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
-import { createCenterDispatcher } from './center-dispatch.mjs';
+import { createCenterDispatcher, mergeConflictReturnReason } from './center-dispatch.mjs';
 import { collectDelivery, statusSummaryOf } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
 import { clockText } from './concurrency.mjs';
@@ -734,7 +734,7 @@ export function wireCenterDispatcher(deps) {
     return { ok: false, error: `${WORKTREE_WAIT_MS / 1000} 秒内没删掉工作副本` };
   }
 
-  /** 验收通过：工作副本里的改动提交到它自己的分支，再由工作副本插件并回原来的分支；有冲突留给人定。 */
+  /** 验收通过：工作副本里的改动提交到它自己的分支，再由工作副本插件并回原来的分支；撞冲突就退回原人在副本里对齐。 */
   async function merge(task) {
     if (task.readOnly) return { ok: true };
     const row = worktreeRow(task);
@@ -767,6 +767,21 @@ export function wireCenterDispatcher(deps) {
           const info = isRecord(state.merge) ? state.merge : {};
           if (state.op !== 'merge' || info.taskId !== row.taskId) return;
           stop?.();
+          // 副本预演撞冲突、已把目标分支合进副本：退回原人原会话对齐，不当成瞬时错重试。
+          if (info.conflict === true) {
+            const files = Array.isArray(info.conflicts)
+              ? info.conflicts.filter((item) => typeof item === 'string')
+              : [];
+            const errors = Array.isArray(state.errors) ? state.errors : [];
+            resolve({
+              ok: false,
+              conflict: true,
+              conflictFiles: files,
+              error: errors.join('；') || mergeConflictReturnReason(files),
+              retryable: false,
+            });
+            return;
+          }
           const errors = Array.isArray(state.errors) ? state.errors : [];
           const message = errors.join('；');
           resolve(

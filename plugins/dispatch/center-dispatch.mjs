@@ -132,6 +132,14 @@ export function integratePrompt(card, drafts) {
   ].join('\n');
 }
 
+/** 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 */
+export function mergeConflictReturnReason(conflictFiles) {
+  const files = Array.isArray(conflictFiles)
+    ? conflictFiles.filter((item) => typeof item === 'string' && item !== '')
+    : [];
+  return `并回撞冲突：在副本里合进原项目最新提交、解冲突、重跑验收${files.length === 0 ? '' : `；冲突文件：${files.join('、')}`}`;
+}
+
 /** 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 */
 export function returnPrompt(reason, card = '') {
   return [
@@ -190,6 +198,8 @@ const MAX_PLAN_ROUNDS = 6;
 const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost', 'open']);
 /** 并回撞上瞬时错（仓库锁、文件被占用）退避重试的上限；超过就记成没并回，等人处理。 */
 const MERGE_RETRY_LIMIT = 3;
+/** 同一件并回撞冲突，退回原人原会话对齐的次数上限；退满照旧转主会话等人工出口。 */
+const MAX_MERGE_CONFLICT_RETURNS = 2;
 /** 重试间隔逐次加长：5 秒、30 秒、2 分钟。 */
 const MERGE_RETRY_BACKOFF_MS = [5_000, 30_000, 120_000];
 /** 作废件的工作副本删不掉：进重试队列，派活每一拍再试一次；连续失败这么多次就停试、报原因等人清。 */
@@ -455,6 +465,8 @@ export function createCenterDispatcher(deps) {
   const dirtyWorktrees = new Set();
   /** 并回瞬时错的重试进度：任务号 → { count, nextRetryAt }，还没到点先不并。 */
   const mergeAttempts = new Map();
+  /** 同一件并回撞冲突退回原人的次数：任务号 → 已退次数；满两次转主会话。 */
+  const mergeConflictReturns = new Map();
   /** 作废件的工作副本没删掉：任务号 → { count }，派活每一拍再试一次，删掉就出队。 */
   const cleanupRetries = new Map();
   /** 连续试满次数还删不掉的：任务号 → 报出去的原因，不再试，等人到数据目录里手动清。 */
@@ -1641,6 +1653,7 @@ export function createCenterDispatcher(deps) {
 
   /** 这件活离手了（过了、作废、卡住、失败）：不再跟这个会话，关掉它把成员的位置让出来。 */
   function release(sessionId, entry) {
+    mergeConflictReturns.delete(entry.taskId);
     sessions.delete(sessionId);
     deps.close({ memberId: entry.memberId, sessionId });
   }
@@ -1762,6 +1775,16 @@ export function createCenterDispatcher(deps) {
   /** 成员说完一轮：报了卡住就交回调度；否则收改动交上去，退回的在原会话接着说。 */
   async function settleTurn(center, sessionId, entry) {
     const task = center.view().tasks.find((item) => item.id === entry.taskId);
+    // 并回撞冲突退回后这一轮：成员已在副本里解完冲突、按卡重跑验收，件还是「已完成」，
+    // 不重新交回验收，直接再并一次；再撞冲突由 mergeTask 决定接着退还是转主会话。
+    if (task !== undefined && task.status === 'accepted' && entry.mergeConflict === true) {
+      entry.mergeConflict = false;
+      // 成员这一轮已经说完（onAttention 把 busy 放开了）：这里别再占上 busy，
+      // 不然 mergeTask 里判断「有没有会话可退」会误以为原人还在忙、当场转主会话。
+      entry.busy = false;
+      await mergeTask(center, task);
+      return;
+    }
     if (task === undefined || task.status !== 'claimed') {
       // 这件已经不在做：派活照中心里已有的编号领下来的会话，交回由派活那一侧写回中心，
       // 这里只放掉会话登记，不再替它收改动；会话本身归派活管，不关它。
@@ -1903,8 +1926,10 @@ export function createCenterDispatcher(deps) {
     if (entry.settling) return;
     entry.settling = true;
     try {
+      // 正退回原人在副本里对齐冲突：留着这个会话等它这一轮的回复，别当成没并成就关掉。
       const continued =
-        task.merge?.status !== 'blocked' && (await continueWith(center, task, sessionId, entry));
+        entry.mergeConflict === true ||
+        (task.merge?.status !== 'blocked' && (await continueWith(center, task, sessionId, entry)));
       if (!continued) release(sessionId, entry);
     } catch {
       release(sessionId, entry);
@@ -1913,8 +1938,70 @@ export function createCenterDispatcher(deps) {
     }
   }
 
+  /** 这件是不是正退回原人在副本里对齐冲突——是就别再并了，等它改完这一轮再并。 */
+  function awaitingMergeConflict(taskId) {
+    for (const [, entry] of sessions) {
+      if (entry.taskId === taskId && entry.mergeConflict === true) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 并回撞冲突：退回原成员原会话，在副本里合进目标分支最新提交、解冲突、重跑验收。
+   * 同一件退满两次就照旧转主会话——记成没并回、停在已完成等人工出口（和原来一样）。
+   */
+  async function returnOnMergeConflict(center, task, result) {
+    const files = Array.isArray(result.conflictFiles)
+      ? result.conflictFiles.filter((item) => typeof item === 'string')
+      : [];
+    const reason = mergeConflictReturnReason(files);
+    const count = mergeConflictReturns.get(task.id) ?? 0;
+    let sessionId = '';
+    let entry = null;
+    for (const [sid, item] of sessions) {
+      if (item.taskId === task.id) {
+        sessionId = sid;
+        entry = item;
+        break;
+      }
+    }
+    if (count >= MAX_MERGE_CONFLICT_RETURNS || entry === null || entry.busy) {
+      // 没人可退（会话没了/退满了）：照旧记没并回，让件停在主会话等人工出口。
+      mergeConflictReturns.delete(task.id);
+      const recorded = center.mergeDone(DISPATCHER, {
+        taskId: task.id,
+        ok: false,
+        error: reason,
+      });
+      const settled = recorded?.task ?? task;
+      for (const [sid, item] of sessions) {
+        if (item.taskId === task.id) await settleSession(center, settled, sid, item);
+      }
+      return;
+    }
+    mergeConflictReturns.set(task.id, count + 1);
+    center.note(DISPATCHER, {
+      taskId: task.id,
+      kind: 'merge_conflict_return',
+      text: `第 ${count + 1}/${MAX_MERGE_CONFLICT_RETURNS} 次退回原人对齐并回冲突：${reason}`,
+    });
+    entry.busy = true;
+    entry.reply = '';
+    entry.mergeConflict = true;
+    deps.prompt({
+      memberId: entry.memberId,
+      sessionId,
+      taskId: task.id,
+      worktreePath: entry.worktreePath,
+      text: returnPrompt(reason, center.card(task.id)),
+    });
+    center.renew(DISPATCHER, { taskId: task.id });
+  }
+
   /** 并回去，记下结果；并完当场看原会话接不接后面那件，免得后面那件被新会话抢走。 */
   async function mergeTask(center, task) {
+    // 正退回原人在副本里对齐：不改状态、不再并，等它改完这一轮由 settleTurn 再叫一次。
+    if (awaitingMergeConflict(task.id)) return;
     merging.add(task.id);
     try {
       // 瞬时错（仓库锁、文件被占用）还没到重试点：保持「待并回」，下一拍再试。
@@ -1925,6 +2012,11 @@ export function createCenterDispatcher(deps) {
         result = await deps.merge(task);
       } catch (error) {
         result = { ok: false, error: messageOf(error), retryable: true };
+      }
+      // 撞冲突：退回原人原会话在副本里对齐，不走记没并回那一路。
+      if (result?.conflict === true) {
+        await returnOnMergeConflict(center, task, result);
+        return;
       }
       if (result.ok !== true && result.retryable === true && attempt.count < MERGE_RETRY_LIMIT) {
         // 瞬时错：退避重试，不记成没并回（保持待并回，重试成功后下游才放行）。
@@ -1941,6 +2033,7 @@ export function createCenterDispatcher(deps) {
         return;
       }
       mergeAttempts.delete(task.id);
+      mergeConflictReturns.delete(task.id);
       // 并回由工作副本插件干：成了的那边把登记标成 merged（带 mergedAt），撤销期一过由它自动删掉副本；
       // 这里只记结果，不自己删目录；没并成、被挡的那边不动，副本原样留着等人定。
       const recorded = center.mergeDone(DISPATCHER, {
