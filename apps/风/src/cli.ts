@@ -74,7 +74,9 @@ import {
   createToolDefinition,
   ReadDedupCache,
   type ToolName,
+  type ToolsOptions,
 } from './tools/index.ts';
+import type { CommandControl } from './tools/bash.ts';
 import { wrapToolDefinition } from './tools/tool-definition-wrapper.ts';
 import { createRunCodeToolDefinition } from './ptc/run-code.ts';
 import {
@@ -284,12 +286,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 一条任务中心命令的回执：ok/error 之外，领活带任务卡，备副本带副本路径。 */
+/** 上级经心跳回执下发的看门狗遥控指令。 */
+interface WatchCommand {
+  seq: number;
+  action: 'stop_command' | 'stop_session' | 'continue';
+  guidance: string;
+  requeue?: boolean;
+}
+
+/** 一条任务中心命令的回执：ok/error 之外，领活带任务卡，备副本带副本路径，心跳带回遥控指令。 */
 interface TaskCommandResult {
   ok: boolean;
   error: string;
   task?: Record<string, unknown>;
   path?: string;
+  watchCommand?: WatchCommand;
 }
 
 /** 这一份回执是不是这次发的：请求编号对上才算，代号空的不算。 */
@@ -298,9 +309,22 @@ function receiptOf(value: unknown, requestId: string): TaskCommandResult | null 
   const task = isRecord(value['task']) ? value['task'] : undefined;
   const path =
     typeof value['path'] === 'string' && value['path'] !== '' ? value['path'] : undefined;
+  const rawCommand = value['watchCommand'];
+  const watchCommand =
+    isRecord(rawCommand) &&
+    Number.isFinite(rawCommand['seq']) &&
+    typeof rawCommand['action'] === 'string'
+      ? {
+          seq: Number(rawCommand['seq']),
+          action: rawCommand['action'] as WatchCommand['action'],
+          guidance: typeof rawCommand['guidance'] === 'string' ? rawCommand['guidance'] : '',
+          ...(typeof rawCommand['requeue'] === 'boolean' ? { requeue: rawCommand['requeue'] } : {}),
+        }
+      : undefined;
   const extra = {
     ...(task === undefined ? {} : { task }),
     ...(path === undefined ? {} : { path }),
+    ...(watchCommand === undefined ? {} : { watchCommand }),
   };
   if (value['ok'] === true) return { ok: true, error: '', ...extra };
   const error = value['error'];
@@ -336,6 +360,8 @@ function centerResultOf(reply: unknown, requestId: string): TaskCommandResult {
 
 /** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
 const HEARTBEAT_INTERVAL_MS = 30_000;
+/** 有未解除的看门狗预警时临时加快到 5 秒，让上级遥控指令秒级送达。 */
+const HEARTBEAT_ALERT_INTERVAL_MS = 5_000;
 /** 开工那条命令任务库忙着没办成时重发几次、每次隔多久：写盘撞一下不该让这一轮白开。 */
 const START_ATTEMPTS = 3;
 const START_RETRY_MS = 400;
@@ -940,7 +966,29 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const mode = resolveWorkMode(settings, args.mode);
   // 同一会话共享重复读记录；压缩后清空，别让模型反复读同一段浪费额度。
   const readCache = new ReadDedupCache();
-  const toolOptions = { read: { cache: readCache } };
+  // 挂了任务中心就把 bash 的静默/超时看门狗改成只报警，并把「停当前命令」的口子留给上级遥控。
+  const commandControl: CommandControl = {};
+  const ptcControl: CommandControl = {};
+  const toolOptions: ToolsOptions = {
+    read: { cache: readCache },
+    ...(args.taskId === undefined
+      ? {}
+      : {
+          bash: {
+            watchMode: 'alert_only' as const,
+            onCommandAlert: (alert) =>
+              reportWatchAlert({
+                kind: `bash_${alert.kind}`,
+                reason: alert.kind,
+                detail: `命令${alert.kind === 'silent' ? '静默' : '超时'}预警（只报警，未擅杀）：${alert.command}`,
+                command: alert.command,
+                elapsedMs: alert.elapsedMs,
+                tailOutput: alert.tailOutput,
+              }),
+            commandControl,
+          },
+        }),
+  };
   const nativeTools = toolNames.map((name) => createTool(name as ToolName, cwd, toolOptions));
   // 点名的 MCP 服务器先在这里核对：配置里没有就报错，不建会话文件；真去连放到建智能体之前，连接开着的那段尽量短。
   // 调用方交来的总是接上，和配置文件里重名的用调用方那份。
@@ -1072,7 +1120,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   /** 发一条任务中心命令：动作、这个动作认的角色、除编号外的入参。没挂上就什么也不发。 */
   const sendTaskCommand = async (
     action: string,
-    actorRole: 'scheduler' | 'dispatcher',
+    actorRole: 'scheduler' | 'dispatcher' | 'executor',
     input: Record<string, unknown>,
     // 只给开工登记用：管道 30 秒没回时原样重发一次，任务中心认得出是同一件；别处照旧每条新号。
     fixedRequestId?: string,
@@ -1118,6 +1166,92 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     return result;
   };
 
+  /** 心跳节奏跟着预警走：有未解除预警时 5 秒一拍，解除后回到 30 秒。 */
+  function setWatchAlertActive(active: boolean): void {
+    watchAlertActive = active;
+    if (heartbeatTimer === undefined) return;
+    clearIntervalFn(heartbeatTimer);
+    heartbeatTimer = intervalFn(
+      () => void sendHeartbeat(),
+      active ? HEARTBEAT_ALERT_INTERVAL_MS : HEARTBEAT_INTERVAL_MS,
+    );
+    (heartbeatTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** 看门狗预警立即上报：只报警、不擅杀，请上级定夺。 */
+  function reportWatchAlert(input: {
+    kind: string;
+    reason: string;
+    detail: string;
+    command?: string;
+    elapsedMs?: number;
+    tailOutput?: string;
+  }): void {
+    if (taskId === undefined || taskBridge === undefined) return;
+    setWatchAlertActive(true);
+    void sendTaskCommand('watchAlert', 'executor', {
+      kind: input.kind,
+      reason: input.reason,
+      detail: input.detail,
+      ...(input.command === undefined ? {} : { command: input.command }),
+      ...(input.elapsedMs === undefined ? {} : { elapsedMs: input.elapsedMs }),
+      ...(input.tailOutput === undefined ? {} : { tailOutput: input.tailOutput }),
+    }).catch(() => undefined);
+  }
+
+  /** 消费心跳回执里的上级指令：停当前命令、停会话、放行挂起的复读轮次。 */
+  function handleWatchCommand(command: WatchCommand): void {
+    if (command.seq <= lastAckedSeq) return;
+    lastAckedSeq = command.seq;
+    // 下一拍心跳带上回执号，任务中心据此清掉这条指令。
+    pendingAckSeq = command.seq;
+    log(
+      JSON.stringify({
+        type: 'watch_command',
+        seq: command.seq,
+        action: command.action,
+        guidance: command.guidance,
+      }),
+    );
+    if (command.action === 'stop_command') {
+      commandControl.stopCurrent?.({ guidance: command.guidance });
+      ptcControl.stopCurrent?.({ guidance: command.guidance });
+      const advice = command.guidance === '' ? '请换一种做法' : command.guidance;
+      agent.steer({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `上级第 ${command.seq} 号指令叫停当前命令：${advice}。禁止原样重跑这条命令；请按指导意见调整后继续，或收口交回。`,
+          },
+        ],
+        timestamp: Date.now(),
+      });
+    } else if (command.action === 'stop_session') {
+      stoppedBySuperior = true;
+      superiorStopReason =
+        command.guidance === '' ? repeatReason || '上级叫停会话' : command.guidance;
+      agent.abort();
+    } else if (command.action === 'continue') {
+      setWatchAlertActive(false);
+    }
+    if (repeatSuspended) {
+      repeatDecisionPending = true;
+      repeatDecisionResolve?.();
+    }
+  }
+
+  /** 复读挂起时停在这一步，等心跳带回上级处置再往下走。 */
+  function waitForRepeatDecision(): Promise<void> {
+    if (!repeatSuspended || repeatDecisionPending) {
+      repeatDecisionPending = false;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      repeatDecisionResolve = resolve;
+    });
+  }
+
   /** 报平安时带的当前动作：请求一发出就是等模型回话；流事件与工具起落时换。 */
   const doingState = {
     text: WAITING_DOING,
@@ -1127,6 +1261,19 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   /** 本次请求的起点与首个流事件是否已记：每次请求（turn_start）重置。 */
   let requestStartMs = doingState.since;
   let firstEventLogged = false;
+  /** 有没有未解除的预警：有就把心跳从 30 秒临时改成 5 秒。 */
+  let watchAlertActive = false;
+  /** 已处理过的上级指令号、下一拍要带回的回执号：同一条不重复执行。 */
+  let lastAckedSeq = 0;
+  let pendingAckSeq: number | undefined;
+  /** 上级叫停会话：留下现场、收口时放回，不再往下发模型请求。 */
+  let stoppedBySuperior = false;
+  let superiorStopReason = '';
+  /** 复读第二次命中后挂起等上级；continue 放行，stop_session 停会话。 */
+  let repeatSuspended = false;
+  let repeatReason = '';
+  let repeatDecisionPending = false;
+  let repeatDecisionResolve: (() => void) | undefined;
   /** 换当前动作：只有文字真的变了才改起点；状态没变就保持 doingSince，超时只在工具自带时带。 */
   const updateDoing = (text: string, timeoutMs?: number): void => {
     if (doingState.text !== text) {
@@ -1150,7 +1297,16 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         doingSince: doingState.since,
         ...(doingState.timeoutMs !== undefined ? { doingTimeoutMs: doingState.timeoutMs } : {}),
         ...(activity ? { activity: true } : {}),
+        // 收到上级指令后下一拍带回回执号，任务中心据此清掉指令。
+        ...(pendingAckSeq === undefined ? {} : { ackCommandSeq: pendingAckSeq }),
       });
+      if (sent.ok) pendingAckSeq = undefined;
+      // 任务卡里还挂着预警就维持快心跳；有真动静把预警清掉后自然回 30 秒。
+      if (isRecord(sent.task) && isRecord(sent.task['claim'])) {
+        setWatchAlertActive(sent.task['claim']['watchAlert'] !== undefined);
+      }
+      // 心跳回执里的遥控指令：这里消费，不另开一条长连接。
+      if (sent.watchCommand !== undefined) handleWatchCommand(sent.watchCommand);
       // 心跳被拒了：再报也白报，先停心跳计时器。
       if (!sent.ok) stopHeartbeat();
       // 这件已经不归本会话（已交回、作废、不在做、找不到）：停掉模型请求，收尾只记一行，不再交回、卡住、放回。
@@ -1175,7 +1331,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const clearIntervalFn = deps.clearIntervalFn ?? globalThis.clearInterval;
   const startHeartbeat = (): void => {
     if (heartbeatTimer !== undefined) return;
-    heartbeatTimer = intervalFn(() => void sendHeartbeat(), HEARTBEAT_INTERVAL_MS);
+    heartbeatTimer = intervalFn(
+      () => void sendHeartbeat(),
+      watchAlertActive ? HEARTBEAT_ALERT_INTERVAL_MS : HEARTBEAT_INTERVAL_MS,
+    );
     (heartbeatTimer as { unref?: () => void }).unref?.();
   };
   const stopHeartbeat = (): void => {
@@ -1288,11 +1447,24 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     onRetry: () => {
       void sendHeartbeat(true);
     },
+    // 挂了任务中心：看门狗只报警不擅停，三种情形都立即上报任务中心。
+    ...(args.taskId === undefined
+      ? {}
+      : {
+          alertOnlyOnIdle: true,
+          onAlert: (info) =>
+            reportWatchAlert({
+              kind: `watchdog_${info.kind}`,
+              reason: info.reason,
+              detail: `流看门狗预警（只报警、不中止请求）：${info.reason}`,
+              elapsedMs: info.elapsedMs,
+            }),
+        }),
   });
 
   let lastRepeatHit: RepeatHit | undefined;
   let stoppedByRepeat = false;
-  const escalation = createRepeatEscalation();
+  const escalation = createRepeatEscalation(args.taskId === undefined ? 'stop' : 'alert_only');
   const toolLoopTracker = new ToolLoopTracker();
 
   /** 每次命中只写一行日志：第一次继续，第二次结束；风不做「让用户选」。 */
@@ -1324,6 +1496,22 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       );
       return false;
     }
+    if (decision.action === 'alert') {
+      // 第二次复读：不静默强停、不丢原因；报给上级后挂起等 watchCommand。
+      repeatReason = describeHit(hit);
+      repeatSuspended = true;
+      reportWatchAlert({
+        kind: 'repeat_loop',
+        reason: repeatReason,
+        detail: `复读预警，当前轮次已挂起等上级处置：${repeatReason}`,
+      });
+      log(
+        JSON.stringify({
+          type: 'stopped',
+          reason: `复读预警挂起，等上级指令：${repeatReason}`,
+        }),
+      );
+    }
     return true;
   };
 
@@ -1332,6 +1520,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     onRepeat: (hit) => {
       lastRepeatHit = hit;
     },
+    ...(args.taskId === undefined ? {} : { stopMode: 'alert_only' as const }),
   });
 
   // 上下文压缩只留作兜底：默认把请求照原样发，压不压、压多少交给上游（Magpie 那边已设 512k）。
@@ -1380,8 +1569,25 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       ...mcp.definitions,
     ];
     const nativeByName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+    const baseRuntime = deps.ptcRuntime ?? createQuickJsRuntime();
+    // 上级叫停当前命令时只掐这一条 run_code 的运行时信号，会话与别的工具不受影响。
+    const runtime: PtcRuntime = {
+      async run(request) {
+        const controller = new AbortController();
+        const onParentAbort = () => controller.abort();
+        request.signal?.addEventListener('abort', onParentAbort, { once: true });
+        const stopCurrent = () => controller.abort();
+        ptcControl.stopCurrent = stopCurrent;
+        try {
+          return await baseRuntime.run({ ...request, signal: controller.signal });
+        } finally {
+          request.signal?.removeEventListener('abort', onParentAbort);
+          if (ptcControl.stopCurrent === stopCurrent) delete ptcControl.stopCurrent;
+        }
+      },
+    };
     const runCodeDefinition = createRunCodeToolDefinition({
-      runtime: deps.ptcRuntime ?? createQuickJsRuntime(),
+      runtime,
       tools: nativeByName,
       toolDefinitions: definitions,
       cwd,
@@ -1390,6 +1596,18 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         log(JSON.stringify(event));
         void sendHeartbeat(true);
       },
+      ...(args.taskId === undefined
+        ? {}
+        : {
+            watchMode: 'alert_only' as const,
+            onAlert: (alert) =>
+              reportWatchAlert({
+                kind: `ptc_${alert.kind}`,
+                reason: alert.message,
+                detail: `ptc 程序预警（只报警、不中止）：${alert.message}`,
+                elapsedMs: alert.elapsedMs,
+              }),
+          }),
     });
     tools = [...tools, wrapToolDefinition(runCodeDefinition)];
   }
@@ -1439,6 +1657,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     identity: { attribution: null, userAgent: { custom: userAgent } },
     // 工具调用签名循环：第一次命中追加用户消息继续，第二次命中结束任务。
     finishTurn: (turn) => {
+      // 复读第二次命中后挂起：不再催、不再续轮，等心跳带回上级指令。
+      if (repeatSuspended) return { action: 'end' };
       // 每轮就是一次请求：到「收尾提醒」「停下」各记一行，只在还在调工具的那轮插用户消息。
       // 这一轮已经是最终回复就不催：插了只会多起一轮，还把完整交回顶成「见上一条」。
       const spend = requestBudget.record();
@@ -1628,6 +1848,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const promptAgent = async (text?: string): Promise<void> => {
     // 这件已经不归本会话：催促、重试、压缩后续跑都不再发模型请求。
     if (taskNoLongerOurs !== '') return;
+    // 复读预警挂起期间不偷偷再起一轮；心跳带回上级处置后由主循环放行。
+    if (repeatSuspended && !repeatDecisionPending) return;
     if (typeof text === 'string') await agent.prompt(text);
     else await agent.continue();
   };
@@ -1800,14 +2022,16 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const firstLine = lines.map((line) => line.trim()).find((line) => line !== '') ?? '';
     const finished = /^状态\**[：:]\s*(?:做完|已完成|完成)/u.test(statusLine);
     // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
-    const interrupted = stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout;
+    const interrupted =
+      stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout || stoppedBySuperior;
     let action: 'submit' | 'requeue' | 'stuck';
     let input: Record<string, unknown>;
     if (interrupted) {
       action = 'requeue';
       input = {
-        reason:
-          stoppedByIdleTimeout && !stoppedByBudget && !stoppedByCompaction
+        reason: stoppedBySuperior
+          ? superiorStopReason
+          : stoppedByIdleTimeout && !stoppedByBudget && !stoppedByCompaction
             ? IDLE_TIMEOUT_REQUEUE_REASON
             : firstLine === ''
               ? '没写状态'
@@ -2006,6 +2230,22 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     for (;;) {
       // 心跳回执说这件已经不归本会话：不再发模型请求，交给收尾记一行退出。
       if (taskNoLongerOurs !== '') break;
+      if (stoppedBySuperior) {
+        failed = true;
+        break;
+      }
+      // 复读预警挂起：快心跳继续收上级指令，这里停着等 continue / stop_session。
+      if (repeatSuspended) {
+        await waitForRepeatDecision();
+        if (stoppedBySuperior) {
+          failed = true;
+          break;
+        }
+        repeatSuspended = false;
+        repeatDecisionPending = false;
+        await promptAgent(`上级已放行：${repeatReason}。请换一种做法继续，禁止原样重跑。`);
+        continue;
+      }
       if (stoppedByRepeat || stoppedByBudget) {
         failed = true;
         break;

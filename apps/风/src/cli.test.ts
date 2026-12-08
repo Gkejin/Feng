@@ -1882,6 +1882,10 @@ describe('命令行挂任务中心', () => {
       exit?: (code: number) => void;
       shutdownTimeoutMs?: number;
       timeoutMs?: number;
+      mode?: string;
+      ptcRuntime?: PtcRuntime;
+      setIntervalFn?: typeof globalThis.setInterval;
+      clearIntervalFn?: typeof globalThis.clearInterval;
       gitRun?: (args: string[]) => Promise<string | undefined>;
       prepareWorkspace?: (
         taskId: string,
@@ -1911,6 +1915,12 @@ describe('命令行挂任务中心', () => {
           ? {}
           : { shutdownTimeoutMs: options.shutdownTimeoutMs }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...(options.mode === undefined ? {} : { mode: options.mode }),
+        ...(options.ptcRuntime === undefined ? {} : { ptcRuntime: options.ptcRuntime }),
+        ...(options.setIntervalFn === undefined ? {} : { setIntervalFn: options.setIntervalFn }),
+        ...(options.clearIntervalFn === undefined
+          ? {}
+          : { clearIntervalFn: options.clearIntervalFn }),
         // 交回前那条 git 采集在单测里走假命令，别去读真仓库。
         gitRun: options.gitRun ?? fakeGit(),
         ...(options.prepareWorkspace === undefined
@@ -2789,8 +2799,13 @@ describe('命令行挂任务中心', () => {
     );
 
     expect(code).toBe(1);
-    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
-    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
+    expect(actionsOf(bridge.calls).filter((action) => action !== 'watchAlert')).toEqual([
+      'startBySelf',
+      'requeue',
+    ]);
+    expect(
+      taskCalls(bridge.calls).find((call) => call.payload.action === 'requeue')?.payload.input,
+    ).toMatchObject({
       taskId: 't12',
       reason: '空闲超时中断',
     });
@@ -4007,6 +4022,287 @@ describe('命令行挂任务中心', () => {
     );
     gated.release(replyOf('状态：做完'));
     expect(await running).toBe(0);
+  });
+
+  // 双向哨兵环路：预警上报 + 心跳消费上级遥控。
+  it('看门狗首次重发预警立即上报任务中心，心跳临时加快到 5 秒', async () => {
+    const bridge = fakeTaskBridge();
+    const ticker = manualTicker();
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      // 第一炮一个事件都不给：触发首包重试预警；第二炮正常回话。
+      if (calls === 1) return createAssistantMessageEventStream();
+      return streamOf(replyOf('状态：做完'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn,
+        taskBridge: bridge,
+        timeoutMs: 10,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+
+    expect(code).toBe(0);
+    const alert = bridge.calls.find((call) => call.payload.action === 'watchAlert');
+    expect(alert?.payload.input.kind).toBe('watchdog_first_event_retry');
+    expect(String(alert?.payload.input.reason)).toContain('首个内容事件');
+    expect(alert?.payload.input.elapsedMs).toBeGreaterThanOrEqual(0);
+    // 预警一上报，心跳就从 30 秒改成 5 秒。
+    expect(ticker.intervalMs()).toBe(5_000);
+  });
+
+  it('ptc 用 alert_only 看门狗，子程序预警直接上报而不中止', async () => {
+    const bridge = fakeTaskBridge();
+    const seenModes: unknown[] = [];
+    const runtime: PtcRuntime = {
+      run(request) {
+        seenModes.push(request.watchMode);
+        request.onAlert?.({
+          kind: 'total',
+          elapsedMs: 1_234,
+          limitMs: 1_000,
+          message: '程序已到总时限',
+        });
+        return Promise.resolve({ ok: true });
+      },
+    };
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-ptc-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: { code: 'inspect(1)', description: '算一下' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      { streamFn, taskBridge: bridge, mode: 'ptc', ptcRuntime: runtime },
+    );
+
+    expect(code).toBe(0);
+    expect(seenModes).toEqual(['alert_only']);
+    const alert = bridge.calls.find((call) => call.payload.action === 'watchAlert');
+    expect(alert?.payload.input).toMatchObject({
+      kind: 'ptc_total',
+      elapsedMs: 1_234,
+    });
+    expect(String(alert?.payload.input.detail)).toContain('只报警');
+  });
+
+  it('心跳带回 stop_command：停掉当前 ptc 命令、转达指导意见并回 ackCommandSeq', async () => {
+    const calls: TaskCommand[] = [];
+    let commandGiven = false;
+    let runtimeStarted = false;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && runtimeStarted && !commandGiven
+            ? {
+                seq: 7,
+                action: 'stop_command',
+                guidance: '改用只读命令，不要写仓库',
+              }
+            : undefined;
+        if (watchCommand !== undefined) commandGiven = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const ticker = manualTicker();
+    let aborted = false;
+    let runtimeDone: (value: PtcRunResult) => void = () => undefined;
+    const runtimeGate = new Promise<PtcRunResult>((resolve) => {
+      runtimeDone = resolve;
+    });
+    const runtime: PtcRuntime = {
+      async run(request) {
+        runtimeStarted = true;
+        request.signal?.addEventListener(
+          'abort',
+          () => {
+            aborted = true;
+            runtimeDone({ ok: false, error: '上级叫停' });
+          },
+          { once: true },
+        );
+        return runtimeGate;
+      },
+    };
+    let turns = 0;
+    let lastMessages: unknown[] = [];
+    const streamFn: StreamFn = (_model, context) => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-stop-1',
+                name: RUN_CODE_TOOL_NAME,
+                arguments: { code: 'inspect(1)', description: '跑一条会被叫停的命令' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      lastMessages = context.messages;
+      return streamOf(replyOf('状态：做完'));
+    };
+    const lines: string[] = [];
+    const running = runCli(
+      { task: '改一行', taskId: 't12', mode: 'ptc' },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        ptcRuntime: runtime,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+
+    await waitFor(() => runtimeStarted);
+    ticker.tick();
+    await waitFor(() => aborted);
+    await waitFor(() => lastMessages.length > 0);
+    const relays = JSON.stringify(lastMessages);
+    expect(await running).toBe(0);
+    expect(aborted).toBe(true);
+    expect(relays).toContain('改用只读命令，不要写仓库');
+    expect(relays).toContain('禁止原样重跑');
+    const acked = calls.filter(
+      (call) => call.payload.action === 'heartbeat' && call.payload.input['ackCommandSeq'] === 7,
+    );
+    expect(acked.length).toBeGreaterThan(0);
+    // 当前命令被叫停后照常收尾，不误判成没做完。
+    expect(calls.some((call) => call.payload.action === 'submit')).toBe(true);
+    expect(lines.some((line) => line.includes('"type":"watch_command"'))).toBe(true);
+  });
+
+  it('心跳带回 stop_session：优雅停会话，按指导意见放回并保留现场', async () => {
+    const calls: TaskCommand[] = [];
+    let commandGiven = false;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && !commandGiven
+            ? { seq: 9, action: 'stop_session', guidance: '上级叫停：留现场' }
+            : undefined;
+        if (watchCommand !== undefined) commandGiven = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const ticker = manualTicker();
+    const gated = gatedStream();
+    const running = runCli(
+      { task: '改一行', taskId: 't12' },
+      {
+        settings,
+        streamFn: gated.streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: () => undefined,
+        taskBridge: bridge,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    await waitFor(() => calls.some((call) => call.payload.action === 'heartbeat'));
+    ticker.tick();
+    await waitFor(() => calls.some((call) => call.payload.input['ackCommandSeq'] === 9));
+    gated.release(replyOf('还在做'));
+    expect(await running).toBe(1);
+    const requeue = calls.find((call) => call.payload.action === 'requeue');
+    expect(requeue?.payload.input.reason).toBe('上级叫停：留现场');
+    expect(calls.some((call) => call.payload.action === 'submit')).toBe(false);
+  });
+
+  it('复读第二次命中只报警挂起，收到 continue 放行后继续完成', async () => {
+    const calls: TaskCommand[] = [];
+    let alertSent = false;
+    let commandGiven = false;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        if (sent.payload.action === 'watchAlert') alertSent = true;
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && alertSent && !commandGiven
+            ? { seq: 3, action: 'continue', guidance: '换个做法继续' }
+            : undefined;
+        if (watchCommand !== undefined) commandGiven = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const ticker = manualTicker();
+    const runtime: PtcRuntime = {
+      run() {
+        return Promise.resolve({ ok: true });
+      },
+    };
+    let turns = 0;
+    const repeatedCalls = (turn: number): AssistantMessage =>
+      message({
+        stopReason: 'toolUse',
+        content: Array.from({ length: 5 }, (_unused, index) => ({
+          type: 'toolCall' as const,
+          id: 'tc-repeat-' + turn + '-' + index,
+          name: RUN_CODE_TOOL_NAME,
+          arguments: { code: 'inspect(1)', description: '反复同一件事' },
+        })),
+      });
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns <= 2) return streamOf(repeatedCalls(turns));
+      return streamOf(replyOf('状态：做完，上级放行后换了做法'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn,
+        taskBridge: bridge,
+        mode: 'ptc',
+        ptcRuntime: runtime,
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+
+    expect(code).toBe(0);
+    const alert = calls.find((call) => call.payload.action === 'watchAlert');
+    expect(alert?.payload.input.kind).toBe('repeat_loop');
+    expect(String(alert?.payload.input.reason)).toContain('工具循环');
+    expect(calls.filter((call) => call.payload.action === 'error').length).toBe(0);
+    expect(ticker.intervalMs()).toBe(30_000);
+    expect(turns).toBeGreaterThanOrEqual(3);
+    expect(calls.some((call) => call.payload.action === 'submit')).toBe(true);
   });
 
   // 任务中心管道是 Windows 命名管道，别的系统上没有这根东西。
