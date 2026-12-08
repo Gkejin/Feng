@@ -1,7 +1,13 @@
 export type MemberUpdateKind =
   'message' | 'thought' | 'tool_call' | 'plan' | 'config' | 'usage' | 'compaction';
+/** 收起说明条不是 ACP 事件，单独一类，不进七类汇总。 */
+export type RunBarKind = MemberUpdateKind | 'notice';
 
 export const UPDATE_KINDS: readonly MemberUpdateKind[];
+/** 单会话执行条上限，超出的最旧条收起。 */
+export const BAR_LIMIT: number;
+/** 把执行条数组裁到上限内，最前留一条收起说明。 */
+export function capBars(bars: readonly RunBar[]): RunBar[];
 export const DETERMINACY_LEVELS: readonly Determinacy[];
 export const RESTORE_MODES: readonly RestoreMode[];
 
@@ -34,7 +40,7 @@ export function extractCitations(
 ): readonly ExtractedCitation[];
 
 export interface RunBar {
-  readonly kind: MemberUpdateKind;
+  readonly kind: RunBarKind;
   readonly title: string;
   readonly body: string;
   readonly raw: string;
@@ -51,6 +57,10 @@ export interface RunBar {
   readonly memberId?: string;
   readonly round?: number | null;
   readonly toolCallId?: string;
+  /** body/raw 超长被截断：中间行已收起。 */
+  readonly truncated?: boolean;
+  /** 收起说明条专用：更早的这么多条已收起。 */
+  readonly collapsedCount?: number;
 }
 
 export interface RunStep {

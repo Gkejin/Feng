@@ -10,6 +10,7 @@ const {
   clearDeterminacy,
   rerunStep,
   UPDATE_KINDS,
+  BAR_LIMIT,
 } = await import('../../plugins/render-run/state.mjs');
 
 describe('render-run 执行条数据整理', () => {
@@ -60,6 +61,37 @@ describe('render-run 执行条数据整理', () => {
     expect(first).toBe(state.bars[0]);
     expect(second).toBe(state.bars[1]);
     expect(state.bars[0]?.raw).toBe('重发原文');
+  });
+
+  it('条数超过上限只留最新的，最旧的收起并留说明', () => {
+    const state = createRunState();
+    const total = BAR_LIMIT + 5;
+    for (let i = 0; i < total; i += 1) {
+      projectUpdate(state, { kind: 'message', text: `消息${i}`, round: i });
+    }
+    expect(state.bars).toHaveLength(BAR_LIMIT + 1);
+    const notice = state.bars[0];
+    expect(notice?.kind).toBe('notice');
+    expect(notice?.collapsedCount).toBe(5);
+    expect(notice?.body).toContain('更早的 5 条已收起');
+    // 留的是最新的那批；被丢掉的消息0~4 不再出现。
+    expect(state.bars[1]?.body).toBe('消息5');
+    expect(state.bars[state.bars.length - 1]?.body).toBe(`消息${total - 1}`);
+    expect(state.bars.some((bar) => bar.body === '消息0')).toBe(false);
+  });
+
+  it('单条正文超长截断并标出，界面折叠要的头尾都留着', () => {
+    const state = createRunState();
+    const lines = Array.from({ length: 2100 }, (_, i) => `第${i}行`);
+    const long = lines.join('\n');
+    const bar = projectUpdate(state, { kind: 'message', text: long, round: 0 });
+    expect(bar.truncated).toBe(true);
+    expect(bar.body).not.toBe(long);
+    expect(bar.body).toContain('已收起');
+    expect(bar.body).toContain('第0行'); // 折叠态头 8 行
+    expect(bar.body).toContain('第2099行'); // 展开态尾 2000 行
+    expect(String(bar.body).split('\n').length).toBeLessThan(lines.length);
+    expect(bar.raw).not.toBe(long);
   });
 });
 

@@ -15,6 +15,7 @@ import {
   PLUGIN_TARGET_FIELD,
 } from '@feng/contracts';
 import {
+  capBars,
   clearDeterminacy,
   createRunState,
   DETERMINACY_LEVELS,
@@ -118,7 +119,8 @@ export default async function apply(ctx, resources) {
     if (sessions.get(session.sessionId) !== session) return;
     const state = {
       sessionId: session.sessionId,
-      bars: session.state.bars.map((bar) => ({ ...bar })),
+      // 条数封顶、超长正文已在 state 截断；这里再过一遍 capBars，迟到的旧帧也不会把全量正文发出去。
+      bars: capBars(session.state.bars).map((bar) => ({ ...bar })),
       grouped: groupBars(session.state.bars),
       steps: session.state.steps.map((step) => ({ ...step, resends: [...step.resends] })),
       restores: session.restores.map((entry) => ({ ...entry })),

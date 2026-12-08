@@ -21,8 +21,31 @@ export const DETERMINACY_LEVELS = Object.freeze(['certain', 'likely', 'uncertain
 
 export const RESTORE_MODES = Object.freeze(['code', 'conversation', 'both']);
 
+/** 单会话执行条上限：超了丢最旧的，前面留一条收起说明。 */
+export const BAR_LIMIT = 200;
+/** 单条正文保留的行数：头 8 行给折叠态看，尾 2000 行给展开态看，中间超出的收起。 */
+const BAR_TEXT_HEAD_LINES = 8;
+const BAR_TEXT_TAIL_LINES = 2000;
+const BAR_TEXT_KEEP_LINES = BAR_TEXT_HEAD_LINES + BAR_TEXT_TAIL_LINES;
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 正文超长丢中间，留头 8 行与尾 2000 行（界面折叠/展开要显示的都切不到），并标出收起。 */
+function clipText(text) {
+  if (typeof text !== 'string') return { text: '', truncated: false };
+  const lines = text.split('\n');
+  if (lines.length <= BAR_TEXT_KEEP_LINES) return { text, truncated: false };
+  const omitted = lines.length - BAR_TEXT_KEEP_LINES;
+  return {
+    text: [
+      ...lines.slice(0, BAR_TEXT_HEAD_LINES),
+      `… 中间 ${omitted} 行已收起（正文过长，已截断）…`,
+      ...lines.slice(-BAR_TEXT_TAIL_LINES),
+    ].join('\n'),
+    truncated: true,
+  };
 }
 
 /** 执行条数据：新建一份空运行状态。 */
@@ -130,6 +153,7 @@ export function projectUpdate(state, update, options = {}) {
   }
   state.bars.push(bar);
   sortBars(state);
+  state.bars = capBars(state.bars);
   return bar;
 }
 
@@ -153,7 +177,11 @@ function identityOf(kind, text, record) {
 }
 
 function sortBars(state) {
-  state.bars.sort((left, right) => roundOf(left) - roundOf(right));
+  state.bars.sort((left, right) => {
+    if (left.kind === 'notice') return right.kind === 'notice' ? 0 : -1;
+    if (right.kind === 'notice') return 1;
+    return roundOf(left) - roundOf(right);
+  });
 }
 
 function roundOf(bar) {
@@ -163,13 +191,16 @@ function roundOf(bar) {
 }
 
 function buildBar(kind, text, record, options) {
+  const body = clipText(text);
+  const raw = clipText(typeof record.raw === 'string' ? record.raw : text);
   const base = {
     kind,
     title: titleFor(kind),
-    body: text,
-    raw: typeof record.raw === 'string' ? record.raw : text,
+    body: body.text,
+    raw: raw.text,
     citations: extractCitations(text, options),
     collapsed: true,
+    ...(body.truncated || raw.truncated ? { truncated: true } : {}),
   };
   if (kind === 'tool_call') {
     return {
@@ -209,6 +240,38 @@ function titleFor(kind) {
     compaction: '上下文压缩',
   };
   return titles[kind] ?? '事件';
+}
+
+/**
+ * 条数封顶：留最新 BAR_LIMIT 条，更旧的丢掉，最前留一条收起说明。
+ * 已有说明条时把它的旧计数并进来，重复调用不会累积出多条说明。
+ */
+export function capBars(bars) {
+  const list = Array.isArray(bars) ? bars : [];
+  const content = [];
+  let prior = 0;
+  for (const bar of list) {
+    if (!isRecord(bar)) continue;
+    if (bar.kind === 'notice') {
+      prior += typeof bar.collapsedCount === 'number' ? bar.collapsedCount : 0;
+    } else {
+      content.push(bar);
+    }
+  }
+  if (content.length + prior <= BAR_LIMIT) return content;
+  const dropped = content.length + prior - BAR_LIMIT;
+  return [
+    {
+      kind: 'notice',
+      title: '收起说明',
+      body: `更早的 ${dropped} 条已收起`,
+      raw: '',
+      citations: [],
+      collapsed: false,
+      collapsedCount: dropped,
+    },
+    ...content.slice(-BAR_LIMIT),
+  ];
 }
 
 /** 七类整理后每类都能在状态里找到对应 bar（验收用）。 */
