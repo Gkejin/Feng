@@ -133,6 +133,8 @@ async function applyPlugin(options: {
   failRemove?: () => boolean;
   /** 让 `git worktree list --porcelain` 列出这个工作树，删副本时才走 `git worktree remove`（failRemove 挂在这一步）。 */
   worktreeListPath?: string;
+  /** 让 `git branch -D <分支>` 像真 git 那样报分支不存在（副本早删掉时就是这样）。 */
+  missingBranch?: string;
   center?: { view: () => { tasks: readonly unknown[] } };
 }) {
   const { worktrees, dataDir, timer } = options;
@@ -188,6 +190,19 @@ async function applyPlugin(options: {
           code: 1,
           stdout: '',
           stderr: '模拟删除失败',
+          timedOut: false,
+        });
+      }
+      if (
+        options.missingBranch !== undefined &&
+        args.includes('branch') &&
+        args.includes('-D') &&
+        args.includes(options.missingBranch)
+      ) {
+        return Promise.resolve({
+          code: 1,
+          stdout: '',
+          stderr: `error: branch '${options.missingBranch}' not found.`,
           timedOut: false,
         });
       }
@@ -371,6 +386,79 @@ describe('工作副本撤销期到期自动删除', () => {
       calls.filter((args) => args.includes('worktree') && args.includes('remove')).length,
     ).toBe(2);
     unload();
+  });
+
+  it('登记 taskId 带 center- 前缀，任务中心那件已通过并合并、过了撤销期的副本被删', async () => {
+    const now = Date.now();
+    const dataDir = makeDataDir('center-t1');
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'center-t1');
+    const row = activeRecord('center-t1', directory, now - 5 * DAY_MS);
+    worktrees.insert(row);
+    const timer = makeTimer();
+    const center = {
+      view: () => ({
+        tasks: [
+          { id: 't1', status: 'accepted', merge: { status: 'merged', at: now - 2 * DAY_MS } },
+        ],
+      }),
+    };
+
+    const { states } = await applyPlugin({ worktrees, dataDir, timer, center });
+
+    expect(existsSync(directory)).toBe(false);
+    expect(worktrees.getById(row.id)).toBeNull();
+    const expire = states().find((item) => item.op === 'expire');
+    expect(expire?.errors).toEqual([]);
+    expect(expire?.notice).toContain('已自动清掉 1 个');
+  });
+
+  it('登记 taskId 带 center- 前缀，任务中心那件一小时前才合并的不动', async () => {
+    const now = Date.now();
+    const dataDir = makeDataDir('center-t2');
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'center-t2');
+    const row = activeRecord('center-t2', directory, now - 5 * DAY_MS);
+    worktrees.insert(row);
+    const timer = makeTimer();
+    const center = {
+      view: () => ({
+        tasks: [{ id: 't2', status: 'accepted', merge: { status: 'merged', at: now - HOUR_MS } }],
+      }),
+    };
+
+    const { states, unload } = await applyPlugin({ worktrees, dataDir, timer, center });
+    timer.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(existsSync(join(directory, 'src.ts'))).toBe(true);
+    expect(worktrees.getById(row.id)).not.toBeNull();
+    expect(states().some((item) => item.op === 'expire')).toBe(false);
+    unload();
+  });
+
+  it('登记已 merged、目录和 git 登记都不在了：清登记、不报删除失败', async () => {
+    const dataDir = makeDataDir();
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'gone-task');
+    const row = mergedRecord('gone-task', directory, Date.now() - 1000);
+    worktrees.insert(row);
+    const timer = makeTimer();
+
+    const { calls, states } = await applyPlugin({
+      worktrees,
+      dataDir,
+      timer,
+      missingBranch: 'pa/gone-task',
+    });
+
+    expect(worktrees.getById(row.id)).toBeNull();
+    expect(states().find((item) => item.op === 'expire')?.errors).toEqual([]);
+    expect(
+      calls.some(
+        (args) => args.includes('branch') && args.includes('-D') && args.includes('pa/gone-task'),
+      ),
+    ).toBe(true);
   });
 
   it('插件卸载后定时器释放，再触发也不删副本', async () => {

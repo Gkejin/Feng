@@ -18,6 +18,7 @@ import {
   restoreWorktreeCheckpoint,
   runGit,
   runGitWithStatus,
+  sameGitPath,
   snapshotWorktree,
   undoMerge,
   worktreeHasConflicts,
@@ -161,6 +162,16 @@ export function expireDeadlineOf(row, taskMerge) {
   return Number.isFinite(row.createdAt) ? row.createdAt + DAY_MS : null;
 }
 
+/**
+ * 任务中心派活建的工作副本，登记的任务号前面带这一段（和派活插件 center-wiring 的 WORKTREE_PREFIX 一致），
+ * 拿去和任务中心的任务号比之前先去掉；别的登记原样返回。
+ */
+export function centerTaskIdOf(taskId) {
+  const value = typeof taskId === 'string' ? taskId : String(taskId ?? '');
+  return value.startsWith(CENTER_TASK_PREFIX) ? value.slice(CENTER_TASK_PREFIX.length) : value;
+}
+const CENTER_TASK_PREFIX = 'center-';
+
 /** 任务已通过或已作废的几种写法：英文状态键和界面叫法都认。 */
 const FINISHED_TASK_STATUSES = new Set([
   'accepted',
@@ -185,14 +196,14 @@ export async function planStaleCopyCleanup(rows, tasks, extraCommitsOf) {
   const taskById = new Map();
   for (const task of tasks) {
     if (isRecord(task) && typeof task['id'] === 'string') {
-      taskById.set(task['id'], task);
+      taskById.set(centerTaskIdOf(task['id']), task);
     }
   }
   for (const row of rows) {
     if (!isRecord(row)) {
       continue;
     }
-    const task = taskById.get(row.taskId);
+    const task = taskById.get(centerTaskIdOf(row.taskId));
     if (task === undefined || !FINISHED_TASK_STATUSES.has(task['status'])) {
       continue;
     }
@@ -653,7 +664,9 @@ export default async function apply(ctx, resources) {
       const view =
         isRecord(center) && typeof center['view'] === 'function' ? center['view']() : null;
       const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-      const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);
+      const task = tasks.find(
+        (item) => isRecord(item) && centerTaskIdOf(item['id']) === centerTaskIdOf(taskId),
+      );
       return isRecord(task) ? str(task['sourceConversationId']) : '';
     } catch {
       return '';
@@ -1338,8 +1351,53 @@ export default async function apply(ctx, resources) {
   };
 
   /**
+   * 目录和 git 登记都不在了：副本早先已删掉，按已删处理，不再走删除流程报失败。
+   * 只要目录还在或 git 里还登记着，就照常交给 removeWorktree 删。
+   */
+  const worktreeAlreadyGone = async (row) => {
+    const fsPath = join(resources.dataDir, '工作副本', taskDirectory(row.taskId));
+    try {
+      const fs = ctx.fs({ readonlyAllow: [resources.dataDir] });
+      if (await fs.exists(row.worktreePath)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    try {
+      const listed = await listWorktrees(row.repoPath);
+      return !listed.some(
+        (item) => sameGitPath(item.path, row.worktreePath) || sameGitPath(item.path, fsPath),
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  /** 副本早没了，只剩 pa/ 分支要清：分支本来就不在不算错，以“分支真没了”收口。 */
+  const removeGoneWorktreeBranch = async (row) => {
+    if (!row.branch.startsWith('pa/')) {
+      return null;
+    }
+    try {
+      await runGit(['branch', '-D', row.branch], { cwd: row.repoPath });
+      return null;
+    } catch (error) {
+      try {
+        const branches = await listBranches(row.repoPath);
+        if (!branches.includes(row.branch)) {
+          return null;
+        }
+      } catch {
+        // 查不出分支就把删分支的错带回去。
+      }
+      return messageOf(error);
+    }
+  };
+
+  /**
    * 过了撤销期的 merged 副本走现有的删除流程：删成功清登记（removeWorktree 里会
-   * prune 源仓库、删 pa/ 分支），删不掉把原因发出来、保留登记，下一拍再试。
+   * prune 源仓库、删 pa/ 分支），目录和 git 登记都不在了按已删处理；删不掉把原因发出来、保留登记，下一拍再试。
    */
   const expireMergedWorktrees = async () => {
     const removed = [];
@@ -1377,7 +1435,9 @@ export default async function apply(ctx, resources) {
       tasks = [];
     }
     const taskOf = (taskId) =>
-      tasks.find((item) => isRecord(item) && item['id'] === taskId) ?? null;
+      tasks.find(
+        (item) => isRecord(item) && centerTaskIdOf(item['id']) === centerTaskIdOf(taskId),
+      ) ?? null;
     const now = Date.now();
     for (const row of rows) {
       const task = taskOf(row.taskId);
@@ -1395,6 +1455,31 @@ export default async function apply(ctx, resources) {
       }
       const directory = taskDirectory(row.taskId);
       try {
+        const gone = await worktreeAlreadyGone(row);
+        if (disposed) {
+          return { removed, errors };
+        }
+        if (gone) {
+          const branchError = await removeGoneWorktreeBranch(row);
+          if (disposed) {
+            return { removed, errors };
+          }
+          if (branchError !== null) {
+            errors.push(`${directory} 自动删除失败，下次再试：${branchError}`);
+            audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expire_failed', {
+              reasons: [branchError],
+            });
+            continue;
+          }
+          store.markUndoByWorktree(row.id, {
+            state: 'stale',
+            reason: '撤回期已过，工作副本已自动删除',
+          });
+          store.remove(row.id);
+          removed.push(directory);
+          audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expired', { deadline });
+          continue;
+        }
         const result = await removeWorktree({
           repoPath: row.repoPath,
           worktreePath: row.worktreePath,

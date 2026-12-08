@@ -95,6 +95,9 @@ export function markUndoneWithRetry(
   undoneAt?: number,
 ): unknown;
 
+/** 登记的任务号去掉派活建副本时加的「center-」前缀，再拿去和任务中心的任务号比。 */
+export function centerTaskIdOf(taskId: string): string;
+
 /** 合并副本的过期时刻：写了截止就照写，否则按任务合并时间或登记时间加一天。 */
 export interface WorktreeExpireRow {
   readonly undoDeadline?: number | null;
