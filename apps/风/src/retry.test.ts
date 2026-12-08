@@ -1,9 +1,10 @@
-// 覆盖：429/5xx 按 retry-after 等一等再重试、半截正文中途断了催一次、看门狗超时算超时。
+// 覆盖：429/5xx 按 retry-after 等一等再重试、半截正文中途断了催一次、看门狗超时算超时、零星空回复有进展就退格、空回复重发前退避。
 import { describe, expect, it } from 'vitest';
 import type { AgentMessage } from '@feng/agent-core';
 import {
   classifyTurn,
   CONTINUE_NUDGE,
+  emptyReplyBackoffMs,
   MAX_RATE_LIMIT_WAIT_MS,
   planTurn,
   resetConsecutive,
@@ -149,5 +150,48 @@ describe('有意行为不误改', () => {
     state.waitRetries = 2;
     resetConsecutive(state);
     expect(state.waitRetries).toBe(0);
+  });
+});
+
+describe('零星空回复不攒满整次上限，连着空回复先退避', () => {
+  it('刚有过失败、有了进展才退一格，同一次进展重复清零不多退，也不退成负数', () => {
+    const state = counters();
+    state.total = 5;
+    state.consecutive = 2;
+    state.emptyRetries = 2;
+    resetConsecutive(state);
+    expect(state.total).toBe(4);
+    resetConsecutive(state);
+    expect(state.total).toBe(4);
+
+    const fresh = counters();
+    fresh.consecutive = 1;
+    resetConsecutive(fresh);
+    expect(fresh.total).toBe(0);
+  });
+
+  it('空回复一次、进展一次交替跑很久，也不触发整次运行上限', () => {
+    const blank = assistantMessage({ stopReason: 'stop' });
+    const done = assistantMessage({ stopReason: 'stop', text: '这一步做完了' });
+    const state = counters();
+    for (let round = 0; round < 50; round += 1) {
+      expect(planTurn(blank, state)).toEqual({ kind: 'retry', reason: 'empty-reply' });
+      expect(planTurn(done, state)).toEqual({ kind: 'progress' });
+    }
+    expect(state.total).toBe(0);
+  });
+
+  it('一直没有进展照旧在这一段的催促上限停下，不白烧额度', () => {
+    const blank = assistantMessage({ stopReason: 'stop' });
+    const state = counters();
+    const kinds = Array.from({ length: 5 }, () => planTurn(blank, state).kind);
+    expect(kinds).toEqual(['retry', 'retry', 'nudge', 'nudge', 'give-up']);
+  });
+
+  it('重发前等多久：连着第几次就按 2/4/8/16 秒翻倍，最长 20 秒，没失败不等', () => {
+    expect([0, 1, 2, 3, 4, 5, 9].map(emptyReplyBackoffMs)).toEqual([
+      0, 2_000, 4_000, 8_000, 16_000, 20_000, 20_000,
+    ]);
+    expect(emptyReplyBackoffMs(Number.NaN)).toBe(0);
   });
 });

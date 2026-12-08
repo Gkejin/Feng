@@ -34,6 +34,7 @@ import type {
 } from '@feng/agent-core';
 import {
   classifyTurn,
+  emptyReplyBackoffMs,
   hasAssistantOutput,
   planTurn,
   resetConsecutive,
@@ -2541,8 +2542,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           removeTrailingEmptyReply();
           if (waitMs > 0) await sleepFn(waitMs);
         } else {
-          log(JSON.stringify({ type: 'retry', reason: '空回复，去掉后原样重试' }));
+          // 上游一时抽风时立刻原样重发多半还是空：按连着第几次退避一下再发。
+          const backoffMs = emptyReplyBackoffMs(counters.consecutive);
+          log(
+            JSON.stringify({
+              type: 'retry',
+              reason: '空回复，去掉后原样重试',
+              等待毫秒: backoffMs,
+            }),
+          );
           removeTrailingEmptyReply();
+          if (backoffMs > 0) await sleepFn(backoffMs);
         }
         // 去掉失败消息后，上下文末尾是原任务或工具结果，continue 即再请求一次。
         await promptAgent();
@@ -2561,8 +2571,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         action.reason === 'empty-reply' || action.reason === 'reasoning-budget'
           ? EMPTY_FINAL_NUDGE
           : action.text;
-      log(JSON.stringify({ type: 'nudge', reason }));
+      const nudgeBackoffMs =
+        action.reason === 'empty-reply' ? emptyReplyBackoffMs(counters.consecutive) : 0;
+      log(
+        JSON.stringify(
+          nudgeBackoffMs > 0
+            ? { type: 'nudge', reason, 等待毫秒: nudgeBackoffMs }
+            : { type: 'nudge', reason },
+        ),
+      );
       if (action.reason === 'empty-reply') removeTrailingEmptyReply();
+      if (nudgeBackoffMs > 0) await sleepFn(nudgeBackoffMs);
       await promptAgent(nudgeText);
     }
     await settleTask();

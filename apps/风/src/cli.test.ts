@@ -505,6 +505,14 @@ describe('助手正文思考清洗', () => {
 });
 
 describe('空回复处理', () => {
+  /** 不真等：把每次退避的毫秒数记下来给断言看。 */
+  function recordWait(waits: number[]) {
+    return (ms: number) => {
+      waits.push(ms);
+      return Promise.resolve();
+    };
+  }
+
   function blank(stopReason: AssistantMessage['stopReason'] = 'stop'): AssistantMessage {
     return message({
       content: [{ type: 'thinking', thinking: 'x' }] as AssistantMessage['content'],
@@ -532,10 +540,17 @@ describe('空回复处理', () => {
       );
     };
     const lines: string[] = [];
+    const waits: number[] = [];
     const sessionsDir = tempSessionsDir();
     const code = await runCli(
       { task: '读文件' },
-      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+      {
+        settings,
+        streamFn,
+        sessionsDir,
+        log: (line) => lines.push(line),
+        sleepFn: recordWait(waits),
+      },
     );
 
     const events = lines.map(parseLog);
@@ -548,6 +563,8 @@ describe('空回复处理', () => {
     expect(JSON.stringify(contexts[1])).not.toContain('活还没做完');
     expect(events.filter((event) => event.type === 'retry')).toHaveLength(1);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
+    // 原样重发前先退避一下，不立刻白烧一次请求。
+    expect(waits).toEqual([2_000]);
     expect(
       saved.filter(
         (part) =>
@@ -567,13 +584,22 @@ describe('空回复处理', () => {
       return streamOf(final, empty ? 'error' : 'done');
     };
     const lines: string[] = [];
+    const waits: number[] = [];
     const code = await runCli(
       { task: '读文件' },
-      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        sleepFn: recordWait(waits),
+      },
     );
 
     expect(code).toBe(0);
     expect(calls).toBe(4);
+    // 连着第几次空回复就等多久：重发两次、催一次，等待一次比一次长。
+    expect(waits).toEqual([2_000, 4_000, 8_000]);
     const events = lines.map(parseLog);
     expect(events.filter((event) => event.type === 'retry')).toHaveLength(2);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
@@ -593,13 +619,22 @@ describe('空回复处理', () => {
       return streamOf(final);
     };
     const lines: string[] = [];
+    const waits: number[] = [];
     const code = await runCli(
       { task: '读文件' },
-      { settings, streamFn, sessionsDir: tempSessionsDir(), log: (line) => lines.push(line) },
+      {
+        settings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+        sleepFn: recordWait(waits),
+      },
     );
 
     expect(code).toBe(0);
     expect(calls).toBe(5);
+    // 有了进展，退避也从头算。
+    expect(waits).toEqual([2_000, 4_000, 2_000]);
     const events = lines.map(parseLog);
     expect(events.filter((event) => event.type === 'retry')).toHaveLength(3);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(0);
@@ -612,17 +647,27 @@ describe('空回复处理', () => {
       return streamOf(calls % 4 === 0 ? toolProgress() : blank());
     };
     const lines: string[] = [];
+    const waits: number[] = [];
     const sessionsDir = tempSessionsDir();
     const code = await runCli(
       { task: '读文件' },
-      { settings, streamFn, sessionsDir, log: (line) => lines.push(line) },
+      {
+        settings,
+        streamFn,
+        sessionsDir,
+        log: (line) => lines.push(line),
+        sleepFn: recordWait(waits),
+      },
     );
 
     expect(code).toBe(1);
-    expect(calls).toBe(17); // 12 次重试 + 最后触发上限的那次回复
+    // 每段连着 3 次失败、有了进展退一格：净涨 2，攒满 12 次要到第 6 段，第 23 次回复触发上限。
+    expect(calls).toBe(23);
     const events = lines.map(parseLog);
-    expect(events.filter((event) => event.type === 'retry')).toHaveLength(8);
-    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(4);
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(12);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(5);
+    expect(waits).toHaveLength(17);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(20_000);
     expect(events.find(isEmptyReplyLimitEvent)?.reason).toContain('空回复太多');
     expect(readdirSync(sessionsDir)).toHaveLength(1);
   });
@@ -1570,6 +1615,8 @@ describe('模型环境变量接入', () => {
         streamFn,
         sessionsDir,
         log: (line) => lines.push(line),
+        // 每次都抛错会走空回复重发，退避不真等。
+        sleepFn: () => Promise.resolve(),
       },
     );
 

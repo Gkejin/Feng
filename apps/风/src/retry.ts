@@ -28,7 +28,7 @@ export type TurnKind = FailureKind | 'progress' | undefined;
  * 一次运行共用的重试计数。
  * - consecutive：连续没有进展的重试次数，有文字或工具调用就清零。
  * - emptyRetries / nudges：同一段连续失败里，原样重试与催促各自用了几次。
- * - total：整次运行的总重试次数，防止死循环。
+ * - total：整次运行的总重试次数，防止死循环；每段失败后有了真进展就退一格，零星的空回复攒不满上限。
  */
 export interface TurnCounters {
   consecutive: number;
@@ -165,12 +165,24 @@ export function classifyTurn(message: AgentMessage | undefined): TurnKind {
   return 'empty-reply';
 }
 
-/** 有进展后清空连续失败计数，但保留整次运行总次数。 */
+/** 有进展后清空连续失败计数；整次运行总次数只在刚有过失败时退一格，重复调用不多退。 */
 export function resetConsecutive(counters: TurnCounters): void {
+  // 有真进展：整次运行的重试总数也退一格。只累加不退的话，长会话里零星几次空回复攒满 12 次就整件停下
+  // （2026-12-09 t1809 摸底做了十几分钟、中间穿插着正常进展，照样被「空回复太多」掐掉）；
+  // 一直没进展的连空回复照旧攒到上限才停，不白烧额度。
+  if (counters.consecutive > 0 || counters.emptyRetries > 0 || counters.nudges > 0) {
+    counters.total = Math.max(0, counters.total - 1);
+  }
   counters.consecutive = 0;
   counters.emptyRetries = 0;
   counters.nudges = 0;
   counters.waitRetries = 0;
+}
+
+/** 空回复重发、催促前等多久：按连着第几次 2/4/8/16 秒退避，最长 20 秒；上游一时抽风时原样立刻重发多半还是空。 */
+export function emptyReplyBackoffMs(consecutive: number): number {
+  if (!Number.isFinite(consecutive) || consecutive <= 0) return 0;
+  return Math.min(20_000, 2_000 * 2 ** (consecutive - 1));
 }
 
 function countRetry(counters: TurnCounters, action: 'empty' | 'nudge' | 'wait'): void {
