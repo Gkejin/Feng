@@ -12,7 +12,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `App()` | 函数 | 90 |  |
+| `App()` | 函数 | 91 |  |
 
 ### `src/bridge.ts`
 
@@ -150,8 +150,20 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `Popover` | 常量 | 77 |  |
-| `Dialog` | 常量 | 78 |  |
+| `FocusReturn` | 接口 | 21 | 能接回焦点的东西：页面上的元素；单测里换成假的。 |
+| `COMPOSER_SELECTOR` | 常量 | 27 | 打开者已经卸下时退到这里：当前对话的输入框（随手问快捷键聚焦的也是它）。 |
+| `HANDED_OPENER_MS` | 常量 | 29 | 命令面板交过来的打开者多久内算数：执行命令到对话框挂上只是一瞬间，过了就不认。 |
+| `handOffFocusReturn(target, now)` | 函数 | 37 | 命令面板执行命令时调：面板一收，焦点没处可去；紧接着打开的对话框、设置页（撤回中心之类）认这个「打开面板前的焦点」当打开者，关上时还回去。 |
+| `pickOpener(active, body, now)` | 函数 | 45 | 打开那一刻记下的打开者：刚从命令面板交过来、还在页面上的优先；否则用当时的焦点，焦点落在页面本身（body）不算打开者。 |
+| `focusReturnTarget(opener, composer)` | 函数 | 57 | 关上时焦点还给谁：打开者还在就还它；已经卸下就退到当前对话的输入框；都没有就不动。 |
+| `currentOpener()` | 函数 | 66 | 浏览器里这一刻的打开者（给 useState 当初值）。 |
+| `returnFocusIfLost(opener)` | 函数 | 72 | 焦点落在页面本身（关掉的那层把焦点带走了）才还：给打开者，打开者没了给当前对话的输入框；别处接走了不抢。 |
+| `FenceEscape` | 类型 | 82 | 焦点从整页浮层里跑到背后时往哪拉：Shift+Tab 出了第一项（跑到前面）回最后一项， Tab 出了最后一项（跑到后面）回第一项，从浮层外面落到背后的给默认落点。 |
+| `fenceTarget(escape)` | 函数 | 84 |  |
+| `useFocusFence(rootRef, fallbackRef, allowSelector)` | 函数 | 103 | 直接画在窗口里、不走传送门的整页浮层（设置页）用：焦点不往背后跑。背后指同一个窗口容器里、浮层以外、allowSelector（标题栏）以外的地方；挂在 body 下的弹出层（命令面板、下拉、确认框）不拦。 |
+| `useOpenerFocus(initialRef)` | 函数 | 141 | 整页浮层（设置页）一打开焦点给 initialRef；关上时焦点丢了还给打开者，打开者没了给当前对话的输入框。 |
+| `Popover` | 常量 | 219 |  |
+| `Dialog` | 常量 | 220 |  |
 
 ### `src/components/preview/PreviewPane.tsx`
 
@@ -216,12 +228,18 @@
 | `skippedSummary(count)` | 函数 | 55 | 右栏汇总句：0 条 → '插件都启动了'；n 条 → '{n} 个，清单在下面'。 |
 | `openFileFailureText(buttonLabel, reason)` | 函数 | 61 | 打开出错的文件没成时那句：叫人再点的按钮名照眼前那个按钮写（停下页和详情里叫法不同）。 |
 | `isSafeModeLayout(view)` | 函数 | 65 |  |
-| `toDbRestoreView(status)` | 函数 | 116 | 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 |
-| `toRecoveryViews(status)` | 函数 | 122 | 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 |
-| `toRecoveryView(status)` | 函数 | 132 | 退档（上次可用配置、安全模式）或后台停下的那条；正常档在跑时返回 null。不管备份恢复：那条由 toDbRestoreView 另算，免得把安全模式和它的「回到正常启动」一起吞掉。 |
-| `dismissDbRestore(at)` | 函数 | 186 | 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 |
-| `useRecoveryViews(status)` | 函数 | 215 | 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了就重算，备份恢复那条当场收起。退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。 |
-| `useRecoveryView()` | 函数 | 225 | 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 |
+| `RestoreDismissal` | 接口 | 79 | 点过「知道了」的那次恢复不再出横幅；下次真的又恢复过（时刻不同）还会再出。 thisRun 是这次窗口里刚点的（写设置没成也算数），saved 是设置里记着的（重开风也算数，0 表示没点过）； loading 为真时设置还没读回来，备份恢复那条先不出，免得重开风先闪一下再收起。 |
+| `readDismissedRestoreAt(values)` | 函数 | 86 | 设置值里取「点过知道了的那次恢复时刻」；没有、不是正的有限数都算没点过，回 0。 |
+| `shouldShowDbRestore(restoredAt, state)` | 函数 | 92 | 这次恢复要不要出横幅：设置还没读回来先不出；这次窗口里点过、或设置里记着同一个时刻，都不出。 |
+| `toDbRestoreView(status)` | 函数 | 143 | 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 |
+| `toRecoveryViews(status)` | 函数 | 151 | 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 |
+| `toRecoveryView(status)` | 函数 | 161 | 退档（上次可用配置、安全模式）或后台停下的那条；正常档在跑时返回 null。不管备份恢复：那条由 toDbRestoreView 另算，免得把安全模式和它的「回到正常启动」一起吞掉。 |
+| `saveDismissedRestore(at, patch)` | 函数 | 236 | 「知道了」写进设置，重开风也记得。写成回 true；没有口子、被拒、抛错都回 false，不往外抛、不提示：横幅这次已经收起，写不进去只是下次重开还会再说一遍。 |
+| `DismissalSettingsApi` | 接口 | 252 | 读设置的口子：启动时拉一次，之后跟着设置变化走（别处恢复默认、这边写成了都会推过来）。 |
+| `loadDismissedRestore(api, timeoutMs)` | 函数 | 263 | 启动时从设置里读「点过知道了的那次恢复」：读回来之前备份恢复那条先不出；读不出或过了 timeoutMs 还没回，都按没点过算照常出，不报错。晚到的结果照样记上。 |
+| `dismissDbRestore(at)` | 函数 | 284 | 「知道了」：把这一次恢复记成已看过，横幅当场收起；同时写进设置，重开风同一次恢复不再弹。 |
+| `useRecoveryViews(status)` | 函数 | 315 | 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了、设置读回来了都重算，备份恢复那条当场收起或放出。退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。 |
+| `useRecoveryView()` | 函数 | 325 | 窗口内所有 recovery 组件共用一份状态；初始未拉到或正常档都返回 null。 |
 
 ### `src/components/recovery/RecoveryBanner.tsx`
 
@@ -256,9 +274,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DispatchMembers({…})` | 函数 | 31 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
-| `DUTY_CROSS_NOTE` | 常量 | 497 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
-| `MemberHead({…})` | 函数 | 499 |  |
+| `DispatchMembers({…})` | 函数 | 32 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
+| `DUTY_CROSS_NOTE` | 常量 | 498 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
+| `MemberHead({…})` | 函数 | 500 |  |
 
 ### `src/components/settings/DispatchRules.tsx`
 
@@ -346,7 +364,9 @@
 | --- | --- | --- | --- |
 | `listViewFrom(value)` | 函数 | 55 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
 | `keyStateText(key)` | 函数 | 83 |  |
-| `ModelServices()` | 函数 | 120 |  |
+| `plainReason(raw, empty)` | 函数 | 97 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
+| `failureLine(what, error, next)` | 函数 | 116 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
+| `ModelServices()` | 函数 | 153 |  |
 
 ### `src/components/settings/plugin-deps.ts`
 
@@ -384,10 +404,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DISPATCH_INDEX` | 常量 | 74 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
-| `searchHits(index, query)` | 函数 | 191 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
-| `SettingsPageProps` | 接口 | 199 |  |
-| `SettingsPage({…})` | 函数 | 222 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
+| `DISPATCH_INDEX` | 常量 | 76 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
+| `searchHits(index, query)` | 函数 | 193 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
+| `SettingsPageProps` | 接口 | 201 |  |
+| `SettingsPage({…})` | 函数 | 224 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
 ### `src/components/settings/theme-settings.ts`
 
@@ -538,8 +558,9 @@
 | --- | --- | --- | --- |
 | `PalettePrompt` | 接口 | 14 | 要先填一项再执行的命令：填写这一步顶上那行写命令名（就是条目的名字），下面只留一个输入框。 submit 办成回 ''，面板关上；办不成回一句话，显示在输入框下面，改了输入就收起。 |
 | `PaletteItem` | 接口 | 20 | 面板里的一项：名字与菜单同名，键位真有才写。 |
-| `matchCommands(items, query)` | 函数 | 34 | 输入即筛：名字开头 > 名字里有 > 别名里有；同一档里保持登记顺序。 |
-| `CommandPalette({…})` | 函数 | 62 |  |
+| `PaletteKeys({…})` | 函数 | 37 | 底下一行写怎么用：普通人不知道能用方向键和 Esc（挑刺第二轮第 12 条）。看得见的那行用箭头符号，读屏念不顺，另给一句整话；搜索框用 aria-describedby 指过来，一进面板就念。 |
+| `matchCommands(items, query)` | 函数 | 47 | 输入即筛：名字开头 > 名字里有 > 别名里有；同一档里保持登记顺序。 |
+| `CommandPalette({…})` | 函数 | 75 |  |
 
 ### `src/components/status/dispatch-commands.ts`
 
@@ -739,8 +760,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HostCommandUnavailableError` | 类 | 5 | 宿主给插件的派活命令通道：只负责转发和保留宿主侧白名单校验，不认 task-board 的测试钩子、不拼业务命令、不写插件文案。 |
-| `dispatchCommand(op, payload)` | 函数 | 13 | op 单独传，payload 里的同名字段永远盖不掉它。 |
+| `HostCommandUnavailableError` | 类 | 6 | 只有界面没接上外壳的传话口子时才会碰到：重启风会重新接上，所以下一步写重启。 |
+| `dispatchCommand(op, payload)` | 函数 | 14 | op 单独传，payload 里的同名字段永远盖不掉它。 |
 
 ### `src/host/contracts/health.ts`
 
@@ -1061,13 +1082,14 @@
 | `useHostConnected()` | 函数 | 83 | 跟基座连上没有：装上时问一次初值，之后跟连接变化；插件不读 window.fengApp。 |
 | `useRequiredService(ref)` | 函数 | 104 | 插件定义里 requires 写了的服务：装上时一定有。 |
 | `useFocusTarget(prefix)` | 函数 | 113 | 等着落焦点的目标里前缀对得上的那个（去掉前缀后的部分）；焦点落好或找不到目标时调 done。 |
-| `PageEntry` | 接口 | 263 | 整页工作区一页：哪份贡献、叫什么。 |
-| `usePages()` | 函数 | 270 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
-| `PageSlot({…})` | 函数 | 284 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
-| `Slot({…})` | 函数 | 292 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
-| `RegionBadge({…})` | 函数 | 325 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
-| `PageBadge({…})` | 函数 | 356 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
-| `RootBoundary` | 类 | 389 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
+| `Fault({…})` | 函数 | 138 | 出错提示：说哪块坏了、别的还能用、点哪里继续，每种样子都带「重试」。出错代号不往界面上印，只记在 data-fault-code 上给测试和排查读；技术细节进日志。 |
+| `PageEntry` | 接口 | 275 | 整页工作区一页：哪份贡献、叫什么。 |
+| `usePages()` | 函数 | 282 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
+| `PageSlot({…})` | 函数 | 296 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
+| `Slot({…})` | 函数 | 304 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
+| `RegionBadge({…})` | 函数 | 337 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
+| `PageBadge({…})` | 函数 | 368 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
+| `RootBoundary` | 类 | 401 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
 
 ### `src/host/runtime.ts`
 
@@ -1094,6 +1116,9 @@
 | `MEDIUM_MIN` | 常量 | 4 |  |
 | `effectiveLayoutWidth(cssWidth, textScale)` | 函数 | 7 | 等效布局宽度只按文字缩放折算，系统 DPI 不进这条公式（规范 3.4）。 |
 | `layoutForWidth(cssWidth, textScale)` | 函数 | 11 |  |
+| `MeasuredText` | 接口 | 20 | 量截断用的几样：页面上的元素都有，单测里给假的。 |
+| `truncatedTitle(element)` | 函数 | 29 | 文字被截断（一行省略号、或溢出被藏起）时悬停要显示的全文；没截断、没字回 null。差 1 像素以内算没截断。 |
+| `attachTruncationTitles(root, selector)` | 函数 | 42 | 给一块区域里会被截断的文字补悬停全文：指针移到 selector 命中的元素上时量一次，截断了写 title，窗口放宽后不再截断就撤掉。自己带 title 的元素不动。返回解绑函数。 |
 
 ### `src/lib/utils.ts`
 

@@ -26,15 +26,15 @@
 发出的事件（`ctx.emit`）：
 
 - `dispatch/notice`（`server/index.mjs:211`）
-- `task-board/state`（`server/index.mjs:304`）
-- `task-board/log`（`server/index.mjs:327`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:583`）
+- `task-board/state`（`server/index.mjs:325`）
+- `task-board/log`（`server/index.mjs:348`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:604`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:551`）
-- `usage/updated`（`server/index.mjs:600`）
-- `groups/session-deleted`（`server/index.mjs:629`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:572`）
+- `usage/updated`（`server/index.mjs:621`）
+- `groups/session-deleted`（`server/index.mjs:650`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -43,7 +43,7 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `RECENT_EVENT_LIMIT` | 常量 | 47 | 界面上看最近多少条事件；存档里全都留着。 |
-| `createCenterService({…})` | 函数 | 154 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
+| `createCenterService({…})` | 函数 | 156 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
 
 ### `center.mjs`
 

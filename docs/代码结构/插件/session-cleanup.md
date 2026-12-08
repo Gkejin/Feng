@@ -56,13 +56,14 @@
 | `CleanupDeleted` | 接口 | 27 | 清掉的一条：只记哪家，结果那行按程序说能不能还原。 |
 | `CleanupKept` | 接口 | 33 | 选了却没清的一条：清理脚本按保护规则留下，原因只取第一句。 |
 | `CleanupState` | 接口 | 39 |  |
-| `useCleanup()` | 函数 | 130 |  |
-| `startSessionCleanup(host)` | 函数 | 150 |  |
-| `toggleSelected(id)` | 函数 | 209 | 只挑风、Antigravity、Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 |
-| `setSelectedAll(selected)` | 函数 | 219 |  |
-| `cleanSelected(ids, retry)` | 函数 | 228 | 后端一遍演示、一遍真删；点一次按钮就走完两步。retry 是出错时让人再点的那个按钮。 |
-| `cleanCli(cli)` | 函数 | 247 | 汇总某一行的「全部删除」：只删这一家可清理的，走 cleanSome，和「清理选中的」一个做法。 |
-| `cleanAll()` | 函数 | 254 | 「全部删除」：后端 cleanAll 先演示一遍、再带 confirm 真删，点一次按钮就走完两步，不弹确认框。 |
+| `cleanupFailureText(what, raw, next)` | 函数 | 99 | 清理没成的那句：what 是「没能读到帮手对话列表：」这类开头，next 是「。重启风再试」这类下一步；原因里已经说了再试、稍后、重启，就不再补 next。 |
+| `useCleanup()` | 函数 | 160 |  |
+| `startSessionCleanup(host)` | 函数 | 183 |  |
+| `toggleSelected(id)` | 函数 | 242 | 只挑风、Antigravity、Marvis 的编号，一次命令只发这些；Claude 的对话永远不进参数。 |
+| `setSelectedAll(selected)` | 函数 | 252 |  |
+| `cleanSelected(ids, retry)` | 函数 | 261 | 后端一遍演示、一遍真删；点一次按钮就走完两步。retry 是出错时让人再点的那个按钮。 |
+| `cleanCli(cli)` | 函数 | 280 | 汇总某一行的「全部删除」：只删这一家可清理的，走 cleanSome，和「清理选中的」一个做法。 |
+| `cleanAll()` | 函数 | 287 | 「全部删除」：后端 cleanAll 先演示一遍、再带 confirm 真删，点一次按钮就走完两步，不弹确认框。 |
 
 ### `client/ui/SessionCleanup.tsx`
 

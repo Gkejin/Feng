@@ -25,32 +25,32 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:942`）
+- `acp/state`（`center-wiring.mjs:933`）
 - `task-board/command`（`server/index.mjs:546`）
 - `acp/command`（`server/index.mjs:550`）
-- `plugin/log`（`server/index.mjs:596`）
-- `groups/command`（`server/index.mjs:1063`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `plugin/log`（`server/index.mjs:598`）
+- `groups/command`（`server/index.mjs:1065`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`center-wiring.mjs:269`）
-- `health/report`（`center-wiring.mjs:285`）
-- `worktrees/state`（`center-wiring.mjs:766`）
-- `shutdown/prepare`（`server/index.mjs:686`）
-- `dispatch/command`（`server/index.mjs:691`）
-- `groups/session-deleted`（`server/index.mjs:704`）
-- `session/env`（`server/index.mjs:708`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:711`）
-- `approvals/state`（`server/index.mjs:730`）
-- `acp/read-only`（`server/index.mjs:746`）
-- `acp/pause`（`server/index.mjs:787`）
-- `acp/state`（`server/index.mjs:818`）
-- `groups/state`（`server/index.mjs:863`）
-- `task-board/state`（`server/index.mjs:892`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1051`）
-- `member/attention`（`server/index.mjs:1088`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1092`）
-- `member/quota`（`server/index.mjs:1096`）
+- `dispatch/state`（`center-wiring.mjs:268`）
+- `health/report`（`center-wiring.mjs:284`）
+- `worktrees/state`（`center-wiring.mjs:765`）
+- `shutdown/prepare`（`server/index.mjs:688`）
+- `dispatch/command`（`server/index.mjs:693`）
+- `groups/session-deleted`（`server/index.mjs:706`）
+- `session/env`（`server/index.mjs:710`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:713`）
+- `approvals/state`（`server/index.mjs:732`）
+- `acp/read-only`（`server/index.mjs:748`）
+- `acp/pause`（`server/index.mjs:789`）
+- `acp/state`（`server/index.mjs:820`）
+- `groups/state`（`server/index.mjs:865`）
+- `task-board/state`（`server/index.mjs:894`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1053`）
+- `member/attention`（`server/index.mjs:1090`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1094`）
+- `member/quota`（`server/index.mjs:1098`）
 
 ## 文件
 
@@ -79,13 +79,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `statusEntries(output)` | 函数 | 135 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
-| `planDuty(configured, failed)` | 函数 | 153 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
-| `planRequest(card, task, {…})` | 函数 | 161 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
-| `availableMemberIdsOf(registry, env)` | 函数 | 181 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `memorySlots(freeBytes)` | 函数 | 211 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 222 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | 254 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `statusEntries(output)` | 函数 | 134 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
+| `planDuty(configured, failed)` | 函数 | 152 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
+| `planRequest(card, task, {…})` | 函数 | 160 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
+| `availableMemberIdsOf(registry, env)` | 函数 | 180 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
+| `memorySlots(freeBytes)` | 函数 | 210 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 221 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | 253 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 

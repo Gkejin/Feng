@@ -60,12 +60,13 @@
 | `CopiedKind` | 类型 | 21 | 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 |
 | `ConnectionState` | 接口 | 23 |  |
 | `EXTENSIONS_PAGE` | 常量 | 55 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
-| `useConnection()` | 函数 | 70 |  |
-| `recheck()` | 函数 | 80 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
-| `copyExtensionsPage()` | 函数 | 105 |  |
-| `copyClientConfig(kind)` | 函数 | 110 | 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 |
-| `openExtensionFolder()` | 函数 | 117 |  |
-| `startConnection(host)` | 函数 | 126 |  |
+| `folderFailureText(raw)` | 函数 | 91 | 没打开扩展文件夹的那句：原因里已经说了怎么办就不再补，没说就请人再点一次那个按钮。 |
+| `useConnection()` | 函数 | 103 |  |
+| `recheck()` | 函数 | 113 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
+| `copyExtensionsPage()` | 函数 | 138 |  |
+| `copyClientConfig(kind)` | 函数 | 143 | 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 |
+| `openExtensionFolder()` | 函数 | 150 |  |
+| `startConnection(host)` | 函数 | 161 |  |
 
 ### `client/ui/GeminiConnect.tsx`
 

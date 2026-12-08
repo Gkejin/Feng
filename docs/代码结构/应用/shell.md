@@ -510,7 +510,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `PortableUpdateDeps` | 接口 | 143 |  |
 | `PortableUpdateService` | 接口 | 168 |  |
 | `createPortableUpdateService(deps)` | 函数 | 265 |  |
-| `refreshLauncher(portableRoot, programRoot)` | 函数 | 954 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
+| `refreshLauncher(portableRoot, programRoot)` | 函数 | 989 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
 
 ### `src/portable.ts`
 

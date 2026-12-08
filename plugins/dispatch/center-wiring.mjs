@@ -4,7 +4,6 @@
  * 拼成 createCenterDispatcher 要的那几样。只经服务和事件，不读别的插件的内部数据。
  */
 import { createCenterDispatcher } from './center-dispatch.mjs';
-import { createNotices } from './server/notices.mjs';
 import { collectDelivery, statusSummaryOf } from './delivery.mjs';
 import { memberFitDuty } from './member-fit.mjs';
 import { clockText } from './concurrency.mjs';
@@ -792,13 +791,6 @@ export function wireCenterDispatcher(deps) {
     }
   }
 
-  // 队列见底的提醒走通知块（server/notices.mjs）的同一个 emitNotice，种类 queue_low 在那登记；
-  // 这里只借它发事件，其余通知仍由本体那份 shared.notices 发。
-  const queueLowNotices = createNotices({
-    ctx: deps.ctx,
-    DISPATCH_NOTICE_EVENT: 'dispatch/notice',
-    PLUGIN_ID: 'dispatch',
-  });
   const dispatcher = createCenterDispatcher({
     // 点名风的件归内置派活还是交给派满风：设置每拍现读，读不到按关。
     takeFengPins: () => takesFengPinsFromSettings(ctx),
@@ -815,10 +807,9 @@ export function wireCenterDispatcher(deps) {
       }
       return total;
     },
-    notifyQueueLow: (text) => {
-      if (typeof deps.ctx?.emit !== 'function') return;
-      queueLowNotices.notifyQueueLow(String(text));
-    },
+    // 队列见底的提醒交给本体那份 shared.notices（server/index.mjs 传进来）：它带任务中心镜像，
+    // 才找得到最近派过活的对话。这里另建一份通知块会缺镜像，一调就抛错、弹「任务中心派活出错」提示条（2026-12-09）。
+    notifyQueueLow: (text) => deps.notifyQueueLow?.(String(text)),
     // 派活交回只按任务编号写，失联后的补交只认同一个会话（4801a32）：
     // 在这一层按任务号找回会话，带上会话号再交给任务中心。
     center: () => {

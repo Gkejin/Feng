@@ -576,6 +576,8 @@ export default async function apply(ctx, resources) {
         );
       });
     },
+    // 队列见底：走本体这份带任务中心镜像的通知块，发给最近派过活的那段对话。
+    notifyQueueLow: (text) => shared.notices.notifyQueueLow(text),
     dispatchRulesService: shared.planStart.dispatchRulesService,
     runningCountsByMember: shared.membersHealth.runningCountsByMember,
     limitOf: shared.planStart.limitOf,

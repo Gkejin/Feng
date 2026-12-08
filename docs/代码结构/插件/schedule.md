@@ -42,6 +42,24 @@
 | --- | --- | --- | --- |
 | `default()` | 函数 | 2 | iframe 入口留空：定时任务是进程内界面插件，在 client/ui/。 |
 
+### `client/ui/command-result.ts`
+
+定时任务的命令成没成：命令通道只回「送到了」，插件随后才写存档。没成时插件先推一条定时任务提示（带原因），再推清单；成了只推清单。所以这里按「等着的那条命令」认：先来定时任务提示就是没成，清单里看到效果就是成了。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ScheduleCommandOp` | 类型 | 9 | 定时任务的命令成没成：命令通道只回「送到了」，插件随后才写存档。没成时插件先推一条定时任务提示（带原因），再推清单；成了只推清单。所以这里按「等着的那条命令」认：先来定时任务提示就是没成，清单里看到效果就是成了。 |
+| `PendingCommand` | 接口 | 13 | 发出去、还在等结果的那条命令。 |
+| `CommandOutcome` | 类型 | 26 | 成了；或没成，带要写在表单里、那一条下面的整句。 |
+| `COMMAND_REPLY_TIMEOUT_MS` | 常量 | 29 | 等结果最多等多久：和命令通道一样等半分钟，到点还没认出来就请人看一眼清单。 |
+| `startCommand(op, id, schedules, failText)` | 函数 | 31 |  |
+| `failureText(failText, reason)` | 函数 | 43 | 没成那句：「没能保存定时任务：<原因>。再试一次」；原因末尾的句号不重复。 |
+| `outcomeFromState(command, schedules)` | 函数 | 49 | 清单推来时：看到这条命令的效果就算成了，没看到就接着等（回 null）。 |
+| `isScheduleFailureNotice(kind)` | 函数 | 66 | 定时任务插件报错的两种提示；别的提示（派活暂停、额度之类）跟这条命令无关。 |
+| `outcomeFromNotice(command, notice)` | 函数 | 71 | 提示推来时：等着结果的时候来了定时任务报错，就是这条没成，原因照提示写。 |
+| `outcomeFromError(command, reason)` | 函数 | 81 | 命令根本没送到（后台没连上、宿主拒了）。 |
+| `noReplyOutcome(command)` | 函数 | 86 | 等了半分钟还认不出成没成：不说「没成」，请人看一眼清单再决定要不要重来。 |
+
 ### `client/ui/cron-text.ts`
 
 定时任务的 cron 写法翻成一句人话：只认常见的几种，认不出的原样给出，不猜。
@@ -64,7 +82,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ScheduleCenter()` | 函数 | 66 |  |
+| `ScheduleCenter()` | 函数 | 78 |  |
 
 ### `client/ui/ScheduleDialog.tsx`
 

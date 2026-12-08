@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:42`）
-- `knowledge/log-error`（`server/index.mjs:799`）
+- `knowledge/log-error`（`server/index.mjs:814`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:927`）
+- `knowledge/command`（`server/index.mjs:942`）
 
 ## 文件
 
@@ -96,7 +96,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `KnowledgeCenter({…})` | 函数 | 129 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
+| `fileActionFailure(what, raw)` | 函数 | 44 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
+| `KnowledgeCenter({…})` | 函数 | 161 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
 
 ### `client/ui/KnowledgeDialog.tsx`
 

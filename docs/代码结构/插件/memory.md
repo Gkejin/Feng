@@ -129,8 +129,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MemorySyncClientsProps` | 接口 | 13 |  |
-| `MemorySyncClients({…})` | 函数 | 20 | 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 |
+| `syncReasonText(raw, empty)` | 函数 | 30 | 记忆插件回的原因可能是几段用「；」连起来的：逐段换成人话，重复的只留一段；空的写 empty。 |
+| `MemorySyncClientsProps` | 接口 | 48 |  |
+| `MemorySyncClients({…})` | 函数 | 55 | 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 |
 
 ### `client/ui/MemoryTools.tsx`
 

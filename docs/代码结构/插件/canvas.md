@@ -109,7 +109,8 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `ExportOutcome` | 接口 | 13 |  |
-| `ExportDialog({…})` | 函数 | 18 |  |
+| `exportFailureText(raw)` | 函数 | 44 | 导出没成的那句：原因里已经说了怎么办（再试、稍后、重启、换个…）就不再补，没说就请人再点一次。 |
+| `ExportDialog({…})` | 函数 | 51 |  |
 
 ### `client/ui/ImageNode.tsx`
 
