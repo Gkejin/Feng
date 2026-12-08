@@ -47,6 +47,13 @@ describe('提交钩子按暂存的绝对路径挑静态单测', () => {
     ]);
   });
 
+  it('外壳 src 下的文件加跑本体范围检查（新文件没登记当场拦下）', () => {
+    expect(copyAndStaticTests([abs('apps', 'shell', 'src', 'shell-log.ts')])).toEqual([
+      COPY + ' apps/shell/src/shell-log.ts',
+      'node scripts/check-shell-scope.mjs',
+    ]);
+  });
+
   it('apps/ui 下的文件只做文案检查，不出 vitest', () => {
     expect(copyAndStaticTests([abs('apps', 'ui', 'src', 'some-panel.ts')])).toEqual([
       COPY + ' apps/ui/src/some-panel.ts',
