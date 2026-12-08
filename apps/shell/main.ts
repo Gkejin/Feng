@@ -147,6 +147,7 @@ import {
   type SupervisedDaemon,
 } from './src/daemon';
 import { createPortableUpdateService } from './src/portable-update';
+import { createShellLog } from './src/shell-log';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
 import { createButlerSecretManager, createButlerSecretStore } from './src/butler-secrets';
@@ -860,11 +861,15 @@ const programRoot = resolveProgramRoot({
 // 打包后主程序在「程序」里时，上一级是便携根目录：启动器、「程序.新」都在那里。开发时和旧的平铺结构没有。
 const portableRoot = app.isPackaged ? portableRootOf(programRoot) : null;
 const launcherPath = portableRoot === null ? null : join(portableRoot, PORTABLE_LAYOUT.launcher);
+// 窗口壳日志：数据/缓存/日志/窗口壳-<日期>.log，和基座日志同目录；更新服务的结果和失败原因都写进来，
+// 打包后没有控制台，只 console.error 的话打包版里一个字都查不到。
+const shellLog = createShellLog(dataDirs.logs);
 const portableUpdate = createPortableUpdateService({
   programRoot,
   portableRoot,
   packaged: app.isPackaged,
   fallbackVersion: app.getVersion(),
+  log: shellLog,
   source: () =>
     typeof settingsValues['update.source'] === 'string' ? settingsValues['update.source'] : '',
   mode: () => (settingsValues['update.mode'] === 'manual' ? 'manual' : 'auto'),
@@ -3978,14 +3983,21 @@ async function updateFromCommandLine(): Promise<void> {
   try {
     const checked = await portableUpdate.check(true);
     if (checked.phase !== 'staged') {
-      console.error(`[命令行更新] 没换版：${checked.message}`);
+      shellLog(`[命令行更新] 没换版：${checked.message}`);
+      process.exit(1);
+    }
+    shellLog(`[命令行更新] 查到新版：${checked.message}`);
+    const state = await portableUpdate.apply();
+    if (state.phase === 'applying') {
+      shellLog(`[命令行更新] ${state.message}`);
+      setImmediate(() => quitApp());
       return;
     }
-    const state = await portableUpdate.apply();
-    console.error(`[命令行更新] ${state.message}`);
-    if (state.phase === 'applying') setImmediate(() => quitApp());
+    shellLog(`[命令行更新] 没换成：${state.message}`);
+    process.exit(1);
   } catch (error: unknown) {
-    console.error('[命令行更新] 出错', error);
+    shellLog('[命令行更新] 出错', error);
+    process.exit(1);
   }
 }
 
