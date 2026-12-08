@@ -74,9 +74,22 @@ async function readManifest(dir) {
   }
 }
 
+/** 「发布」里清单点名的完整包还在、且和清单记的校验值一致，才能拿来当底版。 */
+async function publishFullAvailable(publishDir, full) {
+  const path = join(publishDir, full.name);
+  try {
+    await stat(path);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return false;
+    throw error;
+  }
+  return (await sha256Of(path)) === full.sha256;
+}
+
 /**
  * 差量包的底版：「发布」里那份完整包对应的清单。上一版自带完整包就是它；上一版是纯差量测试版，
- * 就到「历史」里找完整包和它同一份的清单。找不到返回 null，这次改出完整包。
+ * 就到「历史」里找完整包和它同一份的清单；历史里的清单还要核对「发布」里那份完整包真在、校验值一致。
+ * 底版不可用就返回 null，这次重压完整包。
  * 差量包一律对着底版出，免得测试版一版接一版只对着上一版出：中间哪一版没装上，后面的差量包就用不上。
  */
 async function deltaBase(publishDir, previous) {
@@ -93,7 +106,8 @@ async function deltaBase(publishDir, previous) {
     if (
       manifest !== null &&
       manifest.deltaOnly !== true &&
-      manifest.full.sha256 === previous.full.sha256
+      manifest.full.sha256 === previous.full.sha256 &&
+      (await publishFullAvailable(publishDir, manifest.full))
     )
       return manifest;
   }
@@ -141,7 +155,8 @@ async function pruneHistory(historyRoot, keep) {
 /**
  * 把拼好的「程序」（含版本文件和「启动器/风.exe」）写成一版发布，放进 publishDir：
  * 完整包是「风」文件夹里的根目录启动器加整个「程序」，普通用户第一次下的就是它；差量包只装相对上一版变了的文件。
- * 传 deltaOnly: true 且找得到底版（「发布」里完整包对应的清单）时，跳过重压完整包、沿用底版的完整包，只出对着底版的差量包。
+ * 传 deltaOnly: true 且找得到底版（「发布」里完整包对应的清单，且那份完整包真在、校验值一致）时，
+ * 跳过重压完整包、沿用底版的完整包，只出对着底版的差量包；底版完整包不在了就照常重压，清单的 full 不指向不存在的文件。
  * 返回写好的清单。
  */
 export async function writeRelease({
@@ -175,7 +190,11 @@ export async function writeRelease({
   });
 
   const deltaName = base === null ? null : `Feng-${info.version}-from-${base.version}.zip`;
-  const skipFull = deltaOnly && base !== null && base.full.name !== deltaName;
+  const skipFull =
+    deltaOnly &&
+    base !== null &&
+    base.full.name !== deltaName &&
+    (await publishFullAvailable(publishDir, base.full));
 
   const fullName = `Feng-${info.version}-win-x64.zip`;
   let full;

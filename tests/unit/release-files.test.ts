@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -330,6 +331,54 @@ describe('出发布', () => {
         ),
       ).toBe(true);
     }
+  });
+
+  it('底版完整包从「发布」删掉后出测试版：历史里的底版不顶用，重压完整包且清单的 full 指向新文件', async () => {
+    const dir = work();
+    const built = join(dir, 'win-unpacked');
+    const publish = join(dir, '发布');
+
+    program(built, '1.0.0', at(1), 'code v1');
+    const v1 = await runWriteRelease({
+      programDir: built,
+      publishDir: publish,
+      info: { version: '1.0.0', builtAt: at(1), commit: '' },
+      notes: '',
+    });
+    program(built, '1.1.0', at(2), 'code v2');
+    const v2 = await runWriteRelease({
+      programDir: built,
+      publishDir: publish,
+      info: { version: '1.1.0', builtAt: at(2), commit: '' },
+      notes: '测试 2',
+      deltaOnly: true,
+    });
+    expect(v2.deltaOnly).toBe(true);
+    expect(existsSync(join(publish, v1.full.name))).toBe(true);
+    expect(existsSync(join(publish, '历史', '1.0.0-20261101T100000Z', v1.full.name))).toBe(true);
+
+    // 发布目录里的底版完整包被删掉，历史里还留着旧清单和旧 zip
+    rmSync(join(publish, v1.full.name));
+    expect(existsSync(join(publish, v1.full.name))).toBe(false);
+
+    program(built, '1.2.0', at(3), 'code v3');
+    const v3 = await runWriteRelease({
+      programDir: built,
+      publishDir: publish,
+      info: { version: '1.2.0', builtAt: at(3), commit: '' },
+      notes: '测试 3',
+      deltaOnly: true,
+    });
+    expect(v3.full.name).toBe('Feng-1.2.0-win-x64.zip');
+    expect(v3.full.sha256).not.toBe(v1.full.sha256);
+    expect(v3.deltaOnly).toBeUndefined();
+    expect(v3.delta).toBeNull();
+    expect(existsSync(join(publish, v3.full.name))).toBe(true);
+    expect(
+      createHash('sha256')
+        .update(readFileSync(join(publish, v3.full.name)))
+        .digest('hex'),
+    ).toBe(v3.full.sha256);
   });
 
   it('连续出多版纯差量测试版再出同版本正式版：差量连续衔接、不挤掉历史底版、正式版不破坏历史完整包', async () => {
