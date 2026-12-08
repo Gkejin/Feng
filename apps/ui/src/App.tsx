@@ -19,6 +19,7 @@ import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
 import { PluginPage } from './components/plugin-page/PluginPage';
 import { openPreviewUrl, startPreview } from './components/preview/store';
+import { currentOpener, handOffFocusReturn, type FocusReturn } from './components/preview/overlay';
 import {
   CommandFailureBanner,
   type CommandFailureView,
@@ -116,7 +117,7 @@ export function App() {
   const commandTable = useRuntimeState((state) => state.commands);
   const openPage = pages.find((page) => page.key === pageKey) ?? null;
   const [designPanel, setDesignPanel] = useState<DesignPanelSession | null>(null);
-  const designFocusReturn = useRef<HTMLElement | null>(null);
+  const designFocusReturn = useRef<FocusReturn | null>(null);
   // 命令面板里的命令是记住的函数，读设置要读最新的一份，所以另存一份引用。
   const settingsValues = useRef<Readonly<Record<string, unknown>>>({});
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -411,8 +412,8 @@ export function App() {
       setDeepLinkId(null);
       history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
     } else {
-      designFocusReturn.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // 从命令面板打开的，记的是面板交过来的「打开面板前的焦点」，不是已经收起的面板输入框。
+      designFocusReturn.current = currentOpener();
     }
     setDesignPanel(
       (current) =>
@@ -483,9 +484,12 @@ export function App() {
     setPaletteOpen(false);
     const target = paletteFocusReturn.current;
     paletteFocusReturn.current = null;
-    if (restoreFocus && target !== null) {
-      window.setTimeout(() => target.focus(), 0);
+    if (restoreFocus) {
+      if (target !== null) window.setTimeout(() => target.focus(), 0);
+      return;
     }
+    // 执行了命令：命令要是开了对话框或设置页（撤回中心之类），打开面板前的焦点就当它的打开者，关上时还回这里。
+    handOffFocusReturn(target);
   };
 
   const closeSettings = (): void => {
@@ -505,7 +509,7 @@ export function App() {
       setSettingsOpen(true);
       return;
     }
-    // 从命令面板打开时记下的是面板的输入框，面板已经收起，就不还了。
+    // 记下的打开者已经卸下（比如那一条对话关了）就不还了。
     const target = designFocusReturn.current;
     designFocusReturn.current = null;
     if (target?.isConnected === true) window.setTimeout(() => target.focus(), 0);

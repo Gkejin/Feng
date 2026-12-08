@@ -19,6 +19,7 @@ import { UpdateRows } from '../update/UpdateRows';
 import { LoginItemRow } from './LoginItemRow';
 import { SettingsNav } from './SettingsNav';
 import { Slot } from '../../host/react';
+import { useFocusFence, useOpenerFocus } from '../preview/overlay';
 import './settings-page.css';
 
 /** 路径只留头尾，中段用省略号；完整路径仍保留在元素的悬停提示里。 */
@@ -258,7 +259,12 @@ export function SettingsPage({
   });
   const toastTimer = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const flashTimer = useRef<number | null>(null);
+
+  // 一打开焦点进搜索框，关上还给打开前的地方；开着时 Tab 不往背后跑，标题栏的窗口按钮照常能到。
+  useOpenerFocus(searchRef);
+  useFocusFence(rootRef, searchRef, '.titlebar');
 
   useEffect(() => {
     let active = true;
@@ -295,7 +301,8 @@ export function SettingsPage({
     [declarations],
   );
 
-  const locate = useCallback((key: string) => {
+  /** 滚到那一项并闪一下；moveFocus 为假时只滚不抢焦点（边打字边搜，字不能打进别的框）。 */
+  const locate = useCallback((key: string, moveFocus = true) => {
     const root = rootRef.current;
     if (root === null) return;
     const target = root.querySelector<HTMLElement>('[data-settings-key="' + key + '"]');
@@ -316,10 +323,12 @@ export function SettingsPage({
     }
     // 「去改上限」落点就是数字输入框；主题卡落点是单选按钮，跳过去后都能直接改。
     // 一项里有好几个按钮时，标了 data-deeplink-focus 的那个接焦点（比如关面板回来落在「边看边改」上）。
-    (
-      target.querySelector<HTMLElement>('[data-deeplink-focus]') ??
-      target.querySelector<HTMLElement>('input, select, button')
-    )?.focus({ preventScroll: true });
+    if (moveFocus) {
+      (
+        target.querySelector<HTMLElement>('[data-deeplink-focus]') ??
+        target.querySelector<HTMLElement>('input, select, button')
+      )?.focus({ preventScroll: true });
+    }
     target.classList.remove('is-flash');
     // 强制回流：连续命中同一项时动画也能重新播一遍。
     void target.offsetWidth;
@@ -340,7 +349,7 @@ export function SettingsPage({
 
   const modified = useMemo(() => modifiedSettingKeys(values), [values]);
 
-  // 搜索按名称与别名命中，命中后滚到第一项并闪一下；没命中给三条建议。
+  // 搜索按名称与别名命中，命中后滚到第一项并闪一下，焦点留在搜索框；回车才跳进那一项去改。没命中给三条建议。
   useEffect(() => {
     const term = query.trim().toLowerCase();
     if (term === '') {
@@ -357,7 +366,7 @@ export function SettingsPage({
     if (termChanged && onlyModified && !hits.some((item) => modified.has(item.key))) {
       setOnlyModified(false);
     }
-    const frame = window.requestAnimationFrame(() => locate(hits[0]!.key));
+    const frame = window.requestAnimationFrame(() => locate(hits[0]!.key, false));
     return () => window.cancelAnimationFrame(frame);
   }, [query, index, locate, onlyModified, modified]);
 
@@ -673,13 +682,22 @@ export function SettingsPage({
                 <path d="M16.5 16.5L21 21" />
               </svg>
               <input
+                ref={searchRef}
                 className="settings-search"
                 type="search"
                 data-testid="settings-search"
                 aria-label="搜索设置"
+                aria-keyshortcuts="Control+F"
                 placeholder="搜索设置"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                  const first = searchHits(index, query)[0];
+                  if (first === undefined) return;
+                  event.preventDefault();
+                  locate(first.key);
+                }}
               />
               {query !== '' ? (
                 <button
@@ -695,7 +713,7 @@ export function SettingsPage({
             </div>
             {matchCount !== null && matchCount > 0 ? (
               <span className="settings-match-count" data-testid="settings-match-count">
-                找到 {matchCount} 项
+                找到 {matchCount} 项，回车跳到第一项
               </span>
             ) : null}
             <button

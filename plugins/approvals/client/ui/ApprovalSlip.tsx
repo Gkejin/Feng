@@ -395,11 +395,12 @@ export function ApprovalSlip({
         )}
         {complete && !settled && (
           <div className="slip-actions">
+            {/* 键位写在按钮上看得见，读屏经 aria-keyshortcuts 念；按钮名照旧只是那几个字。 */}
             <button
               type="button"
               className={irreversible ? 'btn btn-danger' : 'btn btn-primary'}
               data-approve="true"
-              title={`${approveKey} ${primaryWord}`}
+              aria-keyshortcuts={approveKey === '' ? undefined : approveKey}
               disabled={busy}
               onClick={() => {
                 if (isDelete && irreversible) {
@@ -411,16 +412,18 @@ export function ApprovalSlip({
               }}
             >
               {primaryWord}
+              {approveKey === '' ? null : <kbd aria-hidden="true">{approveKey}</kbd>}
             </button>
             <button
               type="button"
               className="btn"
               data-safe-action="true"
-              title={`${rejectKey} ${asking ? (fields.length > 0 ? '不答' : '不同意') : '不允许'}`}
+              aria-keyshortcuts={rejectKey === '' ? undefined : rejectKey}
               disabled={busy}
               onClick={() => void submit(false)}
             >
               {asking ? (fields.length > 0 ? '不答' : '不同意') : '不允许'}
+              {rejectKey === '' ? null : <kbd aria-hidden="true">{rejectKey}</kbd>}
             </button>
             <input
               className="slip-reason"

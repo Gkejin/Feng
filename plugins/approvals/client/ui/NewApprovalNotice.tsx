@@ -1,9 +1,42 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { pendingCards, pendingPlans, useHost } from '@host';
+import { pendingCards, pendingPlans, serviceRef, useHost, useService } from '@host';
+import type { PendingTarget } from './pending-target';
 import { useQueue } from './session';
 
 /** 停手多久才出提示（规格 02 第 77 行）。 */
 const QUIET_MS = 3000;
+
+/** 任务中心对外的口子（名字和形状见任务中心 open-approval.ts 开头）；没装时是 undefined。 */
+const OPEN_APPROVAL = serviceRef<{ readonly open: (approvalId: string) => boolean }>(
+  'task-board.open-approval',
+);
+
+interface GoApproveDeps {
+  /** 任务中心的口子：有对话号的卡跳到那段对话，没有的在任务中心就地展开；办到了回 true。 */
+  readonly openApproval: ((approvalId: string) => boolean) | undefined;
+  readonly request: (focus: string) => void;
+  readonly show: () => void;
+  /** 签条已经在眼前时当场把焦点给它的安全按钮，不等时间线滚过去，焦点不掉到页面上。 */
+  readonly focusSlip: (approvalId: string) => void;
+}
+
+/**
+ * 「去批准」：和顶栏「待批准 N 件」同一个走法——卡先交任务中心（别的对话里的卡也跳得过去），
+ * 计划或任务中心没装时在时间线里定位；时间线定位后把焦点落在签条的安全按钮（不允许）上。
+ */
+export function goApprove(target: PendingTarget, deps: GoApproveDeps): void {
+  if (target.kind === 'card') deps.focusSlip(target.approvalId);
+  if (target.kind === 'card' && deps.openApproval?.(target.approvalId) === true) return;
+  deps.request(target.kind === 'card' ? `approval:${target.approvalId}` : `plan:${target.taskId}`);
+  deps.show();
+}
+
+function focusSlipSafeAction(approvalId: string): void {
+  document
+    .getElementById(`slip-${approvalId}`)
+    ?.querySelector<HTMLElement>('[data-safe-action]')
+    ?.focus();
+}
 
 /**
  * 在忙：正在输入框里打字（框里有字），或展开着某一步的改动。
@@ -24,6 +57,7 @@ function busy(): boolean {
 export function NewApprovalNotice() {
   const data = useQueue();
   const host = useHost();
+  const openApproval = useService(OPEN_APPROVAL);
   const cards = pendingCards(data);
   const plans = pendingPlans(data);
   const ids = useMemo(
@@ -90,7 +124,10 @@ export function NewApprovalNotice() {
   const card = cards.find((item) => item.approvalId === first);
   const plan = plans.find((item) => item.id === first);
   const title = card?.title ?? plan?.goal ?? '';
-  const focus = card !== undefined ? `approval:${card.approvalId}` : `plan:${plan?.taskId ?? ''}`;
+  const target: PendingTarget =
+    card !== undefined
+      ? { kind: 'card', approvalId: card.approvalId }
+      : { kind: 'plan', taskId: plan?.taskId ?? '' };
 
   return (
     <div className="approval-notice" role="status">
@@ -105,8 +142,12 @@ export function NewApprovalNotice() {
         type="button"
         className="link-btn"
         onClick={() => {
-          host.focus.request(focus);
-          host.layout.show('center');
+          goApprove(target, {
+            openApproval: openApproval === undefined ? undefined : (id) => openApproval.open(id),
+            request: (focus) => host.focus.request(focus),
+            show: () => host.layout.show('center'),
+            focusSlip: focusSlipSafeAction,
+          });
           setVisible(false);
           setQueued([]);
         }}

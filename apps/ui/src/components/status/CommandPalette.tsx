@@ -30,6 +30,19 @@ export interface PaletteItem {
 /** 没有匹配时举的例子：只写界面上一定有入口的几条。 */
 const HINTS = ['新对话', '设置', '任务中心', '通知'];
 
+/**
+ * 底下一行写怎么用：普通人不知道能用方向键和 Esc（挑刺第二轮第 12 条）。
+ * 看得见的那行用箭头符号，读屏念不顺，另给一句整话；搜索框用 aria-describedby 指过来，一进面板就念。
+ */
+export function PaletteKeys({ id }: { readonly id: string }) {
+  return (
+    <p className="command-palette-keys" id={id}>
+      <span aria-hidden="true">↑↓ 选 · 回车打开 · Esc 关闭</span>
+      <span className="sr-only">上下方向键选，回车打开，Esc 关闭</span>
+    </p>
+  );
+}
+
 /** 输入即筛：名字开头 > 名字里有 > 别名里有；同一档里保持登记顺序。 */
 export function matchCommands(
   items: readonly PaletteItem[],
@@ -81,6 +94,7 @@ export function CommandPalette({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const wasAsking = useRef(false);
   const listId = useId();
+  const keysId = `${listId}-keys`;
   const optionId = (index: number): string => `${listId}-${index}`;
 
   const matches = useMemo(() => matchCommands(items, query), [items, query]);
@@ -211,6 +225,7 @@ export function CommandPalette({
               aria-controls={listId}
               aria-activedescendant={current >= 0 ? optionId(current) : undefined}
               aria-autocomplete="list"
+              aria-describedby={keysId}
               placeholder="搜你想做的事，回车打开"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -279,10 +294,7 @@ export function CommandPalette({
               ))}
             </ul>
           )}
-          {/* 底下一行写怎么用：普通人不知道能用方向键和 Esc（挑刺第二轮第 12 条） */}
-          <p className="command-palette-keys" aria-hidden="true">
-            ↑↓ 选 · 回车打开 · Esc 关闭
-          </p>
+          <PaletteKeys id={keysId} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
