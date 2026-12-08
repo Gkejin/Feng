@@ -298,6 +298,27 @@ export default async function apply(ctx, resources) {
       }, delay) ?? null;
   }
 
+  /**
+   * 全部任务汇总报告按「件数加各状态件数」缓存，最多 60 秒重算一次：它要逐件拼 1700 多段文字，
+   * 每次心跳都重算时一次七十多毫秒，几个会话同时心跳就把事件循环占满（2026-12-09 实测）。
+   */
+  let reportsCache = null;
+  let reportsKey = '';
+  let reportsAt = 0;
+  function reportsOf(view) {
+    const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+    const counts = new Map();
+    for (const task of tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
+    const key = `${tasks.length}|${[...counts].sort().join(',')}`;
+    const nowAt = Date.now();
+    if (reportsCache === null || key !== reportsKey || nowAt - reportsAt > 60_000) {
+      reportsCache = buildTaskReports(view);
+      reportsKey = key;
+      reportsAt = nowAt;
+    }
+    return reportsCache;
+  }
+
   /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
   function emitState() {
     const view = center.view();
@@ -312,7 +333,7 @@ export default async function apply(ctx, resources) {
           lastResult,
           ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
-        reports: buildTaskReports(view),
+        reports: reportsOf(view),
         handoff: lastHandoff,
       },
     });

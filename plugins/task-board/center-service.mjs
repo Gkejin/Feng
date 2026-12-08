@@ -45,6 +45,8 @@ import { commitsIn } from './center/submit.mjs';
 
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
+/** 便宜探测之外最多隔多久整份重读一次：兜住只改任务行、不写事件的外部直写。 */
+const FULL_RELOAD_FALLBACK_MS = 10_000;
 
 /** 这些动作只改在岗记录这份 meta，没有任务改动也要写盘，重启后还在。 */
 const META_ONLY_ACTIONS = new Set(['commanderBeat']);
@@ -178,10 +180,42 @@ export function createCenterService({
   let metaRev;
   /** 上一次重读时库的便宜指纹（meta 的 rev、任务条数、rev 之和）：没变就不重建、不发事件。 */
   let lastFingerprint = null;
-  /** 重读存档：先比库里的便宜指纹（meta 的 rev、任务条数、各任务 rev 之和），没变就不重建、不发事件；
-   *  变了才重建内存里的中心（直写桥在后台写进库的任务要重读才看得见）；读不出来时留住现有内存。 */
-  function reload() {
+  /** 上一次重读时读到的最新事件序号：序号没变就说明库没动，跳过整份 load（只读快照的便宜探测）。 */
+  let lastProbeSeq = null;
+  /** 上一次整份重读的时间：不写事件的外部直写（只改任务行）探测看不出来，最多隔这么久整份重读一次兜底。 */
+  let lastFullLoadAt = null;
+  /** 只读最近一条事件的序号；读不出来回 null，调用方按「可能变了」处理。 */
+  function probeSeqNow() {
+    if (store === null) return null;
+    try {
+      const probe = store.recentEvents(1);
+      const latest = Array.isArray(probe) && probe.length > 0 ? probe[probe.length - 1] : null;
+      return latest !== null && Number.isFinite(Number(latest?.seq)) ? Number(latest.seq) : null;
+    } catch {
+      return null;
+    }
+  }
+  /** 重读存档：先做便宜探测（只读最近一条事件的序号），序号没变就整份 load 都不做、不重建、不发事件；
+   *  序号变了才整份重读、重建内存里的中心（直写桥在后台写进库的任务要重读才看得见）；读不出来时留住现有内存。
+   *  force=true 时跳过便宜探测、一定整份重读：写盘撞车后重跑动作前用，那一次必须拿到最新库。 */
+  function reload(force = false) {
     const wasBroken = storeBroken;
+    // 便宜探测：只读最近一条事件的序号。序号没变就说明自上次整份重读后库没动过，
+    // 整份 load（读并解析全部任务行）是这条只读快照的主要开销，跳过它状态命令就不再被库读拖住。
+    const probeSeq = probeSeqNow();
+    const fresh = lastFullLoadAt !== null && now() - lastFullLoadAt < FULL_RELOAD_FALLBACK_MS;
+    if (
+      !force &&
+      fresh &&
+      probeSeq !== null &&
+      lastProbeSeq !== null &&
+      probeSeq === lastProbeSeq &&
+      !storeBroken &&
+      center !== undefined
+    ) {
+      // 库没动：不整份重读、不重建 center、不读事件、不发状态。
+      return false;
+    }
     const before = center === undefined ? null : viewSignature(loaded.tasks, taskRevs, metaRev);
     let nextLoaded = { meta: null, tasks: [], skipped: [] };
     let nextRecent = [];
@@ -192,10 +226,12 @@ export function createCenterService({
     if (store !== null) {
       try {
         nextLoaded = store.load();
+        lastFullLoadAt = now();
         const fingerprint = fingerprintOf(nextLoaded);
         if (fingerprint === lastFingerprint && !storeBroken) {
           // 库没变：不重建 center、不读事件、不发状态。
           // 刚才是坏档（storeBroken）时不早退：这次读出来了要把坏档状态清掉，界面才能继续接改动。
+          lastProbeSeq = probeSeq;
           return false;
         }
         nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
@@ -212,6 +248,7 @@ export function createCenterService({
       return false;
     }
     lastFingerprint = nextFingerprint;
+    lastProbeSeq = probeSeq;
     loaded = nextLoaded;
     taskRevs = isRecord(nextLoaded?.taskRevs) ? { ...nextLoaded.taskRevs } : {};
     metaRev = Number.isFinite(nextLoaded?.metaRev) ? nextLoaded.metaRev : undefined;
@@ -320,7 +357,8 @@ export function createCenterService({
         }
         if (saved !== undefined && saved.ok === false) {
           // 别处先写了：重读库、在新状态上重跑这次动作，而不是拿旧内存把人家的覆盖掉。
-          reload();
+          // 这一趟必须拿到最新库，跳过便宜探测强制整份重读。
+          reload(true);
           continue;
         }
         // 写成了：本地行版本跟着往前走，下回条件写才对得上库。
@@ -332,7 +370,11 @@ export function createCenterService({
         }
         recent = [...recent, ...result.events].slice(-RECENT_EVENT_LIMIT);
         if (key !== '') appliedResults.set(key, result);
-        onChange(view(), result);
+        // 自己刚写的事件不算外部改动：探测序号跟上，下一条命令不必整份重读。
+        if (result.events.length > 0) lastProbeSeq = probeSeqNow() ?? lastProbeSeq;
+        // 插件的 onChange 不收参数、自己现算状态：不收参数时不白算一遍整份 view（1700 多件时一次几十毫秒）。
+        if (onChange.length === 0) onChange();
+        else onChange(view(), result);
         return result;
       }
       // 空动作不写盘、不惊动界面；重复请求的回执也记一下。

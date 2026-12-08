@@ -26,6 +26,11 @@ export interface CenterService {
   touchScheduler(actor: Actor): void;
   /** 服务收尾：置 disposed，异步核真/自动验收不再碰库；插件卸载时调。 */
   dispose(): void;
+  /**
+   * 重读库、重建内存中心：先做便宜探测（只读最近一条事件的序号），序号没变就跳过整份 load；
+   * force=true 跳过便宜探测、一定整份重读（写盘撞车后重跑动作前用）。返回这次有没有重建。
+   */
+  reload(force?: boolean): boolean;
   commanderTake(actor: Actor, input: unknown): ActionResult;
   commanderRelease(actor: Actor, input: unknown): ActionResult;
   commanderBeat(actor: Actor, input: unknown): ActionResult;
