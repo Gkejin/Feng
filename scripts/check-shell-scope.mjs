@@ -52,6 +52,7 @@ export const HOST_FILES = new Map([
   ['renderer-events', '底座：界面事件'],
   ['safe-storage', '安全底线：加密存取'],
   ['settings-client', '底座：设置存取'],
+  ['shell-log', '底层工具：窗口壳日志（更新失败落盘）'],
   ['start-menu', '系统行为：开始菜单入口'],
   ['startup-stage', '底座：启动阶段记录'],
   ['task-center-journal', '底座：任务中心离线补写'],
