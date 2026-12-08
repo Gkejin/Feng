@@ -30,6 +30,17 @@ function hintOf(page: Page): Locator {
   return page.locator('#composer-hint');
 }
 
+/**
+ * 连跑多个用例时全局快捷键可能被上一个实例占住，界面会多一条「快捷键被占用」提示条，
+ * 贴在状态栏上方、正好压住输入框区的按钮：点「关上」收掉再点，别让它挡点击。
+ */
+async function dismissShortcutNotice(page: Page): Promise<void> {
+  const notice = page.locator('.app-shortcut-notice');
+  if ((await notice.count()) === 0) return;
+  await notice.getByRole('button', { name: '关上' }).click();
+  await expect(notice).toHaveCount(0);
+}
+
 async function seed(page: Page): Promise<void> {
   await expect(page.locator(CONNECTED)).toBeVisible();
   await groups(page, {
@@ -268,6 +279,7 @@ test('点名不在岗成员时框下说清没人接，带去分工规则，不�
     await expect(hintOf(page)).not.toContainText('成员还在回话');
 
     // 点「去分工规则」：设置打开，分工规则那一行在视口里
+    await dismissShortcutNotice(page);
     await hintOf(page).getByRole('button', { name: '去分工规则' }).click();
     await expect(dialog).toBeVisible();
     const rulesRow = page.locator('[data-settings-key="dispatch.rules"]');

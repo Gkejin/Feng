@@ -142,6 +142,16 @@ async function readDebug(
   });
 }
 
+/**
+ * 连跑多个用例时全局快捷键可能被上一个实例占住，界面会多一条「快捷键被占用」提示条，
+ * 贴在状态栏上方、正好压住输入框区的按钮：点「关上」收掉再点，别让它挡点击。
+ */
+async function dismissShortcutNotice(page: Page): Promise<void> {
+  const notice = page.locator('.app-shortcut-notice');
+  if ((await notice.count()) === 0) return;
+  await notice.getByRole('button', { name: '关上' }).click();
+  await expect(notice).toHaveCount(0);
+}
 async function seedChat(page: Page): Promise<void> {
   await expect(page.locator(CONNECTED)).toBeVisible();
   await groups(page, {
@@ -162,6 +172,7 @@ async function seedChat(page: Page): Promise<void> {
 }
 
 async function expectOffDutyMention(page: Page): Promise<void> {
+  await dismissShortcutNotice(page);
   await page.getByRole('button', { name: '点名一个成员' }).click();
   const offDuty = page.locator('.mention-item.is-off-duty');
   await expect(offDuty).toHaveCount(1);
@@ -274,6 +285,7 @@ test('S34b2 截图：@ 浮层有一个不在岗的成员，浅深两色与两种
     app = launched.electronApp;
     const { page } = launched;
     await seedChat(page);
+    await dismissShortcutNotice(page);
     await page.getByRole('button', { name: '点名一个成员' }).click();
     const offDuty = page.locator('.mention-item.is-off-duty');
     await expect(offDuty).toHaveCount(1);
