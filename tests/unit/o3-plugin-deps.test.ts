@@ -31,8 +31,7 @@ const OPTIONAL_READS: Readonly<Record<string, readonly string[]>> = {
   groups: ['memory:compose'],
   // member-feng/server/index.mjs memoryHome：先走 reflect 再 try 取记忆文件夹在哪，取不到预览只列风自带的技能
   'member-feng': ['memory:compose'],
-  // member-marvis/server/index.mjs register：try 取不到就经 member-registry/command 消息登记
-  'member-marvis': ['member-registry:registry'],
+  // member-marvis 12-08 起把 member-registry:registry 写进 requires：只靠消息兜底登记时名单里一直没有 Marvis。
 };
 
 const NAME = String.raw`('[^']+'|"[^"]+"|[A-Z][A-Z0-9_]*)`;

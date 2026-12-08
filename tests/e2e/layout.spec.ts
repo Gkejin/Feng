@@ -128,7 +128,8 @@ test('1280 三栏并排，1024 右栏收抽屉，两档都不横滚', async () =
     await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'closed');
     expect(await noHorizontalScroll(page)).toBe(true);
 
-    const drawerButton = page.getByRole('button', { name: '等你处理，0 件' });
+    // 中栏右缘的抽屉条：任务中心 12-06 搬成整页后右栏是「对话概览」，按钮名随右栏和件数变，按抽屉条本身认。
+    const drawerButton = page.locator('.col-center button.rail');
     await drawerButton.click();
     await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'open');
     await page.keyboard.press('Escape');

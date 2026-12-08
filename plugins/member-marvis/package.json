@@ -15,7 +15,8 @@
       "service"
     ],
     "requires": [
-      "settings:service"
+      "settings:service",
+      "member-registry:registry"
     ],
     "slots": [],
     "permissions": [],

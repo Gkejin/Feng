@@ -1,5 +1,7 @@
 // 覆盖：全部
 import { expect, test } from '@playwright/test';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { launchApp } from './helpers/appWindow';
 
 /**
@@ -17,6 +19,16 @@ const GROUP_MEMBER_LABELS = ['风', 'Claude Code', 'Codex', 'Marvis'];
 /** 主界面出来后再等这么久：插件装载在握手之后陆续完成，不等就漏掉晚失败的那个。 */
 const SETTLE_MS = 5000;
 
+/** 数据文件夹「日志」下各份日志的全部行；目录还没建出来就当没有。 */
+function baseLogLines(dataDir: string | undefined): string[] {
+  if (dataDir === undefined) return [];
+  const dir = join(dataDir, '日志');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.log'))
+    .flatMap((name) => readFileSync(join(dir, name), 'utf8').split('\n'));
+}
+
 /** 通路自检写给主进程 stderr 的那行，只用来确认这条管道读得到，不参与失败判定。 */
 const PROBE_LINE = 'e2e 基座输出通路自检';
 
@@ -26,6 +38,7 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
   const {
     electronApp,
     page,
+    dataDir,
     stderrLines: lines,
     stderrRest,
   } = await launchApp({
@@ -49,7 +62,9 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.waitForTimeout(SETTLE_MS);
     // 最后半行也要算：基座猝死时那一行往往不带换行符。
-    const failures = [...lines, stderrRest()].filter((line) =>
+    // 装载器的告警写进数据文件夹「日志」下的基座日志，不一定上 stderr：两处一起认（2026-12-08 Marvis 插件
+    // 开机就「启动失败：ctx.fs is not a function」，只写在日志文件里，这条用例照样绿着）。
+    const failures = [...lines, stderrRest(), ...baseLogLines(dataDir)].filter((line) =>
       PLUGIN_NOT_STARTED.some((mark) => line.includes(mark)),
     );
     expect(failures, `基座报了 ${failures.length} 个插件没起来：\n${failures.join('\n')}`).toEqual(

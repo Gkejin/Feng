@@ -215,6 +215,10 @@ export default async function apply(ctx, resources) {
   const service = createMarvisService({
     driver,
     emit,
+    // 对话号落盘走宿主文件能力（ctx.fs）、数据目录取 resources.dataDir：不传进去服务里拿到的是空对象，
+    // 一开机就报「ctx.fs is not a function」，Marvis 插件整个起不来（2026-12-08 建群勾不到 Marvis）。
+    ctx,
+    resources,
     settings: () => ctx['settings:service'],
     // 每 2 秒看一次侧栏，最多等一小时；之前 10 毫秒 × 30 次只等 0.3 秒，回复没出来就收尾了。
     pollMs: 2000,
@@ -282,12 +286,10 @@ export default async function apply(ctx, resources) {
     }),
   );
 
+  // registered 只记「已直接登记进注册表」或「名单插件装好后补发过一次」。开机时名单插件可能比本插件晚装好，
+  // 这时先发的那条登记没人接；不能因为发过一次就记成已登记，否则名单插件装好后不再补发，建群勾不到 Marvis。
   let registered = false;
   const emitRegistration = () => {
-    if (registered) {
-      return;
-    }
-    registered = true;
     emit(MEMBER_REGISTRY_COMMAND_EVENT, {
       type: MEMBER_REGISTRY_COMMAND_EVENT,
       op: 'register',
@@ -312,7 +314,8 @@ export default async function apply(ctx, resources) {
   register();
   stops.push(
     ctx.on(PLUGIN_LOADED_EVENT, (event) => {
-      if (isRecord(event) && event['pluginId'] === 'member-registry') {
+      if (isRecord(event) && event['pluginId'] === 'member-registry' && !registered) {
+        registered = true;
         emitRegistration();
       }
     }),
