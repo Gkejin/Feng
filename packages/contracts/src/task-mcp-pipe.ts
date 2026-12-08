@@ -411,12 +411,18 @@ export function isTaskMcpReadOnlyCommand(command: unknown): boolean {
   const payload = isRecord(command['payload']) ? command['payload'] : {};
   const op = payload['op'];
   if (op === 'state' || op === 'summary') return true;
-  // 任务中心里的 state（看现状）、lookup（按编号取）、finishedPage（翻已结束的页）也是只读。
+  // 任务中心里的 state（看现状）、lookup（按编号取）、finishedPage（翻已结束的页）、
+  // report（按 kind 现算一份报告全文）也是只读。
   return op === 'center' && CENTER_READ_ONLY_ACTIONS.has(String(payload['action']));
 }
 
 /** 任务中心里只查不改的动作。 */
-const CENTER_READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['state', 'lookup', 'finishedPage']);
+const CENTER_READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
+  'state',
+  'lookup',
+  'finishedPage',
+  'report',
+]);
 
 /**
  * 只续命、记进展、记用量的任务中心动作：不改任务状态，不往下推。

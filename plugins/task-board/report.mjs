@@ -83,7 +83,8 @@ export function buildDailyDiary(center, date = new Date()) {
   return { date: dateText, filename: `风-日记-${dateText}.md`, text: lines.join('\n') };
 }
 
-export function buildTaskReports(center, now = Date.now()) {
+/** 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 */
+export function buildReportStats(center, now = Date.now()) {
   const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
   const byMember = new Map();
   const byType = new Map();
@@ -95,7 +96,7 @@ export function buildTaskReports(center, now = Date.now()) {
     addRow(byMember, memberKey, task, now);
     addRow(byType, task.taskType || '未分类', task, now);
   }
-  const stats = {
+  return {
     byMember: [...byMember].map(([name, row]) => ({
       name,
       ...row,
@@ -103,6 +104,11 @@ export function buildTaskReports(center, now = Date.now()) {
     })),
     byType: [...byType].map(([name, row]) => ({ name, ...row, duration: duration(row.activeMs) })),
   };
+}
+
+export function buildTaskReports(center, now = Date.now()) {
+  const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
+  const stats = buildReportStats(center, now);
   const accepted = tasks.filter((task) => task.status === 'accepted');
   const lines = [
     '# 全部任务汇总',

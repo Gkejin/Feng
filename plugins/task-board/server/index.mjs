@@ -18,7 +18,7 @@ import {
 import { createCenterService } from '../center-service.mjs';
 import { isFinishedTask, nextWatchDeadline } from '../center.mjs';
 import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
-import { buildTaskReports, buildDailyDiary } from '../report.mjs';
+import { buildReportStats, buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
 import {
   DISPATCH_SERVICE,
@@ -298,27 +298,6 @@ export default async function apply(ctx, resources) {
       }, delay) ?? null;
   }
 
-  /**
-   * 全部任务汇总报告按「件数加各状态件数」缓存，最多 60 秒重算一次：它要逐件拼 1700 多段文字，
-   * 每次心跳都重算时一次七十多毫秒，几个会话同时心跳就把事件循环占满（2026-12-09 实测）。
-   */
-  let reportsCache = null;
-  let reportsKey = '';
-  let reportsAt = 0;
-  function reportsOf(view) {
-    const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-    const counts = new Map();
-    for (const task of tasks) counts.set(task.status, (counts.get(task.status) ?? 0) + 1);
-    const key = `${tasks.length}|${[...counts].sort().join(',')}`;
-    const nowAt = Date.now();
-    if (reportsCache === null || key !== reportsKey || nowAt - reportsAt > 60_000) {
-      reportsCache = buildTaskReports(view);
-      reportsKey = key;
-      reportsAt = nowAt;
-    }
-    return reportsCache;
-  }
-
   /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
   function emitState() {
     const view = center.view();
@@ -333,7 +312,8 @@ export default async function apply(ctx, resources) {
           lastResult,
           ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
-        reports: reportsOf(view),
+        // 三份全文不再随状态广播和每条管道回包发：这里只留统计，全文按 kind 用 report 命令现算。
+        reports: { stats: buildReportStats(view) },
         handoff: lastHandoff,
       },
     });
@@ -542,6 +522,28 @@ export default async function apply(ctx, resources) {
         total: all.length,
         // 给了编号只回这几件的全量字段；没给就回全部任务（含已结束的）。
         tasks: wanted === null ? all : all.filter((task) => wanted.includes(task.id)),
+      };
+      rememberReceipt(lastResult);
+      return;
+    } else if (action === 'report') {
+      // 三份全文按需取：按 kind 现算一份，回执走和 finishedPage / lookup 同一条路，不进状态广播的 reports。
+      center.touchScheduler(actor);
+      const kind = str(input['kind']);
+      const full = buildTaskReports(center.view());
+      const report =
+        kind === 'handoff'
+          ? full.handoff
+          : kind === 'changes'
+            ? full.changes
+            : kind === 'diary'
+              ? full.diary
+              : undefined;
+      lastResult = {
+        requestId: str(record['requestId']),
+        action,
+        ok: report !== undefined,
+        error: report === undefined ? 'kind 只能是 handoff / changes / diary' : '',
+        ...(report === undefined ? {} : { kind, report }),
       };
       rememberReceipt(lastResult);
       return;
