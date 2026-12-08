@@ -197,7 +197,9 @@ internal static class Launcher
         try
         {
             started = Start(verifyArgs);
-            reason = WaitHealthy(started, healthy, Seconds("FENG_LAUNCHER_HEALTH_SECONDS", 90));
+            // 新换上的文件第一次运行会被本机安全软件逐个扫描：2026-12-09 实测同一份新版头一次起 113 秒、第二次 1.8 秒，
+            // 等 90 秒就把好好的新版判成起不来换回去了；放宽到 300 秒，真起不来的照样换回。
+            reason = WaitHealthy(started, healthy, Seconds("FENG_LAUNCHER_HEALTH_SECONDS", 300));
         }
         catch (Exception error)
         {

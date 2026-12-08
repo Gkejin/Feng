@@ -33,7 +33,8 @@ const skipChecks = process.argv.includes('--跳过检查');
 const testBuild = process.argv.includes('--测试版');
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = rootManifest.version;
-const SMOKE_TIMEOUT_MS = 90_000;
+// 新出的文件头一次运行会被本机安全软件扫描（2026-12-09 实测头一次 113 秒、第二次 1.8 秒），90 秒不够。
+const SMOKE_TIMEOUT_MS = 300_000;
 const BUSY_RETRY_TIMES = 3;
 const BUSY_RETRY_DELAY_MS = 5_000;
 /**
