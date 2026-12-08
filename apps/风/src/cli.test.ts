@@ -1886,6 +1886,7 @@ describe('命令行挂任务中心', () => {
       ptcRuntime?: PtcRuntime;
       setIntervalFn?: typeof globalThis.setInterval;
       clearIntervalFn?: typeof globalThis.clearInterval;
+      sleepFn?: (ms: number) => Promise<void>;
       gitRun?: (args: string[]) => Promise<string | undefined>;
       prepareWorkspace?: (
         taskId: string,
@@ -1921,6 +1922,7 @@ describe('命令行挂任务中心', () => {
         ...(options.clearIntervalFn === undefined
           ? {}
           : { clearIntervalFn: options.clearIntervalFn }),
+        ...(options.sleepFn === undefined ? {} : { sleepFn: options.sleepFn }),
         // 交回前那条 git 采集在单测里走假命令，别去读真仓库。
         gitRun: options.gitRun ?? fakeGit(),
         ...(options.prepareWorkspace === undefined
@@ -2695,6 +2697,71 @@ describe('命令行挂任务中心', () => {
       bridge.calls.find((call) => call.payload.action === 'requeue')?.payload.input,
     ).toMatchObject({ taskId: 't12', reason: '开工登记超时' });
     expect(lines.join('\n')).toContain('开工登记超时');
+  });
+
+  it('交回没回话：隔一会儿用同一请求号重发，回 ok 就算交上，不放回队里', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    let submits = 0;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit') {
+        bridge.calls.push(sent);
+        submits += 1;
+        // 前两次管道没回（任务中心忙），第三次照原请求号回执 ok。
+        if (submits < 3) return Promise.reject(new Error('风没回这条任务中心命令（等了 30 秒）'));
+        return Promise.resolve(taskReply(sent));
+      }
+      return rawSend(command);
+    };
+    const waits: number[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        sleepFn: (ms) => {
+          waits.push(ms);
+          return Promise.resolve();
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    const submitCalls = bridge.calls.filter((call) => call.payload.action === 'submit');
+    expect(submitCalls).toHaveLength(3);
+    expect(new Set(submitCalls.map((call) => call.payload.requestId)).size).toBe(1);
+    expect(waits.slice(0, 2)).toEqual([5_000, 15_000]);
+    expect(actionsOf(bridge.calls)).not.toContain('requeue');
+  });
+
+  it('交回一直没交上：收尾标卡住带上交回摘要，不按会话中断放回重做', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    bridge.sendCommand = (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action === 'submit') {
+        bridge.calls.push(sent);
+        return Promise.reject(new Error('风没回这条任务中心命令（等了 30 秒）'));
+      }
+      return rawSend(command);
+    };
+    await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: bridge,
+        sleepFn: () => Promise.resolve(),
+      },
+    );
+
+    const actions = actionsOf(bridge.calls);
+    expect(actions.filter((action) => action === 'submit')).toHaveLength(4);
+    expect(actions).not.toContain('requeue');
+    const stuck = bridge.calls.find((call) => call.payload.action === 'stuck');
+    expect(String((stuck?.payload.input as { reason?: unknown } | undefined)?.reason)).toContain(
+      '做完了但交回没交上',
+    );
   });
 
   it('开工被别人占着（明确拒绝）不开工也不放回', async () => {

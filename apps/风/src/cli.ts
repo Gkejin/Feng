@@ -365,6 +365,8 @@ const HEARTBEAT_BACKOFF_MS = [30_000, 60_000, 120_000] as const;
 /** 开工那条命令任务库忙着没办成时重发几次、每次隔多久：写盘撞一下不该让这一轮白开。 */
 const START_ATTEMPTS = 3;
 const START_RETRY_MS = 400;
+/** 收尾命令（交回、报卡住、放回）没回话或任务库忙时，第几次重发前等多久；用完还不成就照旧落到「会话中断」。 */
+const SETTLE_RETRY_DELAYS_MS = [5_000, 15_000, 45_000] as const;
 /** 这些失败是「任务库这会儿忙」，不是「这件领不到」：等半拍重发同一件事。 */
 const TRANSIENT_TASK_ERRORS = ['别处刚改过这件', '任务没存进任务库'] as const;
 
@@ -1113,6 +1115,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let taskNoLongerOurs = '';
   /** 交回（submit）已经发出去还没回：这时收到关停不再放回，免得把交上去的又放回队里。 */
   let taskSettling = false;
+  /** 做完了、交回却一直没交上时的交回摘要：会话收尾时标卡住带上它，不按「会话中断」放回重做。 */
+  let unsentSubmitSummary = '';
   /**
    * 风应用拒过的动作：只停用这一个，桥留着给别的动作（版本旧时心跳、交回全被拒，会话照常做完）。
    */
@@ -2047,6 +2051,37 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
 
   /**
+   * 收尾命令（交回、报卡住、放回）：管道没回话、任务库忙时隔 5/15/45 秒用同一个请求号重发，
+   * 任务中心按请求号只记一次，先前那条其实落了库的也不会记两遍。只发一次的话，任务中心一慢交回就丢，
+   * 整件挂在「进行中」没人知道（2026-12-09 t1794、t1795、t1796 做完交不上，挂了 40 分钟才被看出来）。
+   */
+  const sendSettleCommand = async (
+    action: string,
+    input: Record<string, unknown>,
+  ): Promise<TaskCommandResult> => {
+    const requestId = randomUUID();
+    for (let attempt = 0; ; attempt += 1) {
+      const last = attempt >= SETTLE_RETRY_DELAYS_MS.length;
+      try {
+        const sent = await sendTaskCommand(action, 'dispatcher', input, requestId);
+        if (sent.ok || last || !transientTaskError(sent.error)) return sent;
+      } catch (error) {
+        if (last) throw error;
+        log(
+          JSON.stringify({
+            type: 'task_board',
+            action,
+            ok: false,
+            retry: attempt + 1,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      }
+      await sleepFn(SETTLE_RETRY_DELAYS_MS[attempt] ?? 0);
+    }
+  };
+
+  /**
    * 收尾：回复里有「状态：做完／已完成／完成」就交回（改动清单按工作目录是共享主仓还是独立工作副本采集）；
    * 被关掉、请求超上限、上下文压不动这些程序自己判出来的中断照旧放回队里（重派有意义）；
    * 其余「没做完／未完成」、没写状态行的都标卡住，等主助手看过会话再决定，不再马上放回队里。
@@ -2113,7 +2148,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再重复发命令。
     taskSettling = true;
     try {
-      const sent = await sendTaskCommand(action, 'dispatcher', input);
+      const sent = await sendSettleCommand(action, input);
       if (action === 'submit' && !sent.ok) {
         // 需求改过了：任务中心已把 claim.version 对齐新版、状态仍在做，留给派满风按版本差补派新会话。
         // 这里不判卡住，会话照常收尾；标成卡住反而会让派满风把补派挡死。
@@ -2124,7 +2159,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           // 别的退回（改了写范围以外的文件等）：任务中心没接，别当成已收尾挂着不动，
           // 改标卡住，把退回原因和交回摘要一起交出去让调度看；标卡住也不成才落 finally 放回队里。
           const reason = `交回被退回：${sent.error === '' ? '任务中心没给原因' : sent.error}；交回摘要：${statusLine}`;
-          const fallback = await sendTaskCommand('stuck', 'dispatcher', { reason });
+          const fallback = await sendSettleCommand('stuck', { reason });
           taskSettled = fallback.ok;
         }
       } else {
@@ -2133,7 +2168,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         taskSettled = !isTaskActionRefused(sent);
       }
     } catch (error) {
-      // 桥出错（库被占、读不出来）：留给 finally 按「会话中断」放回队里，别让这件一直挂在做上。
+      // 桥出错（库被占、读不出来），重发几次也没成：留给 finally 收尾，别让这件一直挂在做上。
+      // 做完了的记下交回摘要：finally 标卡住带上它，主助手看了就能验收，不会被当成中断放回队里重做一遍。
+      if (action === 'submit') unsentSubmitSummary = statusLine;
       log(
         JSON.stringify({
           type: 'task_board',
@@ -2542,7 +2579,12 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 起过活却没走到收尾（异常、被掐）：放回队里，别让这件一直挂在做上。已不归本会话的不放回。
     if (taskStarted && !taskSettled && taskNoLongerOurs === '') {
       try {
-        const sent = await sendTaskCommand('requeue', 'dispatcher', { reason: '会话中断' });
+        const sent =
+          unsentSubmitSummary === ''
+            ? await sendSettleCommand('requeue', { reason: '会话中断' })
+            : await sendSettleCommand('stuck', {
+                reason: `做完了但交回没交上（任务中心没回话），请看交回和提交后验收：${unsentSubmitSummary}`,
+              });
         // 交回、卡住、放回全被风应用拒了：这件的结果只留在会话记录里。
         if (!sent.ok)
           log(
