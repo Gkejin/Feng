@@ -28,6 +28,7 @@ import {
   worktreesCommand,
   type StoreApi,
 } from '@host';
+import { DETAIL_LOADING, detailFromState, type DetailView } from './line-diff';
 import { msUntilNextDeadline } from './undo-clock';
 import {
   CHECKPOINT_SENT_NOTICE,
@@ -113,6 +114,73 @@ export function mergeUndoPage<T extends { readonly id: string }>(
   return [...head, ...page];
 }
 
+/**
+ * 「看完整差异」展开的那块：在读、读不到、按行对比三种样子。没变的行折着，点「没变的 N 行」展开；
+ * 加减号读屏不念，另给一句只念不显示的「加上」「删去」。
+ */
+function UndoDiff({
+  id,
+  view,
+  onRetry,
+}: {
+  readonly id: string;
+  readonly view: DetailView;
+  readonly onRetry: () => void;
+}) {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set());
+  if (view.kind === 'loading') {
+    return (
+      <p id={id} className="undo-muted" role="status">
+        {DETAIL_LOADING}
+      </p>
+    );
+  }
+  if (view.kind === 'failed') {
+    return (
+      <p id={id} className="undo-error" role="alert">
+        {view.reason}
+        {view.retry === true ? (
+          <button className="link-btn" type="button" onClick={onRetry}>
+            再读一次
+          </button>
+        ) : null}
+      </p>
+    );
+  }
+  return (
+    <div id={id} className="undo-diff" role="region" aria-label="完整差异" tabIndex={0}>
+      {view.created ? <p className="undo-diff-note">改之前没有这个文件，下面都是加上的行</p> : null}
+      <ol className="undo-diff-lines">
+        {view.blocks.flatMap((block) =>
+          block.kind === 'fold' && !unfolded.has(block.start)
+            ? [
+                <li key={`fold-${block.start}`} className="undo-diff-fold">
+                  <button
+                    className="link-btn"
+                    type="button"
+                    onClick={() => setUnfolded((open) => new Set(open).add(block.start))}
+                  >
+                    没变的 {block.lines.length} 行
+                  </button>
+                </li>,
+              ]
+            : block.lines.map((line, index) => (
+                <li key={block.start + index} className={`undo-diff-line is-${line.kind}`}>
+                  <span className="undo-diff-mark" aria-hidden="true">
+                    {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ''}
+                  </span>
+                  {line.kind === 'same' ? null : (
+                    <span className="sr-only">{line.kind === 'added' ? '加上：' : '删去：'}</span>
+                  )}
+                  <span className="undo-diff-text">{line.text}</span>
+                </li>
+              )),
+        )}
+      </ol>
+    </div>
+  );
+}
+
 export function UndoCenter() {
   const workspace = useService(WORKSPACE);
   const data = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE);
@@ -135,6 +203,11 @@ export function UndoCenter() {
     [],
   );
   const [undoPreview, setUndoPreview] = useState<WorktreeUndoPreview | null>(null);
+  // 「看完整差异」同一时间只开一条：记着开的是哪条、展开区现在什么样；回包按编号对上才用。
+  const [detail, setDetail] = useState<{ readonly id: string; readonly view: DetailView } | null>(
+    null,
+  );
+  const detailOpen = useRef('');
   // 撤回前先就地确认：点「撤回…」露出后果和「确认撤回」，同一时刻只确认一条。
   const [confirming, setConfirming] = useState('');
   const [taskFilter, setTaskFilter] = useState('');
@@ -206,7 +279,10 @@ export function UndoCenter() {
         if (parsedWorktrees.state.undoPreview !== undefined) {
           setUndoPreview(parsedWorktrees.state.undoPreview);
         }
-        if (parsedWorktrees.state.errors.length > 0) {
+        // 看完整差异的回包只落在展开区里：读不到的那句也写在那一条下面，不上面板顶。
+        const detailView = detailFromState(detailOpen.current, parsedWorktrees.state);
+        if (detailView !== null) setDetail({ id: detailOpen.current, view: detailView });
+        if (parsedWorktrees.state.errors.length > 0 && parsedWorktrees.state.op !== 'undoDetail') {
           const failed = OP_FAILED[parsedWorktrees.state.op] ?? '工作副本没能办完这一步';
           setError(`${failed}：${parsedWorktrees.state.errors.join('；')}`);
         }
@@ -276,6 +352,31 @@ export function UndoCenter() {
       setLoadingOlder(false);
       setError(`没能读到更早的撤回记录：${messageOf(failure)}。再点一次试试`);
     }
+  };
+
+  /** 读这条的前后全文：回包经状态事件到，按编号对上才落进展开区；命令本身发不出去时在展开区说，能再读一次。 */
+  const loadDetail = async (item: WorktreeUndoItem): Promise<void> => {
+    detailOpen.current = item.id;
+    setDetail({ id: item.id, view: { kind: 'loading' } });
+    try {
+      await worktreesCommand({ op: 'undoDetail', id: item.id });
+    } catch (failure: unknown) {
+      if (detailOpen.current !== item.id) return;
+      setDetail({
+        id: item.id,
+        view: { kind: 'failed', reason: `没能读到完整内容：${messageOf(failure)}`, retry: true },
+      });
+    }
+  };
+
+  /** 「看完整差异」和「收起」是同一个按钮：开着的这条再点就收起，点别的条就换成那条。 */
+  const toggleDetail = (item: WorktreeUndoItem): void => {
+    if (detailOpen.current === item.id) {
+      detailOpen.current = '';
+      setDetail(null);
+      return;
+    }
+    void loadDetail(item);
   };
 
   const previewCheckpoint = async (item: WorktreeCheckpointItem): Promise<void> => {
@@ -529,6 +630,26 @@ export function UndoCenter() {
                       改之前：{item.beforePreview === '' ? '没有这个文件' : item.beforePreview}
                     </p>
                     <p className="undo-preview">改之后：{item.afterPreview}</p>
+                    {canUndo ? (
+                      <button
+                        className="link-btn undo-diff-toggle"
+                        type="button"
+                        data-testid="worktree-undo-diff"
+                        aria-expanded={detail?.id === item.id}
+                        aria-controls={detail?.id === item.id ? `undo-diff-${item.id}` : undefined}
+                        onClick={() => toggleDetail(item)}
+                      >
+                        {detail?.id === item.id ? '收起' : '看完整差异'}
+                      </button>
+                    ) : null}
+                    {canUndo && detail?.id === item.id ? (
+                      <UndoDiff
+                        key={item.id}
+                        id={`undo-diff-${item.id}`}
+                        view={detail.view}
+                        onRetry={() => void loadDetail(item)}
+                      />
+                    ) : null}
                   </>
                 )}
                 {waiting ? (

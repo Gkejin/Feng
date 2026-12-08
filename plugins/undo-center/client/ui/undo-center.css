@@ -89,6 +89,91 @@
   font-size: var(--text-caption);
 }
 
+/* 看完整差异：就地展开在这一条下面的按行对比。最高 40vh 自己滚；等宽字、保留换行，长行横着滚、不折行。
+   删的行红底前写「−」、加的行绿底前写「+」，跟设置「和默认比」同一套颜色。
+   列表项的样式（.undo-list li、.undo-list span）会套到这里的行上，这里都用两级类名压过去。 */
+.undo-item-body .undo-diff-toggle {
+  justify-self: start;
+}
+
+.undo-item-body .undo-diff {
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.undo-diff .undo-diff-note {
+  padding: var(--space-1) var(--space-3);
+  color: var(--c-fg-muted);
+  font-family: var(--font-sans);
+}
+
+.undo-diff .undo-diff-lines {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+}
+
+.undo-diff .undo-diff-line {
+  display: grid;
+  grid-template-columns: var(--space-6) max-content;
+  align-items: baseline;
+  justify-content: start;
+  gap: 0;
+  min-height: calc(var(--text-sm) * var(--leading-sm));
+  padding: 0 var(--space-3) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--c-fg-muted);
+  white-space: pre;
+  transition: none;
+}
+
+.undo-diff .undo-diff-line.is-added {
+  background: var(--c-success-soft);
+  color: var(--c-fg);
+}
+
+.undo-diff .undo-diff-line.is-removed {
+  background: var(--c-danger-soft);
+  color: var(--c-fg);
+}
+
+.undo-diff .undo-diff-line span {
+  color: inherit;
+  font-size: var(--text-sm);
+}
+
+.undo-diff .undo-diff-line .undo-diff-mark {
+  color: var(--c-fg-subtle);
+  text-align: center;
+}
+
+.undo-diff .undo-diff-line.is-added .undo-diff-mark {
+  color: var(--c-success-fg);
+}
+
+.undo-diff .undo-diff-line.is-removed .undo-diff-mark {
+  color: var(--c-danger-fg);
+}
+
+.undo-diff .undo-diff-fold {
+  display: block;
+  padding: 0 0 0 var(--space-6);
+  border: 0;
+  border-radius: 0;
+  background: var(--c-surface-sunken);
+  font-family: var(--font-sans);
+}
+
 .undo-actions {
   display: flex;
   flex: 0 0 auto;
