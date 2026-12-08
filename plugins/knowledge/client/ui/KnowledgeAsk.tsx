@@ -1,5 +1,12 @@
-import { useId, useState, type FormEvent } from 'react';
-import { CHAT_COMPOSER, knowledgePassagesCommand, requestMemoryDraft, useService } from '@host';
+import { useEffect, useId, useState, type FormEvent } from 'react';
+import {
+  CHAT_COMPOSER,
+  knowledgePassagesCommand,
+  requestMemoryDraft,
+  useHost,
+  useService,
+} from '@host';
+import { askStatusLine, MODEL_SERVICES_TARGET, type SemanticStatus } from './ask-status';
 import {
   activeExclusions,
   EMPTY_STEPS,
@@ -31,26 +38,8 @@ export interface Passage {
 
 type FileAction = 'open' | 'reveal';
 
-export type SemanticStatus =
-  | { readonly state: 'off' }
-  | { readonly state: 'ready'; readonly total: number }
-  | { readonly state: 'indexing'; readonly done: number; readonly total: number }
-  | { readonly state: 'failed'; readonly reason: string };
-
-/** 这次按意思找用没用上，一句话告诉用户。 */
-export function semanticNote(status: SemanticStatus | null): string {
-  if (status === null || status.state === 'off') {
-    return '现在只按字面找。想按意思找，到设置的「模型服务」里选好「资料库按意思找用的模型」。';
-  }
-  if (status.state === 'ready') {
-    return `按字面和按意思一起找的（${status.total} 段笔记都整理好了）。`;
-  }
-  if (status.state === 'indexing') {
-    return `正在整理笔记，好按意思找（已整理 ${status.done}/${status.total} 段），这次先用整理好的部分。`;
-  }
-  // 原因里各自带着下一步（检查网络、重新保存密钥这类），这里只补一句这次是怎么找的。
-  return `没能按意思找：${status.reason}。这次先按字面找了。`;
-}
+// 按意思找的状态和那句话挪到 ask-status.ts，这里接着转出，原来从这里引的不用改。
+export { semanticNote, type SemanticStatus } from './ask-status';
 
 /** 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 */
 export function passageSource(passage: Passage): string {
@@ -96,7 +85,23 @@ export function KnowledgeAsk({
   /** 找不到时「换一个文件夹」：走全部资料页现有的换文件夹那一步。 */
   readonly onChangeFolder?: () => void;
 }) {
+  const host = useHost();
   const composer = useService(CHAT_COMPOSER);
+  // 进页就问一次现在按什么方式找（只查状态，不读资料、不调模型）；问不到就不出那一行，真搜时回包里还会带。
+  const [pageStatus, setPageStatus] = useState<SemanticStatus | null>(null);
+  useEffect(() => {
+    if (directory === '') return undefined;
+    let alive = true;
+    knowledgePassagesCommand({ directory, question: '', statusOnly: true }).then(
+      (found) => {
+        if (alive) setPageStatus(found.semantic);
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [directory]);
   // 上一次问的存在插件会话里：跳去管家、记忆再回来，问句和结果原样摆回。
   const last = useLastAsk();
   const [question, setQuestion] = useState(() => lastAsk()?.question ?? '');
@@ -121,6 +126,16 @@ export function KnowledgeAsk({
   // 每段的两个按钮同名，读屏说明指向那段的出处。
   const passageId = useId();
   const noFolder = directory === '';
+  // 搜索框下常驻那一行：搜过就照这次回包写，没搜过照进页问到的写。
+  const statusLine =
+    passages !== null
+      ? askStatusLine(semantic, true)
+      : askStatusLine(noFolder ? null : pageStatus, false);
+  // 去设置要先关掉资料库：它是对话框，盖在设置页上面。
+  const openModelServices = (): void => {
+    onNavigate?.();
+    host.navigation.request('settings', { targetId: MODEL_SERVICES_TARGET.targetId });
+  };
 
   async function find(text: string, nextCap: number): Promise<void> {
     if (text === '' || directory === '') return;
@@ -221,9 +236,17 @@ export function KnowledgeAsk({
           </button>
         </p>
       ) : null}
-      {passages === null ? null : (
+      {statusLine === null ? null : (
         <p className="knowledge-hint" data-testid="knowledge-semantic-note">
-          {semanticNote(semantic)}
+          {statusLine.text}
+          {statusLine.toSettings ? (
+            <>
+              {' '}
+              <button className="link-btn" type="button" onClick={openModelServices}>
+                {MODEL_SERVICES_TARGET.label}
+              </button>
+            </>
+          ) : null}
         </p>
       )}
       {passages === null ? null : passages.length === 0 ? (
