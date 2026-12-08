@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { dayLabel, useHost, type ApprovalCard } from '@host';
+import {
+  APPROVALS,
+  dayLabel,
+  decidedCards,
+  EMPTY_APPROVALS_STORE,
+  useHost,
+  useService,
+  useStore,
+  type ApprovalCard,
+} from '@host';
 import type { CenterData, CenterTaskItem } from './session';
 import { PlainRow, TaskRow, type RowKit } from './CenterRows';
 import { fetchFinishedPage } from './center-actions';
@@ -10,16 +19,7 @@ import {
   finishedOrder,
   isFinishedTask,
 } from './center-view';
-
-const DECIDED: Readonly<Record<string, string>> = {
-  approved: '已批准',
-  rejected: '已拒绝',
-  auto: '自动放行',
-  withdrawn: '已取消',
-  expired: '已失效',
-};
-/** 没登记的审批状态不把英文状态码露给人看。 */
-const DECIDED_OTHER = '已处理';
+import { HISTORY_PAGE, historyMeta, historyPage, historyTitle } from './approval-history';
 
 interface Pages {
   readonly tasks: readonly CenterTaskItem[];
@@ -30,6 +30,7 @@ interface Pages {
 /**
  * 已结束：默认收起；展开先露最近 20 件，「再看 20 件」按页取。
  * 新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。
+ * 审批记录自己从审批服务取：先列 20 张，「再看更早的」每次多 20 张；decided 只用来判断整组出不出。
  */
 export function FinishedSection({
   center,
@@ -61,6 +62,10 @@ export function FinishedSection({
     [center.tasks, paged],
   );
   const total = paged ? center.finishedTotal : local.length;
+  const approvals = useStore(useService(APPROVALS)?.store ?? EMPTY_APPROVALS_STORE);
+  const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
+  // 多取一张只为知道还有没有更早的。
+  const history = historyPage(decidedCards(approvals, historyShown + 1), historyShown);
 
   // 展开着时已结束的件数变了（刚做完、刚取消）就重取第一页；取回来之前照旧显示上一份，不闪。
   useEffect(() => {
@@ -154,21 +159,28 @@ export function FinishedSection({
                 : `再看 ${String(Math.min(FINISHED_PAGE, total - tasks.length))} 件`}
             </button>
           )}
-          {decided.length > 0 && (
+          {history.rows.length > 0 && (
             <>
               <h4 className="tc-sub">审批记录</h4>
               <ul className="tc-list">
-                {decided.slice(0, FINISHED_PAGE).map((card) => (
+                {history.rows.map((card) => (
                   <PlainRow
                     key={card.approvalId}
-                    title={`${DECIDED[card.status] ?? DECIDED_OTHER}：${card.title}`}
-                    meta={[nameOf(card.memberId), dayLabel(card.updatedAt, kit.now), card.reason]
-                      .filter((part) => part !== '')
-                      .join(' · ')}
+                    title={historyTitle(card)}
+                    meta={historyMeta(card, nameOf, kit.now)}
                     onClick={() => onOpenCard(card)}
                   />
                 ))}
               </ul>
+              {history.more && (
+                <button
+                  type="button"
+                  className="tc-more"
+                  onClick={() => setHistoryShown(historyShown + HISTORY_PAGE)}
+                >
+                  再看更早的
+                </button>
+              )}
             </>
           )}
         </>
