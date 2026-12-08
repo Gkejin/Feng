@@ -485,17 +485,17 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `DispatchStateView` | 接口 | 164 |  |
 | `DispatchStateEvent` | 接口 | 205 |  |
 | `DISPATCH_NOTICE_KINDS` | 常量 | 215 | 派活通知的全部种类，只在这一处列。壳按这张表放行，表外的种类在壳里就被丢掉、界面收不到；派活插件新加一种通知要同时加进来，tests/unit/dispatch-notice-kinds.test.ts 会扫插件源码对账。 |
-| `DispatchNoticeKind` | 类型 | 256 |  |
-| `DispatchNoticeEvent` | 接口 | 258 |  |
-| `TaskBoardStateEvent` | 接口 | 267 |  |
-| `TaskBoardLogEvent` | 接口 | 273 |  |
-| `DispatchEvent` | 类型 | 279 |  |
-| `TaskBoardEvent` | 类型 | 280 |  |
-| `isSelfReleaseView(value)` | 函数 | 299 | 派活状态里那份出新版是不是这个样子：界面只认长得对的。 |
-| `parseDecisionOption(value)` | 函数 | 332 |  |
-| `isSubmittableDecision(value)` | 函数 | 336 |  |
-| `parseDispatchEvent(value)` | 函数 | 420 |  |
-| `parseTaskBoardEvent(value)` | 函数 | 460 |  |
+| `DispatchNoticeKind` | 类型 | 259 |  |
+| `DispatchNoticeEvent` | 接口 | 261 |  |
+| `TaskBoardStateEvent` | 接口 | 270 |  |
+| `TaskBoardLogEvent` | 接口 | 276 |  |
+| `DispatchEvent` | 类型 | 282 |  |
+| `TaskBoardEvent` | 类型 | 283 |  |
+| `isSelfReleaseView(value)` | 函数 | 302 | 派活状态里那份出新版是不是这个样子：界面只认长得对的。 |
+| `parseDecisionOption(value)` | 函数 | 335 |  |
+| `isSubmittableDecision(value)` | 函数 | 339 |  |
+| `parseDispatchEvent(value)` | 函数 | 423 |  |
+| `parseTaskBoardEvent(value)` | 函数 | 463 |  |
 
 ### `src/mcp-bridge.ts`
 

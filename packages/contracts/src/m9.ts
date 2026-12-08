@@ -243,6 +243,7 @@ export const DISPATCH_NOTICE_KINDS = [
   'marvis_problem',
   'dispatch_exit_redispatch',
   'dispatch_exit_stuck',
+  'dispatch_exit_lost',
   'center_renew_skipped',
   'center_lost',
   'center_stuck',
@@ -251,6 +252,8 @@ export const DISPATCH_NOTICE_KINDS = [
   'slot_filled',
   'member_failed',
   'queue_low',
+  'watch_alert',
+  'watch_decision_stop',
 ] as const;
 
 export type DispatchNoticeKind = (typeof DISPATCH_NOTICE_KINDS)[number];
