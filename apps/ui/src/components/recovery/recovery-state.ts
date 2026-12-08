@@ -66,11 +66,38 @@ export function isSafeModeLayout(view: RecoveryView | null): boolean {
   return view !== null && view.kind === 'safe';
 }
 
+/** 设置里记「备份恢复横幅点过『知道了』的那次恢复时刻」的键；设置页不显示它。 */
+const DISMISSED_RESTORE_KEY = 'recovery.dismissedRestoreAt';
+/** 启动时读设置最多等多久：到点还没回就按没点过算，照常出横幅。 */
+const DISMISSED_LOAD_TIMEOUT_MS = 1500;
+
 /**
  * 点过「知道了」的那次恢复不再出横幅；下次真的又恢复过（时刻不同）还会再出。
- * 只活在这次窗口里，不落盘：重启后重新握手，该说的还是要说。
+ * thisRun 是这次窗口里刚点的（写设置没成也算数），saved 是设置里记着的（重开风也算数，0 表示没点过）；
+ * loading 为真时设置还没读回来，备份恢复那条先不出，免得重开风先闪一下再收起。
  */
-let dismissedRestoreAt: number | null = null;
+export interface RestoreDismissal {
+  readonly thisRun: number | null;
+  readonly saved: number;
+  readonly loading: boolean;
+}
+
+/** 设置值里取「点过知道了的那次恢复时刻」；没有、不是正的有限数都算没点过，回 0。 */
+export function readDismissedRestoreAt(values: Readonly<Record<string, unknown>>): number {
+  const value = values[DISMISSED_RESTORE_KEY];
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** 这次恢复要不要出横幅：设置还没读回来先不出；这次窗口里点过、或设置里记着同一个时刻，都不出。 */
+export function shouldShowDbRestore(restoredAt: number, state: RestoreDismissal): boolean {
+  if (state.loading) return false;
+  if (state.thisRun !== null && Object.is(restoredAt, state.thisRun)) return false;
+  return !(state.saved > 0 && restoredAt === state.saved);
+}
+
+let dismissal: RestoreDismissal = { thisRun: null, saved: 0, loading: false };
+/** 每改一次 dismissal 加一，给 useRecoveryViews 当快照：点了、读回来了都要重算横幅。 */
+let dismissalVersion = 0;
 
 /** 数据库从备份恢复的视图：原数据坏了、已经自动换回备份，只剩一件事要用户知道。 */
 function dbRestoreView(recovery: StoreRecovery): RecoveryView {
@@ -115,7 +142,9 @@ function stoppedView(failure: StartupFailure | null): RecoveryView {
 /** 这次开库从备份恢复过、还没点「知道了」时给备份恢复那条；和退档各算各的，两件同时发生两条都出。 */
 export function toDbRestoreView(status: HostStatus | null): RecoveryView | null {
   const recovery = status?.storeRecovery ?? null;
-  return recovery !== null && recovery.at !== dismissedRestoreAt ? dbRestoreView(recovery) : null;
+  return recovery !== null && shouldShowDbRestore(recovery.at, dismissal)
+    ? dbRestoreView(recovery)
+    : null;
 }
 
 /** 主界面要出的恢复横幅，从上到下：备份恢复、退档或后台停下；都没有时是空数组。 */
@@ -166,7 +195,6 @@ export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
 
 // 一台窗口只拉一次状态、只挂一个恢复监听；多个组件订阅同一份快照。
 let recoveryView: RecoveryView | null = null;
-let lastStatus: HostStatus | null = null;
 let started = false;
 const listeners = new Set<() => void>();
 
@@ -176,17 +204,88 @@ function layoutViewOf(status: HostStatus | null): RecoveryView | null {
   return view?.kind === 'stopped' ? null : view;
 }
 
-function publish(status: HostStatus): void {
-  lastStatus = status;
-  recoveryView = layoutViewOf(status);
+function notify(): void {
   for (const listener of listeners) listener();
 }
 
-/** 「知道了」：把这一次恢复记成已看过，横幅收起；同一次恢复不再弹。 */
+function publish(status: HostStatus): void {
+  recoveryView = layoutViewOf(status);
+  notify();
+}
+
+function setDismissal(next: RestoreDismissal): void {
+  dismissal = next;
+  dismissalVersion += 1;
+  notify();
+}
+
+function applySavedDismissal(values: Readonly<Record<string, unknown>>): void {
+  const saved = readDismissedRestoreAt(values);
+  if (saved !== dismissal.saved || dismissal.loading) {
+    setDismissal({ ...dismissal, saved, loading: false });
+  }
+}
+
+/** 存设置的口子：传进来而不是直接摸 window，单测好换成会失败的那种。 */
+type PatchSettings = (values: Record<string, unknown>) => Promise<unknown>;
+
+/**
+ * 「知道了」写进设置，重开风也记得。写成回 true；没有口子、被拒、抛错都回 false，
+ * 不往外抛、不提示：横幅这次已经收起，写不进去只是下次重开还会再说一遍。
+ */
+export async function saveDismissedRestore(
+  at: number,
+  patch: PatchSettings | undefined,
+): Promise<boolean> {
+  if (patch === undefined || !Number.isFinite(at) || at <= 0) return false;
+  try {
+    const result: unknown = await patch({ [DISMISSED_RESTORE_KEY]: at });
+    if (typeof result !== 'object' || result === null) return false;
+    const applied = (result as { readonly applied?: unknown }).applied;
+    return Array.isArray(applied) && applied.includes(DISMISSED_RESTORE_KEY);
+  } catch {
+    return false;
+  }
+}
+
+/** 读设置的口子：启动时拉一次，之后跟着设置变化走（别处恢复默认、这边写成了都会推过来）。 */
+export interface DismissalSettingsApi {
+  getSettings(): Promise<{ readonly values: Readonly<Record<string, unknown>> }>;
+  onSettingsChange?(
+    callback: (view: { readonly values: Readonly<Record<string, unknown>> }) => void,
+  ): () => void;
+}
+
+/**
+ * 启动时从设置里读「点过知道了的那次恢复」：读回来之前备份恢复那条先不出；
+ * 读不出或过了 timeoutMs 还没回，都按没点过算照常出，不报错。晚到的结果照样记上。
+ */
+export async function loadDismissedRestore(
+  api: DismissalSettingsApi,
+  timeoutMs: number = DISMISSED_LOAD_TIMEOUT_MS,
+): Promise<void> {
+  setDismissal({ ...dismissal, loading: true });
+  api.onSettingsChange?.((view) => applySavedDismissal(view.values));
+  const stopWaiting = (): void => {
+    if (dismissal.loading) setDismissal({ ...dismissal, loading: false });
+  };
+  const timer = setTimeout(stopWaiting, timeoutMs);
+  try {
+    applySavedDismissal((await api.getSettings()).values);
+  } catch {
+    // 基座还没连上之类：按没点过算，横幅照出；之后设置推过来再按推来的算。
+  } finally {
+    clearTimeout(timer);
+    stopWaiting();
+  }
+}
+
+/** 「知道了」：把这一次恢复记成已看过，横幅当场收起；同时写进设置，重开风同一次恢复不再弹。 */
 export function dismissDbRestore(at: number): void {
-  dismissedRestoreAt = at;
-  recoveryView = layoutViewOf(lastStatus);
-  for (const listener of listeners) listener();
+  setDismissal({ ...dismissal, thisRun: at });
+  if (typeof window === 'undefined') return;
+  const api = window.fengApp;
+  void saveDismissedRestore(at, (values) => api.patchSettings(values));
 }
 
 function startRecoveryStore(): void {
@@ -200,6 +299,7 @@ function startRecoveryStore(): void {
       // 初始态继续当 null；下一次档位推送会带来真实状态。
     });
   api.onHostStartModeChange(publish);
+  void loadDismissedRestore(api);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -209,14 +309,14 @@ function subscribe(listener: () => void): () => void {
 }
 
 /**
- * 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了就重算，备份恢复那条当场收起。
- * 退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。
+ * 主界面的恢复横幅：按传进来的宿主状态算，另外订住「知道了」——点了、设置读回来了都重算，
+ * 备份恢复那条当场收起或放出。退档的视图在「知道了」前后不变，只订 useRecoveryView 不会让主界面重画。
  */
 export function useRecoveryViews(status: HostStatus | null): readonly RecoveryView[] {
   useSyncExternalStore(
     subscribe,
-    () => dismissedRestoreAt,
-    () => null,
+    () => dismissalVersion,
+    () => 0,
   );
   return toRecoveryViews(status);
 }
