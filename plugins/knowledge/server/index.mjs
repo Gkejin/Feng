@@ -58,8 +58,9 @@ const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
 const KNOWLEDGE_CHAT_TIMEOUT_MS = 20_000;
 /** 扩词后送去挑段的最大候选段数。 */
 const KNOWLEDGE_RERANK_CANDIDATES = 12;
-/** apps/知识库 的仓库根：只用于开发时找随包的默认范围配置。 */
-const KNOWLEDGE_BASE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+/** apps/知识库 的仓库根：优先读 FENG_REPO_ROOT，未设时回落到源码位置（仅开发期找默认范围配置用）。 */
+const KNOWLEDGE_BASE_ROOT =
+  process.env['FENG_REPO_ROOT'] ?? fileURLToPath(new URL('../../../', import.meta.url));
 /**
  * 索引库放在数据文件夹的「缓存/知识库」，和命令行按 FENG_DATA_DIR 算同一处。
  * 打包后没设 FENG_DATA_DIR 时按插件数据目录往上三层（设置/插件数据/knowledge）倒推数据文件夹；
