@@ -28,6 +28,8 @@ internal static class Launcher
     private const string ResultFile = ".更新结果.json";
     private const string FinishUpdateArg = "--完成更新";
     private const string VerifyArg = "--更新完成";
+    // 和外壳的 QUIT_ARG（apps/shell/main.ts）是同一个串：换版时请旧版自己退出，窗口关着、只剩后台的那份也收得到。
+    private const string QuitArg = "--退出";
     private const string DataDirName = "数据";
     private const string RuntimeDirName = "运行";
     private const string AddressFile = "基座地址.json";
@@ -700,6 +702,9 @@ internal static class Launcher
     // 请它按正常路径退出。基座收关停只有两条路：窗口壳经 parentPort 发的关停消息（只对壳自己拉起的基座有用）、
     // SIGTERM。Windows 上跨进程发不了信号（Node 把外面来的 SIGTERM 直接当强杀），所以照用户点窗口右上角那条路：
     // 给「程序」里带窗口的进程发 WM_CLOSE，壳走它自己的退出路径，基座收手、落盘、再退。
+    // 窗口关着、只剩后台的风没有窗口可收 WM_CLOSE（2026-12-09 日志里连着「风 没窗口」，然后等满时限强杀），
+    // 所以发完关停消息的同一步再起一次 程序\风.exe --退出：这份拿不到单实例锁，把请求交给开着的那份，
+    // 壳认出参数就走自己的退出路径；这份自己马上退，不等它。
     private static void RequestNormalStop()
     {
         int sent = 0;
@@ -710,7 +715,28 @@ internal static class Launcher
         }
         Log(sent > 0
             ? "请旧版正常关停：给 " + sent + " 个窗口发了关停消息"
-            : "旧版没有窗口接关停消息，等它自己退");
+            : "旧版没有窗口接关停消息，再起一次请它退出");
+        AskShellToQuit();
+    }
+
+    // 起一次 程序\风.exe --退出：隐藏窗口、不等它退，成没成都只记一行日志，不挡换版。
+    private static void AskShellToQuit()
+    {
+        string exe = Path.Combine(ProgramDir(), MainExeName);
+        if (!File.Exists(exe))
+        {
+            Log("找不到 " + exe + "，没法请旧版退出");
+            return;
+        }
+        try
+        {
+            ProcessStartInfo info = new ProcessStartInfo(exe, QuitArg);
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            Process.Start(info);
+            Log("请旧版退出：起了一次 " + MainExeName + " " + QuitArg);
+        }
+        catch (Exception error) { Log("请旧版退出没成：" + error.Message); }
     }
 
     // 超时强杀：先按进程树结束，再把还从「程序」里跑着的收一遍。

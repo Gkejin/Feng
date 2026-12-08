@@ -918,15 +918,27 @@ app.setPath('userData', chromiumDir);
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 }
+/** 启动器换版时请旧版退出的参数：风.exe --退出（窗口关着时 WM_CLOSE 没有窗口可收）。 */
+const QUIT_ARG = '--退出';
 // 风已开着时再带 --更新 起一次（命令行里跑 风.exe --更新）：走和「检查更新」「重启完成更新」两个按钮同一套更新服务，
 // 不开窗口；不带这个参数的照旧把窗口叫出来。
+// 启动器换版时起的 风.exe --退出 也走这里：窗口关着、只剩后台的那份风没有窗口可收 WM_CLOSE，
+// 认出这个参数就照「退出风（含后台）」那条路退（先请基座收手、再停基座、再关界面），几秒内退干净。
 app.on('second-instance', (_event, argv) => {
+  if (argv.includes(QUIT_ARG)) {
+    quitApp();
+    return;
+  }
   if (argv.includes(UPDATE_ARG)) {
     void updateFromCommandLine();
     return;
   }
   restoreExistingWindow();
 });
+// 风没开着时这一份就是第一个实例：没有窗口、也没有后台要收拾，不用起界面，直接退。
+if (process.argv.includes(QUIT_ARG)) {
+  app.exit(0);
+}
 app.setPath('sessionData', chromiumDir);
 app.setPath('logs', logsDir);
 app.setPath('crashDumps', dataBlock === null ? dataDirs.crashDumps : blockerScratchDir);
