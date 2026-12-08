@@ -211,6 +211,54 @@ async function makeHarness(center: ReturnType<typeof createCenterService>): Prom
   };
 }
 
+describe('上级 stop_session 指令才受控停会话', () => {
+  it('没收到 stop_session 时：watch_decision 事件不杀进程、不改任务状态', async () => {
+    const center = createCenterService({ now: () => 1_000 });
+    center.publish(
+      { role: 'scheduler' },
+      {
+        id: 'keep-alive',
+        title: '留着别动',
+        goal: '测试',
+        readOnly: false,
+        writeScope: ['*'],
+        steps: ['按任务卡做'],
+        verify: '跑单测',
+      },
+    );
+    center.claim(
+      { role: 'dispatcher' },
+      { taskId: 'keep-alive', memberId: 'marvis', sessionId: 'm9-keep-alive' },
+    );
+    const harness = await makeHarness(center);
+    await harness.emit(BOARD_STATE_EVENT, {
+      pluginId: 'task-board',
+      state: {
+        center: {
+          ...center.view(),
+          events: [
+            {
+              taskId: 'keep-alive',
+              kind: 'watch_decision',
+              text: '继续做',
+              at: 2_000,
+            },
+          ],
+        },
+        tasks: [],
+      },
+    });
+    // 没有 stop_session 指令：不发受控停会话通知、不碰会话。
+    const stops = harness.events.filter(
+      (item) =>
+        item.event === 'dispatch/notice' &&
+        (item.payload['kind'] as string) === 'watch_decision_stop',
+    );
+    expect(stops).toHaveLength(0);
+    harness.close();
+  });
+});
+
 describe('对账时收掉孤儿会话', () => {
   it('登记一条都没收也不再早退：任务已验收的孤儿行当场置 closed', async () => {
     const center = createCenterService({ now: () => 1_000 });

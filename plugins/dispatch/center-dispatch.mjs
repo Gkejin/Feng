@@ -177,10 +177,8 @@ const HEAVY_STARVE_MS = 30 * 60_000;
  * 再等下去这件永远显示在做、占着名额，所以放回队里。
  */
 const WAITING_LIMIT_MS = 2 * 60 * 60_000;
-/** 会话失联、放回队里时记的原因，任务详情里看得到。 */
-const LOST_REASON = '会话失联，放回队里';
-/** 等批准、等回答超过 WAITING_LIMIT_MS、放回队里时记的原因。 */
-const WAITING_REASON = '等批准或回答超过 2 小时，放回队里';
+/** 等批准、等回答超过 WAITING_LIMIT_MS 时的预警原因（只报上级，不放回队里）。 */
+const WAITING_REASON = '等批准或回答超过 2 小时';
 const SUMMARY_LIMIT = 2000;
 /** 整合出的方案本身就是交付，比普通交付的摘要放得长。 */
 const PROPOSAL_SUMMARY_LIMIT = 20_000;
@@ -1366,20 +1364,9 @@ export function createCenterDispatcher(deps) {
     void center;
   }
 
-  /** 失联：记一笔失败（下回换人换模型），任务放回队里，会话位置让出来。 */
-  function loseSession(center, sessionId, entry, reason = LOST_REASON) {
-    center.sessionFailed(DISPATCHER, {
-      taskId: entry.taskId,
-      kind: 'crashed',
-      message: reason,
-    });
-    release(sessionId, entry);
-  }
-
   /**
-   * 失联的放回队里：叫停超期不再续租的、等批准或回答超 2 小时的、租约已经过期（会话卡死、断了没再报活着）的，
-   * 记一笔失败再放回队里重派。赶在租约过期这一拍收：sweep 把任务标成「无响应」之后，
-   * 状态机只认还在做的那件，标过无响应的放不回队里，只能等主脑收拾。
+   * 叫停超期、等批准/回答超 2 小时、租约到期：只报 watchAlert 请上级定夺，
+   * 不关会话、不放回队里、不标失败、不把工作副本加进脏表——现场原样保留。
    */
   function reclaimLost(center, view) {
     const now = deps.now();
@@ -1393,7 +1380,20 @@ export function createCenterDispatcher(deps) {
         waiting ||
         (task.claim?.sessionId === sessionId && Number(task.leaseLeftMs ?? 1) <= 0);
       if (!expired) continue;
-      loseSession(center, sessionId, entry, waiting ? WAITING_REASON : LOST_REASON);
+      const reason = waiting ? 'waiting_timeout' : 'lease_timeout';
+      const detail = waiting
+        ? `${WAITING_REASON}，已报上级定夺，会话和工作副本都留着`
+        : `会话叫停或租约到期，已报上级定夺，会话和工作副本都留着`;
+      if (typeof center.watchAlert === 'function') {
+        center.watchAlert(DISPATCHER, {
+          taskId: entry.taskId,
+          kind: reason,
+          reason,
+          detail,
+          since: now,
+        });
+      }
+      void sessionId;
     }
   }
 
@@ -2074,6 +2074,10 @@ export function createCenterDispatcher(deps) {
     stop,
     sessions,
     drafts,
+    /** 上级明确下令 discardWorktree 时才把工作副本标脏：默认保留现场。 */
+    markDirty: (taskId) => {
+      if (typeof taskId === 'string' && taskId !== '') dirtyWorktrees.add(taskId);
+    },
     /** 没派成的件和原因（新的在前，最多 50 条）：界面排查「为什么没派」时看这张表。 */
     skipped: () => skipped.map((item) => ({ ...item })),
     /** 停摆：连着三轮有件却 0 派出；派出一件就清掉。 */

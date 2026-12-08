@@ -36,6 +36,7 @@ export function createNotices(shared) {
     stuck: '卡住了',
     no_progress: '没进展',
     hung: '疑似卡死',
+    watch_alert: '看门狗预警',
   };
   /** 同一件事只推一次：任务中心状态帧会反复带着同一条事件。 */
   const notifiedBoardEvents = new Set();

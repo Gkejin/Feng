@@ -83,9 +83,17 @@ function harness(
     readRelease?: SelfReleaseDeps['readRelease'];
     /** 读上次状态要等它放行：模拟启动时还没读完就来了新的一轮。 */
     stateGate?: Promise<void>;
+    /** 到 3 小时的预警：只报警不杀进程。 */
+    onTimeoutAlert?: (alert: {
+      taskIds: readonly string[];
+      elapsedMs: number;
+      tailOutput: string;
+    }) => void;
   } = {},
 ) {
   const notices: { kind: string; message: string }[] = [];
+  const timeoutAlerts: { taskIds: readonly string[]; elapsedMs: number; tailOutput: string }[] = [];
+  let timeoutFire: (() => void) | null = null;
   const notes: { taskIds: readonly string[]; text: string }[] = [];
   const runs: {
     repo: string;
@@ -117,13 +125,32 @@ function harness(
     },
     logFile: (now) => `D:/数据/做新版记录/${now}.txt`,
     emitNotice: (kind, message) => notices.push({ kind, message }),
+    onTimeoutAlert: (alert) => {
+      timeoutAlerts.push(alert);
+      options.onTimeoutAlert?.(alert);
+    },
+    setTimeout: (callback) => {
+      timeoutFire = callback;
+      return { dispose: () => undefined };
+    },
+    clearTimeout: () => undefined,
     note: (taskIds, text) => notes.push({ taskIds, text }),
     changed: () => undefined,
     now: () => (clock += 1_000),
   };
   const release = createSelfRelease(deps);
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-  return { release, notices, notes, runs, logs, saved: () => saved, tick };
+  return {
+    release,
+    notices,
+    notes,
+    runs,
+    logs,
+    saved: () => saved,
+    tick,
+    timeoutAlerts,
+    fireTimeout: () => timeoutFire?.(),
+  };
 }
 
 describe('改动并回去以后排队做新版', () => {
@@ -192,7 +219,9 @@ describe('改动并回去以后排队做新版', () => {
     h.runs[1]?.finish({ code: null, timedOut: true });
     await h.release.settled();
     await h.tick();
-    expect(h.release.view()?.failedStep).toBe('跑了三个小时还没完，停下了');
+    expect(h.release.view()?.failedStep).toBe(
+      '做新版进程被外部终止，没出成（到点只报了预警，没强杀）',
+    );
   });
 
   it('退出码是 0、「发布」里却还是上一次的包：算没出成，从记录里说清卡在哪', async () => {
@@ -256,6 +285,27 @@ describe('改动并回去以后排队做新版', () => {
     open();
     await restoring;
     expect(h.release.view()).toMatchObject({ status: 'running', taskIds: ['T9'] });
+  });
+
+  it('到 3 小时只发预警通知上级，不强杀进程：预警带已跑时长和最后输出', async () => {
+    const h = harness();
+    await h.release.request('D:/Feng', 'T-timeout');
+    const logFile = h.runs[0]?.logFile ?? '';
+    h.logs.set(logFile, '== 整轮检查\n$ vitest run\n最后一行输出');
+    // 到点触发：出新版进程还没结束，也没有任何强杀动作；只往上发一条预警。
+    h.fireTimeout?.();
+    await h.tick();
+    expect(h.timeoutAlerts).toHaveLength(1);
+    expect(h.timeoutAlerts[0]?.taskIds).toEqual(['T-timeout']);
+    expect(h.timeoutAlerts[0]?.elapsedMs).toBe(3 * 60 * 60 * 1000);
+    expect(h.timeoutAlerts[0]?.tailOutput).toContain('最后一行输出');
+    // 进程仍当作在跑：没出成也没被报成失败；工作副本/现场保留。
+    expect(h.release.view()?.status).toBe('running');
+    expect(h.runs[0]?.finish).toBeTypeOf('function');
+    h.runs[0]?.finish({ code: 0, timedOut: false });
+    await h.release.settled();
+    await h.tick();
+    expect(h.release.view()?.status).toBe('done');
   });
 
   it('风在做新版时被关掉：下次打开标成没出成，能再出一次', async () => {

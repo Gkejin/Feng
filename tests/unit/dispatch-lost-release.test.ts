@@ -239,6 +239,37 @@ describe('任务中心判失联/卡住/放回队里：派活会话跟着标关�
   });
 });
 
+describe('进程真意外退出：只报上级，不擅自重派、不标脏', () => {
+  it('process_exited 上报后任务标失联，派活发通知，不自动再起会话', async () => {
+    const h = await makeHarness();
+    await limitOne(h);
+    await dispatchOne(h, 't-lost-proc');
+    await h.emit(ACP_STATE_EVENT, {
+      sessionId: 'm9-t-lost-proc',
+      memberId: 'antigravity',
+      status: 'running',
+    });
+    // 任务中心收到进程退出报告：任务标 lost，派活不自己重派。
+    await h.emit(BOARD_STATE_EVENT, {
+      pluginId: 'task-board',
+      state: {
+        center: {
+          tasks: [{ id: 't-lost-proc', status: 'lost', claim: null }],
+          events: [
+            { kind: 'process_exited', taskId: 't-lost-proc', text: '会话进程退出', at: 2_000 },
+          ],
+        },
+        tasks: [],
+      },
+    });
+    const task = (h.state()['queuedTasks'] as string[] | undefined) ?? [];
+    expect(task).not.toContain('t-lost-proc');
+    // 没有擅自重派：没有多起一个会话。
+    expect(h.starts().filter((id) => id === 'm9-t-lost-proc')).toHaveLength(1);
+    h.close();
+  });
+});
+
 describe('m9 队列收口', () => {
   it('同一件重复派只留一条', async () => {
     const h = await makeHarness();

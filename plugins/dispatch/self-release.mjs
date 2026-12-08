@@ -4,13 +4,14 @@
  * 一次只出一份；出的时候又并进来新改动，等这次出完再出一次。出好、没出成都记进那几件任务、发通知，
  * 「关于与更新」从派活状态里读这一份显示。
  * 真正跑出发布的是 self-release/runner.mjs：派活经基座的受控执行起它，它在源码里跑整轮检查再打包。
+ * 到 3 小时只发预警请上级定夺，不强杀进程；只有外部 signal（风关掉、插件卸载）才终止出新版进程。
  * 状态存一份在插件数据目录：风在出新版时被关掉，下次打开标成没出成，能再出一次。
  */
 import { fileURLToPath } from 'node:url';
 
 /** 出新版的跑腿程序，经受控执行用风自己带的 Node 起。 */
 export const RUNNER = fileURLToPath(new URL('./self-release/runner.mjs', import.meta.url));
-/** 整轮检查加打包一般十几分钟，三个小时还没完就当卡住了。 */
+/** 整轮检查加打包一般十几分钟，三个小时还没完就发预警请上级定夺，不强杀。 */
 export const RELEASE_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 /** 插件数据目录里存这一份状态的文件。 */
 export const STATE_FILE = '做新版.json';
@@ -130,7 +131,8 @@ function isView(value) {
  * - readRelease(repoPath) → Promise<{ version, builtAt }>：源码「发布」里更新清单写的版本和打包时间；
  * - readText(path)、writeState(text)、readState() → 记录和状态文件的读写，读不到给空串；
  * - logFile(now) → 这次记录写在哪；
- * - emitNotice(kind, message, details)、note(taskIds, text)、changed()、now()。
+ * - emitNotice(kind, message, details)、note(taskIds, text)、changed()、now()；
+ * - onTimeoutAlert?({ taskIds, elapsedMs, tailOutput })：到 3 小时只报警不杀进程；setTimeout/clearTimeout 可注入给测试。
  */
 export function createSelfRelease(deps) {
   let view = null;
@@ -167,12 +169,38 @@ export function createSelfRelease(deps) {
     deps.emitNotice('self_release', '改动并回去了，正在做新版：跑整轮检查再打包，一般要十几分钟');
     deps.note(taskIds, '改动并回去了，开始做新版');
     const logFile = view.logFile;
+    let timeoutHandle = null;
+    const schedule =
+      typeof deps.setTimeout === 'function' ? deps.setTimeout : globalThis.setTimeout;
+    const cancel =
+      typeof deps.clearTimeout === 'function' ? deps.clearTimeout : globalThis.clearTimeout;
+    timeoutHandle = schedule(() => {
+      timeoutHandle = null;
+      void (async () => {
+        const tail = await deps.readText(logFile).catch(() => '');
+        if (typeof deps.onTimeoutAlert === 'function') {
+          try {
+            deps.onTimeoutAlert({
+              taskIds: [...taskIds],
+              elapsedMs: RELEASE_TIMEOUT_MS,
+              tailOutput: String(tail ?? '').slice(-2000),
+            });
+          } catch {
+            // 报警失败也不动出新版进程。
+          }
+        }
+      })();
+    }, RELEASE_TIMEOUT_MS);
     running = (async () => {
       let result;
       try {
         result = await deps.run(repo, logFile);
       } catch (error) {
         result = { code: null, timedOut: false, error: messageOf(error) };
+      }
+      if (timeoutHandle !== null) {
+        cancel(timeoutHandle);
+        timeoutHandle = null;
       }
       const finishedAt = deps.now();
       // 退出码是 0 还不算数：「发布」里的更新清单得是这次打的，才算出好了。
@@ -189,7 +217,7 @@ export function createSelfRelease(deps) {
         const log = await deps.readText(logFile).catch(() => '');
         // 记录里写了「没出成」就照记录说卡在哪；没写却也没有新清单，直说清单的毛病，不拿最后一个阶段充数。
         const failedStep = result.timedOut
-          ? '跑了三个小时还没完，停下了'
+          ? '做新版进程被外部终止，没出成（到点只报了预警，没强杀）'
           : result.error !== undefined
             ? `跑腿程序起不来：${result.error}`
             : result.code === 0 && !log.includes('没出成')

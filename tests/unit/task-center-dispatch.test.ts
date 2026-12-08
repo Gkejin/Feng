@@ -678,7 +678,7 @@ describe('任务中心派活', () => {
     expect(env.closed).toEqual([]);
   });
 
-  it('被叫停 31 分钟不再续租：记一笔失联，任务放回队里换备用模型重派', async () => {
+  it('被叫停 31 分钟不收：只报 watchAlert 请上级定夺，会话和现场都留着', async () => {
     const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
     publish(env);
     await env.dispatcher.tick();
@@ -687,25 +687,31 @@ describe('任务中心派活', () => {
     // 先到 29 分钟：还在续租，租约没过期。
     env.tickClock(29 * 60_000);
     await env.dispatcher.tick();
-    // 31 分钟：不再续租，当场记失联、放回队里。先把自动派关掉，好看见放回队里这一步。
+    // 31 分钟：不再续租，只报上级，不收会话、不放回队里、不记失败。
     env.pause(true);
     env.tickClock(2 * 60_000);
     await env.dispatcher.tick();
     const task = env.center.view().tasks[0];
-    expect(task?.status).toBe('open');
-    expect(task?.claim).toBeNull();
-    expect(task?.failures).toHaveLength(1);
-    expect(task?.failures[0]).toMatchObject({
-      memberId: 'feng',
-      kind: 'crashed',
-      message: '会话失联，放回队里',
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim?.sessionId).toBe(sessionId);
+    expect(task?.claim?.watchAlert).toMatchObject({
+      kind: 'lease_timeout',
+      reason: 'lease_timeout',
     });
-    expect(env.closed).toContain(sessionId);
-    // 打开自动派：同一个成员这件崩过一次，换它的备用模型再派。
+    expect(
+      env.center
+        .view()
+        .events.some(
+          (event) => event.kind === 'watch_alert' && event.text.includes('会话和工作副本都留着'),
+        ),
+    ).toBe(true);
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+    // 开了自动派也不重派：会话还在，没放回队里。
     env.pause(false);
     await env.dispatcher.tick();
     expect(env.center.view().tasks[0]?.status).toBe('claimed');
-    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+    expect(env.started).toHaveLength(1);
   });
 
   it('等批准 1 小时 59 分不收：照常续租，不算失败', async () => {
@@ -725,7 +731,7 @@ describe('任务中心派活', () => {
     expect(task?.claim?.leaseUntil ?? 0).toBeGreaterThan(lease);
   });
 
-  it('等回答超过 2 小时：放回队里、原因写明等太久，失败记一笔后换备用模型重派', async () => {
+  it('等回答超过 2 小时不收：只报 watchAlert 请上级定夺，会话和现场都留着', async () => {
     const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
     publish(env);
     await env.dispatcher.tick();
@@ -734,28 +740,34 @@ describe('任务中心派活', () => {
     env.tickClock(119 * 60_000);
     await env.dispatcher.tick();
     expect(env.center.view().tasks[0]?.status).toBe('claimed');
-    // 2 小时 1 分：先把自动派关掉，好看见放回队里这一步。
+    // 2 小时 1 分：先把自动派关掉，好看清有没有被放回队里。
     env.pause(true);
     env.tickClock(2 * 60_000);
     await env.dispatcher.tick();
     const task = env.center.view().tasks[0];
-    expect(task?.status).toBe('open');
-    expect(task?.claim).toBeNull();
-    expect(task?.failures).toHaveLength(1);
-    expect(task?.failures[0]).toMatchObject({
-      memberId: 'feng',
-      kind: 'crashed',
-      message: '等批准或回答超过 2 小时，放回队里',
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim?.sessionId).toBe(sessionId);
+    expect(task?.claim?.watchAlert).toMatchObject({
+      kind: 'waiting_timeout',
+      reason: 'waiting_timeout',
     });
-    expect(env.closed).toContain(sessionId);
-    // 打开自动派：这件崩过一次，换它的备用模型再派。
+    expect(
+      env.center
+        .view()
+        .events.some(
+          (event) => event.kind === 'watch_alert' && event.text.includes('等批准或回答超过 2 小时'),
+        ),
+    ).toBe(true);
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+    // 开了自动派也不重派：会话还在，没放回队里。
     env.pause(false);
     await env.dispatcher.tick();
     expect(env.center.view().tasks[0]?.status).toBe('claimed');
-    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+    expect(env.started).toHaveLength(1);
   });
 
-  it('等着时有了动静重新计时：再等够 2 小时才收', async () => {
+  it('等着时有了动静重新计时：再等够 2 小时才报上级', async () => {
     const env = setup({ members: ['feng'] });
     publish(env);
     await env.dispatcher.tick();
@@ -769,9 +781,10 @@ describe('任务中心派活', () => {
       env.dispatcher.onAlive(sessionId);
       await env.dispatcher.tick();
     }
-    // 从开始等算起已经 2 小时 30 分，但中途有了动静，不准收。
+    // 从开始等算起已经 2 小时 30 分，但中途有了动静，不报等待超时预警。
     expect(env.center.view().tasks[0]?.status).toBe('claimed');
     expect(env.center.view().tasks[0]?.failures).toEqual([]);
+    expect(env.center.view().tasks[0]?.claim?.watchAlert).toBeUndefined();
     // 又进了等回答：从这一刻重新算。
     await waitingSession(env, sessionId, 'waiting_answer');
     env.tickClock(119 * 60_000);
@@ -780,14 +793,14 @@ describe('任务中心派活', () => {
     env.pause(true);
     env.tickClock(2 * 60_000);
     await env.dispatcher.tick();
-    expect(env.center.view().tasks[0]?.status).toBe('open');
-    expect(env.center.view().tasks[0]?.failures[0]).toMatchObject({
-      message: '等批准或回答超过 2 小时，放回队里',
-    });
-    expect(env.closed).toContain(sessionId);
+    const task = env.center.view().tasks[0];
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim?.watchAlert).toMatchObject({ kind: 'waiting_timeout' });
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
   });
 
-  it('会话失联（没再报活着）租约过期后放回队里：失败记一笔，换备用模型重派', async () => {
+  it('会话失联（没再报活着）租约过期：只报 watchAlert 请上级定夺，会话和现场都留着', async () => {
     const env = setup({ members: ['feng'], fallbacks: ['m-backup'] });
     publish(env);
     await env.dispatcher.tick();
@@ -795,13 +808,22 @@ describe('任务中心派活', () => {
     env.tickClock(31 * 60_000);
     await env.dispatcher.tick();
     const task = env.center.view().tasks[0];
-    expect(task?.failures).toHaveLength(1);
-    expect(task?.failures[0]).toMatchObject({
-      memberId: 'feng',
-      message: '会话失联，放回队里',
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim?.sessionId).toBe(sessionId);
+    expect(task?.claim?.watchAlert).toMatchObject({
+      kind: 'lease_timeout',
+      reason: 'lease_timeout',
     });
-    expect(env.closed).toContain(sessionId);
-    expect(env.started[1]?.config).toMatchObject({ memberId: 'feng', model: 'm-backup' });
+    expect(
+      env.center
+        .view()
+        .events.some(
+          (event) => event.kind === 'watch_alert' && event.text.includes('会话和工作副本都留着'),
+        ),
+    ).toBe(true);
+    expect(task?.failures).toEqual([]);
+    expect(env.closed).toEqual([]);
+    expect(env.started).toHaveLength(1);
   });
 
   it('正常在做的照样续租：报着活着的会话不当失联', async () => {

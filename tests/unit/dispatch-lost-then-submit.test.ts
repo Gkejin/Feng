@@ -88,8 +88,17 @@ describe('派活：交回正文落成 submission', () => {
     const env = setup();
     const { taskId, sessionId } = await startOne(env);
 
+    // 光是时间过去、看门狗扫过，不再判失联：只报上级，会话和任务留着原地。
     env.advance(LOST_AFTER);
     env.center.sweep();
+    expect(env.center.view().tasks.find((item) => item.id === taskId)?.status).toBe('claimed');
+
+    // 真实进程退出才算失联。
+    env.center.act(
+      'processExited',
+      { role: 'dispatcher', memberId: 'feng' },
+      { taskId, reason: '进程退出' },
+    );
     expect(env.center.view().tasks.find((item) => item.id === taskId)?.status).toBe('lost');
 
     await finish(env, sessionId, reply);

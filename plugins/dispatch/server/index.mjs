@@ -25,7 +25,6 @@ import { wireCenterDispatcher } from '../center-wiring.mjs';
 import { probeMagpie, resetMagpieProbe } from '../magpie-probe.mjs';
 import {
   LOG_DIR as SELF_RELEASE_LOG_DIR,
-  RELEASE_TIMEOUT_MS,
   RUNNER,
   STATE_FILE as SELF_RELEASE_STATE_FILE,
   createSelfRelease,
@@ -328,11 +327,17 @@ export default async function apply(ctx, resources) {
       if (typeof resources?.exec?.run !== 'function') {
         return Promise.reject(new Error('风的后台服务还没开启安全执行功能，暂时无法运行'));
       }
-      return resources.exec.run(process.execPath, [RUNNER, repo, logFile], {
-        cwd: repo,
-        env: { ELECTRON_RUN_AS_NODE: '1' },
-        timeoutMs: RELEASE_TIMEOUT_MS,
-      });
+      // 到 3 小时只发预警、不强杀进程：超时报警由 createSelfRelease 自己的定时器走 onTimeoutAlert。
+      // 这里不传 timeoutMs，只有外部 signal（插件卸载、风关掉）才由基座的受控执行结束进程。
+      return resources.exec
+        .run(process.execPath, [RUNNER, repo, logFile], {
+          cwd: repo,
+          env: { ELECTRON_RUN_AS_NODE: '1' },
+        })
+        .then((result) => ({
+          code: result.code,
+          timedOut: result.timedOut === true || result.code === null,
+        }));
     },
     isFengSource: async (repo) => {
       try {
@@ -355,12 +360,36 @@ export default async function apply(ctx, resources) {
       ctx.fs().writeTextAtomic(join(pluginDataDir, SELF_RELEASE_STATE_FILE), text),
     logFile: (now) => join(pluginDataDir, SELF_RELEASE_LOG_DIR, logFileName(now)),
     emitNotice: (kind, message, details) => shared.notices.emitNotice(kind, message, details),
+    onTimeoutAlert: (alert) => {
+      const center = centerOf();
+      if (center === null || typeof center['watchAlert'] !== 'function') return;
+      const minutes = Math.round(Number(alert?.elapsedMs ?? 0) / 60_000);
+      const tail = typeof alert?.tailOutput === 'string' ? alert.tailOutput : '';
+      for (const taskId of alert?.taskIds ?? []) {
+        try {
+          center['watchAlert'](shared.DISPATCHER_ACTOR, {
+            taskId,
+            kind: 'release_timeout',
+            reason: 'release_timeout',
+            detail: `做新版 ${minutes} 分钟还没完，已报上级请定夺，没强杀进程。${tail === '' ? '' : `\n最后输出：\n${tail}`}`,
+            elapsedMs: Number(alert?.elapsedMs) || 0,
+            tailOutput: tail,
+          });
+        } catch {
+          // 这件刚好被改掉了：跳过。
+        }
+      }
+    },
     note: (taskIds, text) => noteTasks(taskIds, text),
     changed: () => shared.stateEmit.emitState(),
     now: () => Date.now(),
   });
   // 状态发射要读新版的进度：状态发射块经 shared 取这一份（见 server/state-emit.mjs 的 emitState）。
   shared.selfRelease = selfRelease;
+  // 上级下令停会话且明说 discardWorktree 时，才把工作副本标脏；默认保留现场。
+  shared.markDirtyWorktree = (taskId) => {
+    shared.centerDispatcher?.markDirty?.(taskId);
+  };
   // 派活执行、双派、群消息与命令这一块在 server/run-commands.mjs。
   shared.runCommands = createRunCommands(shared);
 
@@ -850,6 +879,8 @@ export default async function apply(ctx, resources) {
       const board = isRecord(record['state']) ? record['state'] : {};
       if (isRecord(board['center'])) {
         shared.sessions.handleHungEvents(board['center']);
+        // 上级的 watch_decision（stop_session）：只有明确下令才受控停会话，其余一律保留现场。
+        shared.sessions.handleWatchDecisions(board['center']);
         // 失联、卡住、放回队里：同任务编号的会话当场标关、名额空出。
         closeReleasedSessions(board['center']);
         // 失联、卡住、没进展、疑似卡死：事件一出现就推给派活方，不等下一拍。

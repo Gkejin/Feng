@@ -10,6 +10,7 @@ const COMMAND_EVENT = 'dispatch/command';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
 const NOTICE_EVENT = 'dispatch/notice';
+const BOARD_STATE_EVENT = 'task-board/state';
 
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
 
@@ -112,6 +113,44 @@ function scanAt(harness: Harness, offsetMs: number): void {
     nowSpy.mockRestore();
   }
 }
+
+describe('等批准/叫停/租约到期只报上级不改状态', () => {
+  it('watch_alert 事件第一时间推通知给上级，不杀进程、不动状态', async () => {
+    const harness = await makeHarness();
+    await harness.emit(COMMAND_EVENT, {
+      op: 'dispatch',
+      taskId: 'watch-task',
+      sessionId: 'm9-watch-task',
+      memberId: 'marvis',
+      title: '预警任务',
+      text: '查说明书',
+    });
+    await harness.emit(BOARD_STATE_EVENT, {
+      pluginId: 'task-board',
+      state: {
+        center: {
+          tasks: [
+            {
+              id: 'watch-task',
+              status: 'claimed',
+              claim: { sessionId: 'm9-watch-task', memberId: 'marvis' },
+            },
+          ],
+          events: [{ taskId: 'watch-task', kind: 'watch_alert', text: '预警', at: 2_000 }],
+        },
+        tasks: [],
+      },
+    });
+    // 看得见的结果：推给上级的通知里写明会话和工作副本保留原样，而不是强杀或放回重派。
+    expect(
+      harness
+        .notices()
+        .some(
+          (item) => item.kind === 'watch_alert' && item.message.includes('会话和工作副本保留原样'),
+        ),
+    ).toBe(true);
+  });
+});
 
 describe('派活不挂周期定时器，静默会话探测按需挂', () => {
   it('装载完一个周期定时器都不挂：空闲时零 setInterval', async () => {

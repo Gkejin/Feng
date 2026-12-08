@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { killProcessTree } from '../../packages/job-object/index.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
@@ -10,7 +9,6 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 
 const COMMAND_EVENT = 'dispatch/command';
 const BOARD_STATE_EVENT = 'task-board/state';
-const REGISTRY_FILE = '派活会话登记.json';
 const DATA_DIR = '/data/dispatch';
 const PID = 43_211;
 
@@ -96,6 +94,7 @@ async function makeHarness(
     },
     'settings:service': { all: () => ({ values: {} as Record<string, unknown> }) },
     'task-board:center': center,
+    'member-registry:registry': { get: () => undefined, list: () => [], register: () => undefined },
   };
   const resources = {
     dataDir: DATA_DIR,
@@ -110,8 +109,18 @@ async function makeHarness(
     pidIsAlive: () => true,
     processTable: table,
   };
+  const notices: { kind: string; message: string }[] = [];
+  const originalEmit = ctx['emit'] as (...args: unknown[]) => void;
+  ctx['emit'] = (...args: unknown[]) => {
+    if (args[0] === 'dispatch/notice') {
+      const payload = args[1] as Record<string, unknown> | undefined;
+      notices.push({ kind: String(payload?.['kind']), message: String(payload?.['message']) });
+    }
+    return originalEmit(...args);
+  };
   await applyDispatch(ctx, resources);
   return {
+    notices,
     async dispatch(payload: Record<string, unknown>) {
       for (const handler of [...(listeners.get(COMMAND_EVENT) ?? [])]) {
         await handler({ op: 'dispatch', ...payload });
@@ -177,88 +186,132 @@ async function emitHung(
   });
 }
 
-describe('派活卡死按整棵进程树结束', () => {
-  it('登记有创建时刻且对得上：整树结束，不对单 pid 发 SIGTERM', async () => {
+describe('看门狗预警只报上级，不擅杀进程树', () => {
+  it('hung 事件：不杀进程、不动任务状态，只把预警推给上级并写进任务中心', async () => {
     const store = new Map<string, string>();
-    const center = createCenterService({ now: () => 1_000 });
-    seedClaimedTask(center);
-    const createdAt = 1_000;
-    const table = fakeProcessTable(() => createdAt);
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    try {
-      const harness = await makeHarness(store, center, table);
-      await harness.dispatch({
-        taskId: 'keep-task',
-        sessionId: 'keep-session',
-        memberId: 'member-a',
-        title: '任务 keep',
-        text: '把 keep 改好',
-        pid: PID,
-      });
-      await emitHung(harness, center);
-      expect(table.killed).toEqual([PID]);
-      expect(kill).not.toHaveBeenCalledWith(PID, 'SIGTERM');
-      harness.close();
-    } finally {
-      kill.mockRestore();
-    }
-  });
-
-  it('登记有创建时刻但对不上（编号被复用）：不杀任何进程', async () => {
-    const store = new Map<string, string>();
-    const center = createCenterService({ now: () => 1_000 });
-    seedClaimedTask(center);
-    let createdAt = 1_000;
-    const table = fakeProcessTable(() => createdAt);
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
-    try {
-      const harness = await makeHarness(store, center, table);
-      await harness.dispatch({
-        taskId: 'keep-task',
-        sessionId: 'keep-session',
-        memberId: 'member-a',
-        title: '任务 keep',
-        text: '把 keep 改好',
-        pid: PID,
-      });
-      // 会话起来后编号被别的进程用了：现在读到的创建时刻变了。
-      createdAt = 9_999;
-      await emitHung(harness, center);
-      expect(table.killed).toEqual([]);
-      expect(kill).not.toHaveBeenCalled();
-      harness.close();
-    } finally {
-      kill.mockRestore();
-    }
-  });
-
-  it('登记没有创建时刻（重启后认领的旧登记）：按老办法只结束单个 pid', async () => {
-    const store = new Map<string, string>();
-    store.set(
-      join(DATA_DIR, REGISTRY_FILE),
-      JSON.stringify({
-        version: 1,
-        sessions: [
-          {
-            taskId: 'keep-task',
-            memberId: 'member-a',
-            sessionId: 'keep-session',
-            pid: PID,
-            startedAt: 1_000,
-          },
-        ],
-      }),
-    );
     const center = createCenterService({ now: () => 1_000 });
     seedClaimedTask(center);
     const table = fakeProcessTable(() => 1_000);
     const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
     try {
       const harness = await makeHarness(store, center, table);
+      await harness.dispatch({
+        taskId: 'keep-task',
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        title: '任务 keep',
+        text: '把 keep 改好',
+        pid: PID,
+      });
       await emitHung(harness, center);
+      // 看得见的结果：进程一个没杀，任务还是 claimed，任务中心记下了 watchAlert，通知推给上级。
       expect(table.killed).toEqual([]);
-      expect(kill).toHaveBeenCalledTimes(1);
-      expect(kill).toHaveBeenCalledWith(PID, 'SIGTERM');
+      expect(kill).not.toHaveBeenCalledWith(PID, 'SIGTERM');
+      const task = (
+        center.view().tasks as unknown as {
+          id: string;
+          status: string;
+          claim?: { watchAlert?: { kind: string } };
+        }[]
+      ).find((item) => item.id === 'keep-task');
+      expect(task?.status).toBe('claimed');
+      expect(task?.claim?.watchAlert?.kind).toBe('hung');
+      expect(harness.notices.map((item) => item.kind)).toContain('watch_alert');
+      expect(
+        harness.notices.some(
+          (item) => item.kind === 'watch_alert' && item.message.includes('会话和工作副本保留原样'),
+        ),
+      ).toBe(true);
+      harness.close();
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('watch_alert 事件：同样只推通知、不杀进程', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedClaimedTask(center);
+    const table = fakeProcessTable(() => 1_000);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      const harness = await makeHarness(store, center, table);
+      await harness.dispatch({
+        taskId: 'keep-task',
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        title: '任务 keep',
+        text: '把 keep 改好',
+        pid: PID,
+      });
+      await harness.emit(BOARD_STATE_EVENT, {
+        pluginId: 'task-board',
+        state: {
+          center: {
+            ...center.view(),
+            events: [{ taskId: 'keep-task', kind: 'watch_alert', text: '预警', at: 2_000 }],
+          },
+          tasks: [],
+        },
+      });
+      expect(table.killed).toEqual([]);
+      expect(kill).not.toHaveBeenCalled();
+      expect(harness.notices.some((item) => item.kind === 'watch_alert')).toBe(true);
+      harness.close();
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
+  it('上级下达 stop_session 才受控停会话：按 requeue 放回、默认保留工作副本', async () => {
+    const store = new Map<string, string>();
+    const center = createCenterService({ now: () => 1_000 });
+    seedClaimedTask(center);
+    const table = fakeProcessTable(() => 1_000);
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    try {
+      const harness = await makeHarness(store, center, table);
+      await harness.dispatch({
+        taskId: 'keep-task',
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        title: '任务 keep',
+        text: '把 keep 改好',
+        pid: PID,
+      });
+      center.watchDecision(
+        { role: 'scheduler' },
+        { taskId: 'keep-task', decision: 'stop_session', requeue: true },
+      );
+      const view = center.view();
+      await harness.emit(BOARD_STATE_EVENT, {
+        pluginId: 'task-board',
+        state: {
+          center: {
+            ...view,
+            tasks: (view.tasks as unknown[]).map((item) => {
+              const task = item as Record<string, unknown>;
+              return {
+                ...task,
+                claim: { ...(task['claim'] as Record<string, unknown>), sessionId: 'keep-session' },
+              };
+            }),
+          },
+          tasks: [],
+        },
+      });
+      // 看得见的结果：只有上级下令才整树停；任务被放回队里（status=open）；副本保留（通知里写明）。
+      expect(table.killed).toEqual([PID]);
+      expect(kill).not.toHaveBeenCalledWith(PID, 'SIGTERM');
+      const task = (center.view().tasks as unknown as { id: string; status: string }[]).find(
+        (item) => item.id === 'keep-task',
+      );
+      expect(task?.status).toBe('open');
+      expect(
+        harness.notices.some(
+          (item) => item.kind === 'watch_decision_stop' && item.message.includes('工作副本保留'),
+        ),
+      ).toBe(true);
       harness.close();
     } finally {
       kill.mockRestore();

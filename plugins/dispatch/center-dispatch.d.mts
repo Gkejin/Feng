@@ -46,6 +46,8 @@ export function createCenterDispatcher(deps: Record<string, unknown>): {
   onAttention(payload: Record<string, unknown>): Promise<void>;
   onCenterChanged(): Promise<void>;
   sessions: Map<string, Record<string, unknown>>;
+  /** 上级明确下令 discardWorktree 时才把工作副本标脏；默认保留现场。 */
+  markDirty(taskId: string): void;
   /** 出稿会话：会话编号 → 哪件任务、哪家、攒着的回复。 */
   drafts: Map<string, Record<string, unknown>>;
   /**

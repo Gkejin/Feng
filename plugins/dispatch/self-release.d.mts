@@ -24,6 +24,15 @@ export interface SelfReleaseDeps {
   writeState(text: string): Promise<void>;
   logFile(now: number): string;
   emitNotice(kind: string, message: string, details?: readonly string[]): void;
+  /** 到 3 小时只报警、不强杀进程：含已跑时长和最后一段输出。 */
+  onTimeoutAlert?(alert: {
+    readonly taskIds: readonly string[];
+    readonly elapsedMs: number;
+    readonly tailOutput: string;
+  }): void;
+  /** 可注入的定时器：单测用它触发超时报警，不用真等三个小时。 */
+  setTimeout?(callback: () => void, ms: number): unknown;
+  clearTimeout?(handle: unknown): void;
   note(taskIds: readonly string[], text: string): void;
   changed(): void;
   now(): number;

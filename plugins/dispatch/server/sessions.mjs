@@ -3,7 +3,6 @@ import { parseGroupsSessionDeletedEvent } from '@feng/contracts';
 import { killProcessTree, readProcessCreationTime } from '../../../packages/job-object/index.mjs';
 import { join } from 'node:path';
 import { setTimeout, clearTimeout } from 'node:timers';
-import { classifyFailure } from '../center-dispatch.mjs';
 import { closeOrphanRunningSessions, isFinishedTaskStatus } from '../session-registry.mjs';
 import {
   SESSION_PROBE_TIMEOUT_MS,
@@ -37,9 +36,11 @@ export function createSessions(shared) {
     const id = str(taskId);
     if (id !== '') unexpectedExits.delete(id);
   }
-  /** 已经处理过的 hung 事件（任务号|发生时间）：任务中心每次回状态都会重放最近的事件。 */
+  /** 已经处理过的看门狗事件（任务号|种类|发生时间）：任务中心每次回状态都会重放最近的事件。 */
   const handledHung = new Set();
-  /** 因卡死被本程序结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
+  /** 已经处理过的上级指令（任务号|指令序号）：只受控停一次，不重复停。 */
+  const handledWatchDecisions = new Set();
+  /** 本程序按上级指令结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
   const suppressedExits = new Set();
   /** 启动时重派的会话：调度器接好后补记它的会话表，免得被当成没会话的又放回队里。 */
   const startupRedispatchSessions = new Map();
@@ -159,68 +160,6 @@ export function createSessions(shared) {
         (typeof config['pidFile'] === 'string' ? config['pidFile'] : ''),
     ).then(remember);
   }
-  /** 退出原因是不是意外断：没登录、额度用完、起不来、被叫停照原来的失败计数走，不算。 */
-  function isUnexpectedExit(reason) {
-    // 没写原因的普通关闭不当成意外断：那种多半是会话正常收尾，照原来的登记清理走。
-    if (reason === '' || reason === '会话进程退出') return false;
-    return classifyFailure('', reason) === 'crashed';
-  }
-
-  /**
-   * 意外断了又接着原会话：任务中心那件已经失联，先放回待领，再用同一个会话编号领回来。
-   * 顺手记进调度器的会话表，免得下一拍被当成没会话跟着的又放回队里。
-   */
-  function redispatchInSameSession(center, task, sessionId, reason, reasons, markStuck) {
-    const taskId = str(task['id']);
-    const memberId = str(task['lastMemberId']) || str(task['claim']?.['memberId']);
-    if (taskId === '' || memberId === '' || sessionId === '') return false;
-    const reopened = center['reassign']?.(shared.SCHEDULER_ACTOR, { taskId, memberId: '' });
-    if (reopened?.ok !== true) return false;
-    const claimed = center['claim']?.(shared.DISPATCHER_ACTOR, { taskId, memberId, sessionId });
-    if (claimed?.ok !== true) return false;
-    const nextTask = isRecord(claimed['task']) ? claimed['task'] : {};
-    if (markStuck) {
-      center['stuck']?.(shared.DISPATCHER_ACTOR, {
-        taskId,
-        reason: `两次意外退出：第 1 次：${reasons[0] ?? ''}；第 2 次：${reasons[1] ?? ''}`,
-      });
-      shared.emitNotice(
-        'dispatch_exit_stuck',
-        `「${str(nextTask['title'], taskId)}」两次意外退出，标成卡住等人看`,
-        [],
-        taskId,
-      );
-      // 标了卡住这件就到头了：退出账跟着清掉，别在内存里一直攒着。
-      forgetUnexpectedExits(taskId);
-      return true;
-    }
-    const card = typeof center['card'] === 'function' ? center['card'](taskId) : '';
-    const config = {
-      taskId,
-      sessionId,
-      memberId,
-      title: str(nextTask['title'], taskId),
-      text: card,
-    };
-    const prompt = `【任务中心】会话意外中断（${reason}），接着原会话重做这一件：\n${card}`;
-    if (shared.centerDispatcher === null) {
-      // 派活程序刚起、成员还没就绪：排进待派队列，接好后再起，不当场失败。
-      startupRedispatchSessions.set(taskId, { nextTask, sessionId, memberId });
-      shared.state.deferredDispatches.set(taskId, { config, prompt });
-    } else {
-      rememberCenterSession(nextTask, sessionId, taskId, memberId);
-      // 走普通派活那条路：成员还没就绪（不在岗、休息、额度、并发满了）就排进待派队列，等空出来再起。
-      void shared.tryDispatch(config, prompt);
-    }
-    shared.emitNotice(
-      'dispatch_exit_redispatch',
-      `「${str(nextTask['title'], taskId)}」意外退出，接着原会话重派一次`,
-      [],
-      taskId,
-    );
-    return true;
-  }
-
   /**
    * 把会话记进调度器会话表，免得下一拍被当成没会话跟着的又放回队里。
    * external：这条会话是派活按中心里已有的编号领下来起的，交回由派活这一侧写回中心，那边只续租、放登记。
@@ -248,34 +187,8 @@ export function createSessions(shared) {
     });
   }
 
-  /** 进程退出报完中心后：意外断的第一次原会话重派、第二次标卡住；其余照原来的失败计数走。 */
-  function handleUnexpectedExit(center, taskId, reason, sessionId, allowRedispatch) {
-    if (!allowRedispatch || !isUnexpectedExit(reason)) return;
-    let task;
-    try {
-      const current = typeof center['view'] === 'function' ? center['view']() : null;
-      task = (Array.isArray(current?.tasks) ? current.tasks : []).find(
-        (item) => isRecord(item) && item['id'] === taskId,
-      );
-    } catch {
-      return;
-    }
-    if (task === undefined) return;
-    const reasons = unexpectedExits.get(taskId) ?? [];
-    reasons.push(reason);
-    unexpectedExits.set(taskId, reasons);
-    redispatchInSameSession(
-      center,
-      task,
-      str(sessionId) || str(task['lastSessionId']),
-      reason,
-      reasons,
-      reasons.length >= 2,
-    );
-  }
-
-  /** 会话进程没交回就退了：当场报任务中心，还在做的标失联、放开文件；已交的中心不动作。 */
-  function reportProcessExited(taskId, reason, tail, sessionId = '', allowRedispatch = true) {
+  /** 会话进程真退了：只报任务中心并通知上级，保留工作副本，不擅自重派、不标脏。 */
+  function reportProcessExited(taskId, reason, tail, sessionId = '') {
     if (taskId === '') return false;
     const center = shared.centerOf();
     if (center === null || typeof center['processExited'] !== 'function') return false;
@@ -298,48 +211,132 @@ export function createSessions(shared) {
         const mirror = shared.centerMirror.get(sessionId);
         if (mirror !== undefined) mirror.exited = true;
       }
-      handleUnexpectedExit(center, taskId, reason, sessionId, allowRedispatch);
+      const title = str(
+        tasks.find((item) => isRecord(item) && item['id'] === taskId)?.['title'],
+        taskId,
+      );
+      shared.emitNotice(
+        'dispatch_exit_lost',
+        `「${title}」会话意外退出（${reason}），已报上级等待决定，工作副本保留`,
+        [],
+        taskId,
+      );
       return true;
     } catch {
       return false;
     }
   }
 
+  /** 看门狗预警：第一时间推给上级（主会话/派活方），只报警、不杀进程、不动状态、保留现场。 */
+  function notifyWatchAlert(taskId, text) {
+    const conversationId = shared.mirror.requesterConversationOf(taskId);
+    if (conversationId !== '') {
+      shared.mirror.notifyRequester({ requesterConversationId: conversationId }, text);
+    }
+    shared.emitNotice('watch_alert', text, [], taskId);
+  }
+
   /**
-   * 任务中心记了 hung（90 秒没报平安）：只结束登记里这个会话的进程，再按进程退出那条路走。
-   * 事件会随任务状态反复回帧，按任务号加发生时间记下处理过的，不重复结束。
+   * 任务中心记了 hung（90 秒没报平安）或已经发了 watch_alert：只把预警推给上级，
+   * 不杀进程、不动任务状态、不关会话、不碰工作副本。处置由上级用 watch_decision 下指令。
+   * 事件会随任务状态反复回帧，按任务号加种类加发生时间记下处理过的，不重复报警。
    */
   function handleHungEvents(centerView) {
     const events = Array.isArray(centerView?.events) ? centerView.events : [];
     const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
     for (const item of events) {
-      if (!isRecord(item) || item['kind'] !== 'hung') continue;
+      if (!isRecord(item)) continue;
+      const kind = str(item['kind']);
+      if (kind !== 'hung' && kind !== 'watch_alert') continue;
       const taskId = str(item['taskId']);
-      const key = `${taskId}|${Number(item['at'])}`;
+      const key = `${taskId}|${kind}|${Number(item['at'])}`;
       if (handledHung.has(key)) continue;
       handledHung.add(key);
       const task = tasks.find((row) => isRecord(row) && row['id'] === taskId);
-      if (task?.['status'] !== 'claimed') continue;
-      const sessionId = str(task['claim']?.['sessionId']);
-      const entry = sessionRegistry.find((row) => row.sessionId === sessionId);
-      // 没在本程序登记里的（主脑自己接的、别处起的）不碰别人的进程。
-      if (sessionId === '' || entry === undefined || entry.pid <= 0 || entry.pid === process.pid)
-        continue;
-      suppressedExits.add(sessionId);
-      const createdAt = Number(entry['createdAt']);
-      if (Number.isFinite(createdAt) && createdAt > 0) {
-        // 记下了创建时刻：核过一致才整棵结束，编号被复用就不杀。
-        const options = processTable ? { createdAt, processTable } : { createdAt };
-        killProcessTree(entry.pid, options);
-      } else {
-        // 没记创建时刻的（重启后从盘上认领的旧登记）：按老办法只结束单个 pid。
-        try {
-          process.kill(entry.pid, 'SIGTERM');
-        } catch {
-          // 进程已经没了也照旧报退出，任务中心那件不会一直挂在做。
+      const title = str(task?.['title'], taskId);
+      const detail = str(item['text']);
+      const text = `「${title}」${kind === 'hung' ? '疑似卡死' : '看门狗预警'}${detail === '' ? '' : `：${detail}`}，已报上级定夺，会话和工作副本保留原样`;
+      // hung 先写进任务中心的看门狗预警（上级据此能下 watch_decision）；watch_alert 本身已经是预警，不再重复写。
+      if (kind === 'hung' && shared.centerOf() !== null) {
+        const center = shared.centerOf();
+        if (typeof center['watchAlert'] === 'function') {
+          try {
+            center['watchAlert'](shared.DISPATCHER_ACTOR, {
+              taskId,
+              kind: 'hung',
+              reason: 'hung',
+              detail: text,
+            });
+          } catch {
+            // 报不上去也不动现场。
+          }
         }
       }
-      reportProcessExited(taskId, '会话卡死，派活程序结束了会话进程', str(item['text']), sessionId);
+      notifyWatchAlert(taskId, text);
+    }
+  }
+
+  /**
+   * 上级的 watch_decision（action === 'stop_session'）才允许停会话：按指令停进程树，
+   * 默认保留工作副本（只有指令明说 discardWorktree 才标脏），按 requeue 决定放回队里还是标卡住。
+   * 没下指令一律不碰会话。
+   */
+  function handleWatchDecisions(centerView) {
+    const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
+    for (const task of tasks) {
+      if (!isRecord(task)) continue;
+      const command = isRecord(task['claim']) ? task['claim']['watchCommand'] : undefined;
+      if (!isRecord(command) || str(command['action']) !== 'stop_session') continue;
+      const taskId = str(task['id']);
+      const seq = Number(command['seq']) || 0;
+      const key = `${taskId}|${seq}`;
+      if (handledWatchDecisions.has(key)) continue;
+      handledWatchDecisions.add(key);
+      const sessionId = str(task['claim']?.['sessionId']);
+      const entry = sessionRegistry.find((row) => row.sessionId === sessionId);
+      if (sessionId === '' || entry === undefined) continue;
+      suppressedExits.add(sessionId);
+      const pid = Number(entry['pid']);
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) {
+        const createdAt = Number(entry['createdAt']);
+        if (Number.isFinite(createdAt) && createdAt > 0) {
+          killProcessTree(pid, processTable ? { createdAt, processTable } : { createdAt });
+        } else {
+          try {
+            process.kill(pid, 'SIGTERM');
+          } catch {
+            // 进程已经没了也照旧收口。
+          }
+        }
+      }
+      const discard = command['discardWorktree'] === true;
+      if (discard && typeof shared.markDirtyWorktree === 'function') {
+        shared.markDirtyWorktree(taskId);
+      }
+      const center = shared.centerOf();
+      if (center !== null) {
+        try {
+          if (command['requeue'] === true) {
+            center['requeue']?.(shared.DISPATCHER_ACTOR, {
+              taskId,
+              reason: '上级下令停会话并放回重派',
+            });
+          } else {
+            center['stuck']?.(shared.DISPATCHER_ACTOR, {
+              taskId,
+              reason: `上级下令停会话：${str(command['guidance'], '看门狗处置')}`,
+            });
+          }
+        } catch {
+          // 这件刚好被改掉了：跳过。
+        }
+      }
+      shared.emitNotice(
+        'watch_decision_stop',
+        `「${str(task['title'], taskId)}」按上级指令停了会话，工作副本${discard ? '标脏待换' : '保留'}`,
+        [],
+        taskId,
+      );
     }
   }
 
@@ -532,9 +529,11 @@ export function createSessions(shared) {
       );
       if (!isRecord(row) || str(row['status']) !== 'claimed') continue;
       try {
-        center['requeue']?.(shared.DISPATCHER_ACTOR, {
+        center['watchAlert']?.(shared.DISPATCHER_ACTOR, {
           taskId: str(row['id']),
-          reason: '成员会话失联，放回队里重派',
+          kind: 'session_silent',
+          reason: 'session_silent',
+          detail: '成员会话问活没回话，已报上级等待决定，不自动重派，工作副本保留',
         });
       } catch {
         // 这一件刚好被改掉了：跳过，别拦着其余的。
@@ -676,6 +675,7 @@ export function createSessions(shared) {
     probeTimers.clear();
     probeDeadlines.clear();
     memberAliveSessions.clear();
+    handledWatchDecisions.clear();
   }
 
   return {
@@ -693,6 +693,7 @@ export function createSessions(shared) {
     takeStartupRedispatch,
     reportProcessExited,
     handleHungEvents,
+    handleWatchDecisions,
     registryEntryOf,
     entryAliveNow,
     anyAlive,
