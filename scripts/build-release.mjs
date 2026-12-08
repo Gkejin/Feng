@@ -25,6 +25,7 @@ import { extname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireBuildLock, unpackedDirOf } from './build-output.mjs';
 import { buildLauncher, LAUNCHER_MAX_BYTES } from './build-launcher.mjs';
+import { sourceChangesDuring, sourceSnapshot } from './build-source-guard.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/u, '');
 const publishDir = join(root, '发布');
@@ -374,6 +375,13 @@ async function main() {
   const lock = await acquireBuildLock(root);
   let failed = false;
   try {
+    // 出包途中源码被改就让这一包作废：先记起点状态，版本文件的 dirty 也按这一刻算。
+    const guardDeps = {
+      git,
+      readFile: (path) => readFileSync(join(root, path)),
+    };
+    const before = sourceSnapshot(guardDeps);
+
     // 正式版出包前必须有当前版本的更新日志条目；测试版只在缺的时候提一句，不拦。
     const changelog = checkChangelogEntry(join(root, 'CHANGELOG.md'), version);
     if (!changelog.ok) {
@@ -413,6 +421,22 @@ async function main() {
     if (removedDebugLogs.length > 0) console.log(`  删掉 ${removedDebugLogs.length} 个 debug.log`);
     const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
 
+    // electron-builder 出完程序、出包后核对之前再拍一次：前端会话在出包途中新建或改源码时，
+    // 包里会混着改了一半的代码，出包后核对看着像缺文件，真原因是源码变了，这一包作废。
+    const after = sourceSnapshot(guardDeps);
+    const changedBetween =
+      after.head === before.head
+        ? []
+        : git(['diff', '--name-only', `${before.head}..${after.head}`])
+            .split(/\r?\n/u)
+            .filter(Boolean);
+    const changedDuringBuild = sourceChangesDuring(before, after, changedBetween);
+    if (changedDuringBuild.length > 0) {
+      throw new Error(
+        `出包途中源码有改动，这一包作废，等改完提交后重出：\n${changedDuringBuild.join('\n')}`,
+      );
+    }
+
     step('出包后核对：熔丝、插件文件、预加载');
     runNode('check-fuses.mjs', ['--app', mainExe]);
     runNode('check-packaged-plugins.mjs');
@@ -423,7 +447,7 @@ async function main() {
     if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
     const builtAt = new Date().toISOString();
     const commit = git(['rev-parse', '--short=12', 'HEAD']);
-    const dirty = git(['status', '--porcelain']) !== '';
+    const dirty = before.status !== '';
     writeFileSync(
       join(unpacked, '版本.json'),
       `${JSON.stringify({ product: '风', version, builtAt, commit, dirty, ...(testBuild ? { testBuild: true } : {}) }, null, 2)}\n`,
