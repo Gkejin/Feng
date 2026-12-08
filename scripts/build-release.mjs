@@ -169,6 +169,23 @@ function git(args) {
   }
 }
 
+/**
+ * 源码守卫用的 git 调用：只去掉末尾换行，不 trim 行首——porcelain 状态行第一列是空格，
+ * 整段 trim 会把行首状态位吃掉，路径就切歪了；统一带 -c core.quotepath=false，
+ * 换台机器中文路径（docs/测试状态/…）不会被引号转义，取状态行和 diff 文件名都用它。
+ */
+function gitGuard(args) {
+  try {
+    return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).replace(/\r?\n$/u, '');
+  } catch {
+    return '';
+  }
+}
+
 /** 这几份编译产物会整份进包；tsc 增量编译只管写，不删已删源码留下的旧文件。 */
 const BUILD_OUTPUTS = [
   'packages/contracts/dist',
@@ -377,7 +394,7 @@ async function main() {
   try {
     // 出包途中源码被改就让这一包作废：先记起点状态，版本文件的 dirty 也按这一刻算。
     const guardDeps = {
-      git,
+      git: gitGuard,
       readFile: (path) => readFileSync(join(root, path)),
     };
     const before = sourceSnapshot(guardDeps);
@@ -427,7 +444,7 @@ async function main() {
     const changedBetween =
       after.head === before.head
         ? []
-        : git(['diff', '--name-only', `${before.head}..${after.head}`])
+        : gitGuard(['diff', '--name-only', `${before.head}..${after.head}`])
             .split(/\r?\n/u)
             .filter(Boolean);
     const changedDuringBuild = sourceChangesDuring(before, after, changedBetween);

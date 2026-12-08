@@ -100,4 +100,32 @@ describe('出包途中源码守卫', () => {
       [],
     );
   });
+
+  it('状态行首带空格（ M plugins/a.mjs）也取对路径、内容变了能查出', () => {
+    const status = ' M plugins/a.mjs';
+    const before = sourceSnapshot({
+      git: (args) => (args[0] === 'rev-parse' ? 'h1' : status),
+      readFile: (path) => (path === 'plugins/a.mjs' ? '旧内容' : ''),
+    });
+    // 行首的状态位（空格）没被 trim 掉，路径取的是完整的 plugins/a.mjs。
+    expect(before.files['plugins/a.mjs']).toBe(sha1('旧内容'));
+    expect(before.files['s/a.mjs']).toBeUndefined();
+
+    const after = sourceSnapshot({
+      git: (args) => (args[0] === 'rev-parse' ? 'h1' : status),
+      readFile: (path) => (path === 'plugins/a.mjs' ? '新内容' : ''),
+    });
+    expect(sourceChangesDuring(before, after, [])).toEqual(['plugins/a.mjs']);
+  });
+
+  it('中文 docs 路径的改动不算', () => {
+    const status = ' M docs/测试状态/说明.md';
+    const after = sourceSnapshot({
+      git: (args) => (args[0] === 'rev-parse' ? 'h1' : status),
+      readFile: (path) => (path === 'docs/测试状态/说明.md' ? '改了' : ''),
+    });
+    // 中文路径按原文取到（没被引号转义），仍因为落在 docs/ 下被忽略。
+    expect(after.files['docs/测试状态/说明.md']).toBe(sha1('改了'));
+    expect(sourceChangesDuring(snapshot('h1', '', {}), after, [])).toEqual([]);
+  });
 });
