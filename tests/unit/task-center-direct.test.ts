@@ -231,7 +231,7 @@ describe('风没开时的任务中心直写', () => {
     expect(isApplied(root, 'r-again')).toBe(true);
   });
 
-  it('风关着开库顺带扫过期租约：到点没续租的标无响应，和这次命令一起存下来', async () => {
+  it('风关着开库顺带扫过期租约：到点没续租只写看门狗预警、不擅自标失联，和这次命令一起存下来', async () => {
     const root = tempDataDir();
     realSettingsDir(root);
     const bridge = createDirectBridge({ dataDir: root });
@@ -248,16 +248,19 @@ describe('风没开时的任务中心直写', () => {
     // 租约在一分钟前就到期了：风关着的这段时间没人给它续，也没人扫。
     setLease(root, taskId, Date.now() - 60_000);
     const reply = await send(bridge, stateCommand);
-    const lost = readTasks(root).find((task) => task['id'] === taskId);
-    expect(lost?.['status']).toBe('lost');
-    expect(lost?.['claim']).toBeNull();
-    expect(lost?.['lastMemberId']).toBe('关着的时候自己');
-    // 回包里的这件也已经是无响应，扫出来的事件一起存进了存档。
+    const alerted = readTasks(root).find((task) => task['id'] === taskId);
+    expect(alerted?.['status']).toBe('claimed');
+    const claim = alerted?.['claim'] as Center | undefined;
+    expect(claim?.['memberId']).toBe('关着的时候自己');
+    expect(claim?.['watchAlert']).toMatchObject({ kind: 'lease_expired' });
+    // 回包里的这件保持进行中并带上预警，扫出来的 watch_alert 事件一起存进了存档。
     const center = reply.states['task-board/state'].state.center;
     expect((center['tasks'] as Center[]).find((task) => task['id'] === taskId)?.['status']).toBe(
-      'lost',
+      'claimed',
     );
-    expect(center['events']).toContainEqual(expect.objectContaining({ taskId, kind: 'lost' }));
+    expect(center['events']).toContainEqual(
+      expect.objectContaining({ taskId, kind: 'watch_alert' }),
+    );
   });
 
   it('租约还没到期的照常在做：扫一遍不动它', async () => {
