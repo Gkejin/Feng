@@ -112,6 +112,21 @@ describe('便携更新契约', () => {
     expect(parseReleaseManifest({ ...manifest(), delta: undefined })?.delta).toBeNull();
   });
 
+  it('测试版纯差量清单沿用底版完整包元数据时通过校验，缺少差量包或字段类型不对就拒绝', () => {
+    const deltaOnlyManifest = parseReleaseManifest({ ...manifest(), deltaOnly: true });
+    expect(deltaOnlyManifest).toMatchObject({
+      version: '1.2.0',
+      deltaOnly: true,
+      full: { name: 'Feng-1.2.0-win-x64.zip' },
+      delta: { from: '1.1.0' },
+    });
+    expect(parseReleaseManifest({ ...manifest(), deltaOnly: false })?.deltaOnly).toBeUndefined();
+    expect(parseReleaseManifest({ ...manifest(), deltaOnly: true, delta: null })).toBeNull();
+    expect(parseReleaseManifest({ ...manifest(), deltaOnly: true, delta: undefined })).toBeNull();
+    expect(parseReleaseManifest({ ...manifest(), deltaOnly: 'yes' })).toBeNull();
+    expect(parseReleaseManifest({ ...manifest(), deltaOnly: 1 })).toBeNull();
+  });
+
   it('清单里坏一处就整份不收', () => {
     const bad: Record<string, unknown>[] = [
       { product: 'x' },

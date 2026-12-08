@@ -5,8 +5,8 @@
  * 包先出、先验，包的毛病几分钟就暴露；整轮检查放在后面，只跑这次改动影响到的（scripts/affected-checks.mjs）。没出成退出码是 1。
  * 只往 dist 和「发布」写，不碰任何使用目录：使用目录只有更新程序动。
  * 带 --跳过检查 只出包、不跑整轮检查，调打包本身时用。
- * 带 --测试版（npx pnpm 出测试版）：给本机体验的测试版，检查只跑类型、规范、改到的单测和 5 个冒烟端到端，
- *   版本文件和更新说明标上「测试版」；照样写进「发布」，本机的风用同一个更新程序换上。用户说「推送」才出正式版。
+ * 带 --测试版（npx pnpm 出测试版）：给本机体验的测试版，采用增量编译（不清空旧产物），检查只跑类型、规范、改到的单测和 5 个冒烟端到端，
+ *   版本文件和更新说明标上「测试版」；若「发布」里已有上一版更新清单则只出差量包、跳过重压完整包，本机的风用同一个更新程序换上。用户说「推送」才出正式版。
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -365,9 +365,14 @@ async function main() {
       else throw new Error(changelog.message);
     }
 
-    step('清掉旧产物，从头编一遍');
-    cleanBuildOutputs();
-    runScript('build');
+    if (testBuild) {
+      step('增量编译（测试版不清空旧产物）');
+      runScript('build');
+    } else {
+      step('清掉旧产物，从头编一遍');
+      cleanBuildOutputs();
+      runScript('build');
+    }
 
     // 基座和插件服务端打成单文件要等源码编译完再打，且必须在 electron-builder 出程序之前：
     // 打好的 build/bundle 会随 build.files 进 asar，打包版基座按 FENG_BUNDLE_ROOT 装这些产物。
@@ -423,10 +428,11 @@ async function main() {
 
     step('写进「发布」');
     const { writeRelease } = await import('./release-files.mjs');
+    const previousManifestPath = join(publishDir, 'feng-update.json');
+    const hasPreviousManifest = existsSync(previousManifestPath);
     let previousCommit = '';
     try {
-      previousCommit =
-        JSON.parse(readFileSync(join(publishDir, 'feng-update.json'), 'utf8')).commit ?? '';
+      previousCommit = JSON.parse(readFileSync(previousManifestPath, 'utf8')).commit ?? '';
     } catch {
       previousCommit = '';
     }
@@ -437,12 +443,17 @@ async function main() {
       info: { version, builtAt, commit, dirty },
       notes:
         (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
+      deltaOnly: testBuild && hasPreviousManifest,
     });
     const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
     console.log(
       `\n出好了：风 ${manifest.version}${testBuild ? ' 测试版' : ''}（${manifest.builtAt}）`,
     );
-    console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
+    if (manifest.deltaOnly === true) {
+      console.log(`  测试版只出差量包，跳过重压完整包（沿用底版 ${manifest.full.name}）`);
+    } else {
+      console.log(`  完整包 ${manifest.full.name} ${mb(manifest.full.size)}`);
+    }
     console.log(
       manifest.delta === null
         ? '  没有差量包：「发布」里还没有上一版'

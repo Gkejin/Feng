@@ -42,6 +42,8 @@ export interface ReleaseManifest {
   readonly files: readonly PortableUpdateFile[];
   readonly full: ReleasePackage;
   readonly delta: ReleaseDelta | null;
+  /** 本机测试版纯差量出包：跳过重压完整包，full 沿用底版完整包元数据，仅靠 delta 升级。 */
+  readonly deltaOnly?: boolean;
   readonly notes: string;
 }
 
@@ -210,6 +212,13 @@ export function parseReleaseManifest(value: unknown): ReleaseManifest | null {
     }
     delta = { ...base, from: rawDelta['from'], fromBuiltAt: rawDelta['fromBuiltAt'] };
   }
+  const rawDeltaOnly = value['deltaOnly'];
+  if (rawDeltaOnly !== undefined && typeof rawDeltaOnly !== 'boolean') {
+    return null;
+  }
+  if (rawDeltaOnly === true && delta === null) {
+    return null;
+  }
   return {
     product: '风',
     version,
@@ -219,6 +228,7 @@ export function parseReleaseManifest(value: unknown): ReleaseManifest | null {
     files,
     full,
     delta,
+    ...(rawDeltaOnly === true ? { deltaOnly: true } : {}),
     notes: notes ?? '',
   };
 }

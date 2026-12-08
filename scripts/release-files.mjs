@@ -4,7 +4,17 @@
  */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  link,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import {
   isSafeUpdatePath,
@@ -68,6 +78,21 @@ async function describe(path, name) {
   return { name, size: (await stat(path)).size, sha256: await sha256Of(path) };
 }
 
+/** 把文件放进「历史」的同时把发布目录里的原文件留在原地：优先硬链接零拷贝，不行再复制，源不存在就跳过。 */
+async function linkOrCopyIfExists(src, dst) {
+  try {
+    await link(src, dst);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return;
+    try {
+      await copyFile(src, dst);
+    } catch (copyError) {
+      if (copyError && typeof copyError === 'object' && copyError.code === 'ENOENT') return;
+      throw copyError;
+    }
+  }
+}
+
 /** 「历史」只留最近 keep 版：旧的整夹删掉，它们是打包出来的东西，不是用户的数据。 */
 async function pruneHistory(historyRoot, keep) {
   let names;
@@ -90,9 +115,17 @@ async function pruneHistory(historyRoot, keep) {
 /**
  * 把拼好的「程序」（含版本文件和「启动器/风.exe」）写成一版发布，放进 publishDir：
  * 完整包是「风」文件夹里的根目录启动器加整个「程序」，普通用户第一次下的就是它；差量包只装相对上一版变了的文件。
+ * 传 deltaOnly: true 且 publishDir 里已有上一版清单时，跳过重压完整包、沿用上一版的 full 元数据，只出差量包。
  * 返回写好的清单。
  */
-export async function writeRelease({ programDir, publishDir, info, notes, keep = KEEP_HISTORY }) {
+export async function writeRelease({
+  programDir,
+  publishDir,
+  info,
+  notes,
+  keep = KEEP_HISTORY,
+  deltaOnly = false,
+}) {
   await mkdir(publishDir, { recursive: true });
   for (const name of await readdir(publishDir)) {
     if (name.endsWith(WRITING)) await rm(join(publishDir, name), { force: true });
@@ -114,25 +147,32 @@ export async function writeRelease({ programDir, publishDir, info, notes, keep =
     path: join(programDir, ...path.split('/')),
   });
 
+  const deltaName = previous === null ? null : `Feng-${info.version}-from-${previous.version}.zip`;
+  const skipFull = deltaOnly && previous !== null && previous.full.name !== deltaName;
+
   const fullName = `Feng-${info.version}-win-x64.zip`;
-  await writeZip(
-    join(publishDir, fullName + WRITING),
-    [
-      {
-        name: `${FULL_PACKAGE_DIR}/${MAIN_EXE}`,
-        path: join(programDir, ...BUNDLED_LAUNCHER.split('/')),
-      },
-      ...files.map((file) => fullEntry(file.path)),
-    ],
-    { time },
-  );
-  const full = await describe(join(publishDir, fullName + WRITING), fullName);
+  let full;
+  if (skipFull) {
+    full = previous.full;
+  } else {
+    await writeZip(
+      join(publishDir, fullName + WRITING),
+      [
+        {
+          name: `${FULL_PACKAGE_DIR}/${MAIN_EXE}`,
+          path: join(programDir, ...BUNDLED_LAUNCHER.split('/')),
+        },
+        ...files.map((file) => fullEntry(file.path)),
+      ],
+      { time },
+    );
+    full = await describe(join(publishDir, fullName + WRITING), fullName);
+  }
 
   let delta = null;
-  if (previous !== null) {
+  if (previous !== null && deltaName !== null) {
     const before = new Map(previous.files.map((file) => [file.path, file.sha256]));
     const changed = files.filter((file) => before.get(file.path) !== file.sha256);
-    const deltaName = `Feng-${info.version}-from-${previous.version}.zip`;
     await writeZip(
       join(publishDir, deltaName + WRITING),
       changed.map((file) => entry(file.path)),
@@ -154,12 +194,14 @@ export async function writeRelease({ programDir, publishDir, info, notes, keep =
     files,
     full,
     delta,
+    ...(skipFull ? { deltaOnly: true } : {}),
     notes,
   };
   if (parseReleaseManifest(manifest) === null) throw new Error('写出来的更新清单过不了校验');
 
-  // 上一版挪进「历史」：清单和完整包改名过去（同一块盘上只是改名，不多写一份）；它的差量包只对它的底版有用，删掉。
-  if (previous !== null) {
+  // 上一版挪进「历史」：只有自带完整包的上一版才归档进「历史」（纯差量测试版不占历史名额，免得冲掉正式底版）。
+  // 本次复用上一版完整包时用硬链接放进「历史」，把 publishDir 里被复用的完整包留在原地；非复用时直接改名过去。
+  if (previous !== null && previous.deltaOnly !== true) {
     const historyDir = join(
       publishDir,
       RELEASE_HISTORY_DIR,
@@ -167,13 +209,19 @@ export async function writeRelease({ programDir, publishDir, info, notes, keep =
     );
     await rm(historyDir, { recursive: true, force: true });
     await mkdir(historyDir, { recursive: true });
-    await rename(join(publishDir, previous.full.name), join(historyDir, previous.full.name)).catch(
-      () => undefined,
-    );
+    const prevFullSrc = join(publishDir, previous.full.name);
+    const prevFullDst = join(historyDir, previous.full.name);
+    if (skipFull) {
+      await linkOrCopyIfExists(prevFullSrc, prevFullDst);
+    } else {
+      await rename(prevFullSrc, prevFullDst).catch(() => undefined);
+    }
     await rename(join(publishDir, RELEASE_MANIFEST_NAME), join(historyDir, RELEASE_MANIFEST_NAME));
     await pruneHistory(join(publishDir, RELEASE_HISTORY_DIR), keep);
   }
-  await rename(join(publishDir, fullName + WRITING), join(publishDir, fullName));
+  if (!skipFull) {
+    await rename(join(publishDir, fullName + WRITING), join(publishDir, fullName));
+  }
   if (delta !== null)
     await rename(join(publishDir, delta.name + WRITING), join(publishDir, delta.name));
   const manifestPath = join(publishDir, RELEASE_MANIFEST_NAME);
@@ -181,7 +229,7 @@ export async function writeRelease({ programDir, publishDir, info, notes, keep =
   await rename(manifestPath + WRITING, manifestPath);
 
   // 清单没点名的包都是没用的了（上一版的差量包、半路失败留下的），删掉，不留着干扰。
-  const keepNames = new Set([fullName, delta?.name, RELEASE_MANIFEST_NAME, RELEASE_HISTORY_DIR]);
+  const keepNames = new Set([full.name, delta?.name, RELEASE_MANIFEST_NAME, RELEASE_HISTORY_DIR]);
   for (const name of await readdir(publishDir)) {
     if (!keepNames.has(name) && name.endsWith('.zip'))
       await rm(join(publishDir, name), { force: true });
