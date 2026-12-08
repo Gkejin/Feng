@@ -918,7 +918,15 @@ app.setPath('userData', chromiumDir);
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 }
-app.on('second-instance', restoreExistingWindow);
+// 风已开着时再带 --更新 起一次（命令行里跑 风.exe --更新）：走和「检查更新」「重启完成更新」两个按钮同一套更新服务，
+// 不开窗口；不带这个参数的照旧把窗口叫出来。
+app.on('second-instance', (_event, argv) => {
+  if (argv.includes(UPDATE_ARG)) {
+    void updateFromCommandLine();
+    return;
+  }
+  restoreExistingWindow();
+});
 app.setPath('sessionData', chromiumDir);
 app.setPath('logs', logsDir);
 app.setPath('crashDumps', dataBlock === null ? dataDirs.crashDumps : blockerScratchDir);
@@ -1486,6 +1494,8 @@ function onHandshake(handshake: Handshake): void {
     portableUpdate.markHealthy();
     void portableUpdate.afterStart().catch((error: unknown) => console.error(error));
     portableUpdate.startAutoCheck();
+    // 风没开时直接带 --更新 起来：连上基座后照样走一遍命令行更新。
+    if (process.argv.includes(UPDATE_ARG)) void updateFromCommandLine();
   }
   startModeReason = handshake.startModeReason ?? '';
   lastGoodAt = handshake.lastGoodAt ?? '';
@@ -3944,6 +3954,29 @@ async function start(): Promise<void> {
 }
 
 /** 第二次启动走到这里时只有已持有锁的第一个实例；把藏起来或最小化的窗口恢复、聚焦。 */
+/** 命令行更新的参数：风.exe --更新（启动器原样带给程序里的风）。 */
+const UPDATE_ARG = '--更新';
+
+/**
+ * 命令行更新：查新版并备好（portableUpdate.check，和「检查更新」按钮同一个函数），备好就交给启动器换版
+ * （portableUpdate.apply，和「重启完成更新」按钮同一个函数），风自己退出等启动器换上新版再起来。
+ * 结果写进外壳日志；换没换成看启动器日志和 程序版本.json。
+ */
+async function updateFromCommandLine(): Promise<void> {
+  try {
+    const checked = await portableUpdate.check(true);
+    if (checked.phase !== 'staged') {
+      console.error(`[命令行更新] 没换版：${checked.message}`);
+      return;
+    }
+    const state = await portableUpdate.apply();
+    console.error(`[命令行更新] ${state.message}`);
+    if (state.phase === 'applying') setImmediate(() => quitApp());
+  } catch (error: unknown) {
+    console.error('[命令行更新] 出错', error);
+  }
+}
+
 function restoreExistingWindow(): void {
   const window = mainWindow;
   if (window === null || window.isDestroyed()) {
