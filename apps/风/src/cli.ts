@@ -1335,6 +1335,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let firstEventLogged = false;
   /** 上一条心跳还没回：在飞时不发下一条，免得多条一起堵在任务中心。 */
   let heartbeatInFlight = false;
+  /** 在飞时又有真动静：记一笔，等那条回来再补发一条带 activity 的，不往堵着的任务中心里叠。 */
+  let activityPending = false;
   /** 连续发不出去几次：按 30/60/120 秒退避，成功一次清零。 */
   let heartbeatFailures = 0;
   /** 已处理过的上级指令号、下一拍要带回的回执号：同一条不重复执行。 */
@@ -1366,9 +1368,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
    */
   const sendHeartbeat = async (activity = false): Promise<void> => {
     if (taskBridge === undefined || taskId === undefined) return;
-    // 定时拍在飞就跳过这一拍：上一条没回，再塞一条只会让任务中心更堵，等它回来再排下一拍；
-    // activity 是真动静（请求开始、工具跑完），任务中心要的就是这一下，照发不误。
-    if (!activity && heartbeatInFlight) return;
+    // 上一条在飞就不再塞：定时拍直接跳过；真动静（请求开始、工具跑完）只记一笔，那条回来后补发一条。
+    // 以前真动静照发不误，任务中心一慢，一个会话十来条心跳同时在飞（同一根管道按顺序处理），
+    // 排在后面的全等满 30 秒超时（2026-12-09 换版后各成员成串报「风没回这条任务中心命令」）。
+    if (heartbeatInFlight) {
+      if (activity) activityPending = true;
+      return;
+    }
     heartbeatInFlight = true;
     try {
       const sent = await sendTaskCommand('heartbeat', 'dispatcher', {
@@ -1411,6 +1417,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       );
     } finally {
       heartbeatInFlight = false;
+      if (activityPending && !heartbeatStopped) {
+        activityPending = false;
+        void sendHeartbeat(true);
+      }
     }
   };
   /** 心跳计时器：自调度，上一条没回不排下一条；unref 掉，不挂在模型轮次上，会话结束、被关停时清掉。 */

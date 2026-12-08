@@ -2378,6 +2378,58 @@ describe('命令行挂任务中心', () => {
       changedFiles: ['src/a.ts', 'src/b.ts'],
     });
   });
+  it('心跳还在飞时又有真动静：只记一笔，回来后补发一条，不一口气塞好几条', async () => {
+    const bridge = fakeTaskBridge();
+    const rawSend = bridge.sendCommand;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    bridge.sendCommand = async (command: unknown) => {
+      const sent = command as TaskCommand;
+      if (sent.payload.action !== 'heartbeat') return await rawSend(command);
+      bridge.calls.push(sent);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      // 任务中心慢：每条心跳 20 毫秒才回。
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      inFlight -= 1;
+      return taskReply(sent);
+    };
+    const cwd = tempSessionsDir();
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        // 一条回复里五个工具调用：每个跑完都要报一下真动静。
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [1, 2, 3, 4, 5].map((i) => ({
+              type: 'toolCall' as const,
+              id: `tc-${String(i)}`,
+              name: 'write',
+              arguments: { path: `src/f${String(i)}.ts`, content: 'x' },
+            })),
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12', cwd },
+      { streamFn, taskBridge: bridge, settings: { ...settings, 工具: { write: true } } },
+    );
+
+    expect(code).toBe(0);
+    // 同一时刻最多一条心跳在飞。
+    expect(maxInFlight).toBe(1);
+    const activityBeats = bridge.calls.filter(
+      (call) => call.payload.action === 'heartbeat' && call.payload.input['activity'] === true,
+    );
+    // 不合并时是两次请求开始各一条加五个工具各一条，共 7 条；合并后在飞的那条之外只留一条待补发。
+    expect(activityBeats.length).toBeGreaterThanOrEqual(1);
+    expect(activityBeats.length).toBeLessThan(7);
+  });
+
   it('共享主仓：交回正文里明写的提交号照交，不拿别人刚提交的 HEAD 顶，也不会被当成没写提交号', async () => {
     const bridge = fakeTaskBridge();
     const gitRun = fakeGit((args) => {
