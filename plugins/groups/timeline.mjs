@@ -365,12 +365,14 @@ export function recipientsFor(state, input) {
   const registered = normalizeGroupMembers(
     Array.isArray(state.availableMembers) ? state.availableMembers : [],
   );
+  const byId = new Map(registered.map((member) => [member.id, member]));
+  // 默认派活只看在岗的：注册表里明确离线、或被单独暂停的跳过；没报到的按空闲算，不误伤。
+  const onDuty = (id) => byId.get(id)?.status !== 'offline' && !isMemberPaused(state, id);
   const parsed = resolveMentions(text, mergedMembers(roster, registered));
   const unresolved = parsed.unresolved ?? [];
   // 移出过的人：点名、默认成员、调用方给的名单里都不再算收件人。
   const removed = removedMembersOf(group);
   if (parsed.memberIds.length > 0) {
-    const byId = new Map(registered.map((member) => [member.id, member]));
     const joining = parsed.memberIds
       .map((id) => byId.get(id))
       .filter((member) => member !== undefined);
@@ -404,11 +406,14 @@ export function recipientsFor(state, input) {
   // 没点名、也没指定成员：把分工规则里的默认成员当成点名，照点名的做法拉进群。
   const target = str(record['chatDefaultTarget']);
   if (target !== '') {
-    const byId = new Map(registered.map((member) => [member.id, member]));
     const joining = resolveMentions(`@${target}`, mergedMembers(roster, registered))
       .memberIds.map((id) => byId.get(id))
       .filter(
-        (member) => member !== undefined && member.status !== 'offline' && !removed.has(member.id),
+        (member) =>
+          member !== undefined &&
+          member.status !== 'offline' &&
+          !removed.has(member.id) &&
+          !isMemberPaused(state, member.id),
       );
     // 默认成员不在岗才往下退，不硬拉不认识或已离线的人。
     if (joining.length > 0) {
@@ -421,11 +426,17 @@ export function recipientsFor(state, input) {
     (item) =>
       item.sessionId === sessionId && REPLY_ROLES.has(item.role) && item.memberId !== 'user',
   );
-  // 上一位回过话的要是已经被移出群了，不再发给他，往下退到群里第一位。
-  if (last !== null && !removed.has(last.memberId)) {
+  // 上一位回过话的要是移出群、离线或暂停了，不再发给他，接着往下退。
+  if (last !== null && !removed.has(last.memberId) && onDuty(last.memberId)) {
     return { memberIds: [last.memberId], text: parsed.text, unresolved };
   }
-  return { memberIds: roster.length > 0 ? [roster[0].id] : [], text: parsed.text, unresolved };
+  // 退到群里第一个在岗的；没人在岗就照旧返回空。
+  const firstOnDuty = roster.find((member) => onDuty(member.id));
+  return {
+    memberIds: firstOnDuty !== undefined ? [firstOnDuty.id] : [],
+    text: parsed.text,
+    unresolved,
+  };
 }
 
 /**

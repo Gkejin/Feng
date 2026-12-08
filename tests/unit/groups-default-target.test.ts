@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-const { createGroup, createGroupState, createSession } =
+const { beginMemberPause, createGroup, createGroupState, createSession } =
   await import('../../plugins/groups/state.mjs');
 const { applyMemberUpdate, recipientsFor, sendMessage } =
   await import('../../plugins/groups/timeline.mjs');
@@ -147,6 +147,59 @@ describe('没点名时按派活配置的默认成员派活', () => {
       chatDefaultTarget: 'feng',
     });
     expect(got.memberIds).toEqual(['claude']);
+  });
+
+  it('默认成员被暂停时不选它，退到下一个在岗的', () => {
+    const state = seeded([
+      { id: 'claude', label: 'Claude' },
+      { id: 'codex', label: 'Codex' },
+      { id: 'feng', label: '风' },
+    ]);
+    beginMemberPause(state, 'feng');
+    const got = recipientsFor(state, {
+      sessionId: 'c1',
+      groupId: 'g',
+      text: '帮我看看',
+      chatDefaultTarget: 'feng',
+    });
+    expect(got.memberIds).toEqual(['claude']);
+    expect(state.groups[0]?.members).not.toContain('feng');
+  });
+
+  it('上一个回话的成员离线时退到下一个在岗的', () => {
+    const state = seeded([
+      { id: 'claude', label: 'Claude', status: 'offline' },
+      { id: 'codex', label: 'Codex' },
+    ]);
+    applyMemberUpdate(state, {
+      conversationId: 'c1',
+      sessionId: 'c1~claude',
+      memberId: 'claude',
+      round: 1,
+      kind: 'message',
+      text: '上次是我回的',
+    });
+    const got = recipientsFor(state, {
+      sessionId: 'c1',
+      groupId: 'g',
+      text: '接着说',
+      chatDefaultTarget: 'feng',
+    });
+    expect(got.memberIds).toEqual(['codex']);
+  });
+
+  it('群首位离线且没人回过时退到下一个在岗的', () => {
+    const state = seeded([
+      { id: 'claude', label: 'Claude', status: 'offline' },
+      { id: 'codex', label: 'Codex' },
+    ]);
+    const got = recipientsFor(state, {
+      sessionId: 'c1',
+      groupId: 'g',
+      text: '有人吗',
+      chatDefaultTarget: 'feng',
+    });
+    expect(got.memberIds).toEqual(['codex']);
   });
 
   it('认不出的点名当场退回，不悄悄发给默认成员', () => {
