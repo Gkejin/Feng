@@ -3,6 +3,7 @@ import {
   cardsToPublish,
   fingerprints,
   listInFlightTasks,
+  mergeLedgerEntries,
   pending,
   resultsFromReport,
   runChuKa,
@@ -80,6 +81,92 @@ describe('测过账本的指纹', () => {
   });
 });
 
+describe('并入副本账本', () => {
+  const at = (day: string) => `2026-12-${day}T00:00:00.000Z`;
+  const mine: Ledger = {
+    specs: {
+      'tests/e2e/a.spec.ts': { result: '过', fingerprint: 'a1', at: at('08'), commit: 'old' },
+    },
+  };
+  it('本仓没有的套直接并入，不改入参', () => {
+    const other: Ledger = {
+      specs: {
+        'tests/e2e/new.spec.ts': {
+          result: '过',
+          fingerprint: 'n1',
+          at: at('09'),
+          commit: 'new',
+        },
+      },
+    };
+    const before = JSON.stringify([mine, other]);
+    const { ledger, merged } = mergeLedgerEntries(mine, other);
+    expect(merged).toEqual(['tests/e2e/new.spec.ts']);
+    expect(Object.keys(ledger.specs).sort()).toEqual([
+      'tests/e2e/a.spec.ts',
+      'tests/e2e/new.spec.ts',
+    ]);
+    expect(ledger.specs['tests/e2e/new.spec.ts']).toEqual(other.specs['tests/e2e/new.spec.ts']);
+    expect(JSON.stringify([mine, other])).toBe(before);
+  });
+  it('另一份 at 更晚就用另一份的条目', () => {
+    const other: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '没过', fingerprint: 'a2', at: at('09'), commit: 'newer' },
+      },
+    };
+    const { ledger, merged } = mergeLedgerEntries(mine, other);
+    expect(merged).toEqual(['tests/e2e/a.spec.ts']);
+    expect(ledger.specs['tests/e2e/a.spec.ts']).toEqual(other.specs['tests/e2e/a.spec.ts']);
+  });
+  it('另一份 at 更早就留本仓的', () => {
+    const other: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '没过', fingerprint: 'a0', at: at('07'), commit: 'older' },
+      },
+    };
+    const { ledger, merged } = mergeLedgerEntries(mine, other);
+    expect(merged).toEqual([]);
+    expect(ledger.specs['tests/e2e/a.spec.ts']).toEqual(mine.specs['tests/e2e/a.spec.ts']);
+    expect(Object.keys(ledger.specs)).toEqual(['tests/e2e/a.spec.ts']);
+  });
+  it('at 解析不了的按最早算，盖不了有时间的一条', () => {
+    const other: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '没过', fingerprint: 'bad', at: '不是时间', commit: 'x' },
+      },
+    };
+    const kept = mergeLedgerEntries(mine, other);
+    expect(kept.merged).toEqual([]);
+    expect(kept.ledger.specs['tests/e2e/a.spec.ts']).toEqual(mine.specs['tests/e2e/a.spec.ts']);
+    const mineBad: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': {
+          result: '过',
+          fingerprint: 'a1',
+          at: '不是时间',
+          commit: 'old',
+        },
+      },
+    };
+    const otherGood: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': {
+          result: '没过',
+          fingerprint: 'a2',
+          at: at('10'),
+          commit: 'newer',
+        },
+      },
+    };
+    const taken = mergeLedgerEntries(mineBad, otherGood);
+    expect(taken.merged).toEqual(['tests/e2e/a.spec.ts']);
+    expect(taken.ledger.specs['tests/e2e/a.spec.ts']).toEqual(
+      otherGood.specs['tests/e2e/a.spec.ts'],
+    );
+  });
+});
+
 describe('没过端到端出修复卡', () => {
   const ledger: Ledger = {
     specs: {
@@ -135,8 +222,11 @@ describe('没过端到端出修复卡', () => {
       '单跑复现：npx playwright test --config config/playwright.config.ts tests/e2e/a.spec.ts',
       '对照产品代码和 git log 判断：是测试跟不上已有意改过的产品，还是产品坏了',
       '测试跟不上就改测试；产品坏了停下交回，写清文件、行号、怎么坏、建议怎么改',
-      '全过后跑 node scripts/e2e-ledger.mjs 跑 tests/e2e/a.spec.ts 记账，按路径提交改过的测试和 docs/测试状态/ 两份',
+      '全过后跑 node scripts/e2e-ledger.mjs 跑 tests/e2e/a.spec.ts 记账；按路径只提交改过的测试，docs/测试状态/ 两份不提交（在副本里做的，派活程序摘回时把账并进主仓）',
     ]);
+    expect(cards[0]!.steps.some((step) => step.includes('提交改过的测试和 docs/测试状态/'))).toBe(
+      false,
+    );
     expect(cards[0]!.notes).toContain('abc123');
     expect(cards[0]!.notes).toContain('不改 tests/e2e/visual.spec.ts 和视觉基线');
     expect(cards[0]!.notes).toContain('不用 git stash/reset/checkout');

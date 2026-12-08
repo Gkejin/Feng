@@ -13,6 +13,10 @@ export function fingerprints(
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
 ): Map<string, string>;
 export function readLedger(root?: string): Ledger;
+export function mergeLedgerEntries(
+  mine: Ledger,
+  other: Ledger,
+): { ledger: Ledger; merged: string[] };
 export function pending(prints: ReadonlyMap<string, string>, ledger: Ledger): string[];
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;

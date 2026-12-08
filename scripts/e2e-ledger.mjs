@@ -10,6 +10,7 @@
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
  *   node scripts/e2e-ledger.mjs 跑 [--分片 2/5] [文件名…]   只跑待测的那些（给了文件名就只在这几个里挑），跑完记进账本
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
+ *   node scripts/e2e-ledger.mjs 并入 <账本路径>   把副本账本里更新的条目并进本仓账本、重写汇总
  *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
  *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
  *                                              在途按六种状态用 detail: full 翻页查全；
@@ -128,6 +129,25 @@ export function readLedger(root = ROOT) {
   } catch {
     return { specs: {} };
   }
+}
+
+/** 把副本账本里新套或更晚的条目并进本仓账本；不改入参，at 解析不了的按最早算。 */
+export function mergeLedgerEntries(mine, other) {
+  const specs = {};
+  for (const [spec, entry] of Object.entries(mine.specs ?? {})) specs[spec] = { ...entry };
+  const merged = [];
+  const atOf = (entry) => {
+    const time = Date.parse(entry?.at ?? '');
+    return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+  };
+  for (const [spec, entry] of Object.entries(other.specs ?? {})) {
+    const existing = specs[spec];
+    if (existing === undefined || atOf(entry) > atOf(existing)) {
+      specs[spec] = { ...entry };
+      merged.push(spec);
+    }
+  }
+  return { ledger: { ...mine, specs }, merged: merged.sort() };
 }
 
 /** 要跑的：没记过、上次没过、指纹变了。 */
@@ -302,7 +322,7 @@ function oneCard(specs, ledger, root) {
       `单跑复现：npx playwright test --config config/playwright.config.ts ${spaced}`,
       '对照产品代码和 git log 判断：是测试跟不上已有意改过的产品，还是产品坏了',
       '测试跟不上就改测试；产品坏了停下交回，写清文件、行号、怎么坏、建议怎么改',
-      `全过后跑 node scripts/e2e-ledger.mjs 跑 ${spaced} 记账，按路径提交改过的测试和 docs/测试状态/ 两份`,
+      `全过后跑 node scripts/e2e-ledger.mjs 跑 ${spaced} 记账；按路径只提交改过的测试，docs/测试状态/ 两份不提交（在副本里做的，派活程序摘回时把账并进主仓）`,
     ],
     stopWhen: STOP_WHEN,
     pinnedMember: 'feng',
@@ -521,6 +541,50 @@ async function main() {
       client?.close?.();
     }
   }
+  if (command === '并入') {
+    const otherPath = (rest[0] ?? '').trim();
+    if (otherPath === '') throw new Error('并入要给出另一份账本.json 的路径');
+    let raw;
+    try {
+      raw = readFileSync(otherPath, 'utf8');
+    } catch (error) {
+      throw new Error(
+        `读不到另一份账本 ${otherPath}：${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    let other;
+    try {
+      other = JSON.parse(raw);
+    } catch (error) {
+      throw new Error(
+        `另一份账本 ${otherPath} 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    if (
+      other === null ||
+      typeof other !== 'object' ||
+      Array.isArray(other) ||
+      other.specs === null ||
+      typeof other.specs !== 'object' ||
+      Array.isArray(other.specs)
+    ) {
+      throw new Error(`另一份账本 ${otherPath} 不是合法的账本 JSON：缺 specs 对象`);
+    }
+    const { ledger, merged } = mergeLedgerEntries(readLedger(root), other);
+    if (merged.length === 0) {
+      console.log('没有要并的');
+      return;
+    }
+    withLock(root, () => {
+      mkdirSync(join(root, LEDGER_DIR), { recursive: true });
+      writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+    });
+    writeSummary(root, currentPrints(root));
+    console.log(`并入 ${merged.length} 套：${merged.join('、')}`);
+    return;
+  }
   const prints = currentPrints(root);
   if (command === '待测') {
     const list = pending(prints, readLedger(root));
@@ -592,7 +656,7 @@ async function main() {
     return;
   }
   console.error(
-    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 出卡 [--只列]',
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 出卡 [--只列] | 并入 <账本路径>',
   );
   process.exitCode = 2;
 }
