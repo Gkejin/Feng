@@ -360,8 +360,8 @@ function centerResultOf(reply: unknown, requestId: string): TaskCommandResult {
 
 /** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
 const HEARTBEAT_INTERVAL_MS = 30_000;
-/** 有未解除的看门狗预警时临时加快到 5 秒，让上级遥控指令秒级送达。 */
-const HEARTBEAT_ALERT_INTERVAL_MS = 5_000;
+/** 连续发不出去时的退避：按第几次失败取 30/60/120 秒，成功一次就回到常态 30 秒。 */
+const HEARTBEAT_BACKOFF_MS = [30_000, 60_000, 120_000] as const;
 /** 开工那条命令任务库忙着没办成时重发几次、每次隔多久：写盘撞一下不该让这一轮白开。 */
 const START_ATTEMPTS = 3;
 const START_RETRY_MS = 400;
@@ -1166,16 +1166,21 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     return result;
   };
 
-  /** 心跳节奏跟着预警走：有未解除预警时 5 秒一拍，解除后回到 30 秒。 */
+  /**
+   * 有未解除的看门狗预警时：只立刻补发一条心跳，让上级遥控指令秒级送达，之后照常态 30 秒。
+   * 不再 5 秒一跳——任务中心变慢时，多会话一起 5 秒跳只会越堵越密。
+   */
   function setWatchAlertActive(active: boolean): void {
-    watchAlertActive = active;
-    if (heartbeatTimer === undefined) return;
-    clearIntervalFn(heartbeatTimer);
-    heartbeatTimer = intervalFn(
-      () => void sendHeartbeat(),
-      active ? HEARTBEAT_ALERT_INTERVAL_MS : HEARTBEAT_INTERVAL_MS,
-    );
-    (heartbeatTimer as { unref?: () => void }).unref?.();
+    if (!active) return;
+    // 上一条还没回就不发（不越堵越密）；已排的下一拍清掉，补发完再照常态重排。
+    if (heartbeatInFlight) return;
+    if (heartbeatTimer !== undefined) {
+      clearIntervalFn(heartbeatTimer);
+      heartbeatTimer = undefined;
+    }
+    void sendHeartbeat().finally(() => {
+      if (!heartbeatStopped) scheduleHeartbeat();
+    });
   }
 
   /** 看门狗预警立即上报：只报警、不擅杀，请上级定夺。 */
@@ -1261,8 +1266,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   /** 本次请求的起点与首个流事件是否已记：每次请求（turn_start）重置。 */
   let requestStartMs = doingState.since;
   let firstEventLogged = false;
-  /** 有没有未解除的预警：有就把心跳从 30 秒临时改成 5 秒。 */
-  let watchAlertActive = false;
+  /** 上一条心跳还没回：在飞时不发下一条，免得多条一起堵在任务中心。 */
+  let heartbeatInFlight = false;
+  /** 连续发不出去几次：按 30/60/120 秒退避，成功一次清零。 */
+  let heartbeatFailures = 0;
   /** 已处理过的上级指令号、下一拍要带回的回执号：同一条不重复执行。 */
   let lastAckedSeq = 0;
   let pendingAckSeq: number | undefined;
@@ -1284,12 +1291,18 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
   /**
    * 报一次平安：sendTaskCommand 自己记回执；桥抛错在这里记一行，绝不影响干活、退出。
-   * 回执被拒就停心跳；原因说这件已不归本会话（已交回、作废、不在做、找不到）时连模型请求一起停，
+   * 上一条还没回就不发下一条：任务中心变慢时，多会话一起塞只会越堵越密。
+   * 发不出去（桥抛错）按 30/60/120 秒退避重排，成功一次就恢复 30 秒；回执被拒就停心跳；
+   * 原因说这件已不归本会话（已交回、作废、不在做、找不到）时连模型请求一起停，
    * 收尾只记一行、不再交回等，免得接着干、接着反复交回同一件。
    * activity 为真时顺带刷真动静：工具跑完这种真干过活的时刻，光报平安不算进展。
    */
   const sendHeartbeat = async (activity = false): Promise<void> => {
     if (taskBridge === undefined || taskId === undefined) return;
+    // 定时拍在飞就跳过这一拍：上一条没回，再塞一条只会让任务中心更堵，等它回来再排下一拍；
+    // activity 是真动静（请求开始、工具跑完），任务中心要的就是这一下，照发不误。
+    if (!activity && heartbeatInFlight) return;
+    heartbeatInFlight = true;
     try {
       const sent = await sendTaskCommand('heartbeat', 'dispatcher', {
         pid: process.pid,
@@ -1300,8 +1313,12 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         // 收到上级指令后下一拍带回回执号，任务中心据此清掉指令。
         ...(pendingAckSeq === undefined ? {} : { ackCommandSeq: pendingAckSeq }),
       });
-      if (sent.ok) pendingAckSeq = undefined;
-      // 任务卡里还挂着预警就维持快心跳；有真动静把预警清掉后自然回 30 秒。
+      if (sent.ok) {
+        pendingAckSeq = undefined;
+        // 成功一次就恢复常态：清掉连续失败的退避。
+        heartbeatFailures = 0;
+      }
+      // 任务卡里还挂着预警就立刻补发一条，但不加快节奏；预警解除后照常 30 秒。
       if (isRecord(sent.task) && isRecord(sent.task['claim'])) {
         setWatchAlertActive(sent.task['claim']['watchAlert'] !== undefined);
       }
@@ -1315,6 +1332,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         agent.abort();
       }
     } catch (error) {
+      // 发不出去：记一次失败，按退避重排下一拍，不擅自停心跳。
+      heartbeatFailures += 1;
       log(
         JSON.stringify({
           type: 'task_board',
@@ -1323,21 +1342,52 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           error: error instanceof Error ? error.message : String(error),
         }),
       );
+    } finally {
+      heartbeatInFlight = false;
     }
   };
-  /** 心跳计时器：unref 掉，不挂在模型轮次上；会话结束、被关停时清掉。 */
+  /** 心跳计时器：自调度，上一条没回不排下一条；unref 掉，不挂在模型轮次上，会话结束、被关停时清掉。 */
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  /** 心跳被主动停掉：停后不再自调度，直到重新开工再排。 */
+  let heartbeatStopped = false;
   const intervalFn = deps.setIntervalFn ?? globalThis.setInterval;
   const clearIntervalFn = deps.clearIntervalFn ?? globalThis.clearInterval;
-  const startHeartbeat = (): void => {
-    if (heartbeatTimer !== undefined) return;
-    heartbeatTimer = intervalFn(
-      () => void sendHeartbeat(),
-      watchAlertActive ? HEARTBEAT_ALERT_INTERVAL_MS : HEARTBEAT_INTERVAL_MS,
+
+  /** 下一拍隔多久：连续失败按 30/60/120 秒退避，成功恢复 30 秒；预警不加快。 */
+  const nextHeartbeatDelayMs = (): number => {
+    if (heartbeatFailures <= 0) return HEARTBEAT_INTERVAL_MS;
+    return (
+      HEARTBEAT_BACKOFF_MS[Math.min(heartbeatFailures - 1, HEARTBEAT_BACKOFF_MS.length - 1)] ??
+      HEARTBEAT_INTERVAL_MS
     );
+  };
+
+  /** 排下一拍心跳：已停、上一条还在飞、或已排过就不再排。 */
+  const scheduleHeartbeat = (): void => {
+    if (heartbeatStopped || heartbeatInFlight || heartbeatTimer !== undefined) return;
+    heartbeatTimer = intervalFn(() => {
+      // 这一拍已触发：已停就不再发；否则清掉当前拍，等回执回来再按当前状态重排，不叠拍。
+      if (heartbeatStopped) {
+        heartbeatTimer = undefined;
+        return;
+      }
+      clearIntervalFn(heartbeatTimer);
+      heartbeatTimer = undefined;
+      void sendHeartbeat().finally(() => {
+        if (!heartbeatStopped) scheduleHeartbeat();
+      });
+    }, nextHeartbeatDelayMs());
     (heartbeatTimer as { unref?: () => void }).unref?.();
   };
+
+  const startHeartbeat = (): void => {
+    heartbeatStopped = false;
+    if (heartbeatTimer !== undefined) clearIntervalFn(heartbeatTimer);
+    heartbeatTimer = undefined;
+    scheduleHeartbeat();
+  };
   const stopHeartbeat = (): void => {
+    heartbeatStopped = true;
     if (heartbeatTimer === undefined) return;
     clearIntervalFn(heartbeatTimer);
     heartbeatTimer = undefined;

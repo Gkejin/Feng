@@ -4064,7 +4064,7 @@ describe('命令行挂任务中心', () => {
   });
 
   // 双向哨兵环路：预警上报 + 心跳消费上级遥控。
-  it('看门狗首次重发预警立即上报任务中心，心跳临时加快到 5 秒', async () => {
+  it('看门狗首次重发预警立即上报任务中心，心跳间隔不加快', async () => {
     const bridge = fakeTaskBridge();
     const ticker = manualTicker();
     let calls = 0;
@@ -4090,8 +4090,8 @@ describe('命令行挂任务中心', () => {
     expect(alert?.payload.input.kind).toBe('watchdog_first_event_retry');
     expect(String(alert?.payload.input.reason)).toContain('首个内容事件');
     expect(alert?.payload.input.elapsedMs).toBeGreaterThanOrEqual(0);
-    // 预警一上报，心跳就从 30 秒改成 5 秒。
-    expect(ticker.intervalMs()).toBe(5_000);
+    // 预警一上报只立刻补发一次心跳，间隔照旧 30 秒：改成 5 秒一跳会在任务中心变慢时越堵越密（2026-12-09）。
+    expect(ticker.intervalMs()).toBe(30_000);
   });
 
   it('ptc 用 alert_only 看门狗，子程序预警直接上报而不中止', async () => {
