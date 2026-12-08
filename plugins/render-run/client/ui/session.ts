@@ -1,5 +1,6 @@
 /**
  * 执行条插件的后端状态：确定性标记、详略开关和 S19 的还原。排队等发归群服务。
+ * 确定性和还原按帧里的会话号分开存：两个会话同时跑时，B 的帧不换掉 A 的还原菜单和「等批准」。
  * 后端没给的数据就留空，界面不自己编造。
  */
 import {
@@ -22,9 +23,12 @@ export interface DeterminacyData {
 
 export const EMPTY_DETERMINACY: DeterminacyData = { sessionId: '', level: '', summary: '' };
 
-export const DETERMINACY = serviceRef<{ readonly store: StoreApi<DeterminacyData> }>(
-  'render-run.determinacy',
-);
+/** 按会话号分开存的一份：键是帧里的 sessionId（确定性那份是「群对话~成员」）。 */
+export type BySession<T> = ReadonlyMap<string, T>;
+
+export const DETERMINACY = serviceRef<{
+  readonly store: StoreApi<BySession<DeterminacyData>>;
+}>('render-run.determinacy');
 
 /** 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 */
 export interface FileResult {
@@ -68,9 +72,17 @@ export const EMPTY_S19: S19Data = {
   restoreOptions: {},
 };
 
+/** 两份按会话存的状态：一帧只换它自己那个会话的那一格。 */
+export interface RunState {
+  readonly determinacy: BySession<DeterminacyData>;
+  readonly s19: BySession<S19Data>;
+}
+
+export const EMPTY_RUN: RunState = { determinacy: new Map(), s19: new Map() };
+
 interface Session {
-  readonly determinacy: StoreApi<DeterminacyData>;
-  readonly s19: StoreApi<S19Data>;
+  readonly determinacy: StoreApi<BySession<DeterminacyData>>;
+  readonly s19: StoreApi<BySession<S19Data>>;
   readonly host: PluginHost;
 }
 
@@ -83,12 +95,43 @@ function live(): Session {
   return current;
 }
 
-export function useDeterminacy(): DeterminacyData {
-  return useStore(live().determinacy);
+/** 这个会话的确定性标记；没来过帧的会话取空的。 */
+export function determinacyFor(
+  all: BySession<DeterminacyData>,
+  sessionId: string,
+): DeterminacyData {
+  return all.get(sessionId) ?? EMPTY_DETERMINACY;
 }
 
-export function useS19(): S19Data {
-  return useStore(live().s19);
+/** 这个会话的还原状态；没来过帧的会话取空的。 */
+export function s19For(all: BySession<S19Data>, sessionId: string): S19Data {
+  return all.get(sessionId) ?? EMPTY_S19;
+}
+
+/** 收起那一行只知道从哪句起：取在等退这句、或记着退过这句的那个会话。 */
+export function s19ForMessage(all: BySession<S19Data>, messageId: string): S19Data {
+  for (const data of all.values()) {
+    if (
+      data.restoring?.messageId === messageId ||
+      data.restores.some((item) => item.messageId === messageId)
+    ) {
+      return data;
+    }
+  }
+  return EMPTY_S19;
+}
+
+/** 按会话号取：别的会话来帧时取到的还是同一个对象，界面不跟着重画。 */
+export function useDeterminacy(sessionId: string): DeterminacyData {
+  return useStore(live().determinacy, (all) => determinacyFor(all, sessionId));
+}
+
+export function useS19(sessionId: string): S19Data {
+  return useStore(live().s19, (all) => s19For(all, sessionId));
+}
+
+export function useS19ForMessage(messageId: string): S19Data {
+  return useStore(live().s19, (all) => s19ForMessage(all, messageId));
 }
 
 function levelOf(value: unknown): Determinacy {
@@ -175,6 +218,25 @@ function dataOf(state: Dict): S19Data {
   };
 }
 
+function withSession<T>(all: BySession<T>, sessionId: string, value: T): BySession<T> {
+  const next = new Map(all);
+  next.set(sessionId, value);
+  return next;
+}
+
+/** 一帧放进帧里写的那个会话：别的会话那格原样留着，不再被整份换掉。 */
+export function applyFrame(state: RunState, record: Dict): RunState {
+  const sessionId = textOf(record['sessionId']);
+  return {
+    determinacy: withSession(state.determinacy, sessionId, {
+      sessionId,
+      level: levelOf(record['determinacy']),
+      summary: textOf(record['summary']),
+    }),
+    s19: withSession(state.s19, sessionId, dataOf(record)),
+  };
+}
+
 /** 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 */
 export type DetailLevel = 'summary' | 'standard' | 'full';
 export const DETAIL_LABELS: Readonly<Record<DetailLevel, string>> = {
@@ -201,8 +263,8 @@ export function setDetail(level: DetailLevel): void {
 
 /** 装上：建仓库、接状态事件、向后端要一次快照，提供窄服务。卸下就丢掉。 */
 export function startRenderRun(host: PluginHost): Disposer {
-  const determinacy = createStore<DeterminacyData>(() => EMPTY_DETERMINACY);
-  const s19 = createStore<S19Data>(() => EMPTY_S19);
+  const determinacy = createStore<BySession<DeterminacyData>>(() => EMPTY_RUN.determinacy);
+  const s19 = createStore<BySession<S19Data>>(() => EMPTY_RUN.s19);
   current = { determinacy, s19, host };
   host.services.provide(DETERMINACY, { store: determinacy });
   const command = (op: string, payload: Record<string, unknown> = {}): Promise<unknown> =>
@@ -221,16 +283,22 @@ export function startRenderRun(host: PluginHost): Disposer {
     if (state === null || typeof state !== 'object') {
       return;
     }
-    const record = state as Dict;
-    determinacy.setState({
-      sessionId: typeof record['sessionId'] === 'string' ? record['sessionId'] : '',
-      level: levelOf(record['determinacy']),
-      summary: typeof record['summary'] === 'string' ? record['summary'] : '',
-    });
-    s19.setState(dataOf(record));
+    const next = applyFrame(
+      { determinacy: determinacy.getState(), s19: s19.getState() },
+      state as Dict,
+    );
+    // 仓库里存的是 Map：整份换，不按对象合并。
+    determinacy.setState(next.determinacy, true);
+    s19.setState(next.s19, true);
   });
   const refresh = (): void => {
     command('state').catch(() => undefined);
+    // 还有退文件在等批准的会话再问一遍：后端重启过就以它回的为准，没重启就照旧挡住再点。
+    for (const [sessionId, data] of s19.getState()) {
+      if (data.restoring !== null) {
+        command('state', { sessionId }).catch(() => undefined);
+      }
+    }
   };
   const stopConnection = host.connection.on((connected) => {
     if (connected) {

@@ -34,11 +34,11 @@
 
 - `event`（`server/index.mjs:173`）
 - `member/update`（`server/index.mjs:334`）
-- `usage/updated`（`server/index.mjs:352`）
-- `context/compacted`（`server/index.mjs:373`）
-- `member/attention`（`server/index.mjs:392`）
-- `acp/state`（`server/index.mjs:405`）：驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
-- `render-run/command`（`server/index.mjs:426`）
+- `usage/updated`（`server/index.mjs:359`）
+- `context/compacted`（`server/index.mjs:376`）
+- `member/attention`（`server/index.mjs:391`）
+- `acp/state`（`server/index.mjs:404`）：驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
+- `render-run/command`（`server/index.mjs:425`）
 
 ## 文件
 
@@ -85,30 +85,38 @@
 | `choicesFor(file, count)` | 函数 | 106 | 三项的后果按查到的恢复点照实写；count 是从这句起要收起的条数（含这句）。 |
 | `fileNote(state, messageId, modes)` | 函数 | 152 | 退文件那一行：等批准时说在等，退完照结果说；退文件的方式不在 modes 里就不说。退成的时间用这句话的时间：恢复点就钉在这句话上。 |
 | `RewoundNotice({…})` | 函数 | 176 | 收起那一行上面：文件和对话都还原时，退文件在等批准、退成了还是没退成。 |
-| `UserActions({…})` | 函数 | 191 | 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。菜单一打开就问这句能不能退文件，问到之前文件两项不能点；有成员在回话时三项都不能点。 |
+| `UserActions({…})` | 函数 | 192 | 你说的话右上角：回到这句之前、改了重发、从这句分出新对话。还原菜单选中后要给一次明确确认。每句话都有这三个同名按钮，读屏名后面带上这句的时间分清是哪句；悬停提示不带。菜单一打开就问这句能不能退文件，问到之前文件两项不能点；有成员在回话时三项都不能点。 |
 
 ### `client/ui/session.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DeterminacyData` | 接口 | 17 |  |
-| `EMPTY_DETERMINACY` | 常量 | 23 |  |
-| `DETERMINACY` | 常量 | 25 |  |
-| `FileResult` | 接口 | 30 | 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 |
-| `RestoreItem` | 接口 | 36 | 还原过的一次：从哪句话起、按什么方式；只收起对话时 file 为空。 |
-| `RestoringItem` | 接口 | 44 | 正在还原的那次：退文件要等批准，等的时候界面照实说在等。 |
-| `RestoreOption` | 接口 | 50 | 菜单打开时问回来的：这句能不能退文件。retry 是没等到回应，关掉菜单再问一次。 |
-| `S19Data` | 接口 | 58 |  |
-| `EMPTY_S19` | 常量 | 65 |  |
-| `useDeterminacy()` | 函数 | 86 |  |
-| `useS19()` | 函数 | 90 |  |
-| `DetailLevel` | 类型 | 179 | 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 |
-| `DETAIL_LABELS` | 常量 | 180 |  |
-| `DETAIL_HINTS` | 常量 | 186 | 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 |
-| `DETAIL_ORDER` | 常量 | 191 |  |
-| `useDetail()` | 函数 | 194 |  |
-| `setDetail(level)` | 函数 | 198 |  |
-| `startRenderRun(host)` | 函数 | 203 | 装上：建仓库、接状态事件、向后端要一次快照，提供窄服务。卸下就丢掉。 |
+| `DeterminacyData` | 接口 | 18 |  |
+| `EMPTY_DETERMINACY` | 常量 | 24 |  |
+| `BySession` | 类型 | 27 | 按会话号分开存的一份：键是帧里的 sessionId（确定性那份是「群对话~成员」）。 |
+| `DETERMINACY` | 常量 | 29 |  |
+| `FileResult` | 接口 | 34 | 退文件那一路的结果：没退成时 reason 是派活回的原话（「没能退回文件：…」）。 |
+| `RestoreItem` | 接口 | 40 | 还原过的一次：从哪句话起、按什么方式；只收起对话时 file 为空。 |
+| `RestoringItem` | 接口 | 48 | 正在还原的那次：退文件要等批准，等的时候界面照实说在等。 |
+| `RestoreOption` | 接口 | 54 | 菜单打开时问回来的：这句能不能退文件。retry 是没等到回应，关掉菜单再问一次。 |
+| `S19Data` | 接口 | 62 |  |
+| `EMPTY_S19` | 常量 | 69 |  |
+| `RunState` | 接口 | 76 | 两份按会话存的状态：一帧只换它自己那个会话的那一格。 |
+| `EMPTY_RUN` | 常量 | 81 |  |
+| `determinacyFor(all, sessionId)` | 函数 | 99 | 这个会话的确定性标记；没来过帧的会话取空的。 |
+| `s19For(all, sessionId)` | 函数 | 107 | 这个会话的还原状态；没来过帧的会话取空的。 |
+| `s19ForMessage(all, messageId)` | 函数 | 112 | 收起那一行只知道从哪句起：取在等退这句、或记着退过这句的那个会话。 |
+| `useDeterminacy(sessionId)` | 函数 | 125 | 按会话号取：别的会话来帧时取到的还是同一个对象，界面不跟着重画。 |
+| `useS19(sessionId)` | 函数 | 129 |  |
+| `useS19ForMessage(messageId)` | 函数 | 133 |  |
+| `applyFrame(state, record)` | 函数 | 228 | 一帧放进帧里写的那个会话：别的会话那格原样留着，不再被整份换掉。 |
+| `DetailLevel` | 类型 | 241 | 全局详略开关：只改折叠默认值，不改信息本身；默认「标准」。 |
+| `DETAIL_LABELS` | 常量 | 242 |  |
+| `DETAIL_HINTS` | 常量 | 248 | 鼠标停上去看的说明：三个词本身说不清管的是什么（挑刺 2026-12-01 第 11 条）。 |
+| `DETAIL_ORDER` | 常量 | 253 |  |
+| `useDetail()` | 函数 | 256 |  |
+| `setDetail(level)` | 函数 | 260 |  |
+| `startRenderRun(host)` | 函数 | 265 | 装上：建仓库、接状态事件、向后端要一次快照，提供窄服务。卸下就丢掉。 |
 
 ### `client/ui/work.ts`
 
@@ -151,9 +159,9 @@
 | `createRunState()` | 函数 | 29 | 执行条数据：新建一份空运行状态。 |
 | `extractCitations(text, options)` | 函数 | 40 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
 | `projectUpdate(state, update, options)` | 函数 | 102 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
-| `groupedBars(state)` | 函数 | 161 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
-| `setDeterminacy(state, level, summary)` | 函数 | 170 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
-| `clearDeterminacy(state)` | 函数 | 185 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
-| `editResend(state, stepId, newText)` | 函数 | 192 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
-| `recordStep(state, step)` | 函数 | 207 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
-| `rerunStep(state, stepId, patch, executor)` | 函数 | 223 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |
+| `groupedBars(state)` | 函数 | 215 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
+| `setDeterminacy(state, level, summary)` | 函数 | 224 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
+| `clearDeterminacy(state)` | 函数 | 239 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
+| `editResend(state, stepId, newText)` | 函数 | 246 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
+| `recordStep(state, step)` | 函数 | 261 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
+| `rerunStep(state, stepId, patch, executor)` | 函数 | 277 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |

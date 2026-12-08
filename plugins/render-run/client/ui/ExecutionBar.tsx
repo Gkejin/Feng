@@ -531,16 +531,17 @@ export function ExecutionBar({
 }) {
   const view = describeWork(block, live);
   const detailLevel = useDetail();
-  const determinacy = useDeterminacy();
   const first = block.steps[0];
   // 后端按「群对话~成员」存执行状态，时间线条目只带群对话号。
   const sessionId =
     first === undefined || first.sessionId === ''
       ? ''
       : first.sessionId + (first.memberId === '' ? '' : '~' + first.memberId);
+  // 按这条的会话取：别的会话来帧不抹掉这条的标记。
+  const determinacy = useDeterminacy(sessionId);
   const running = view.status === 'running' || view.status === 'waiting';
   // 确定性说的是交回来的结果：还在做、等你批的时候没有结果，不出标记
-  const level = !running && determinacy.sessionId === sessionId ? determinacy.level : '';
+  const level = !running && sessionId !== '' ? determinacy.level : '';
   const summary = summaryWithDeterminacy(view, level, determinacy.summary);
   const mark = level === '' ? '' : DETERMINACY_WORDS[level];
   const detail = useDisclosure<HTMLDivElement>(view.hasFailure);

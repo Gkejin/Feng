@@ -9,7 +9,7 @@ import {
   RENDER_RUN_SEND,
   type SlotProps,
 } from '@host';
-import { useS19, type RestoreOption, type S19Data } from './session';
+import { useS19, useS19ForMessage, type RestoreOption, type S19Data } from './session';
 import { restoreGate } from './restore-gate';
 
 type UserProps = SlotProps['timeline.user-actions'];
@@ -174,7 +174,8 @@ export function fileNote(state: S19Data, messageId: string, modes: readonly stri
 
 /** 收起那一行上面：文件和对话都还原时，退文件在等批准、退成了还是没退成。 */
 export function RewoundNotice({ messageId }: NoticeProps) {
-  const state = useS19();
+  // 插槽只给了消息编号：按编号找记着这句的那个会话，别的会话的还原不串进来。
+  const state = useS19ForMessage(messageId);
   const text = fileNote(state, messageId, ['both']);
   return text === '' ? null : (
     <p className="entry-notice" data-kind="restore">
@@ -201,7 +202,7 @@ export function UserActions({
 }: UserProps) {
   const host = useHost();
   const send = useRequiredService(RENDER_RUN_SEND);
-  const state = useS19();
+  const state = useS19(sessionId);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Mode | null>(null);
   const [error, setError] = useState('');
