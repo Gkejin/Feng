@@ -253,7 +253,8 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     await memberA.getByRole('button', { name: '继续 假成员（M5）' }).click();
     await expect(page.getByText('收到第 1 轮：甲暂停期间排队的话', { exact: true })).toBeVisible();
     await expect(memberA).toContainText('空闲');
-    const notice = page.locator('.app-notice').filter({ hasText: '停了' });
+    const resumeNotice = page.locator('.member-resume-notice').filter({ hasText: '停了' });
+    const notice = resumeNotice;
     await expect(notice).toBeVisible();
     await expect(notice).toContainText('假成员（M5）已恢复，停了');
     await expect(notice).not.toContainText('fake已恢复');
@@ -307,6 +308,11 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     // 「1 分钟」「1 条」整体不拆行：包住它们的元素只占一行。
     expect(layout.keeps.find((keep) => keep.text.includes('分钟'))?.lines).toBe(1);
     expect(layout.keeps.find((keep) => keep.text.includes('条'))?.lines).toBe(1);
+    // 暂停通知留在原位会盖住恢复提示的关闭按钮：先把上面那条暂停通知关掉，再验恢复提示可点。
+    const pauseNotice = page.locator('.dispatch-pause-notice');
+    if (await pauseNotice.isVisible()) {
+      await pauseNotice.getByRole('button', { name: '关上' }).click();
+    }
     await notice.getByRole('button', { name: '关上' }).click();
     await expect(notice).toBeHidden();
   } finally {

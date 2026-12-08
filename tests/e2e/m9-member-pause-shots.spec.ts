@@ -1,5 +1,9 @@
 // 覆盖：全部
 import { expect, test } from '@playwright/test';
+
+type ShotWindow = Window & {
+  fengApp: { groupsCommand(payload: Record<string, unknown>): Promise<unknown> };
+};
 import { SHOT_WIDTHS, THEMES } from './helpers/appWindow';
 import {
   captureShot,
@@ -25,10 +29,17 @@ for (const scenario of [
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       const groupId = `g-pause-shot-${scenario.name}`;
       await createShotGroup(page, groupId);
+      // 新建的群不会自动切过去；成员和对话只渲染当前群，先切到它再点对话行。
+      await page.evaluate(async (id) => {
+        await (window as unknown as ShotWindow).fengApp.groupsCommand({
+          op: 'switchGroup',
+          groupId: id,
+        });
+      }, groupId);
       const [mainMember] = SHOT_MEMBERS;
       const memberA = page.locator(`[data-member-id="${mainMember.id}"]`);
       const pauseBtn = memberA.getByRole('button', { name: `暂停 ${mainMember.label} 这一轮` });
-      const resumeBtn = memberA.getByRole('button', { name: `恢复 ${mainMember.label}` });
+      const resumeBtn = memberA.getByRole('button', { name: `继续 ${mainMember.label}` });
       const noticeTextByTheme: Record<string, string> = {};
 
       for (const theme of THEMES) {
@@ -58,12 +69,17 @@ for (const scenario of [
           await memberA.hover();
           await resumeBtn.click();
 
-          const notice = page.locator('.app-notice').filter({ hasText: '已恢复，停了' });
+          const notice = page.locator('.member-resume-notice').filter({ hasText: '已恢复，停了' });
           await expect(notice).toBeVisible();
           const text = await notice.locator('.app-notice-text').innerText();
           expect(text).toContain('停了不到 1 分钟');
           expect(text.includes('暂停时那一轮没回完')).toBe(scenario.busy);
           noticeTextByTheme[theme] = text;
+          // 截图夹具用的是展示名成员，派活失败警示会盖住恢复提示：先关掉它再取景。
+          const pauseNotice = page.locator('.dispatch-pause-notice');
+          if (await pauseNotice.isVisible()) {
+            await pauseNotice.getByRole('button', { name: '关上' }).click();
+          }
           await captureShot({
             page,
             dir: shotDir,

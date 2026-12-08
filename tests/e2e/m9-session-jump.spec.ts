@@ -1,6 +1,6 @@
 // 覆盖：plugins/dispatch plugins/task-board
 import { expect, test, type Page } from '@playwright/test';
-import { launchApp } from './helpers/appWindow';
+import { launchApp, openTaskCenter } from './helpers/appWindow';
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
@@ -110,6 +110,8 @@ test('U15 对话不存在时刷新并提示，不静默', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 800 });
+    // 任务中心是独立整页：先打开整页，再灌状态，避免后端 state 覆盖测试状态。
+    await openTaskCenter(page);
     await injectBoard(page, {
       tasks: [
         {

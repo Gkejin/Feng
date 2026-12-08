@@ -1,7 +1,13 @@
 // 覆盖：apps/ui/src/components/status
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { launchApp, prepareShot, capturing, shotOutputDir } from './helpers/appWindow';
+import {
+  launchApp,
+  prepareShot,
+  capturing,
+  openTaskCenter,
+  shotOutputDir,
+} from './helpers/appWindow';
 import { groups, say } from './helpers/chat';
 
 /**
@@ -45,21 +51,14 @@ async function openFinished(page: Page): Promise<Locator> {
   return finished;
 }
 
-/** 中宽时右栏收成抽屉：从右缘的入口条打开；宽屏右栏常驻，不用开。 */
-async function openBoard(page: Page, width: number): Promise<void> {
-  if (width >= 1280) {
-    return;
-  }
-  await page.getByRole('button', { name: /^等你处理，\d+ 件$/ }).click();
-  await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'open');
+/** 任务中心现在是独立整页：审批队列和已结束记录都从整页看，不再占右栏。 */
+async function openBoard(page: Page): Promise<void> {
+  await openTaskCenter(page);
 }
 
-async function closeBoard(page: Page, width: number): Promise<void> {
-  if (width >= 1280) {
-    return;
-  }
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'closed');
+async function closeBoard(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '回到对话' }).click();
+  await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 
 for (const width of [1280, 1024]) {
@@ -80,7 +79,7 @@ for (const width of [1280, 1024]) {
       await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
       await shot(page, '主对话', width);
 
-      await page.getByRole('button', { name: '新建', exact: true }).click();
+      await page.getByRole('button', { name: '新建帮手小组' }).click();
       const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
       await dialog.getByLabel('小组名称').fill('文档站重构');
       await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
@@ -109,14 +108,14 @@ for (const width of [1280, 1024]) {
       await shot(page, '审批卡', width);
 
       // 右栏队列读后端真实事件；点一条跳到签条，焦点落在「不允许」上。
-      await openBoard(page, width);
+      await openBoard(page);
       const queue = page.getByRole('region', { name: '等你处理', exact: true });
       const queued = queue.locator('li.tc-item button.tc-row').filter({ hasText: DELETE_TITLE });
       await expect(queued).toBeVisible();
       await shot(page, '审批队列', width);
       await queued.click();
       await expect(refuse).toBeFocused();
-      await expect(page.locator('.app')).toHaveAttribute('data-drawer', 'closed');
+      await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 
       await allow.click();
       await expect(slip).toContainText('删了就找不回来');
@@ -125,9 +124,9 @@ for (const width of [1280, 1024]) {
       await expect(first.locator('section.slip')).toHaveCount(0);
       await expect(status).not.toContainText('待批准');
       await expect(status).not.toContainText('在回话');
-      await openBoard(page, width);
+      await openBoard(page);
       await expect(await openFinished(page)).toContainText(`已批准：${DELETE_TITLE}`);
-      await closeBoard(page, width);
+      await closeBoard(page);
 
       // 执行条三层：展开看每一步，原始证据默认收起，点开才出来。
       await first.locator('.work-toggle').click();
@@ -158,9 +157,9 @@ for (const width of [1280, 1024]) {
           .locator('[data-entry="turn"]')
           .filter({ hasText: `我没有批准「${DELETE_TITLE}」。理由：${REASON}` }),
       ).toBeVisible();
-      await openBoard(page, width);
+      await openBoard(page);
       await expect(await openFinished(page)).toContainText(`已拒绝：${DELETE_TITLE}`);
-      await closeBoard(page, width);
+      await closeBoard(page);
 
       // 七类事件各一张卡：回复、思考、配置、压缩、用量直接看得见，工具调用和计划在执行条里。
       await say(page, 'm6-kinds compact');
