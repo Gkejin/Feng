@@ -25,17 +25,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `worktrees/state`（`server/index.mjs:459`）
-- `worktrees/path`（`server/index.mjs:554`）
-- `audit/entry`（`server/index.mjs:563`）
-- `approvals/command`（`server/index.mjs:949`）
+- `worktrees/state`（`server/index.mjs:494`）
+- `worktrees/path`（`server/index.mjs:589`）
+- `audit/entry`（`server/index.mjs:598`）
+- `approvals/command`（`server/index.mjs:987`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/state`（`server/index.mjs:311`）
-- `approvals/decision`（`server/index.mjs:336`）
-- `plugin/unloaded`（`server/index.mjs:363`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
-- `worktrees/command`（`server/index.mjs:2056`）
+- `approvals/state`（`server/index.mjs:320`）
+- `approvals/decision`（`server/index.mjs:345`）
+- `plugin/unloaded`（`server/index.mjs:372`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
+- `worktrees/command`（`server/index.mjs:2116`）
 
 ## 文件
 
@@ -97,11 +97,11 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `UNDO_PAGE_SIZE` | 常量 | 72 | 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。 |
-| `expireDeadlineOf(row, taskMerge)` | 函数 | 146 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
-| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 172 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
-| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 216 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
-| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 236 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
-| `default(ctx, resources)` | 函数 | 250 |  |
+| `expireDeadlineOf(row, taskMerge)` | 函数 | 152 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
+| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 178 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
+| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 222 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
+| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 242 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
+| `default(ctx, resources)` | 函数 | 256 |  |
 
 ### `state.mjs`
 

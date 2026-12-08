@@ -263,11 +263,17 @@ async function setupOverwriteEntry() {
   return { harness, worktrees, row, entryId, filePath };
 }
 
-afterEach(() => {
+afterEach(async () => {
   for (const dispose of disposers.splice(0)) {
-    void Promise.resolve(dispose()).catch(() => undefined);
+    await Promise.resolve(dispose()).catch(() => undefined);
   }
-  for (const store of openedStores.splice(0)) store.close();
+  for (const store of openedStores.splice(0)) {
+    try {
+      store.close();
+    } catch {
+      // 回归测试里可能已主动提前关库，这里跳过重复关闭。
+    }
+  }
   for (const dir of temporaryDirs.splice(0)) removeTempDirSync(dir);
   configureGitDeps({ exec: controlledExec, fs: controlledFs });
   configurePathDeps({ exec: controlledExec, fs: controlledFs });
@@ -278,7 +284,7 @@ describe('撤回结果带结构化字段 undoResult', () => {
   it('成功撤回带 done，entryId 和 relativePath 对上', async () => {
     const { harness, entryId, filePath } = await setupOverwriteEntry();
     const command = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     harness.decide(harness.approvalCards().at(-1)!.approvalId, true);
     await command;
     const result = harness.states('undoWrite').at(-1)!.undoResult;
@@ -295,7 +301,7 @@ describe('撤回结果带结构化字段 undoResult', () => {
   it('审批拒绝带 denied', async () => {
     const { harness, entryId } = await setupOverwriteEntry();
     const command = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     harness.decide(harness.approvalCards().at(-1)!.approvalId, false);
     await command;
     expect(harness.states('undoWrite').at(-1)?.undoResult).toMatchObject({
@@ -319,7 +325,7 @@ describe('撤回结果带结构化字段 undoResult', () => {
   it('结果之后的下一次普通状态不再带 undoResult', async () => {
     const { harness, entryId } = await setupOverwriteEntry();
     const command = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     harness.decide(harness.approvalCards().at(-1)!.approvalId, true);
     await command;
     expect(harness.states('undoWrite').at(-1)?.undoResult).toBeDefined();
@@ -330,12 +336,12 @@ describe('撤回结果带结构化字段 undoResult', () => {
   it('两次结果的 resultId 不同', async () => {
     const { harness, entryId } = await setupOverwriteEntry();
     const first = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     harness.decide(harness.approvalCards().at(-1)!.approvalId, false);
     await first;
     const firstId = harness.states('undoWrite').at(-1)!.undoResult!.resultId;
     const second = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(2));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(2), { timeout: 10_000 });
     harness.decide(harness.approvalCards().at(-1)!.approvalId, true);
     await second;
     const secondId = harness.states('undoWrite').at(-1)!.undoResult!.resultId;
@@ -345,7 +351,7 @@ describe('撤回结果带结构化字段 undoResult', () => {
   it('等批准期间那条撤回记录带 pendingApprovalId 且等于审批卡编号，有结果后没了', async () => {
     const { harness, entryId } = await setupOverwriteEntry();
     const command = harness.command({ op: 'undoWrite', id: entryId });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     const approvalId = harness.approvalCards().at(-1)!.approvalId;
     const during = harness.states('undoApprovalPending').at(-1)!;
     expect(during.undoHistory?.find((item) => item.id === entryId)?.pendingApprovalId).toBe(
@@ -391,7 +397,7 @@ describe('撤回结果带结构化字段 undoResult', () => {
       id: checkpoint.id,
       expectedCurrentTree: preview.expectedCurrentTree,
     });
-    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1));
+    await vi.waitFor(() => expect(harness.approvalCards()).toHaveLength(1), { timeout: 10_000 });
     const approvalId = harness.approvalCards().at(-1)!.approvalId;
     const during = harness.states('undoApprovalPending').at(-1)!;
     expect(during.checkpoints?.find((item) => item.id === checkpoint.id)?.pendingApprovalId).toBe(
@@ -405,4 +411,57 @@ describe('撤回结果带结构化字段 undoResult', () => {
       after.checkpoints?.find((item) => item.id === checkpoint.id)?.pendingApprovalId,
     ).toBeUndefined();
   }, 30_000);
+
+  it('在途 undoCheckpoint 期间卸载插件并关库：不抛 statement has been finalized', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { store, worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wt-undo-cp-close',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    const row = worktrees.getByTask('wt-undo-cp-close')!;
+    await harness.command({
+      op: 'checkpoint',
+      taskId: 'wt-undo-cp-close',
+      memberId: '陈默',
+      tool: 'bash',
+      label: '改文件前',
+    });
+    const checkpoint = worktrees
+      .listUndo()
+      .find((entry) => undo.isCheckpointRecord(entry) && entry.memberId === '陈默')!;
+    writeFileSync(join(row.worktreePath, 'src', 'app.ts'), '改过的内容\n', 'utf8');
+    await harness.command({ op: 'previewUndoCheckpoint', id: checkpoint.id });
+    const preview = harness.states('previewUndoCheckpoint').at(-1)!.undoPreview!;
+
+    // 发起异步 undoCheckpoint 后立刻卸载并关库，模拟并发超时后 afterEach 清理现场。
+    const command = harness.command({
+      op: 'undoCheckpoint',
+      id: checkpoint.id,
+      expectedCurrentTree: preview.expectedCurrentTree,
+    });
+    await harness.dispose();
+    store.close();
+    await expect(command).resolves.toBeUndefined();
+  }, 30_000);
+
+  it('未先卸载就关库时 emitState 落入关库错误：静默返回不抛未处理拒绝', async () => {
+    const { scratch, repoPath } = makeRepo();
+    const { store, worktrees } = makeStore();
+    const harness = await makeHarness(join(scratch, 'data'), worktrees);
+    await harness.command({
+      op: 'create',
+      taskId: 'wt-close-before-dispose',
+      memberId: '陈默',
+      repoPath,
+      allowedPaths: ['src/**'],
+    });
+    store.close();
+    await expect(harness.command({ op: 'state' })).resolves.toBeUndefined();
+    await harness.dispose();
+  });
 });

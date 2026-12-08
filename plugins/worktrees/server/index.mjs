@@ -98,6 +98,12 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** 关库或卸载竞态里 SQLite 抛出的已收尾错误：在途异步回调落入 emitState 时按已收尾静默退出。 */
+function isStoreClosedError(error) {
+  const text = messageOf(error).toLowerCase();
+  return text.includes('statement has been finalized') || text.includes('database is not open');
+}
+
 /** resolvePathForRepo 的结果原样带进事件，false 就明说没规范化。 */
 function pathInfo(resolution) {
   return {
@@ -296,6 +302,9 @@ export default async function apply(ctx, resources) {
     }
   };
 
+  let disposed = false;
+  /** 插件卸载瞬间由 approvals 清理函数同步结掉待审批撤回时，放行这一条最终拒绝提醒。 */
+  let settlingOnDispose = false;
   const pendingDisclosures = new Map();
   const pendingUndoApprovals = new Map();
   /** 撤回记录/恢复点条目编号 → 当前在等的审批卡编号；有结果（批、拒、超时、卸载）就删，发状态时给对应条目带上。 */
@@ -375,8 +384,19 @@ export default async function apply(ctx, resources) {
         resolve({ allowed: false, reason: '插件已卸载' });
       }
       pendingDisclosures.clear();
-      for (const settle of pendingUndoApprovals.values()) {
-        settle({ allowed: false, reason: '插件已卸载' });
+      // 卸载前先结掉仍在等审批的撤回（同步发出最终拒绝提醒，若库已关则由 emitState 静默兜住），
+      // 再置 disposed = true，防止后续在途微任务或异步回调再触碰已关闭的 store。
+      settlingOnDispose = true;
+      try {
+        for (const settle of [...pendingUndoApprovals.values()]) {
+          settle(
+            { allowed: false, reason: '插件已卸载', unloaded: true },
+            '没能撤回：审批没通过，文件保持原样',
+          );
+        }
+      } finally {
+        settlingOnDispose = false;
+        disposed = true;
       }
       pendingUndoApprovals.clear();
       pendingActionApprovals.clear();
@@ -410,32 +430,47 @@ export default async function apply(ctx, resources) {
     undoDetail = null,
     checkpointPage = null,
   ) => {
+    if (disposed && !settlingOnDispose) {
+      return;
+    }
     const undoOffset = undoPage === null ? 0 : undoPage.offset;
-    // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
-    // 界面按已显示条数当 offset 翻页才对得上，总数也才和「还有 N 条」一致。
-    const undoEntries = store.listUndo(undefined, {
-      limit: UNDO_PAGE_SIZE,
-      offset: undoOffset,
-      excludeRelativePath: CHECKPOINT_RECORD_MARKER,
-    });
-    // 总数单独查：这一页只有 UNDO_PAGE_SIZE 条，界面据此写「还有 N 条」。
-    const undoTotal = store.countUndo(undefined, { excludeRelativePath: CHECKPOINT_RECORD_MARKER });
-    // 恢复点借同一张 undo 表存：按哨兵只取恢复点自己分页，写入记录再多也挤不掉。
-    // 回到恢复点、预览恢复点那条路仍按 id 直接找记录，不受这里翻页影响。
     const checkpointOffset = checkpointPage === null ? 0 : checkpointPage.offset;
-    const checkpointEntries = store.listUndo(undefined, {
-      limit: UNDO_PAGE_SIZE,
-      offset: checkpointOffset,
-      relativePath: CHECKPOINT_RECORD_MARKER,
-    });
-    // 总数按哨兵单独数；「是不是这件任务最早一条」在全部恢复点里算（SQL 聚合，不整表读进来）。
-    const checkpointTotal = store.countUndo(undefined, { relativePath: CHECKPOINT_RECORD_MARKER });
-    // 简化的 store 未必有这个口：拿不到就把每条都当「不是最早」，不挡状态发布。
-    const firstOfTaskIds = new Set(
-      typeof store.listCheckpointFirstIds === 'function'
-        ? store.listCheckpointFirstIds(CHECKPOINT_RECORD_MARKER)
-        : [],
-    );
+    let undoEntries;
+    let undoTotal;
+    let checkpointEntries;
+    let checkpointTotal;
+    let firstOfTaskIds;
+    try {
+      // 恢复点借同一张 undo 表存，但不算写入记录：排除后再分页，
+      // 界面按已显示条数当 offset 翻页才对得上，总数也才和「还有 N 条」一致。
+      undoEntries = store.listUndo(undefined, {
+        limit: UNDO_PAGE_SIZE,
+        offset: undoOffset,
+        excludeRelativePath: CHECKPOINT_RECORD_MARKER,
+      });
+      // 总数单独查：这一页只有 UNDO_PAGE_SIZE 条，界面据此写「还有 N 条」。
+      undoTotal = store.countUndo(undefined, { excludeRelativePath: CHECKPOINT_RECORD_MARKER });
+      // 恢复点借同一张 undo 表存：按哨兵只取恢复点自己分页，写入记录再多也挤不掉。
+      // 回到恢复点、预览恢复点那条路仍按 id 直接找记录，不受这里翻页影响。
+      checkpointEntries = store.listUndo(undefined, {
+        limit: UNDO_PAGE_SIZE,
+        offset: checkpointOffset,
+        relativePath: CHECKPOINT_RECORD_MARKER,
+      });
+      // 总数按哨兵单独数；「是不是这件任务最早一条」在全部恢复点里算（SQL 聚合，不整表读进来）。
+      checkpointTotal = store.countUndo(undefined, { relativePath: CHECKPOINT_RECORD_MARKER });
+      // 简化的 store 未必有这个口：拿不到就把每条都当「不是最早」，不挡状态发布。
+      firstOfTaskIds = new Set(
+        typeof store.listCheckpointFirstIds === 'function'
+          ? store.listCheckpointFirstIds(CHECKPOINT_RECORD_MARKER)
+          : [],
+      );
+    } catch (error) {
+      if (disposed || settlingOnDispose || isStoreClosedError(error)) {
+        return;
+      }
+      throw error;
+    }
     // 等撤回批准期间，给在等的记录/恢复点条目标上当前审批卡编号；有结果就删，这条就不再带。
     const attachPendingApproval = (item) => {
       if (item === null || item === undefined) {
@@ -933,6 +968,9 @@ export default async function apply(ctx, resources) {
       emitState('undoCheckpoint', [messageOf(error)]);
       return;
     }
+    if (disposed) {
+      return;
+    }
     if (preview.blocked) {
       emitState('undoCheckpoint', [preview.reason]);
       return;
@@ -971,6 +1009,9 @@ export default async function apply(ctx, resources) {
     }
     try {
       const checked = await buildCheckpointPreview(entry, row);
+      if (disposed) {
+        return;
+      }
       if (checked.blocked) {
         emitState('undoCheckpoint', [checked.reason]);
         return;
@@ -982,6 +1023,9 @@ export default async function apply(ctx, resources) {
       await restoreWorktreeCheckpoint(row.worktreePath, checkpoint.tree);
     } catch (error) {
       emitState('undoCheckpoint', [messageOf(error)]);
+      return;
+    }
+    if (disposed) {
       return;
     }
     const undoneAt = Date.now();
@@ -1299,10 +1343,16 @@ export default async function apply(ctx, resources) {
   const expireMergedWorktrees = async () => {
     const removed = [];
     const errors = [];
+    if (disposed) {
+      return { removed, errors };
+    }
     let rows;
     try {
       rows = store.list();
     } catch (error) {
+      if (disposed || isStoreClosedError(error)) {
+        return { removed, errors };
+      }
       emitState('expire', [`撤回期检查跳过：工作副本表读不出来（${messageOf(error)}）`]);
       return { removed, errors };
     }
@@ -1350,6 +1400,9 @@ export default async function apply(ctx, resources) {
           fsPath: join(resources.dataDir, '工作副本', directory),
           branch: row.branch,
         });
+        if (disposed) {
+          return { removed, errors };
+        }
         if (result.errors.length > 0) {
           for (const error of result.errors) {
             const reason = formatErrors([error]);
@@ -1673,6 +1726,9 @@ export default async function apply(ctx, resources) {
         now: Date.now(),
       });
     let checked = await validate();
+    if (disposed) {
+      return;
+    }
     if (checked.needsRelabel === true) {
       // 上次已经把文件写回去了，只是记录没标上：这次不动文件，只补标记录。
       const marked = markUndoneWithRetry(store, entry.id);
@@ -1785,6 +1841,9 @@ export default async function apply(ctx, resources) {
       }
       // 批准到执行之间用户可能又改了文件，执行前再核一次，不能拿旧哈希覆盖新内容。
       checked = await validate();
+      if (disposed) {
+        return;
+      }
       if (!checked.ok) {
         emitState('undoWrite', [checked.reason], null, null, '', null, null, null, null, {
           kind: 'failed',
@@ -2046,7 +2105,8 @@ export default async function apply(ctx, resources) {
   // 统一排队串行执行，同一个仓库的命令不会互相踩。
   let commandQueue = Promise.resolve();
   const enqueueCommand = (run) => {
-    const next = commandQueue.then(run, run);
+    const runIfAlive = () => (disposed ? undefined : run());
+    const next = commandQueue.then(runIfAlive, runIfAlive);
     commandQueue = next.catch(() => undefined);
     return next;
   };
@@ -2279,11 +2339,17 @@ export default async function apply(ctx, resources) {
               emitState(op, [`不认识这个工作副本操作（${op}）`]);
           }
         } catch (error) {
+          if (disposed || isStoreClosedError(error)) {
+            return;
+          }
           emitState(op, [messageOf(error)]);
         }
       });
     });
-    return stop;
+    return () => {
+      disposed = true;
+      stop();
+    };
   }, 'worktrees:commands');
 
   // 启动时先清过了撤销期的 merged 副本：删成功的登记和目录都没了，剩下的登记照旧由对账保留。
@@ -2312,12 +2378,16 @@ export default async function apply(ctx, resources) {
       ? (callback, ms) => resources.timer.setInterval(callback, ms)
       : (callback, ms) => globalThis.setInterval(callback, ms);
   const expireTimer = setExpireTimer(() => {
+    if (disposed) {
+      return;
+    }
     void expireMergedWorktrees().catch((error) => {
       emitState('expire', [`撤回期检查失败：${messageOf(error)}`]);
     });
   }, EXPIRE_CHECK_MS);
   ctx.effect(
     () => () => {
+      disposed = true;
       if (typeof expireTimer?.dispose === 'function') {
         void expireTimer.dispose();
       } else if (expireTimer !== null && expireTimer !== undefined) {
