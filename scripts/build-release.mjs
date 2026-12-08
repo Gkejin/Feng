@@ -191,7 +191,20 @@ function cleanBuildOutputs() {
 async function withAgentCoreBuilt(action) {
   const pkgPath = join(root, 'packages', 'agent-core', 'package.json');
   const distDir = join(root, 'packages', 'agent-core', 'dist');
-  const original = readFileSync(pkgPath, 'utf8');
+  let original = readFileSync(pkgPath, 'utf8');
+  // 上一次出包被中途结束时 finally 没跑到，包入口还指着 dist：先按提交版还原，免得把改过的当原样留下，
+  // 源码态跑的风成员也会因为找不到 dist 一起来就退（2026-12-09 中途结束出包后两次踩到）。
+  if (original.includes('"./dist/index.js"')) {
+    try {
+      original = execFileSync('git', ['show', 'HEAD:packages/agent-core/package.json'], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+      writeFileSync(pkgPath, original);
+    } catch {
+      // 没有 git 或取不到提交版：照旧用磁盘上那份。
+    }
+  }
   try {
     rmSync(distDir, { recursive: true, force: true });
     execFileSync(
