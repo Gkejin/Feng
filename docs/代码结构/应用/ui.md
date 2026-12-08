@@ -12,7 +12,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `App()` | 函数 | 91 |  |
+| `App()` | 函数 | 92 |  |
 
 ### `src/bridge.ts`
 
@@ -358,15 +358,15 @@
 
 ### `src/components/settings/ModelServices.tsx`
 
-设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，填密钥、测连通、勾模型，再给管家和风选用。密钥只经壳的主进程加密保存，界面拿不到明文。
+设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、管家和资料库选用。密钥只经壳的主进程加密保存，界面拿不到明文。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `listViewFrom(value)` | 函数 | 55 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
-| `keyStateText(key)` | 函数 | 83 |  |
-| `plainReason(raw, empty)` | 函数 | 97 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
-| `failureLine(what, error, next)` | 函数 | 116 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
-| `ModelServices()` | 函数 | 153 |  |
+| `listViewFrom(value)` | 函数 | 64 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
+| `keyStateText(key)` | 函数 | 96 |  |
+| `plainReason(raw, empty)` | 函数 | 111 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
+| `failureLine(what, error, next)` | 函数 | 130 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
+| `ModelServices()` | 函数 | 170 |  |
 
 ### `src/components/settings/plugin-deps.ts`
 
@@ -507,24 +507,24 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CHANGES_SHOWN` | 常量 | 7 | 右栏只列最近几条，全部的在撤回中心里看。 |
-| `worktreesLoaded(loaded)` | 函数 | 17 | 工作副本插件加载完了才去读撤回记录：没加载时这条命令没人接，基座只能回 PLUGIN_NOT_LOADED，后台每次启动都记一条「命令失败」的噪声。基座还没报上装着哪些插件时（清单是 null）也当作没加载，先不发。 |
-| `visibleChanges(items)` | 函数 | 22 | 还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。 |
-| `ChangesSection()` | 函数 | 47 | 右栏第四组「改动文件」：成员在工作副本里写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `CHANGES_SHOWN` | 常量 | 8 | 右栏只列最近几条，全部的在撤回中心里看。 |
+| `worktreesLoaded(loaded)` | 函数 | 18 | 工作副本插件加载完了才去读撤回记录：没加载时这条命令没人接，基座只能回 PLUGIN_NOT_LOADED，后台每次启动都记一条「命令失败」的噪声。基座还没报上装着哪些插件时（清单是 null）也当作没加载，先不发。 |
+| `visibleChanges(items, conversationId)` | 函数 | 27 | 这次对话里还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。只认派活时记下的对话号：别的对话的、没记对话号的旧记录都不列，它们在撤回中心里看；临时新对话还没有对话号，一条都不列。 |
+| `ChangesSection()` | 函数 | 61 | 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
 ### `src/components/side-panel/ContextSection.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ContextSection()` | 函数 | 9 | 右栏第二组「对话容量」：每个成员一张用量卡，和状态栏「用量」浮层是同一个组件、同一份数据。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `ContextSection()` | 函数 | 16 | 右栏第二组「对话容量」：这次对话里每个成员一张用量卡，和状态栏「用量」浮层是同一个组件。卡外包一层 UsageScope 传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；状态栏浮层不包，照旧看成员全部的。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
 ### `src/components/side-panel/EnvSection.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `shortPath(cwd)` | 函数 | 6 | 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 |
-| `permissionText(mode)` | 函数 | 23 |  |
-| `EnvSection()` | 函数 | 41 | 右栏第一组「环境」：每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 env（acp-driver 的 session/env）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `shortPath(cwd)` | 函数 | 7 | 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 |
+| `permissionText(mode)` | 函数 | 24 |  |
+| `EnvSection()` | 函数 | 43 | 右栏第一组「工作环境」：这次对话里每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 envBySession（acp-driver 的 session/env，按成员会话号记），只取中栏正在看的那段对话；状态栏照旧看每个成员最新的一份。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
 ### `src/components/side-panel/SchedulesLine.tsx`
 
@@ -534,6 +534,12 @@
 | `nextSchedule(schedules)` | 函数 | 15 | 没暂停、算得出下一次的条目里最先到点的那条；一条都没有返回 null。 |
 | `scheduleLineText(next, now)` | 函数 | 33 | 「下次定时」那行字：时刻已经过去（错过了点、调度器还没把下一次往后推）时，在时刻后面写明「错过了，等补跑」，不把过去的时刻当成接下来要发生的事。 |
 | `SchedulesLine()` | 函数 | 43 | 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。没有在用的定时任务就不占位置：这一行只回答「接下来会自动发生什么」。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/shown-conversation.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `useShownConversation()` | 函数 | 7 |  |
 
 ### `src/components/status/command-failure.ts`
 
@@ -621,8 +627,21 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NoticeBarProps` | 接口 | 4 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义。 |
-| `NoticeBar({…})` | 函数 | 35 |  |
+| `NoticeBarProps` | 接口 | 5 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
+| `NoticeBar({…})` | 函数 | 36 |  |
+
+### `src/components/status/NoticeStack.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `NOTICE_STACK_LAYER` | 常量 | 12 | 栈的层级，和 workspace.css 里 .notice-stack 的 z-index 一致。 |
+| `useNoticeStack()` | 函数 | 33 | 当前挂着的提示条栈；没挂时是 null。 |
+| `inNoticeStack(node, stack)` | 函数 | 41 | 有栈就经门户放进栈里，没栈就原地渲染。每条提示条各走一个门户，新挂上的排在栈里已有的后面；栈从上往下排、底边贴着状态栏，所以先出的在上、后出的贴近状态栏。 |
+| `LayerStyle` | 接口 | 46 | 一层祖先的样子：只看判断要用的几项，单测里拿普通对象就能造。 |
+| `insideRaisedLayer(layers)` | 函数 | 56 | 提示条是不是长在一层比栈高的界面里（弹窗、窄窗口的抽屉、整页的设置和插件页）：是的话留在原地，不然挪进栈就被那层盖住，弹窗还会拦着点不到、读屏也读不到。layers 从近到远排。 |
+| `NoticeFrame({…})` | 函数 | 93 | 提示条的外框：有栈就进栈排开；没栈、或长在弹窗抽屉这类比栈高的层里，就原地出。 |
+| `NoticeStack()` | 函数 | 113 | 窗口里只挂一次的提示条栈：栈本身不挡鼠标，每条提示条自己能点。 |
+| `InNoticeStack({…})` | 函数 | 118 | 不是 NoticeBar 画的提示条（比如命令失败那条）包一层，也进同一个栈；只给窗口这一层用。 |
 
 ### `src/components/status/palette-keys.ts`
 
@@ -940,33 +959,43 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `InboxKind` | 类型 | 12 |  |
-| `ActivityItem` | 接口 | 14 |  |
-| `UsageRow` | 接口 | 28 |  |
-| `MemberEnv` | 接口 | 39 | 成员会话当前的环境：群后端把 acp-driver 的 session/env 转进 groups/state 的 env，按成员记最新一份。 |
-| `ActivityState` | 接口 | 163 |  |
-| `applyActivityEvent(type, event)` | 函数 | 254 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
-| `startActivity(host)` | 函数 | 355 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
-| `kindOf(value)` | 函数 | 373 |  |
-| `useActivityItems()` | 函数 | 380 |  |
-| `useActivityUndo()` | 函数 | 384 |  |
-| `useActivityOpenRequest()` | 函数 | 388 |  |
-| `useUsageRow(memberId)` | 函数 | 392 |  |
-| `useNoUsage(memberId)` | 函数 | 396 |  |
-| `useCompactCount(memberId)` | 函数 | 400 |  |
-| `useUsageByMember()` | 函数 | 404 |  |
-| `useMemberEnv()` | 函数 | 408 |  |
-| `useNoUsageMembers()` | 函数 | 412 |  |
-| `useQuotaRows()` | 函数 | 417 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
-| `useGroupNames()` | 函数 | 421 |  |
-| `activityState()` | 函数 | 425 |  |
-| `markRead(ids)` | 函数 | 430 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
-| `undoRead()` | 函数 | 438 |  |
-| `discardUndo()` | 函数 | 446 |  |
-| `requestOpenInbox()` | 函数 | 451 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
-| `formatCount(value)` | 函数 | 456 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
-| `percent(row)` | 函数 | 463 |  |
-| `formatCost(row)` | 函数 | 469 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
+| `InboxKind` | 类型 | 13 |  |
+| `ActivityItem` | 接口 | 15 |  |
+| `UsageRow` | 接口 | 29 |  |
+| `MemberEnv` | 接口 | 40 | 成员会话当前的环境：群后端把 acp-driver 的 session/env 转进 groups/state 的 env，按成员记最新一份。 |
+| `ActivityState` | 接口 | 164 |  |
+| `memberSessionKey(conversationId, memberId)` | 函数 | 234 | 群后端给每个成员在每段对话里开一条会话，会话号写成「群对话号~成员编号」（groups/timeline.mjs memberSessionKey）。 |
+| `ofConversation(bySession, conversationId)` | 函数 | 239 | 一段对话里各成员的那一份：成员编号 → 这段对话的值；没有对话号（临时新对话）时一份都没有。 |
+| `applyActivityEvent(type, event)` | 函数 | 295 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
+| `startActivity(host)` | 函数 | 417 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
+| `kindOf(value)` | 函数 | 435 |  |
+| `useActivityItems()` | 函数 | 442 |  |
+| `useActivityUndo()` | 函数 | 446 |  |
+| `useActivityOpenRequest()` | 函数 | 450 |  |
+| `UsageScope` | 常量 | 458 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
+| `usageRowIn(state, memberId, scope)` | 函数 | 461 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
+| `noUsageIn(state, memberId, scope)` | 函数 | 472 | 这个成员报过用量却没报 token 数没有，范围同上。 |
+| `compactCountIn(state, memberId, scope)` | 函数 | 479 | 这个成员压缩过几次，范围同上。 |
+| `useUsageRow(memberId)` | 函数 | 489 |  |
+| `useNoUsage(memberId)` | 函数 | 494 |  |
+| `useCompactCount(memberId)` | 函数 | 499 |  |
+| `useUsageByMember()` | 函数 | 505 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
+| `useConversationUsage(conversationId)` | 函数 | 510 | 这段对话里各成员的用量。 |
+| `useMemberEnv()` | 函数 | 516 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
+| `useConversationEnv(conversationId)` | 函数 | 521 | 这段对话里各成员的环境。 |
+| `useNoUsageMembers()` | 函数 | 527 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
+| `useConversationNoUsage(conversationId)` | 函数 | 532 | 这段对话里报过用量却没报 token 数的成员。 |
+| `noUsageMembersOf(sessions, conversationId)` | 函数 | 538 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
+| `useQuotaRows()` | 函数 | 547 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
+| `useGroupNames()` | 函数 | 551 |  |
+| `activityState()` | 函数 | 555 |  |
+| `markRead(ids)` | 函数 | 560 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
+| `undoRead()` | 函数 | 568 |  |
+| `discardUndo()` | 函数 | 576 |  |
+| `requestOpenInbox()` | 函数 | 581 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
+| `formatCount(value)` | 函数 | 586 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
+| `percent(row)` | 函数 | 593 |  |
+| `formatCost(row)` | 函数 | 599 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
 
 ### `src/host/kit/attachments.ts`
 

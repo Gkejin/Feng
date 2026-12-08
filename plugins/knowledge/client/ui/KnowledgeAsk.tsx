@@ -1,12 +1,19 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import {
   CHAT_COMPOSER,
+  getSettings,
   knowledgePassagesCommand,
   requestMemoryDraft,
   useHost,
   useService,
 } from '@host';
-import { askStatusLine, MODEL_SERVICES_TARGET, type SemanticStatus } from './ask-status';
+import {
+  askStatusLine,
+  chatModelOn,
+  MODEL_SERVICES_TARGET,
+  searchModeOf,
+  type SemanticStatus,
+} from './ask-status';
 import {
   activeExclusions,
   EMPTY_STEPS,
@@ -102,6 +109,20 @@ export function KnowledgeAsk({
       alive = false;
     };
   }, [directory]);
+  // 设置里接没接资料库主力模型：那一行据此写「命中少时补词、重排」或「没接」；读不到就不提。
+  const [chatOn, setChatOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getSettings().then(
+      ({ values }) => {
+        if (alive) setChatOn(chatModelOn(values));
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
   // 上一次问的存在插件会话里：跳去管家、记忆再回来，问句和结果原样摆回。
   const last = useLastAsk();
   const [question, setQuestion] = useState(() => lastAsk()?.question ?? '');
@@ -129,8 +150,8 @@ export function KnowledgeAsk({
   // 搜索框下常驻那一行：搜过就照这次回包写，没搜过照进页问到的写。
   const statusLine =
     passages !== null
-      ? askStatusLine(semantic, true)
-      : askStatusLine(noFolder ? null : pageStatus, false);
+      ? askStatusLine(semantic, true, chatOn)
+      : askStatusLine(noFolder ? null : pageStatus, false, chatOn);
   // 去设置要先关掉资料库：它是对话框，盖在设置页上面。
   const openModelServices = (): void => {
     onNavigate?.();
@@ -147,10 +168,12 @@ export function KnowledgeAsk({
         question: text,
         limit: nextCap,
       });
+      // 这次实际走了哪几路跟着按意思找的状态一起存，跳走再回来那一行照样写得出。
+      const mode = searchModeOf(found);
       rememberAsk({
         question: text,
         passages: found.passages,
-        semantic: found.semantic,
+        semantic: mode === undefined ? found.semantic : { ...found.semantic, mode },
         limit: nextCap,
       });
       setRestored(false);

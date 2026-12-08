@@ -13,10 +13,12 @@ import './model-services.css';
 
 /**
  * 设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，
- * 填密钥、测连通、勾模型，再给管家和风选用。密钥只经壳的主进程加密保存，界面拿不到明文。
+ * 云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、管家和资料库选用。
+ * 密钥只经壳的主进程加密保存，界面拿不到明文。
  */
 
-type KeyState = 'available' | 'undecryptable' | 'unconfigured';
+/** optional 是免密服务：本来就没有密钥可存。 */
+type KeyState = 'available' | 'undecryptable' | 'unconfigured' | 'optional';
 
 interface KeyView {
   readonly state: KeyState;
@@ -29,8 +31,13 @@ interface ListView {
   readonly keys: Readonly<Record<string, KeyView>>;
   readonly butlerModel: string;
   readonly fengModel: string;
+  /** 资料库主力模型：feng 是和风一样，空串是不用对话模型、只查索引，其余是「服务编号/模型名」。 */
+  readonly knowledgeChatModel: string;
   readonly knowledgeModel: string;
 }
+
+/** 资料库主力模型「和风一样」存的值，跟后端的 KNOWLEDGE_CHAT_REUSE_FENG 一致，也是设置的默认值。 */
+const CHAT_REUSE_FENG = 'feng';
 
 const EMPTY: ListView = {
   services: [],
@@ -38,6 +45,8 @@ const EMPTY: ListView = {
   keys: {},
   butlerModel: '',
   fengModel: '',
+  // 还没读到时先摆默认值，不闪一下「不用」。
+  knowledgeChatModel: CHAT_REUSE_FENG,
   knowledgeModel: '',
 };
 
@@ -60,7 +69,10 @@ export function listViewFrom(value: unknown): ListView {
     const key = record(item);
     const state = key['state'];
     keys[id] = {
-      state: state === 'available' || state === 'undecryptable' ? state : 'unconfigured',
+      state:
+        state === 'available' || state === 'undecryptable' || state === 'optional'
+          ? state
+          : 'unconfigured',
       // 壳给的末四位前面已经带着遮挡点（「••••1234」），界面显示时自己加一层，这里只留末四位。
       maskedTail: text(key['maskedTail']).replace(/^[•·*]+/u, ''),
     };
@@ -76,11 +88,13 @@ export function listViewFrom(value: unknown): ListView {
     keys,
     butlerModel: text(raw['butlerModel']),
     fengModel: text(raw['fengModel']),
+    knowledgeChatModel: text(raw['knowledgeChatModel']),
     knowledgeModel: text(raw['knowledgeModel']),
   };
 }
 
 export function keyStateText(key: KeyView | undefined): string {
+  if (key?.state === 'optional') return '不用密钥';
   if (key === undefined || key.state === 'unconfigured') return '还没保存密钥';
   if (key.state === 'undecryptable')
     return '没能读出存着的密钥：多半是换了电脑或系统账户。重新填一次';
@@ -131,6 +145,8 @@ interface Draft {
   readonly name: string;
   readonly baseUrl: string;
   readonly apiKey: string;
+  /** 本机或局域网的免密服务：存的时候带 noKey，后端把密钥编号记成 0，不存也不发密钥。 */
+  readonly noKey: boolean;
   readonly models: readonly string[];
   readonly enabled: boolean;
 }
@@ -143,11 +159,12 @@ function draftOf(service: ModelService | null): Draft {
       name: MODEL_SERVICE_TYPE_INFO.anthropic.label,
       baseUrl: MODEL_SERVICE_TYPE_INFO.anthropic.baseUrl,
       apiKey: '',
+      noKey: false,
       models: [],
       enabled: true,
     };
   }
-  return { ...service, apiKey: '' };
+  return { ...service, apiKey: '', noKey: service.secretRef === 0 };
 }
 
 export function ModelServices() {
@@ -252,7 +269,7 @@ export function ModelServices() {
               </div>
               {confirmRemove === service.id ? (
                 <div className="model-service-actions" role="group" aria-label="确认删除">
-                  <span>密钥一起删掉</span>
+                  <span>{service.secretRef === 0 ? '确定删除' : '密钥一起删掉'}</span>
                   <button
                     type="button"
                     className="btn btn-danger"
@@ -311,10 +328,23 @@ export function ModelServices() {
           void run({ op: 'choose', target: 'butler', choice }, '没能换模型', '再选一次试试')
         }
       />
+      {/* 资料库找原文先查字面和标题索引，命中少时请这个模型补词、重排；任何启用的服务的模型都能选。 */}
+      <ModelPicker
+        settingKey="knowledge.chatModel"
+        label="资料库主力模型"
+        description="资料库找原文时命中少，就请它补几个说法、重新排出最相关的几段；问题和找到的段落会发给它的服务，按用量收费的服务会产生费用"
+        missingText="选的模型已经停用或删掉了，现在只查字面和标题索引"
+        defaultLabel="不用，只查字面和标题索引"
+        value={view.knowledgeChatModel}
+        choices={[{ value: CHAT_REUSE_FENG, label: '和风一样（默认）' }, ...choices]}
+        onChange={(choice) =>
+          void run({ op: 'choose', target: 'knowledgeChat', choice }, '没能换模型', '再选一次试试')
+        }
+      />
       <ModelPicker
         settingKey="knowledge.embeddingModel"
         label="资料库按意思找用的模型"
-        description="选了，资料库的笔记会分段发给这个服务，按意思也能找到；按用量收费的服务会产生费用"
+        description="可选，不选也能找。选了，资料库的笔记会分段发给这个服务，按意思也能找到；按用量收费的服务会产生费用"
         defaultLabel="不用，只按词找"
         value={view.knowledgeModel}
         choices={embeddingChoices}
@@ -326,6 +356,7 @@ export function ModelServices() {
         <ServiceEditor
           draft={editing}
           keyView={editing.id === '' ? undefined : view.keys[editing.id]}
+          knownIds={view.services.map((service) => service.id)}
           onClose={() => setEditing(null)}
           onSaved={refresh}
         />
@@ -344,10 +375,13 @@ function ModelPicker({
   onChange,
   problems = [],
   action,
+  missingText = '选的模型已经停用或删掉了，现在用默认',
 }: {
   readonly settingKey: string;
   readonly label: string;
   readonly description: string;
+  /** 选的模型已经停用或删掉时，说明换成这一句，讲清现在实际怎么用。 */
+  readonly missingText?: string;
   readonly defaultLabel: string;
   readonly value: string;
   readonly choices: readonly { readonly value: string; readonly label: string }[];
@@ -365,9 +399,7 @@ function ModelPicker({
         <label className="settings-field-label" htmlFor={id}>
           {label}
         </label>
-        <p className="settings-field-description">
-          {known ? description : '选的模型已经停用或删掉了，现在用默认'}
-        </p>
+        <p className="settings-field-description">{known ? description : missingText}</p>
         {problems.map((item, index) => (
           <p key={item} className="settings-field-error" role={index === 0 ? 'alert' : undefined}>
             {item}
@@ -402,11 +434,14 @@ function ModelPicker({
 function ServiceEditor({
   draft: initial,
   keyView,
+  knownIds,
   onClose,
   onSaved,
 }: {
   readonly draft: Draft;
   readonly keyView: KeyView | undefined;
+  /** 打开时已有的服务编号：新建存完，多出来的那个就是这次建的。 */
+  readonly knownIds: readonly string[];
   readonly onClose: () => void;
   readonly onSaved: () => Promise<ListView>;
 }) {
@@ -433,29 +468,33 @@ function ServiceEditor({
     });
   };
 
-  /** 存一次服务（新建时拿到编号），有新密钥就存密钥，返回服务编号。 */
+  /** 存一次服务（新建时拿到编号），有新密钥就存密钥，返回服务编号。免密服务带 noKey，不存密钥。 */
   async function persist(models: readonly string[]): Promise<string> {
-    // 存完壳回整份清单；新建的那条密钥编号最大（比已有的都大一）。
+    const name = draft.name.trim();
     const saved = listViewFrom(
       await command({
         op: 'save',
         service: {
           ...(draft.id === '' ? {} : { id: draft.id }),
-          name: draft.name.trim(),
+          name,
           type: draft.type,
           baseUrl: draft.baseUrl.trim(),
           models,
           enabled: draft.enabled,
         },
+        ...(draft.noKey ? { noKey: true } : {}),
       }),
     );
     let id = draft.id;
     if (id === '') {
-      id = [...saved.services].sort((left, right) => right.secretRef - left.secretRef)[0]?.id ?? '';
+      // 存完壳回整份清单，比打开时多出来的那条就是新建的；免密服务密钥编号都是 0，不能按最大编号认。
+      const known = new Set(knownIds);
+      const fresh = saved.services.filter((service) => !known.has(service.id));
+      id = (fresh.find((service) => service.name === name) ?? fresh[0])?.id ?? '';
       if (id === '') throw new Error('服务已存上，但没读回它的状态；关掉这个窗口再打开看看');
       patch({ id });
     }
-    if (draft.apiKey.trim() !== '') {
+    if (!draft.noKey && draft.apiKey.trim() !== '') {
       await command({ op: 'setKey', id, apiKey: draft.apiKey.trim() });
       patch({ apiKey: '' });
     }
@@ -561,11 +600,32 @@ function ServiceEditor({
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder={hasKey ? `已存 ····${keyView.maskedTail}，不改就空着` : '粘贴密钥'}
+                disabled={draft.noKey}
+                placeholder={
+                  draft.noKey
+                    ? '这个服务不用密钥'
+                    : hasKey
+                      ? `已存 ····${keyView.maskedTail}，不改就空着`
+                      : '粘贴密钥'
+                }
                 value={draft.apiKey}
                 onChange={(event) => patch({ apiKey: event.target.value })}
               />
               <span className="field-hint">{info.keyHint}</span>
+            </label>
+            {/* 免密跟类型一样，建好就定了：后端改不回带密钥的，要换就删了重新添加。 */}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.noKey}
+                disabled={initial.id !== ''}
+                onChange={(event) => {
+                  patch({ noKey: event.target.checked, apiKey: '' });
+                  // 本机、局域网的服务地址都跟默认的云端地址不一样，勾上就把地址框摆出来。
+                  if (event.target.checked) setShowUrl(true);
+                }}
+              />
+              不用密钥：本机或局域网的服务，比如 Ollama、LM Studio、Magpie
             </label>
             {showUrl ? (
               <label className="field" htmlFor={`${formId}-url`}>
@@ -590,7 +650,7 @@ function ServiceEditor({
               <button
                 type="button"
                 className="btn"
-                disabled={busy !== '' || (!hasKey && draft.apiKey.trim() === '')}
+                disabled={busy !== '' || (!draft.noKey && !hasKey && draft.apiKey.trim() === '')}
                 onClick={() => void connect()}
               >
                 {busy === 'connect' ? '正在连…' : '连接并取模型列表'}

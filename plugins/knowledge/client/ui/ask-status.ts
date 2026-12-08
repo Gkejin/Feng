@@ -1,14 +1,49 @@
 /**
- * 资料库问答搜索框下那一行：现在按什么方式找。进页先用只查状态的那一问（不读资料、不调模型）写出来，
- * 搜完换成这次回包的话；没开按意思找时带「去设置 > 模型服务」，点了打开设置、定位到「资料库按意思找用的模型」并闪一下。
- * 规格见记忆仓库 项目/风/调研/界面参考/资料库问答/资料库问答.md 第 4 节①。
+ * 资料库问答搜索框下那一行：现在按什么方式找。进页用只查状态的那一问（不读资料、不调模型）加上设置里的
+ * 「资料库主力模型」写出来；搜完换成这次回包里实际走了哪几路：字面和标题索引、主力模型补词重排、按意思找。
+ * 确知没接资料库主力模型时带「去设置 > 模型服务」，点了打开设置、定位到「资料库主力模型」那一行并闪一下；
+ * 按意思找是可选的，没开不催。原规格见记忆仓库 项目/风/调研/界面参考/资料库问答/资料库问答.md 第 4 节①。
  */
 
-export type SemanticStatus =
+/** 按意思找那一路的状态，跟回包里的 semantic 一一对应。 */
+type VectorStatus =
   | { readonly state: 'off' }
   | { readonly state: 'ready'; readonly total: number }
   | { readonly state: 'indexing'; readonly done: number; readonly total: number }
   | { readonly state: 'failed'; readonly reason: string };
+
+/** 这次找原文实际走了哪几路：回包里的 mode，只认这四种。 */
+export type SearchMode = 'literal' | 'chat' | 'vector' | 'chat+vector';
+
+/**
+ * 按意思找的状态，搜过的再带上这次实际走了哪几路（mode）。mode 跟着状态一起存进问答会话，
+ * 跳去管家、记忆再回来，这一行照样写得出这次是怎么找的。
+ */
+export type SemanticStatus = VectorStatus & { readonly mode?: SearchMode };
+
+const SEARCH_MODES: readonly SearchMode[] = ['literal', 'chat', 'vector', 'chat+vector'];
+
+/** 从回包里取这次走了哪几路：认得的才收，旧版没带或写了别的就当没有。 */
+export function searchModeOf(reply: unknown): SearchMode | undefined {
+  const mode =
+    typeof reply === 'object' && reply !== null
+      ? (reply as { readonly mode?: unknown }).mode
+      : undefined;
+  return SEARCH_MODES.find((item) => item === mode);
+}
+
+/** 设置里「资料库主力模型」那一项的键。 */
+export const CHAT_MODEL_SETTING = 'knowledge.chatModel';
+
+/**
+ * 设置里接没接资料库主力模型：跟服务端同一口径，不是文字或是空串都算没接，其余（默认 feng 是和风一样）都算接了。
+ * 设置读不到（null）就是不知道，那一行不提主力模型。
+ */
+export function chatModelOn(values: Readonly<Record<string, unknown>> | null): boolean | null {
+  if (values === null) return null;
+  const raw = values[CHAT_MODEL_SETTING];
+  return typeof raw === 'string' && raw.trim() !== '';
+}
 
 /** 这次按意思找用没用上，一句话告诉用户。 */
 export function semanticNote(status: SemanticStatus | null): string {
@@ -25,35 +60,61 @@ export function semanticNote(status: SemanticStatus | null): string {
   return `没能按意思找：${status.reason}。这次先按字面找了。`;
 }
 
-/** 没开按意思找时那颗按钮：落点是设置「模型服务」那一节，跟体检卡、命令失败横幅去模型服务同一个落点。 */
+/** 没接资料库主力模型时那颗按钮：落点是设置「模型服务」一节里的「资料库主力模型」那一行。 */
 export const MODEL_SERVICES_TARGET = {
   label: '去设置 > 模型服务',
-  targetId: 'models.services',
+  targetId: CHAT_MODEL_SETTING,
 } as const;
 
 export interface AskStatusLine {
   readonly text: string;
-  /** 要不要带「去设置 > 模型服务」：只有没开按意思找时带。 */
+  /** 要不要带「去设置 > 模型服务」：只有确知没接资料库主力模型时带；按意思找是可选的，没开不催。 */
   readonly toSettings: boolean;
 }
 
+const CHAT = '请资料库主力模型补词、重排';
+const NO_CHAT = '没接资料库主力模型。';
+
+/** 按意思找还在整理或没用上时补的那句；整理好了、没开都不补。 */
+function vectorNote(status: VectorStatus): string {
+  if (status.state === 'indexing') return semanticNote(status);
+  if (status.state === 'failed') return `没能按意思找：${status.reason}。`;
+  return '';
+}
+
 /**
- * 那一行写什么：searched 为 false 是进页时只查状态问到的，true 是这次搜完回包里的；还没问到（null）不出这一行。
- * 进页：没开、正在整理、已开三种；搜完：没开、整理完、正在整理、没能按意思找四种，照回包那句写。
+ * 那一行写什么：searched 为 false 是进页时问到的（按意思找的状态加上设置里接没接主力模型），
+ * true 是这次搜完回包里的（照回包的 mode 写实际走了哪几路，旧版没带 mode 时按按意思找的状态推）。
+ * chat 是设置里接没接资料库主力模型，null 是不知道；还没问到状态（status 为 null）不出这一行。
  */
 export function askStatusLine(
   status: SemanticStatus | null,
   searched: boolean,
+  chat: boolean | null = null,
 ): AskStatusLine | null {
   if (status === null) return null;
-  if (status.state === 'off') {
-    return {
-      text: searched ? semanticNote(status) : '现在只按字面找，没开按意思找。',
-      toSettings: true,
-    };
+  const tail = (chat === false ? NO_CHAT : '') + vectorNote(status);
+  const ready = status.state === 'ready' ? status.total : null;
+  if (!searched) {
+    const extras = [
+      ...(chat === true ? [`命中少时${CHAT}`] : []),
+      ...(ready === null ? [] : ['再叠加按意思找']),
+    ];
+    const head =
+      extras.length > 0
+        ? '现在先查字面和标题索引'
+        : chat === false
+          ? '现在只查字面和标题索引'
+          : '现在查字面和标题索引';
+    return { text: [head, ...extras].join('，') + '。' + tail, toSettings: chat === false };
   }
-  if (!searched && status.state === 'ready') {
-    return { text: '按字面和按意思一起找。', toSettings: false };
-  }
-  return { text: semanticNote(status), toSettings: false };
+  const mode = status.mode ?? (status.state === 'off' ? 'literal' : 'vector');
+  const usedChat = mode === 'chat' || mode === 'chat+vector';
+  const usedVector = (mode === 'vector' || mode === 'chat+vector') && ready !== null;
+  const extras = [
+    ...(usedChat ? [CHAT] : []),
+    ...(usedVector ? [`叠加了按意思找（${ready} 段笔记都整理好了）`] : []),
+  ].map((part, index) => (index === 0 ? '又' : '还') + part);
+  const head = extras.length > 0 ? '这次查了字面和标题索引' : '这次只查了字面和标题索引';
+  return { text: [head, ...extras].join('，') + '。' + tail, toSettings: chat === false };
 }
