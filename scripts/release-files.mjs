@@ -74,6 +74,32 @@ async function readManifest(dir) {
   }
 }
 
+/**
+ * 差量包的底版：「发布」里那份完整包对应的清单。上一版自带完整包就是它；上一版是纯差量测试版，
+ * 就到「历史」里找完整包和它同一份的清单。找不到返回 null，这次改出完整包。
+ * 差量包一律对着底版出，免得测试版一版接一版只对着上一版出：中间哪一版没装上，后面的差量包就用不上。
+ */
+async function deltaBase(publishDir, previous) {
+  if (previous === null || previous.deltaOnly !== true) return previous;
+  const historyRoot = join(publishDir, RELEASE_HISTORY_DIR);
+  let names;
+  try {
+    names = await readdir(historyRoot);
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    const manifest = await readManifest(join(historyRoot, name));
+    if (
+      manifest !== null &&
+      manifest.deltaOnly !== true &&
+      manifest.full.sha256 === previous.full.sha256
+    )
+      return manifest;
+  }
+  return null;
+}
+
 async function describe(path, name) {
   return { name, size: (await stat(path)).size, sha256: await sha256Of(path) };
 }
@@ -115,7 +141,7 @@ async function pruneHistory(historyRoot, keep) {
 /**
  * 把拼好的「程序」（含版本文件和「启动器/风.exe」）写成一版发布，放进 publishDir：
  * 完整包是「风」文件夹里的根目录启动器加整个「程序」，普通用户第一次下的就是它；差量包只装相对上一版变了的文件。
- * 传 deltaOnly: true 且 publishDir 里已有上一版清单时，跳过重压完整包、沿用上一版的 full 元数据，只出差量包。
+ * 传 deltaOnly: true 且找得到底版（「发布」里完整包对应的清单）时，跳过重压完整包、沿用底版的完整包，只出对着底版的差量包。
  * 返回写好的清单。
  */
 export async function writeRelease({
@@ -137,6 +163,7 @@ export async function writeRelease({
     throw new Error(`程序里没有启动器 ${BUNDLED_LAUNCHER}`);
   }
   const previous = await readManifest(publishDir);
+  const base = deltaOnly ? await deltaBase(publishDir, previous) : previous;
   const time = new Date(info.builtAt);
   const entry = (path) => ({
     name: `${PROGRAM_DIR}/${path}`,
@@ -147,13 +174,13 @@ export async function writeRelease({
     path: join(programDir, ...path.split('/')),
   });
 
-  const deltaName = previous === null ? null : `Feng-${info.version}-from-${previous.version}.zip`;
-  const skipFull = deltaOnly && previous !== null && previous.full.name !== deltaName;
+  const deltaName = base === null ? null : `Feng-${info.version}-from-${base.version}.zip`;
+  const skipFull = deltaOnly && base !== null && base.full.name !== deltaName;
 
   const fullName = `Feng-${info.version}-win-x64.zip`;
   let full;
   if (skipFull) {
-    full = previous.full;
+    full = base.full;
   } else {
     await writeZip(
       join(publishDir, fullName + WRITING),
@@ -170,8 +197,8 @@ export async function writeRelease({
   }
 
   let delta = null;
-  if (previous !== null && deltaName !== null) {
-    const before = new Map(previous.files.map((file) => [file.path, file.sha256]));
+  if (base !== null && deltaName !== null) {
+    const before = new Map(base.files.map((file) => [file.path, file.sha256]));
     const changed = files.filter((file) => before.get(file.path) !== file.sha256);
     await writeZip(
       join(publishDir, deltaName + WRITING),
@@ -180,8 +207,8 @@ export async function writeRelease({
     );
     delta = {
       ...(await describe(join(publishDir, deltaName + WRITING), deltaName)),
-      from: previous.version,
-      fromBuiltAt: previous.builtAt,
+      from: base.version,
+      fromBuiltAt: base.builtAt,
     };
   }
 

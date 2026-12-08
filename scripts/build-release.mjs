@@ -31,6 +31,8 @@ const publishDir = join(root, '发布');
 const unpacked = unpackedDirOf(root);
 const skipChecks = process.argv.includes('--跳过检查');
 const testBuild = process.argv.includes('--测试版');
+/** 测试版也重压完整包：现装的版本和差量包底版对不上、旧版更新程序又只认底版时用。 */
+const forceFull = process.argv.includes('--完整包');
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = rootManifest.version;
 // 新出的文件头一次运行会被本机安全软件扫描（2026-12-09 实测头一次 113 秒、第二次 1.8 秒），90 秒不够。
@@ -457,7 +459,7 @@ async function main() {
       info: { version, builtAt, commit, dirty },
       notes:
         (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
-      deltaOnly: testBuild && hasPreviousManifest,
+      deltaOnly: testBuild && !forceFull && hasPreviousManifest,
     });
     const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
     console.log(

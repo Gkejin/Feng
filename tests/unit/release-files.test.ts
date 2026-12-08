@@ -380,7 +380,8 @@ describe('出发布', () => {
     });
     expect(v3.deltaOnly).toBe(true);
     expect(v3.full).toEqual(v1.full);
-    expect(v3.delta).toMatchObject({ from: '1.0.0', fromBuiltAt: at(2) });
+    // 差量包对着底版 v1 出，不对着上一版 v2：中间哪版没装上，照样用得上
+    expect(v3.delta).toMatchObject({ from: '1.0.0', fromBuiltAt: at(1) });
     // 纯差量测试版不挤掉「历史」里真正有完整包的 v1
     expect(readdirSync(join(publish, '历史'))).toEqual(['1.0.0-20261101T100000Z']);
 
@@ -410,6 +411,38 @@ describe('出发布', () => {
         ),
       ).toBe(true);
     }
+
+    // 现装的没变文件和底版对不上（例如手动动过 风.exe）：退回用底版完整包加差量包拼出 v3
+    const installedOdd = join(dir, '风-改过');
+    mkdirSync(installedOdd);
+    cpSync(built, join(installedOdd, L.programDir), { recursive: true });
+    writeFileSync(join(installedOdd, L.programDir, '风.exe'), 'electron 改过');
+    writeFileSync(
+      join(installedOdd, L.programDir, L.versionFile),
+      JSON.stringify({ product: '风', version: '1.0.0', builtAt: at(2), commit: '', dirty: false }),
+    );
+    writeFileSync(join(installedOdd, L.launcher), 'launcher 1.0.0');
+    const updateOdd = createPortableUpdateService({
+      programRoot: join(installedOdd, L.programDir),
+      portableRoot: installedOdd,
+      packaged: true,
+      fallbackVersion: '0.0.0',
+      source: () => publish,
+      mode: () => 'auto',
+      tempRoot: join(dir, '临时'),
+      argv: ['风.exe'],
+      log: () => undefined,
+      spawnImpl: (() => ({ unref: () => undefined })) as never,
+    });
+    expect(await updateOdd.check(false)).toMatchObject({ phase: 'staged', latestBuiltAt: at(3) });
+    for (const file of v3.files) {
+      expect(
+        readFileSync(join(installedOdd, L.stagedDir, ...file.path.split('/'))).equals(
+          readFileSync(join(built, ...file.path.split('/'))),
+        ),
+      ).toBe(true);
+    }
+    expect(existsSync(join(installedOdd, `${L.stagedDir}.底版`))).toBe(false);
 
     // v4：同版本号出正式版（完整打包），生成新完整包且不覆盖历史里硬链接的 v1 完整包
     program(built, '1.0.0', at(4), 'code v4 release');

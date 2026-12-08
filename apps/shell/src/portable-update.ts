@@ -418,12 +418,16 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     }
   }
 
-  /** 把包解进「程序.新」：完整包解全；差量包只解改过的，其余从「程序」里拿（同一块盘上先建硬链接，不行再复制）。 */
+  /**
+   * 把包解进「程序.新」：完整包解全；差量包只解改过的，其余从 sourceRoot（默认「程序」）里拿
+   * （同一块盘上先建硬链接，不行再复制），每个都按清单核过。
+   */
   async function assemble(
     manifest: ReleaseManifest,
     zipPath: string,
     kind: 'full' | 'delta',
     target: string,
+    sourceRoot: string = programRoot,
   ): Promise<void> {
     const wanted = new Map<string, PortableUpdateFile>(
       manifest.files.map((file) => [file.path, file]),
@@ -491,7 +495,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     }
     update({ message: `正在核对没变的文件…`, receivedBytes: 0, totalBytes: 0 });
     for (const file of missing) {
-      const source = join(programRoot, ...file.path.split('/'));
+      const source = join(sourceRoot, ...file.path.split('/'));
       const destination = join(target, ...file.path.split('/'));
       let info;
       try {
@@ -515,6 +519,26 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     }
   }
 
+  /** 把底版完整包里「程序」下的文件原样解到 target，不对清单：纯差量测试版的完整包是底版，拿它补差量包没带的文件。 */
+  async function unpackBase(zipPath: string, target: string): Promise<void> {
+    const zip = await openZip(zipPath);
+    try {
+      for (const entry of zip.entries) {
+        if (entry.name.endsWith('/')) continue;
+        const name = entry.name.startsWith('风/') ? entry.name.slice('风/'.length) : entry.name;
+        const prefix = `${L.programDir}/`;
+        if (!name.startsWith(prefix)) continue;
+        const path = name.slice(prefix.length);
+        if (!isSafeUpdatePath(path)) throw new Error(`底版包里有不该有的路径：${path}`);
+        const destination = join(target, ...path.split('/'));
+        await mkdir(dirname(destination), { recursive: true });
+        await zip.extract(entry, destination, () => undefined);
+      }
+    } finally {
+      await zip.close();
+    }
+  }
+
   /** 在「程序.新」拼好一份并写就绪标记；pin 是退回旧版时记下的最新一份，之后它以前的不再自动装。 */
   async function stage(
     located: LocatedManifest,
@@ -523,15 +547,26 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
   ): Promise<PortableUpdateState> {
     if (stagedDir === null || portableRoot === null) throw new Error(cannotReason);
     const { manifest, place } = located;
-    const delta =
-      allowDelta &&
-      manifest.delta !== null &&
-      manifest.delta.from === current.version &&
-      Date.parse(manifest.delta.fromBuiltAt) === Date.parse(current.builtAt)
-        ? manifest.delta
-        : null;
+    // 不要求现装的就是差量包的底版：没变的文件逐个按清单核，对不上再退到完整包。
+    const delta = allowDelta && manifest.delta !== null ? manifest.delta : null;
     const label = describeBuild(manifest);
     const attempt = async (kind: 'full' | 'delta') => {
+      // 纯差量测试版的完整包是底版：先把底版解到旁边，再拿差量包补成新版。
+      if (kind === 'full' && manifest.deltaOnly === true && manifest.delta !== null) {
+        const baseZip = await packageFile(place, manifest.full);
+        const baseDir = `${stagedDir}.底版`;
+        await rm(baseDir, { recursive: true, force: true });
+        try {
+          await unpackBase(baseZip, baseDir);
+          const deltaZip = await packageFile(place, manifest.delta);
+          await rm(stagedDir, { recursive: true, force: true });
+          await mkdir(stagedDir);
+          await assemble(manifest, deltaZip, 'delta', stagedDir, baseDir);
+        } finally {
+          await rm(baseDir, { recursive: true, force: true }).catch(() => undefined);
+        }
+        return;
+      }
       const pkg = kind === 'delta' && delta !== null ? delta : manifest.full;
       update({
         phase: 'downloading',
