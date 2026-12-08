@@ -361,19 +361,15 @@ export default async function apply(ctx, resources) {
       const session = sessionFor(record);
       const used = typeof record['used'] === 'number' ? record['used'] : 0;
       const size = typeof record['size'] === 'number' ? record['size'] : 0;
-      const existing = [...session.state.bars].reverse().find((bar) => bar.kind === 'usage');
-      if (existing !== undefined) {
-        existing.used = used;
-        existing.size = size;
-      } else {
-        projectUpdate(session.state, {
-          kind: 'usage',
-          text: `用量 ${String(used)}/${String(size)}`,
-          raw: JSON.stringify(record),
-          used,
-          size,
-        });
-      }
+      projectUpdate(session.state, {
+        kind: 'usage',
+        text: `用量 ${String(used)}/${String(size)}`,
+        raw: JSON.stringify(record),
+        used,
+        size,
+        memberId: str(record['memberId']),
+        round: typeof record['round'] === 'number' ? record['round'] : null,
+      });
       emitState(session);
     });
 
@@ -381,18 +377,14 @@ export default async function apply(ctx, resources) {
       const record = asRecord(payload);
       const session = sessionFor(record);
       const summary = str(record['summary']);
-      const existing = [...session.state.bars].reverse().find((bar) => bar.kind === 'compaction');
-      if (existing !== undefined) {
-        existing.body = summary;
-        existing.raw = summary;
-      } else {
-        projectUpdate(session.state, {
-          kind: 'compaction',
-          text: summary,
-          raw: summary,
-          compactionId: str(record['compactionId']),
-        });
-      }
+      projectUpdate(session.state, {
+        kind: 'compaction',
+        text: summary,
+        raw: summary,
+        compactionId: str(record['compactionId']),
+        memberId: str(record['memberId']),
+        round: typeof record['round'] === 'number' ? record['round'] : null,
+      });
       emitState(session);
     });
 

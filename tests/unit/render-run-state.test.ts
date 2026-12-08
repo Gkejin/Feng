@@ -504,3 +504,108 @@ describe('render-run 服务端重发与乱序', () => {
     expect(bars.map((bar) => bar['round'])).toEqual([1, 2]);
   });
 });
+
+describe('render-run 服务端用量与压缩按轮次分别记条', () => {
+  it('第二轮再报用量：按轮次另起一条，两条正文与数字各自对得上', async () => {
+    const harness = await makeRestoreHarness();
+    const usageOf = (round: number, used: number, size: number): Dict => ({
+      sessionId: 'sess-usage',
+      memberId: 'member-1',
+      round,
+      used,
+      size,
+    });
+    await harness.emit('usage/updated', usageOf(1, 10, 100));
+    await harness.emit('usage/updated', usageOf(2, 20, 200));
+
+    const bars = (lastState(harness.events)['bars'] as Dict[]).filter(
+      (bar) => bar['kind'] === 'usage',
+    );
+    expect(bars).toHaveLength(2);
+    expect(bars.map((bar) => bar['round'])).toEqual([1, 2]);
+    expect(bars.map((bar) => bar['used'])).toEqual([10, 20]);
+    expect(bars.map((bar) => bar['size'])).toEqual([100, 200]);
+    expect(bars.map((bar) => bar['body'])).toEqual(['用量 10/100', '用量 20/200']);
+  });
+
+  it('两次压缩：按轮次另起一条，两条正文与 compactionId 各自对得上', async () => {
+    const harness = await makeRestoreHarness();
+    const compactOf = (round: number, compactionId: string, summary: string): Dict => ({
+      sessionId: 'sess-compact',
+      memberId: 'member-1',
+      round,
+      compactionId,
+      summary,
+    });
+    await harness.emit('context/compacted', compactOf(1, 'c1', '第一次压缩摘要'));
+    await harness.emit('context/compacted', compactOf(2, 'c2', '第二次压缩摘要'));
+
+    const bars = (lastState(harness.events)['bars'] as Dict[]).filter(
+      (bar) => bar['kind'] === 'compaction',
+    );
+    expect(bars).toHaveLength(2);
+    expect(bars.map((bar) => bar['compactionId'])).toEqual(['c1', 'c2']);
+    expect(bars.map((bar) => bar['body'])).toEqual(['第一次压缩摘要', '第二次压缩摘要']);
+    expect(bars.map((bar) => bar['raw'])).toEqual(['第一次压缩摘要', '第二次压缩摘要']);
+  });
+
+  it('同一轮重报：就地更新那一条，正文随 used/size 一起改', async () => {
+    const harness = await makeRestoreHarness();
+    await harness.emit('usage/updated', {
+      sessionId: 'sess-usage',
+      memberId: 'member-1',
+      round: 1,
+      used: 10,
+      size: 100,
+    });
+    await harness.emit('usage/updated', {
+      sessionId: 'sess-usage',
+      memberId: 'member-1',
+      round: 1,
+      used: 25,
+      size: 250,
+    });
+    await harness.emit('context/compacted', {
+      sessionId: 'sess-usage',
+      memberId: 'member-1',
+      round: 1,
+      compactionId: 'c1',
+      summary: '旧摘要',
+    });
+    await harness.emit('context/compacted', {
+      sessionId: 'sess-usage',
+      memberId: 'member-1',
+      round: 1,
+      compactionId: 'c1',
+      summary: '新摘要',
+    });
+
+    const bars = lastState(harness.events)['bars'] as Dict[];
+    const usages = bars.filter((bar) => bar['kind'] === 'usage');
+    expect(usages).toHaveLength(1);
+    expect(usages[0]).toMatchObject({ used: 25, size: 250, body: '用量 25/250' });
+    const compacts = bars.filter((bar) => bar['kind'] === 'compaction');
+    expect(compacts).toHaveLength(1);
+    expect(compacts[0]).toMatchObject({ compactionId: 'c1', body: '新摘要', raw: '新摘要' });
+  });
+
+  it('同一轮两次压缩只要编号不同就各记一条', async () => {
+    const harness = await makeRestoreHarness();
+    const compactOf = (compactionId: string, summary: string): Dict => ({
+      sessionId: 'sess-compact2',
+      memberId: 'member-1',
+      round: 3,
+      compactionId,
+      summary,
+    });
+    await harness.emit('context/compacted', compactOf('c1', '摘要一'));
+    await harness.emit('context/compacted', compactOf('c2', '摘要二'));
+
+    const bars = (lastState(harness.events)['bars'] as Dict[]).filter(
+      (bar) => bar['kind'] === 'compaction',
+    );
+    expect(bars).toHaveLength(2);
+    expect(bars.map((bar) => bar['compactionId'])).toEqual(['c1', 'c2']);
+    expect(bars.map((bar) => bar['body'])).toEqual(['摘要一', '摘要二']);
+  });
+});

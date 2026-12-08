@@ -113,12 +113,15 @@ export function projectUpdate(state, update, options = {}) {
   if (identity.round !== null) {
     const existing = state.bars.find(
       (item) =>
+        item.kind === bar.kind &&
         item.memberId === bar.memberId &&
         item.round === bar.round &&
-        item.toolCallId === bar.toolCallId,
+        item.toolCallId === bar.toolCallId &&
+        item.compactionId === bar.compactionId,
     );
     if (existing !== undefined) {
       // 重发或乱序迟到的同一帧：就地更新那一条，不另起一根条。
+      // 带上 kind 和 compactionId，用量与压缩、同轮不同压缩各归各的条。
       for (const key of Object.keys(existing)) delete existing[key];
       Object.assign(existing, bar);
       sortBars(state);

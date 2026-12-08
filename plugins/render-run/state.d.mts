@@ -45,8 +45,9 @@ export interface RunBar {
   readonly steps?: readonly unknown[];
   readonly used?: number;
   readonly size?: number;
+  /** 压缩条的身份之一：同轮不同 compactionId 各记一条。 */
   readonly compactionId?: string;
-  /** 同一帧重发时按这三样认成一条；旧事件没带就留空。 */
+  /** 同一帧重发按 kind + 这三样认成一条；压缩再按 compactionId 区分；旧事件没带就留空。 */
   readonly memberId?: string;
   readonly round?: number | null;
   readonly toolCallId?: string;
