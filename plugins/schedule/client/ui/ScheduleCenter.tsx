@@ -21,6 +21,7 @@ import {
   type ScheduleCommandOp,
 } from './command-result';
 import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
+import { lastRunText } from './last-run';
 import './schedule-center.css';
 
 /** 定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
@@ -357,7 +358,8 @@ export function ScheduleCenter() {
                   <p className="schedule-title">{name}</p>
                   <span className="schedule-meta">
                     <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span> · 派给{' '}
-                    {memberName(entry.memberId)} · {nextRunText(entry)}
+                    {memberName(entry.memberId)} · {nextRunText(entry)} ·{' '}
+                    {lastRunText(entry.lastRun, Date.now())}
                   </span>
                   {rowProblem?.id === entry.id ? (
                     <p className="field-error" role="alert" data-testid="schedule-row-problem">
