@@ -3,6 +3,11 @@ import { access as fsAccess } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
 import { spawn } from 'child_process';
 import { type Static, Type } from 'typebox';
+import {
+  DETACHED_LAUNCH_GUIDELINE,
+  type DetachedSpawn,
+  runDetachedLaunchCommand,
+} from './detached-launch.ts';
 import { waitForChildProcess } from '../utils/child-process.ts';
 import { truthyOr } from '../utils/text.ts';
 import {
@@ -85,7 +90,10 @@ const bashSchema = Type.Object({
 
 export const bashToolSystemPromptContribution = {
   snippet: 'Execute bash commands (ls, grep, find, etc.)',
-  guidelines: ['You can inspect PI_* environment variables for current model and session details.'],
+  guidelines: [
+    'You can inspect PI_* environment variables for current model and session details.',
+    DETACHED_LAUNCH_GUIDELINE,
+  ],
 } as const;
 
 export type BashToolInput = Static<typeof bashSchema>;
@@ -333,6 +341,8 @@ export interface BashToolOptions {
   onCommandAlert?: CommandAlertHandler;
   /** 外部叫停控制器：工具执行时把「停当前命令」写进 stopCurrent，上级据此精准叫停并附指导意见。 */
   commandControl?: CommandControl;
+  /** 只给单测替换常驻启动用的 spawn；生产走资源管理器代起。 */
+  detachedLaunchSpawn?: DetachedSpawn | undefined;
 }
 
 export interface ShellToolConfig {
@@ -358,10 +368,11 @@ export function createShellToolDefinition(
   const watchMode = options?.watchMode ?? 'abort';
   const onCommandAlert = options?.onCommandAlert;
   const commandControl = options?.commandControl;
+  const detachedLaunchSpawn = options?.detachedLaunchSpawn;
   return {
     name: config.name,
     label: config.label,
-    description: `Execute a ${config.shellName} command in the current working directory. Returns stdout and stderr. Output is truncated to first and last ${SHELL_MAX_LINES} lines or ${SHELL_MAX_BYTES / 1024}KB total (whichever is hit first). If truncated, full output is saved to a temp file. Commands are stopped after ${defaultTimeoutSeconds} seconds unless an explicit timeout is given. 长命令两条限制：连续 ${DEFAULT_HEAVY_SILENT_MINUTES} 分钟没有输出会被停；一条命令最长 ${MAX_COMMAND_MINUTES} 分钟，超过 ${MAX_COMMAND_MINUTES} 分钟的拆成几条。跑长命令要前台跑、输出直接打到屏幕上，不重定向、不放后台、不接管道。When searching code, narrow the scope to a specific directory first instead of searching 参考源码/, 交接/ and node_modules/ together.`,
+    description: `Execute a ${config.shellName} command in the current working directory. Returns stdout and stderr. Output is truncated to first and last ${SHELL_MAX_LINES} lines or ${SHELL_MAX_BYTES / 1024}KB total (whichever is hit first). If truncated, full output is saved to a temp file. Commands are stopped after ${defaultTimeoutSeconds} seconds unless an explicit timeout is given. 长命令两条限制：连续 ${DEFAULT_HEAVY_SILENT_MINUTES} 分钟没有输出会被停；一条命令最长 ${MAX_COMMAND_MINUTES} 分钟，超过 ${MAX_COMMAND_MINUTES} 分钟的拆成几条。跑长命令要前台跑、输出直接打到屏幕上，不重定向、不放后台、不接管道。When searching code, narrow the scope to a specific directory first instead of searching 参考源码/, 交接/ and node_modules/ together.\n${DETACHED_LAUNCH_GUIDELINE}`,
     promptSnippet: config.promptSnippet,
     ...(exposeSessionEnvironment && config.promptGuidelines
       ? { promptGuidelines: [...config.promptGuidelines] }
@@ -376,6 +387,19 @@ export function createShellToolDefinition(
       onUpdate?,
       ctx?: ExtensionContext,
     ) {
+      const detached = runDetachedLaunchCommand(command, { spawn: detachedLaunchSpawn });
+      if (detached !== undefined) {
+        return {
+          content: [{ type: 'text', text: detached }],
+          details: undefined,
+          structuredContent: {
+            output: detached,
+            truncated: false,
+            exit_code: 0,
+            wall_time_seconds: 0,
+          },
+        };
+      }
       const resolvedCommand = commandPrefix ? `${commandPrefix}\n${command}` : command;
       const spawnContext = resolveSpawnContext(
         resolvedCommand,

@@ -1,4 +1,5 @@
 import { win32 } from 'node:path';
+import { DETACHED_LAUNCH_GUIDELINE } from './detached-launch.ts';
 import { getPowerShellConfig } from '../utils/shell.ts';
 import {
   type BashOperations,
@@ -27,7 +28,10 @@ const WINDOWS_POWERSHELL_EXIT_SUFFIX =
 
 export const powershellToolSystemPromptContribution = {
   snippet: 'Execute PowerShell commands',
-  guidelines: ['You can inspect PI_* environment variables for current model and session details.'],
+  guidelines: [
+    'You can inspect PI_* environment variables for current model and session details.',
+    DETACHED_LAUNCH_GUIDELINE,
+  ],
 } as const;
 
 export type PowerShellOperations = BashOperations;
