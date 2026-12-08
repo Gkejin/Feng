@@ -1,6 +1,6 @@
 /**
  * 帮手小组：成员起不来（aborted 的号不在「在回话」里）时按会话清掉在回话、排着的话照常发出；
- * 几分钟没有任何事件的在回话由超时兜底清掉，并在对话里记一句没接上，可以再发一次或点名别人；
+ * 「在回话」几分钟没有任何事件只发静默预警，不清在回话、不插话、不放行排队；
  * 会话里一句话都还没有时不显示排队。
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -59,7 +59,8 @@ function harness(services: Record<string, unknown> = {}) {
         (event) => event.type === 'groups/timeline' && event.payload['sessionId'] === sessionId,
       )
       .flatMap((event) => (event.payload['items'] as Item[] | undefined) ?? []);
-  return { ctx, prompts, state, items };
+  const staleAlerts = () => emitted.filter((event) => event.type === 'groups/running-stale-alert');
+  return { ctx, prompts, state, items, staleAlerts };
 }
 
 /** 一个群、一个会话，先发一句让 claude 在回话。 */
@@ -139,43 +140,124 @@ describe('成员起不来：在回话按会话清掉，排着的话照常发', (
   });
 });
 
-describe('在回话超时兜底：几分钟没动静就清掉并说一句', () => {
-  it('没到时间不动，到了清掉在回话，并在对话里记一句没接上', async () => {
+describe('在回话静默预警：只提醒不擅自清状态、不插话、不放行排队', () => {
+  it('没到 3 分钟不动；到了发预警，在回话不减、对话里不插没接上', async () => {
     vi.useFakeTimers();
     try {
-      const { state, items } = await started();
+      const { state, items, staleAlerts } = await started();
       expect(state()['running']).toEqual(['claude']);
 
       vi.advanceTimersByTime(2 * 60 * 1000);
       expect(state()['running']).toEqual(['claude']);
+      expect(staleAlerts()).toHaveLength(0);
 
       vi.advanceTimersByTime(2 * 60 * 1000);
-      expect(state()['running']).toEqual([]);
-      const notes = items('c').filter((item) => String(item['text']).includes('没接上'));
-      expect(notes).toHaveLength(1);
-      // 风自己说的那句话，不冒充任何成员
-      expect(notes[0]?.['memberId']).toBe('app');
-      expect(String(notes[0]?.['text'])).toContain('再发一次');
+
+      // 发了预警，载荷齐全
+      const alerts = staleAlerts();
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]?.payload['conversationId']).toBe('c');
+      expect(alerts[0]?.payload['sessionId']).toBe('c');
+      expect(alerts[0]?.payload['memberId']).toBe('claude');
+      expect(Number(alerts[0]?.payload['silentMs'])).toBeGreaterThanOrEqual(3 * 60 * 1000);
+      expect(String(alerts[0]?.payload['message'])).toContain('3 分钟');
+      expect(String(alerts[0]?.payload['message'])).toContain('手动停止');
+
+      // 不清在回话、不插没接上
+      expect(state()['running']).toEqual(['claude']);
+      expect(items('c').filter((item) => String(item['text']).includes('没接上'))).toHaveLength(0);
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
     }
   });
 
-  it('超时兜底清掉在回话后：排着的下一句接着发出去，队列清空', async () => {
+  it('预警后 3 分钟内不重复提醒，满 3 分钟再提醒一次', async () => {
     vi.useFakeTimers();
     try {
-      const { ctx, prompts, state } = await started();
+      const { staleAlerts } = await started();
+
+      vi.advanceTimersByTime(3 * 60 * 1000 + 30_000);
+      expect(staleAlerts()).toHaveLength(1);
+
+      // 再过 2 分钟：距上次提醒还不到 3 分钟，不重复
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      expect(staleAlerts()).toHaveLength(1);
+
+      // 再过 2 分钟：满第二个 3 分钟，再提醒一次
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      expect(staleAlerts()).toHaveLength(2);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('收到新事件清除预警标记：再满 3 分钟才提醒', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, staleAlerts } = await started();
+
+      vi.advanceTimersByTime(3 * 60 * 1000 + 30_000);
+      expect(staleAlerts()).toHaveLength(1);
+
+      // 收到新事件（成员更新），清除预警标记
+      ctx.emit('member/update', { sessionId: 'c', text: '块' });
+
+      // 再过 2 分钟：从新事件算还没满 3 分钟，不提醒
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      expect(staleAlerts()).toHaveLength(1);
+
+      // 再过 2 分钟：从新事件算满 3 分钟，提醒一次
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      expect(staleAlerts()).toHaveLength(2);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('静默预警不放行排队消息：队列不变、没有额外 prompt、在回话不清', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, prompts, state, staleAlerts } = await started();
       ctx.emit('groups/command', { op: 'enqueue', sessionId: 'c', text: '排队第二句' });
-      expect(state()['running']).toEqual(['claude']);
       expect(state()['queue']).toMatchObject([{ text: '排队第二句' }]);
 
-      // 时间推过 3 分钟，触发超时兜底
       vi.advanceTimersByTime(4 * 60 * 1000);
 
-      // 兜底清掉在回话后，排着那句接着发出去了；发完又记成在回话，所以队列空、两句都有 prompt
-      expect(prompts().map((event) => event.payload['text'])).toEqual(['第一句', '排队第二句']);
-      expect(state()['queue']).toEqual([]);
+      // 发了预警，但排队没被放行、没有额外 prompt、在回话没被清
+      expect(staleAlerts().length).toBeGreaterThanOrEqual(1);
+      expect(prompts().map((event) => event.payload['text'])).toEqual(['第一句']);
+      expect(state()['queue']).toMatchObject([{ text: '排队第二句' }]);
+      expect(state()['running']).toEqual(['claude']);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('用户手动停止（aborted 且在回话里）：清在回话并清预警标记，之后不再提醒', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, state, staleAlerts } = await started();
+
+      vi.advanceTimersByTime(3 * 60 * 1000 + 30_000);
+      expect(staleAlerts()).toHaveLength(1);
+      expect(state()['running']).toEqual(['claude']);
+
+      // 用户点了停止：aborted 且成员在回话里
+      ctx.emit('member/attention', {
+        conversationId: 'c',
+        memberId: 'claude',
+        reason: 'aborted',
+        body: '用户点了停止',
+      });
+      expect(state()['running']).toEqual([]);
+
+      // 标记被清除，再推进时间也不重发
+      vi.advanceTimersByTime(5 * 60 * 1000);
+      expect(staleAlerts()).toHaveLength(1);
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();

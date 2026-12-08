@@ -33,7 +33,7 @@ const DEFAULT_MEMBER_ID = 'fake-member';
 /** 只在 driver 内部重放时带上；外部 JSON 载荷无法伪造这个符号。 */
 const REPLAY = Symbol('acp-driver-replay');
 const REQUEST_TIMEOUT_MS = 10000;
-/** 等成员输出时，静默这么久就按这一轮失败收尾并发 session/cancel。 */
+/** 等成员输出时，静默这么久只发一次非破坏性提醒；不取消、不结轮，等显式停止。 */
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 /** 成员进程的 stderr 只留末尾这么多字：起不来时报错要能看出真实原因（比如 Cannot find module）。 */
 const STDERR_TAIL_LIMIT = 400;
@@ -73,6 +73,7 @@ const STOP_NOTICES = Object.freeze({
   max_turn_requests: ['成员没做完', '这一轮的调用次数到了上限。'],
   refusal: ['成员拒绝了这一轮', '成员没有执行这一轮的要求。'],
   idle_timeout: ['成员 30 分钟没有输出', '成员 30 分钟没有任何输出，这一轮按失败结束。'],
+  idle_alert: ['成员长时间没有输出', '成员已静默一段时间，会话仍在运行，如需中止请手动停止。'],
 });
 
 export function defaultAgentArgs() {
@@ -450,7 +451,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     typeof options.dataDir === 'string' && options.dataDir.trim() !== ''
       ? options.dataDir.trim()
       : null;
-  /** 一轮里成员静默多久算失败：默认 30 分钟，单测注入小值以便用假时钟验证。 */
+  /** 一轮里成员静默多久发一次预警：默认 30 分钟，单测注入小值以便用假时钟验证。 */
   const idleTimeoutMs =
     typeof options.idleTimeoutMs === 'number' &&
     Number.isFinite(options.idleTimeoutMs) &&
@@ -2170,13 +2171,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
     session.conversation.push({ role: 'user', text });
     session.cancelRequested = false;
     session.replying = true;
-    // session/prompt 不限时：成员假死时不会回，靠静默计时兜底结轮。
+    // 静默预警：到点只提醒，不发 session/cancel、不结轮、不杀进程，等上级或用户显式取消。
     let idleTimer;
-    let fireIdle;
-    const idleGuard = new Promise((resolve) => {
-      fireIdle = resolve;
-    });
-    // 等人批准时成员本来就不会有输出：挂卡期间停表，全部结清后从头再数 30 分钟。
+    // 等人批准时成员本来就不会有输出：挂卡期间停表，全部结清后从头再数。
     let idlePaused = false;
     const resetIdle = () => {
       clearTimeout(idleTimer);
@@ -2185,12 +2182,26 @@ export function createAcpDriver(ctx, resources, options = {}) {
         return;
       }
       idleTimer = setTimeout(() => {
-        // 先发取消让成员停下，再把这一轮按「没输出」失败收尾。
-        session.rpc.notify('session/cancel', { sessionId: session.acpSessionId });
-        fireIdle({ stopReason: 'idle_timeout' });
+        // 非破坏性提醒：每 30 分钟可重提一次；有新输出由 onActivity 重置计时。
+        const minutes = Math.max(1, Math.round(idleTimeoutMs / 60000));
+        emit(MEMBER_ATTENTION_EVENT, {
+          type: MEMBER_ATTENTION_EVENT,
+          pluginId: PLUGIN_ID,
+          memberId: session.memberId,
+          sessionId: session.sessionId,
+          ...conversationOf(session),
+          round: session.round,
+          reason: 'idle_alert',
+          kind: 'idle_alert',
+          silentMs: idleTimeoutMs,
+          title: `成员已静默 ${minutes} 分钟`,
+          body: `成员已静默 ${minutes} 分钟未收到新进展，会话仍在运行，如需中止请手动停止。`,
+          taskComplete: false,
+        });
+        resetIdle();
       }, idleTimeoutMs);
     };
-    /** 登记审批卡：立刻停表；最后一张卡结清：重新计满 30 分钟。 */
+    /** 登记审批卡：立刻停表；最后一张卡结清：重新计满时长。 */
     session.onIdlePause = (paused) => {
       idlePaused = paused;
       resetIdle();
@@ -2199,14 +2210,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
     let result;
     try {
       resetIdle();
-      result = await Promise.race([
-        session.rpc.request(
-          'session/prompt',
-          { sessionId: session.acpSessionId, prompt: [{ type: 'text', text: outgoing }] },
-          null,
-        ),
-        idleGuard,
-      ]);
+      result = await session.rpc.request(
+        'session/prompt',
+        { sessionId: session.acpSessionId, prompt: [{ type: 'text', text: outgoing }] },
+        null,
+      );
     } finally {
       clearTimeout(idleTimer);
       session.onActivity = undefined;

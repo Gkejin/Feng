@@ -148,8 +148,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('ACP 成员静默超时', () => {
-  it('等 prompt 期间成员一直没输出：按失败结束并发出 session/cancel', async () => {
+describe('ACP 成员静默预警', () => {
+  it('等 prompt 期间成员一直没输出：发 idle_alert 预警，不发 session/cancel、不结轮', async () => {
     const h = harness(1000);
     h.emit('acp/command', command('start'));
     await advance(0);
@@ -159,16 +159,58 @@ describe('ACP 成员静默超时', () => {
 
     await advance(1000);
 
-    const fails = h.of('member/attention').filter((event) => event.payload['reason'] === 'aborted');
-    expect(fails.length).toBeGreaterThan(0);
-    expect(fails.some((event) => String(event.payload['title']).includes('30 分钟没有输出'))).toBe(
-      true,
-    );
+    // 发了 idle_alert 预警，载荷齐全
+    const alerts = h
+      .of('member/attention')
+      .filter((event) => event.payload['reason'] === 'idle_alert');
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(alerts[0]?.payload['kind']).toBe('idle_alert');
+    expect(Number(alerts[0]?.payload['silentMs'])).toBe(1000);
+    expect(String(alerts[0]?.payload['body'])).toContain('手动停止');
+
+    // 没有发 session/cancel、没有按失败结轮
+    expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
+    expect(
+      h
+        .of('member/attention')
+        .filter(
+          (event) =>
+            event.payload['reason'] === 'aborted' &&
+            String(event.payload['title']).includes('30 分钟没有输出'),
+        ),
+    ).toHaveLength(0);
+
+    // 再等一个周期：可重提一次，仍不发 cancel
+    await advance(1000);
+    expect(
+      h.of('member/attention').filter((event) => event.payload['reason'] === 'idle_alert'),
+    ).toHaveLength(2);
+    expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
+
+    // 用户显式取消：发 session/cancel，本轮按取消干净结束
+    h.emit('acp/command', command('cancel'));
+    await advance(0);
     expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(true);
+
+    // 成员收到取消后回应 prompt（stopReason: cancelled），本轮干净结束
+    const promptId = h.promptRequestId();
+    h.writeFromMember({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'cancelled' } });
+    await advance(0);
+
+    // 结束是用户发起的取消，不是「30 分钟没有输出」的失败
+    expect(
+      h
+        .of('member/attention')
+        .filter(
+          (event) =>
+            event.payload['reason'] === 'aborted' &&
+            String(event.payload['title']).includes('30 分钟没有输出'),
+        ),
+    ).toHaveLength(0);
     await h.driver.dispose();
   });
 
-  it('等 prompt 期间成员不断输出：每次都重新计时，累计超时也不按失败结束', async () => {
+  it('等 prompt 期间成员不断输出：每次都重新计时，不发预警、不发取消', async () => {
     const h = harness(1000);
     h.emit('acp/command', command('start'));
     await advance(0);
@@ -177,7 +219,7 @@ describe('ACP 成员静默超时', () => {
     const promptId = h.promptRequestId();
     expect(promptId).toBeDefined();
 
-    // 间隔 700ms 都小于 1000ms，累计已远超 1000ms：只有「每次输出都重置」才不会超时。
+    // 间隔 700ms 都小于 1000ms，累计已远超 1000ms：只有「每次输出都重置」才不会预警
     for (let i = 0; i < 3; i += 1) {
       await advance(700);
       h.writeFromMember({
@@ -195,9 +237,7 @@ describe('ACP 成员静默超时', () => {
     await advance(700);
 
     expect(
-      h
-        .of('member/attention')
-        .filter((event) => String(event.payload['title']).includes('30 分钟没有输出')),
+      h.of('member/attention').filter((event) => event.payload['reason'] === 'idle_alert'),
     ).toHaveLength(0);
     expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
 
@@ -210,7 +250,7 @@ describe('ACP 成员静默超时', () => {
     await h.driver.dispose();
   });
 
-  it('等人批准时停表：过了两倍时长这一轮不失败、没发取消、卡还在；批完再静默走过时长才失败', async () => {
+  it('等人批准时停表：过了两倍时长不发预警、没发取消；批完再静默走过时长才预警', async () => {
     const h = harness(1000);
     h.emit('acp/command', command('start'));
     await advance(0);
@@ -228,16 +268,10 @@ describe('ACP 成员静默超时', () => {
     // 人还没点批准时，驱动不能提前答成员：这是「确实挂在审批队列里」的可见结果。
     expect(h.sent.some((item) => item.id === requestId)).toBe(false);
 
-    // 等批准期间没有任何输出，走过两倍时长：卡没结清，计时停着，这一轮不能失败。
+    // 等批准期间没有任何输出，走过两倍时长：卡没结清，计时停着，不发预警
     await advance(2000);
     expect(
-      h
-        .of('member/attention')
-        .filter(
-          (event) =>
-            event.payload['reason'] === 'aborted' &&
-            String(event.payload['title']).includes('30 分钟没有输出'),
-        ),
+      h.of('member/attention').filter((event) => event.payload['reason'] === 'idle_alert'),
     ).toHaveLength(0);
     expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
 
@@ -261,17 +295,13 @@ describe('ACP 成员静默超时', () => {
         .map((event) => asText(event.payload['approvalId'])),
     ).not.toContain(cardId);
 
-    // 批完又静默 1000ms：计时从批准那一刻重新数满，这一轮按没输出失败收尾。
+    // 批完又静默 1000ms：计时从批准那一刻重新数满，发一次 idle_alert 预警。
     await advance(1000);
-    const fails = h
+    const alerts = h
       .of('member/attention')
-      .filter(
-        (event) =>
-          event.payload['reason'] === 'aborted' &&
-          String(event.payload['title']).includes('30 分钟没有输出'),
-      );
-    expect(fails.length).toBeGreaterThan(0);
-    expect(h.sent.filter((item) => item.method === 'session/cancel').length).toBe(1);
+      .filter((event) => event.payload['reason'] === 'idle_alert');
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(h.sent.some((item) => item.method === 'session/cancel')).toBe(false);
     await h.driver.dispose();
   });
 });

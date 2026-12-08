@@ -82,6 +82,7 @@ const GROUPS_STATE_EVENT = 'groups/state';
 const GROUPS_PREVIEW_EVENT = 'groups/preview';
 const GROUPS_TIMELINE_EVENT = 'groups/timeline';
 const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
+const GROUPS_RUNNING_STALE_ALERT_EVENT = 'groups/running-stale-alert';
 const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 const DISPATCH_STATE_EVENT = 'dispatch/state';
 const ACP_COMMAND_EVENT = 'acp/command';
@@ -97,9 +98,9 @@ const RENDER_RUN_STATE_EVENT = 'render-run/state';
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
 const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
 const PLUGIN_ID = 'groups';
-/** 「在回话」几分钟没有任何事件就算成员没接上：超时兜底照这个时长清掉，别让对话一直卡在排队。 */
+/** 「在回话」几分钟没有任何事件就发静默预警：只提醒不擅自清在回话、不结轮、不放行排队。 */
 const RUNNING_STALE_MS = 3 * 60 * 1000;
-/** 多久查一次超时：比清掉的时长密，清得及时，也不用每个事件都算一遍。 */
+/** 多久查一次静默：比预警间隔密，提醒得及时，也不用每个事件都算一遍。 */
 const RUNNING_SWEEP_MS = 30 * 1000;
 /** 发话前等派活钉恢复点：3 秒没收到任何回帧就当派活不在，照常发。 */
 const CHECKPOINT_FIRST_TIMEOUT_MS = 3_000;
@@ -131,8 +132,10 @@ export default async function apply(ctx, resources) {
   // 彻底删掉的会话留个记号：迟到的成员事件不能再把它建回来、把消息写回去。
   const purgedSessions = new Set();
   const runBars = new Map();
-  /** 每个会话「在回话」最后一次有动静的时刻：超时兜底只看这里。 */
+  /** 每个会话「在回话」最后一次有动静的时刻：静默预警只看这里。 */
   const runningSeenAt = new Map();
+  /** 每个会话最近一次发静默预警的时刻：满 3 分钟可重提醒一次，避免每 30 秒刷屏。 */
+  const staleAlertedAt = new Map();
   /** 派活发恢复点命令 3 秒没回帧就当它不在，之后的话不再等；收到派活任何状态事件再恢复。 */
   let checkpointAbsent = false;
   /** 派活装好时会发一帧状态：没见过它出声就不等，免得没装派活时每句都白等 3 秒。 */
@@ -147,18 +150,20 @@ export default async function apply(ctx, resources) {
     return runningMembers(state, sessionId).filter((memberId) => !isMemberPaused(state, memberId));
   }
 
-  /** 清掉这个会话的「在回话」和计时：成员没接上、停了都走这里，别再让它挡着排队。 */
+  /** 清掉这个会话的「在回话」和计时：用户手动停、会话真实结束都走这里。 */
   function clearRunning(sessionId) {
     if (state.running instanceof Map) {
       state.running.delete(sessionId);
     }
     runningSeenAt.delete(sessionId);
+    staleAlertedAt.delete(sessionId);
   }
 
-  /** 有动静就重新计时：几分钟没有任何事件才算没接上。 */
+  /** 有动静就重新计时：几分钟没有任何事件才发静默预警。 */
   function touchRunning(sessionId) {
     if (sessionId !== '' && runningMembers(state, sessionId).length > 0) {
       runningSeenAt.set(sessionId, Date.now());
+      staleAlertedAt.delete(sessionId);
     }
   }
 
@@ -686,31 +691,9 @@ export default async function apply(ctx, resources) {
   const trashTimer = globalThis.setInterval(purgeExpired, 60 * 60 * 1000);
   ctx.effect(() => () => globalThis.clearInterval(trashTimer));
 
-  /** 超时那一刻落一句风自己的话：说清谁没接上，还在这轮里长的回复跟着定稿。 */
-  function staleRunningItems(sessionId, memberIds, now) {
-    const labels = memberIds.map((memberId) => memberLabelOf(state, memberId)).join('、');
-    const session = state.sessions.find((item) => item.id === sessionId);
-    const note = appendMessage(state, {
-      sessionId,
-      groupId: str(session?.groupId),
-      text: `${labels}这一轮没接上，可以再发一次，或点名别的成员。`,
-      memberId: 'app',
-      role: 'app',
-      at: now,
-    });
-    note.updatedAt = now;
-    const stopped = state.messages.filter(
-      (item) => item.sessionId === sessionId && item.streaming === true,
-    );
-    for (const item of stopped) {
-      item.streaming = false;
-    }
-    return [note, ...stopped];
-  }
-
   /**
-   * 超时兜底：几分钟（RUNNING_STALE_MS）没有任何事件的会话，成员多半没起来。
-   * 把「在回话」清掉并在对话里记一句，别让这个会话一直卡在排队。
+   * 静默巡检：会话「在回话」但几分钟（RUNNING_STALE_MS）没有新事件，只发非破坏性预警。
+   * 不清在回话、不强制定稿、不插「没接上」、不放行排队消息；是否中止由用户或上级显式决定。
    */
   function sweepRunning(now = Date.now()) {
     const sessionIds = state.running instanceof Map ? [...state.running.keys()] : [];
@@ -725,19 +708,26 @@ export default async function apply(ctx, resources) {
         runningSeenAt.set(sessionId, now);
         continue;
       }
-      if (now - seenAt < RUNNING_STALE_MS) {
+      const silentMs = now - seenAt;
+      if (silentMs < RUNNING_STALE_MS) {
         continue;
       }
-      clearRunning(sessionId);
-      emitTimeline(sessionId, staleRunningItems(sessionId, memberIds, now));
-      // 兜底清掉在回话后没人接话了：排着的下一句照常发，发不出去放回队列（和 stopAttention 里同款）。
-      if (flushRelays(sessionId) === 0) {
-        const next = takeQueued(state, sessionId);
-        if (next !== null && deliver(next.record, sessionId) === '') {
-          putBack(state, sessionId, next);
-        }
+      // 满 3 分钟可重提醒一次：别每 30 秒刷屏。收到新事件或手动停都会清掉标记。
+      const alertedAt = staleAlertedAt.get(sessionId);
+      if (alertedAt !== undefined && now - alertedAt < RUNNING_STALE_MS) {
+        continue;
       }
-      emitState(sessionId);
+      staleAlertedAt.set(sessionId, now);
+      const minutes = Math.max(1, Math.round(RUNNING_STALE_MS / 60000));
+      ctx.emit(GROUPS_RUNNING_STALE_ALERT_EVENT, {
+        type: GROUPS_RUNNING_STALE_ALERT_EVENT,
+        pluginId: PLUGIN_ID,
+        conversationId: sessionId,
+        memberId: memberIds[0] ?? '',
+        sessionId,
+        silentMs,
+        message: `超过 ${minutes} 分钟未收到新进展，会话仍在运行，如需中止请手动停止`,
+      });
     }
   }
 
