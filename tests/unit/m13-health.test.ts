@@ -322,6 +322,25 @@ describe('M13 体检插件', () => {
     expect(git.status).toBe(STATUS_OK);
   });
 
+  it('Git 在 PATH 里、git version 超时：记「查不了」并带 timedOut，句子说没查完不叫重装', async () => {
+    const bin = makeBinDir(['git.EXE']);
+    const harness = makeExecutor((argv) =>
+      argv[0] === 'git' && argv[1] === 'version' ? timedOut() : failed(1),
+    );
+    const report = await runHealthCheck(
+      makeDependencies({ executor: harness.executor, dirs: [bin] }),
+    );
+
+    const git = rowOf(report, 'git');
+    const version = itemOf(git, 'version');
+    expect(version.timedOut).toBe(true);
+    expect(version.status).toBe(STATUS_UNKNOWN);
+    expect(git.status).not.toBe(STATUS_PROBLEM);
+    expect(git.line).toContain('没查完');
+    expect(version.fix ?? '').not.toContain('重装');
+    expect(git.fix ?? '').not.toContain('重装');
+  });
+
   it('Git 注册表有、PATH 没有：判成装了但不在 PATH，修法写对', async () => {
     const empty = makeBinDir([]);
     const harness = makeExecutor((argv) => {

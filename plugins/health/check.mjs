@@ -466,8 +466,9 @@ async function checkGit(dependencies) {
     const result = await runCommand(dependencies.executor, ['git', 'version'], VERSION_TIMEOUT_MS);
     const failure = failureOf(result);
     if (failure !== null) {
-      version = makeItem('version', STATUS_PROBLEM, `git version 没跑通（${failure}）`, {
-        fix: '重装 Git 后重开风',
+      // git version 超时只记「查不了」，照 checkVersion 的口径带 timedOut，让 gitLine 说「没查完」。
+      version = makeItem('version', STATUS_UNKNOWN, `git version 没跑通（${failure}）`, {
+        timedOut: result.timedOut === true,
       });
     } else {
       const parsed = versionOf(result.stdout);
