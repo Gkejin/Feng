@@ -1,6 +1,8 @@
 .undo-center {
   display: grid;
   gap: var(--space-3);
+  /* 按自己的宽度排：撤回中心在对话框里，窗口窄了对话框跟着窄，见文末「窄」一节。 */
+  container-type: inline-size;
 }
 
 .undo-toolbar {
@@ -185,5 +187,28 @@
 @media (prefers-reduced-motion: reduce) {
   .worktree-undo-list li {
     transition: none;
+  }
+}
+
+/* 窄：撤回中心不到 760 宽（窗口 800 上下）时，每条的按钮换到正文下方、靠左排，
+   正文不再被挤成一条细缝；筛选栏一项一行、框拉满，和状态栏「更多」收起用同一条线。 */
+@container (max-width: 760px) {
+  .undo-list li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .undo-actions {
+    flex-wrap: wrap;
+  }
+
+  .undo-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .undo-filters select,
+  .undo-filters input {
+    width: 100%;
   }
 }

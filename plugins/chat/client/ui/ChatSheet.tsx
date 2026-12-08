@@ -101,7 +101,9 @@ export function ChatSheet() {
     <>
       <header className="sheet-head">
         <div className="sheet-heading">
-          <h2 className="sheet-title">{group.name}</h2>
+          <h2 className="sheet-title" title={group.name}>
+            {group.name}
+          </h2>
           <span className="sheet-meta" ref={metaRef}>
             {title !== '' && (
               <>

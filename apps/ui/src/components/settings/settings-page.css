@@ -50,6 +50,13 @@
   padding: 0 var(--space-4);
 }
 
+/* 窄档（窗口不到 1024，和主界面三档同一条线、也是左侧目录收起的那条线）：左右各让 12，内容多留点宽。 */
+@media (max-width: 1023px) {
+  .settings-inner {
+    padding: 0 var(--space-3);
+  }
+}
+
 .settings-topbar {
   display: flex;
   align-items: center;
@@ -1165,7 +1172,9 @@
 }
 
 /* 左侧分类目录：放在内容列左边的空白里，从吸顶区下沿开始（top 由脚本按吸顶区实际高度给）。
-   内容列 760 宽居中，左边空白放得下 120 宽的目录才显示，窄了靠搜索找。 */
+   内容列 760 宽居中，左边空白放得下 120 宽的目录才显示，窄了靠搜索找。
+   显示的那条线和主界面中档同一条（1024，见 apps/ui/src/layout.ts 的 MEDIUM_MIN）：1024 时左边空白 132，
+   目录 16 + 120 只压进内容列的内边距，不碰正文。 */
 .settings-nav {
   position: fixed;
   left: var(--space-4);
@@ -1182,7 +1191,7 @@
   padding: var(--space-3) 0 var(--space-4);
 }
 
-@media (min-width: 1040px) {
+@media (min-width: 1024px) {
   .settings-nav {
     display: flex;
   }

@@ -118,12 +118,13 @@
   color: var(--c-fg-subtle);
 }
 
-/* 中档：右栏是盖在内容上的抽屉，收起时不可见、也进不了 Tab 顺序。 */
+/* 中档：右栏是盖在内容上的抽屉，收起时不可见、也进不了 Tab 顺序。
+   抽屉和遮罩都停在状态栏上沿：状态栏上的用量、暂停派活开着抽屉也看得见、点得到。 */
 .app[data-layout='medium'] .col-right {
   position: fixed;
-  top: 40px;
+  top: var(--titlebar-height);
   right: 0;
-  bottom: 0;
+  bottom: var(--statusbar-height);
   z-index: 200;
   width: 320px;
   padding: var(--space-3);
@@ -150,7 +151,7 @@
 .app[data-layout='medium'][data-drawer='open'] .drawer-overlay {
   display: block;
   position: fixed;
-  inset: 40px 0 0;
+  inset: var(--titlebar-height) 0 var(--statusbar-height);
   z-index: 199;
   background: var(--c-overlay-drawer);
 }
@@ -256,11 +257,12 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* 窄档：左右栏都是浮层；和中档抽屉一样停在状态栏上沿，不把状态栏盖住。 */
 .app[data-layout='narrow'] .col-left,
 .app[data-layout='narrow'] .col-right {
   position: fixed;
-  top: 40px;
-  bottom: 0;
+  top: var(--titlebar-height);
+  bottom: var(--statusbar-height);
   z-index: 200;
   width: 320px;
   max-width: calc(100vw - 40px);
@@ -296,7 +298,7 @@
 .app[data-layout='narrow'][data-tab='right'] .drawer-overlay {
   display: block;
   position: fixed;
-  inset: 40px 0 0;
+  inset: var(--titlebar-height) 0 var(--statusbar-height);
   z-index: 199;
   background: var(--c-overlay-drawer);
 }

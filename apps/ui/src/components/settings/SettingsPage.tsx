@@ -20,6 +20,7 @@ import { LoginItemRow } from './LoginItemRow';
 import { SettingsNav } from './SettingsNav';
 import { Slot } from '../../host/react';
 import { useFocusFence, useOpenerFocus } from '../preview/overlay';
+import { attachTruncationTitles } from '../../layout';
 import './settings-page.css';
 
 /** 路径只留头尾，中段用省略号；完整路径仍保留在元素的悬停提示里。 */
@@ -265,6 +266,14 @@ export function SettingsPage({
   // 一打开焦点进搜索框，关上还给打开前的地方；开着时 Tab 不往背后跑，标题栏的窗口按钮照常能到。
   useOpenerFocus(searchRef);
   useFocusFence(rootRef, searchRef, '.titlebar');
+
+  // 窗口窄了成员名、左侧目录会被截断：指针移上去时截断了才补悬停全名。
+  useEffect(() => {
+    const root = rootRef.current;
+    return root === null
+      ? undefined
+      : attachTruncationTitles(root, '.settings-member-name, .settings-nav-item');
+  }, []);
 
   useEffect(() => {
     let active = true;
