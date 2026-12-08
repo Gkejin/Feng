@@ -103,9 +103,60 @@ export function projectUpdate(state, update, options = {}) {
   const record = isRecord(update) ? update : {};
   const kind = UPDATE_KINDS.includes(record.kind) ? record.kind : 'config';
   const text = typeof record.text === 'string' ? record.text : '';
+  const identity = identityOf(kind, text, record);
   const bar = buildBar(kind, text, record, options);
+  Object.assign(bar, {
+    memberId: identity.memberId,
+    round: identity.round,
+    toolCallId: identity.toolCallId,
+  });
+  if (identity.round !== null) {
+    const existing = state.bars.find(
+      (item) =>
+        item.memberId === bar.memberId &&
+        item.round === bar.round &&
+        item.toolCallId === bar.toolCallId,
+    );
+    if (existing !== undefined) {
+      // 重发或乱序迟到的同一帧：就地更新那一条，不另起一根条。
+      for (const key of Object.keys(existing)) delete existing[key];
+      Object.assign(existing, bar);
+      sortBars(state);
+      return existing;
+    }
+  }
   state.bars.push(bar);
+  sortBars(state);
   return bar;
+}
+
+function identityOf(kind, text, record) {
+  const memberId = typeof record.memberId === 'string' ? record.memberId : '';
+  const round =
+    typeof record.round === 'number' && Number.isFinite(record.round) ? record.round : null;
+  let toolCallId = typeof record.toolCallId === 'string' ? record.toolCallId : '';
+  if (toolCallId === '' && kind === 'tool_call') {
+    // 驱动把 ACP 的工具帧整包塞进 text，工具编号在那包里。
+    try {
+      const parsed = JSON.parse(text);
+      if (isRecord(parsed) && typeof parsed.toolCallId === 'string') {
+        toolCallId = parsed.toolCallId;
+      }
+    } catch {
+      toolCallId = '';
+    }
+  }
+  return { memberId, round, toolCallId };
+}
+
+function sortBars(state) {
+  state.bars.sort((left, right) => roundOf(left) - roundOf(right));
+}
+
+function roundOf(bar) {
+  return typeof bar.round === 'number' && Number.isFinite(bar.round)
+    ? bar.round
+    : Number.POSITIVE_INFINITY;
 }
 
 function buildBar(kind, text, record, options) {

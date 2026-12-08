@@ -46,6 +46,10 @@ export interface RunBar {
   readonly used?: number;
   readonly size?: number;
   readonly compactionId?: string;
+  /** 同一帧重发时按这三样认成一条；旧事件没带就留空。 */
+  readonly memberId?: string;
+  readonly round?: number | null;
+  readonly toolCallId?: string;
 }
 
 export interface RunStep {

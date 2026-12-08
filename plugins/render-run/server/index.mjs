@@ -343,7 +343,14 @@ export default async function apply(ctx, resources) {
       const text = str(record['text']);
       projectUpdate(
         session.state,
-        { kind, text, raw: str(record['raw'], text) },
+        {
+          kind,
+          text,
+          raw: str(record['raw'], text),
+          memberId: str(record['memberId']),
+          round: typeof record['round'] === 'number' ? record['round'] : null,
+          toolCallId: str(record['toolCallId']),
+        },
         { resolve: citationResolver() },
       );
       emitState(session);

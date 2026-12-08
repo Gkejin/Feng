@@ -37,6 +37,30 @@ describe('render-run 执行条数据整理', () => {
     expect(bar.kind).toBe('config');
     expect(bar.body).toBe('兜底');
   });
+
+  it('同成员同轮同工具调用的重发并成一条，乱序帧按轮次排', () => {
+    const state = createRunState();
+    const second = projectUpdate(state, {
+      kind: 'message',
+      memberId: 'member-1',
+      round: 2,
+      text: '第2轮',
+    });
+    projectUpdate(state, { kind: 'message', memberId: 'member-1', round: 1, text: '第1轮' });
+    const first = projectUpdate(state, {
+      kind: 'message',
+      memberId: 'member-1',
+      round: 1,
+      text: '第1轮重发',
+      raw: '重发原文',
+    });
+    expect(state.bars).toHaveLength(2);
+    expect(state.bars.map((bar) => bar.body)).toEqual(['第1轮重发', '第2轮']);
+    expect(state.bars.map((bar) => bar.round)).toEqual([1, 2]);
+    expect(first).toBe(state.bars[0]);
+    expect(second).toBe(state.bars[1]);
+    expect(state.bars[0]?.raw).toBe('重发原文');
+  });
 });
 
 describe('render-run 编辑重发', () => {
@@ -457,5 +481,26 @@ describe('render-run 开菜单先查能不能退文件', () => {
     expect(Object.keys(options)).toHaveLength(20);
     expect(options['msg-0']).toBeUndefined();
     expect(options['msg-20']).toBeDefined();
+  });
+});
+
+describe('render-run 服务端重发与乱序', () => {
+  it('member/update 的重发与乱序帧只推出两条按轮次排的执行条', async () => {
+    const harness = await makeRestoreHarness();
+    const payload = (round: number, text: string): Dict => ({
+      sessionId: 'sess-dedup',
+      memberId: 'member-1',
+      round,
+      kind: 'message',
+      text,
+    });
+    await harness.emit('member/update', payload(2, '第2轮'));
+    await harness.emit('member/update', payload(1, '第1轮'));
+    await harness.emit('member/update', payload(1, '第1轮重发'));
+
+    const bars = lastState(harness.events)['bars'] as Dict[];
+    expect(bars).toHaveLength(2);
+    expect(bars.map((bar) => bar['body'])).toEqual(['第1轮重发', '第2轮']);
+    expect(bars.map((bar) => bar['round'])).toEqual([1, 2]);
   });
 });
