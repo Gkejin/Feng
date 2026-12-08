@@ -15,6 +15,38 @@ import './knowledge-center.css';
 
 /** 资料文件夹相关的报错说不清原因时，接在后面的下一步。 */
 const FOLDER_HINT = '点上面的「换一个文件夹」看看选对没有';
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能打开：英文报错」这种只换冒号
+ * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 */
+export function fileActionFailure(what: string, raw: unknown): string {
+  const reason = plainReason(raw);
+  return /再试|稍后|重启|重新|再操作/u.test(reason)
+    ? `${what}：${reason}`
+    : `${what}：${reason}。确认文件还在资料文件夹里，再试一次`;
+}
 
 interface NoteNode {
   readonly id: string;
@@ -241,7 +273,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setNotice(
         result.ok
           ? done
-          : `没能${FILE_ACTION_TEXT[action]}：${result.reason ?? '原因不明'}。确认文件还在资料文件夹里，再试一次`,
+          : fileActionFailure(`没能${FILE_ACTION_TEXT[action]}`, result.reason ?? ''),
       );
     } catch (error: unknown) {
       setNotice(

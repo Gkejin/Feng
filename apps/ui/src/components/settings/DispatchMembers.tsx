@@ -20,6 +20,7 @@ import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
 import { memberRoleText, useMainSession } from './main-session';
+import { plainReason } from './ModelServices';
 import { messageOf, Slot } from '@host';
 
 interface Props {
@@ -229,7 +230,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
       )}
       {readFailure !== '' ? (
         <div className="settings-dispatch-error" role="alert">
-          <p className="settings-field-error">没能读到成员设置：{readFailure}</p>
+          <p className="settings-field-error">没能读到成员设置：{plainReason(readFailure)}。</p>
           <p className="settings-field-description">
             「同时最多干几件」和「定时休息」暂时改不了；关掉设置再打开试试，还不行就重启风。
           </p>

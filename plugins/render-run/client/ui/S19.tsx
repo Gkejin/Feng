@@ -1,5 +1,14 @@
 import { useRef, useState } from 'react';
-import { clock, Icon, Popover, useRequiredService, RENDER_RUN_SEND, type SlotProps } from '@host';
+import {
+  clock,
+  Icon,
+  messageOf,
+  Popover,
+  useHost,
+  useRequiredService,
+  RENDER_RUN_SEND,
+  type SlotProps,
+} from '@host';
 import { useS19, type RestoreOption, type S19Data } from './session';
 import { restoreGate } from './restore-gate';
 
@@ -13,6 +22,42 @@ export type FileState =
   | { readonly kind: 'no'; readonly text: string };
 
 const CHECKING = '正在查文件能不能退回…';
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/** 去掉引号里的和盘符开头的路径后还有中文，才算人话；路径里的中文不算。 */
+function isPlain(text: string): boolean {
+  return HAN.test(text.replace(PATHS, ''));
+}
+
+/**
+ * 原因换成人话：是人话的照写；「没能退回文件：英文报错」这种只换冒号后面那段；英文报错先认常见的，
+ * 认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && isPlain(text.slice(0, cut))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  if (isPlain(text)) return text;
+  const plain = messageOf(text.replace(PATHS, '').trim());
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 「回到这句之前」没成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 */
+export function restoreFailureText(failure: unknown, action: string): string {
+  const reason = plainReason(failure);
+  return /再试|稍后|重启|再点/u.test(reason)
+    ? `没能回到这句之前：${reason}`
+    : `没能回到这句之前：${reason}。再点一次「${action}」试试`;
+}
 
 /**
  * 菜单打开时问回来的结果写成文件那项的后果（规格 01 第 82 行）：还没问到这一次的结果算正在查；
@@ -28,7 +73,7 @@ export function fileStateOf(
     return { kind: 'no', text: '这句之前没有恢复点，文件退不了' };
   }
   if (askError !== '') {
-    return { kind: 'no', text: `没能查到恢复点：${askError}，关掉菜单再打开试试` };
+    return { kind: 'no', text: `没能查到恢复点：${plainReason(askError)}，关掉菜单再打开试试` };
   }
   if (option === undefined || option.checkedAt < askedAt) {
     return { kind: 'checking' };
@@ -39,10 +84,10 @@ export function fileStateOf(
   if (option.retry) {
     return {
       kind: 'no',
-      text: `没能查到恢复点：${option.reason || '等太久没回应'}，关掉菜单再打开试试`,
+      text: `没能查到恢复点：${plainReason(option.reason, '等太久没回应')}，关掉菜单再打开试试`,
     };
   }
-  return { kind: 'no', text: `${option.reason || '这句之前没有恢复点'}，文件退不了` };
+  return { kind: 'no', text: `${plainReason(option.reason, '这句之前没有恢复点')}，文件退不了` };
 }
 
 type Mode = 'code' | 'conversation' | 'both';
@@ -117,9 +162,14 @@ export function fileNote(state: S19Data, messageId: string, modes: readonly stri
   if (done === undefined || done.file === null) {
     return '';
   }
-  return done.file.ok
-    ? `文件退回到了 ${clock(done.at)} 的样子`
-    : done.file.reason || '没能退回文件：原因不明，文件没动';
+  if (done.file.ok) {
+    return `文件退回到了 ${clock(done.at)} 的样子`;
+  }
+  // 派活回的原因是人话就照写（冒号后面夹着的英文报错换成人话）；空的或整句英文按「没能退回文件：原因，文件没动」说。
+  const reason = done.file.reason.trim();
+  return reason !== '' && isPlain(reason)
+    ? plainReason(reason)
+    : `没能退回文件：${plainReason(reason)}，文件没动`;
 }
 
 /** 收起那一行上面：文件和对话都还原时，退文件在等批准、退成了还是没退成。 */
@@ -149,6 +199,7 @@ export function UserActions({
   onEdit,
   onFork,
 }: UserProps) {
+  const host = useHost();
   const send = useRequiredService(RENDER_RUN_SEND);
   const state = useS19();
   const [open, setOpen] = useState(false);
@@ -178,7 +229,8 @@ export function UserActions({
     setAskError('');
     setAskedAt(Date.now());
     send.restoreOptions(target).catch((failure: unknown) => {
-      setAskError(failure instanceof Error ? failure.message : String(failure));
+      host.log.error('查恢复点没成', failure);
+      setAskError(messageOf(failure).trim() || '原因不明');
     });
   };
   const run = async (choice: Choice): Promise<void> => {
@@ -192,11 +244,8 @@ export function UserActions({
       setOpen(false);
       setPicked(null);
     } catch (failure) {
-      setError(
-        '没能回到这句之前：' +
-          (failure instanceof Error ? failure.message : String(failure)) +
-          `。再点一次「${choice.action}」试试`,
-      );
+      host.log.error('回到这句之前没成', failure);
+      setError(restoreFailureText(failure, choice.action));
     } finally {
       setRestoring(false);
     }

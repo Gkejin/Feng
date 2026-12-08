@@ -1,4 +1,39 @@
 import type { MemoryClientStatus, MemorySyncResult } from '@feng/contracts';
+import { messageOf } from '@host';
+
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「托管段没删掉：英文报错」这种只换冒号
+ * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 记忆插件回的原因可能是几段用「；」连起来的：逐段换成人话，重复的只留一段；空的写 empty。 */
+export function syncReasonText(raw: string | undefined, empty: string): string {
+  const parts = (raw ?? '')
+    .split('；')
+    .filter((part) => part.trim() !== '')
+    .map((part) => plainReason(part));
+  return parts.length === 0 ? empty : [...new Set(parts)].join('；');
+}
 
 /** 路径只写最后一段，完整路径放悬停，免得一串本机路径占满一行。 */
 function lastPart(path: string): string {
@@ -59,7 +94,7 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
                 {!client.installed ? (
                   '这台电脑上没装这个 AI 应用，不会同步给它。'
                 ) : (client.error ?? '') !== '' ? (
-                  `没能同步给它：${client.error ?? ''}`
+                  `没能同步给它：${syncReasonText(client.error, '原因不明')}`
                 ) : client.path === '' ? (
                   '风自带这项功能，不需要同步到其他 AI 应用的文件夹。'
                 ) : (
@@ -77,13 +112,16 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
       </div>
       {sync?.status === 'error' ? (
         <p className="settings-field-error" role="alert">
-          没能同步到这台电脑上的 AI 应用：{sync.error ?? '没收到原因'}
-          {sync.hint === undefined ? '' : '；' + sync.hint}
+          没能同步到这台电脑上的 AI 应用：{syncReasonText(sync.error, '没收到原因')}
+          {sync.hint === undefined
+            ? '。到「记忆管理」页点「同步到其他 AI 应用」，看是哪一步没成'
+            : '；' + sync.hint}
         </p>
       ) : null}
       {error === '' ? null : (
         <p className="settings-field-error" role="alert">
-          没能读到各 AI 应用的同步状态：{error}
+          没能读到各 AI 应用的同步状态：{syncReasonText(error, '原因不明')}
+          。关掉设置再打开试试，还不行就重启风
         </p>
       )}
     </div>

@@ -5,6 +5,7 @@ import {
   elapsed,
   ErrorNextSteps,
   Icon,
+  messageOf,
   PathLink,
   Popover,
   shortPath,
@@ -40,6 +41,35 @@ import { rerunSender } from './rerun-sender';
 const MAX_LINES = 2000;
 const VIRTUAL_FROM = 200;
 const LINE_HEIGHT = 20;
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能重跑：英文报错」这种只换冒号
+ * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 重跑没发出去的那句；下一步是紧跟着的「重试」按钮，句子里不再重复。 */
+export function rerunFailureText(what: string, failure: unknown): string {
+  return `${what}：${plainReason(failure)}。`;
+}
 
 /** 超过 200 行只渲染看得见的那些行；块还是同一块，内容没有丢。 */
 function VirtualLines({ lines }: { lines: readonly string[] }) {
@@ -144,8 +174,10 @@ function FailedActions({
     }
     return { paths: [...files] };
   };
-  const reason = (failure: unknown): string =>
-    failure instanceof Error ? failure.message : String(failure);
+  const fail = (what: string, failure: unknown): void => {
+    host.log.error(what, failure);
+    setError(rerunFailureText(what, failure));
+  };
   const rerun = async (patch: Record<string, unknown>): Promise<void> => {
     const sent = sender.rerun(sessionId, step.id, patch);
     if (sent === null) return;
@@ -156,7 +188,7 @@ function FailedActions({
       await sent;
       setOpen(false);
     } catch (failure) {
-      setError('没能按改过的这一步重跑：' + reason(failure));
+      fail('没能按改过的这一步重跑', failure);
     } finally {
       setRerunning(false);
     }
@@ -170,7 +202,7 @@ function FailedActions({
     try {
       await sent;
     } catch (failure) {
-      setError('没能整轮重跑：' + reason(failure));
+      fail('没能整轮重跑', failure);
     } finally {
       setRerunning(false);
     }

@@ -131,8 +131,11 @@ function variantOf(slot: SlotName): FaultVariant {
   return slot === 'app.overlay' ? 'toast' : 'block';
 }
 
-/** 出错提示：只说哪块坏了、别的还能用，给错误码和重试；技术细节进日志。 */
-function Fault({
+/**
+ * 出错提示：说哪块坏了、别的还能用、点哪里继续，每种样子都带「重试」。
+ * 出错代号不往界面上印，只记在 data-fault-code 上给测试和排查读；技术细节进日志。
+ */
+export function Fault({
   variant,
   pluginId,
   title,
@@ -147,17 +150,26 @@ function Fault({
 }) {
   if (variant === 'inline') {
     return (
-      <span className="plugin-fault" role="alert" data-plugin-fault={pluginId}>
-        {title}出错了
+      <span
+        className="plugin-fault"
+        role="alert"
+        data-plugin-fault={pluginId}
+        data-fault-code={code}
+      >
+        {title}出错了{' '}
+        <button type="button" className="link-btn" onClick={onRetry}>
+          重试
+        </button>
       </span>
     );
   }
   const className =
     variant === 'toast' ? 'is-error plugin-fault plugin-fault-toast' : 'is-error plugin-fault';
   return (
-    <div className={className} role="alert" data-plugin-fault={pluginId}>
-      <p className="state-reason">「{title}」这块出错了，别的部分照常能用。</p>
-      <p className="state-code">{code}</p>
+    <div className={className} role="alert" data-plugin-fault={pluginId} data-fault-code={code}>
+      <p className="state-reason">
+        「{title}」这块出错了，别的部分照常能用。点「重试」再试一次，还不行就重启风。
+      </p>
       <button type="button" className="ctl" onClick={onRetry}>
         重试
       </button>
@@ -405,9 +417,8 @@ export class RootBoundary extends Component<
       return this.props.children;
     }
     return (
-      <div className="is-error app-fault" role="alert">
-        <p className="state-reason">界面出错了，点「重新加载」再试一次。</p>
-        <p className="state-code">UI_HOST_CRASH</p>
+      <div className="is-error app-fault" role="alert" data-fault-code="UI_HOST_CRASH">
+        <p className="state-reason">界面出错了。点「重新加载」再试一次，还不行就关掉风再打开。</p>
         <button type="button" className="ctl" onClick={() => window.location.reload()}>
           重新加载
         </button>

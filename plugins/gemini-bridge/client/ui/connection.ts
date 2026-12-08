@@ -62,6 +62,39 @@ function asFlag(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null;
 }
 
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能打开：英文报错」这种只换冒号
+ * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 没打开扩展文件夹的那句：原因里已经说了怎么办就不再补，没说就请人再点一次那个按钮。 */
+export function folderFailureText(raw: unknown): string {
+  const reason = plainReason(raw);
+  return /再试|稍后|重启|再点/u.test(reason)
+    ? `没打开扩展文件夹：${reason}`
+    : `没打开扩展文件夹：${reason}。再点一次「打开扩展文件夹」试试`;
+}
+
 const EMPTY_STORE: StoreApi<ConnectionState> = createStore<ConnectionState>(() => EMPTY);
 let storeRef: StoreApi<ConnectionState> | null = null;
 let hostRef: PluginHost | null = null;
@@ -98,7 +131,7 @@ async function copyText(
     if (copiedTimer !== null) clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => patch({ copied: '' }), 3000);
   } catch (error) {
-    patch({ error: `没能复制：${messageOf(error)}。${fallback}` });
+    patch({ error: `没能复制：${plainReason(error)}。${fallback}` });
   }
 }
 
@@ -117,9 +150,11 @@ export async function copyClientConfig(kind: 'json' | 'toml'): Promise<void> {
 export async function openExtensionFolder(): Promise<void> {
   try {
     const result = await controlledFileCommand('Gemini扩展', 'folder', 'open');
-    patch({ error: result.ok ? '' : `没打开扩展文件夹：${result.reason ?? '原因不明'}` });
+    if (!result.ok) hostRef?.log.error('扩展文件夹没打开', result.reason);
+    patch({ error: result.ok ? '' : folderFailureText(result.reason ?? '') });
   } catch (error) {
-    patch({ error: `没打开扩展文件夹：${messageOf(error)}` });
+    hostRef?.log.error('扩展文件夹没打开', error);
+    patch({ error: folderFailureText(error) });
   }
 }
 

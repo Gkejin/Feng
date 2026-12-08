@@ -67,8 +67,38 @@ function asText(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
-function reasonOf(error: unknown): string {
-  return messageOf(error);
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「自动清理没能完成（原因：英文报错）」
+ * 这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/**
+ * 清理没成的那句：what 是「没能读到帮手对话列表：」这类开头，next 是「。重启风再试」这类下一步；
+ * 原因里已经说了再试、稍后、重启，就不再补 next。
+ */
+export function cleanupFailureText(what: string, raw: unknown, next: string): string {
+  const reason = plainReason(raw);
+  return /再试|稍后|重启|再点/u.test(reason) ? what + reason : what + reason + next;
 }
 
 function readSessions(value: unknown): readonly CleanupSession[] {
@@ -142,7 +172,10 @@ async function refresh(): Promise<void> {
   try {
     await hostRef.backend.command({ op: 'list' });
   } catch (error) {
-    patch({ loading: false, error: '没能读到帮手对话列表：' + reasonOf(error) + '。重启风再试' });
+    patch({
+      loading: false,
+      error: cleanupFailureText('没能读到帮手对话列表：', error, '。重启风再试'),
+    });
     hostRef.log.error('对话列表读不到', error);
   }
 }
@@ -167,7 +200,7 @@ export function startSessionCleanup(host: PluginHost): Disposer {
       patch({
         cleaning: false,
         loading: false,
-        error: prefix + asText(event['message'], '原因不明') + next,
+        error: cleanupFailureText(prefix, asText(event['message']), next),
       });
       return;
     }

@@ -87,6 +87,39 @@ export function keyStateText(key: KeyView | undefined): string {
   return key.maskedTail === '' ? '密钥已存' : `密钥已存 ····${key.maskedTail}`;
 }
 
+const HAN = /[一-鿿]/u;
+const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+
+/**
+ * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号
+ * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
+ */
+export function plainReason(raw: unknown, empty = '原因不明'): string {
+  const text = messageOf(raw)
+    .trim()
+    .replace(/[。.！!？?；;，,]+$/u, '');
+  if (text === '') return empty;
+  const cut = text.indexOf('：');
+  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
+    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
+    const tail = text.slice(cut + 1);
+    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
+    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
+  }
+  const bare = text.replace(PATHS, '').trim();
+  if (HAN.test(bare)) return text;
+  const plain = messageOf(bare);
+  return HAN.test(plain) ? plain : '出了没认出来的错';
+}
+
+/** 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 */
+export function failureLine(what: string, error: unknown, next: string): string {
+  const reason = plainReason(error);
+  return /再试|稍后|重启|再点|重新|再打开/u.test(reason)
+    ? `${what}：${reason}`
+    : `${what}：${reason}。${next}`;
+}
+
 /** 桥的类型按 op 分了几个重载；这里统一收成一个入口，返回值都按 unknown 再逐项读。 */
 async function command(payload: Record<string, unknown>): Promise<unknown> {
   return await window.fengApp.modelServicesCommand(payload as never);
@@ -132,7 +165,7 @@ export function ModelServices() {
       setProblem('');
       return next;
     } catch (error: unknown) {
-      setProblem(`没能读到模型服务清单：${messageOf(error)}`);
+      setProblem(failureLine('没能读到模型服务清单', error, '关掉设置再打开试试，还不行就重启风'));
       return EMPTY;
     } finally {
       setLoaded(true);
@@ -143,14 +176,18 @@ export function ModelServices() {
     void refresh();
   }, [refresh]);
 
-  /** failText 说没做成的是哪件事（「没能换模型」「没能删除服务」），后面接原因。 */
-  async function run(payload: Record<string, unknown>, failText: string): Promise<boolean> {
+  /** failText 说没做成的是哪件事（「没能换模型」「没能删除服务」），后面接原因，next 说点哪里再来。 */
+  async function run(
+    payload: Record<string, unknown>,
+    failText: string,
+    next: string,
+  ): Promise<boolean> {
     try {
       await command(payload);
       await refresh();
       return true;
     } catch (error: unknown) {
-      setProblem(`${failText}：${messageOf(error)}`);
+      setProblem(failureLine(failText, error, next));
       return false;
     }
   }
@@ -183,7 +220,9 @@ export function ModelServices() {
         defaultLabel="默认（风自己的设置）"
         value={view.fengModel}
         choices={choices}
-        onChange={(choice) => void run({ op: 'choose', target: 'feng', choice }, '没能换模型')}
+        onChange={(choice) =>
+          void run({ op: 'choose', target: 'feng', choice }, '没能换模型', '再选一次试试')
+        }
         problems={[...(problem === '' ? [] : [problem]), ...view.problems]}
         action={
           <button
@@ -220,7 +259,11 @@ export function ModelServices() {
                     disabled={removing}
                     onClick={() => {
                       setRemoving(true);
-                      void run({ op: 'remove', id: service.id }, '没能删除服务')
+                      void run(
+                        { op: 'remove', id: service.id },
+                        '没能删除服务',
+                        '再点一次「删除」试试',
+                      )
                         .then(() => setConfirmRemove(''))
                         .finally(() => setRemoving(false));
                     }}
@@ -264,7 +307,9 @@ export function ModelServices() {
         defaultLabel="和风一样"
         value={view.butlerModel}
         choices={choices}
-        onChange={(choice) => void run({ op: 'choose', target: 'butler', choice }, '没能换模型')}
+        onChange={(choice) =>
+          void run({ op: 'choose', target: 'butler', choice }, '没能换模型', '再选一次试试')
+        }
       />
       <ModelPicker
         settingKey="knowledge.embeddingModel"
@@ -273,7 +318,9 @@ export function ModelServices() {
         defaultLabel="不用，只按词找"
         value={view.knowledgeModel}
         choices={embeddingChoices}
-        onChange={(choice) => void run({ op: 'choose', target: 'knowledge', choice }, '没能换模型')}
+        onChange={(choice) =>
+          void run({ op: 'choose', target: 'knowledge', choice }, '没能换模型', '再选一次试试')
+        }
       />
       {editing === null ? null : (
         <ServiceEditor
@@ -435,7 +482,9 @@ function ServiceEditor({
       await onSaved();
     } catch (error: unknown) {
       setFailed(true);
-      setResult(`没能连上：${messageOf(error)}`);
+      setResult(
+        failureLine('没能连上', error, '看看密钥、地址和网络，再点一次「连接并取模型列表」'),
+      );
     } finally {
       setBusy('');
     }
@@ -449,7 +498,7 @@ function ServiceEditor({
       onClose();
     } catch (error: unknown) {
       setFailed(true);
-      setResult(`没能保存：${messageOf(error)}`);
+      setResult(failureLine('没能保存', error, '再点一次「保存」试试'));
     } finally {
       setBusy('');
     }
