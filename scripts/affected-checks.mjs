@@ -61,7 +61,7 @@ const NO_E2E = [
   /^tests\/unit\//u,
   /\.test\.(?:ts|tsx|mjs|cjs)$/u,
   /^\.githooks\//u,
-  /^scripts\/(?:check-|scan-secrets|gen-code-docs|public-gate|third-party-licenses|affected-checks)/u,
+  /^scripts\/(?:check-|scan-secrets|gen-code-docs|public-gate|third-party-licenses|affected-checks|e2e-ledger)/u,
   /^config\/(?:\.secrets-allow|\.stylelintrc\.json|eslint\.config\.js|\.prettierrc|\.prettierignore)$/u,
   /^(?:LICENSE|THIRD_PARTY_[A-Z_]+\.md|\.gitignore|\.nvmrc)$/u,
 ];

@@ -1,0 +1,10 @@
+{
+  "specs": {
+    "tests/e2e/data-layout.spec.ts": {
+      "result": "过",
+      "fingerprint": "7c33a28b5f67e04f",
+      "at": "2026-12-08T17:52:02.689Z",
+      "commit": "7df8afa2a0d1"
+    }
+  }
+}
