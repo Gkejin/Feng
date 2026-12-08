@@ -53,6 +53,13 @@ const taskCommand = {
   event: 'task-board/command',
 };
 
+function centerCommand(action: string, role: string) {
+  return {
+    ...taskCommand,
+    payload: { op: 'center', action, actor: { role } },
+  };
+}
+
 describe('管道拒绝说清原因', () => {
   it('缺 payload 回「命令缺 payload」，不是笼统一句', async () => {
     const { io, sendCommand } = start();
@@ -91,6 +98,52 @@ describe('管道拒绝说清原因', () => {
     expect(String(reply?.['error'])).toContain('heartbeat');
     expect(String(reply?.['error'])).toContain('可用');
     expect(reply?.['reason']).toBe('role-action-not-allowed');
+    expect(JSON.stringify(reply)).not.toContain(TOKEN);
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['executor', 'watchAlert'],
+    ['scheduler', 'watchDecision'],
+    ['dispatcher', 'watchAlert'],
+    ['dispatcher', 'watchDecision'],
+  ])('%s 调 %s 已放行，回包带回执行结果', async (role, action) => {
+    const result = { forwarded: action };
+    const { io, sendCommand } = start(vi.fn(() => Promise.resolve(result)));
+    io.send(
+      JSON.stringify({
+        id: `allow-${role}-${action}`,
+        protocol: TASK_MCP_PROTOCOL,
+        token: TOKEN,
+        command: centerCommand(action, role),
+      }),
+    );
+    const [reply] = await io.replies();
+    expect(reply?.['ok']).toBe(true);
+    expect(reply?.['result']).toEqual(result);
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['member', 'watchAlert'],
+    ['executor', 'watchDecision'],
+  ])('%s 调 %s 仍按越权拦截，回包说清可用动作', async (role, action) => {
+    const { io, sendCommand } = start();
+    io.send(
+      JSON.stringify({
+        id: `deny-${role}-${action}`,
+        protocol: TASK_MCP_PROTOCOL,
+        token: TOKEN,
+        command: centerCommand(action, role),
+      }),
+    );
+    const [reply] = await io.replies();
+    expect(reply?.['ok']).toBe(false);
+    expect(reply?.['reason']).toBe('role-action-not-allowed');
+    expect(String(reply?.['error'])).toContain(role);
+    expect(String(reply?.['error'])).toContain(action);
+    expect(String(reply?.['error'])).toContain('可用');
+    expect(reply?.['result']).toBeUndefined();
     expect(JSON.stringify(reply)).not.toContain(TOKEN);
     expect(sendCommand).not.toHaveBeenCalled();
   });
