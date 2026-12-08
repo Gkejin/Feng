@@ -13,6 +13,10 @@ interface ScopedFsLike {
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   rename?(from: string, to: string): Promise<void>;
+  modifiedAt?(path: string): Promise<number>;
+  trash?(path: string): Promise<void>;
+  setMtime?(path: string, ms: number): void;
+  trashed?: string[];
 }
 
 interface Reply {
@@ -67,6 +71,8 @@ function makeFs(): ScopedFsLike {
   const files = new Map<string, string>();
   const blobs = new Map<string, Uint8Array>();
   const sizeOverrides = new Map<string, number>();
+  const mtimes = new Map<string, number>();
+  const trashed: string[] = [];
   const addDirs = (p: string): void => {
     let current = key(p);
     dirs.add(current);
@@ -112,6 +118,22 @@ function makeFs(): ScopedFsLike {
         ? Promise.reject(new Error('ENOENT: ' + p))
         : Promise.resolve(text.length);
     },
+    modifiedAt(p) {
+      const k = key(p);
+      if (!files.has(k) && !blobs.has(k)) return Promise.reject(new Error('ENOENT: ' + p));
+      return Promise.resolve(mtimes.get(k) ?? Date.now());
+    },
+    setMtime(p, ms) {
+      mtimes.set(key(p), ms);
+    },
+    trash(p) {
+      const k = key(p);
+      if (!files.has(k) && !blobs.has(k)) return Promise.reject(new Error('ENOENT: ' + p));
+      files.delete(k);
+      blobs.delete(k);
+      trashed.push(p);
+      return Promise.resolve();
+    },
     setSize(p, size) {
       sizeOverrides.set(key(p), size);
     },
@@ -144,6 +166,7 @@ function makeFs(): ScopedFsLike {
       addDirs(resolve(key(to), '..'));
       return Promise.resolve();
     },
+    trashed,
   };
 }
 
@@ -251,6 +274,43 @@ describe('canvas server 命令路由', () => {
       nodes: canvas.nodes,
       edges: canvas.edges,
     });
+  });
+
+  it('load 顺手清理无人引用又超过一小时的素材，save 不清理', async () => {
+    const h = setup();
+    await h.send('gc0', 'canvas.create', { name: '清理' });
+    const paths = canvasPaths(ROOT, '清理');
+    const unused = join(paths.assets, 'unused.png');
+    const kept = join(paths.assets, 'kept.png');
+    const fresh = join(paths.assets, 'fresh.png');
+    await h.fs.writeBytes!(unused, new Uint8Array([1]));
+    await h.fs.writeBytes!(kept, new Uint8Array([2]));
+    await h.fs.writeBytes!(fresh, new Uint8Array([3]));
+    const now = Date.now();
+    h.fs.setMtime!(unused, now - 2 * 60 * 60 * 1000);
+    h.fs.setMtime!(kept, now - 2 * 60 * 60 * 1000);
+    h.fs.setMtime!(fresh, now - 10 * 60 * 1000);
+    const canvas = {
+      nodes: [
+        { id: 'im', type: 'image', position: { x: 0, y: 0 }, data: { src: '素材/kept.png' } },
+      ],
+      edges: [],
+    };
+    expect((await h.send('gc1', 'canvas.save', { name: '清理', canvas })).ok).toBe(true);
+    expect(h.fs.trashed).toEqual([]);
+    expect((await h.send('gc2', 'canvas.load', { name: '清理' })).ok).toBe(true);
+    for (let i = 0; i < 50 && (h.fs.trashed?.length ?? 0) < 1; i += 1) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    expect(h.fs.trashed?.map((p) => resolve(p))).toEqual([resolve(unused)]);
+    expect(await h.fs.exists(unused)).toBe(false);
+    expect(await h.fs.exists(kept)).toBe(true);
+    expect(await h.fs.exists(fresh)).toBe(true);
+    h.fs.trashed!.length = 0;
+    await h.send('gc3', 'canvas.save', { name: '清理', canvas: { nodes: [], edges: [] } });
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
+    expect(h.fs.trashed).toEqual([]);
+    expect(await h.fs.exists(kept)).toBe(true);
   });
 
   it('save 串行：连发两次，文件里是后一次内容', async () => {

@@ -275,3 +275,87 @@ export async function createCanvas(fs, root, name) {
     return { ok: false, error: message(error) };
   }
 }
+
+/** 素材默认保留一小时：刚导入的先留着，撤销删除时原件还在。 */
+export const ASSET_GC_OLDER_THAN_MS = 60 * 60 * 1000;
+
+function portableName(name) {
+  return String(name).replaceAll('\\', '/');
+}
+
+/**
+ * 清掉画布「素材/」里没被任何节点引用、最后改动早于阈值的图片：经 fs.trash 送回收站，用户能还原。
+ * keepSet 是节点 data.src 的相对路径（「素材/…」）；子目录一起看，目录本身不删。
+ * 单张失败跳过并交给可选 log 留痕，原件保留；返回送走的是哪些相对路径。
+ */
+export async function gcAssets(
+  fs,
+  paths,
+  keepSet,
+  { olderThanMs = ASSET_GC_OLDER_THAN_MS, log } = {},
+) {
+  if (
+    !isRecord(fs) ||
+    typeof fs.list !== 'function' ||
+    typeof fs.size !== 'function' ||
+    typeof fs.modifiedAt !== 'function' ||
+    typeof fs.trash !== 'function'
+  ) {
+    return [];
+  }
+  const keep = new Set();
+  if (keepSet instanceof Set) {
+    for (const item of keepSet) {
+      if (typeof item === 'string') keep.add(portableName(item));
+    }
+  }
+  const span = Number.isFinite(olderThanMs) ? olderThanMs : ASSET_GC_OLDER_THAN_MS;
+  const cutoff = Date.now() - span;
+  const trashed = [];
+  const warn = typeof log === 'function' ? log : () => {};
+
+  async function walk(dir, prefix, depth) {
+    if (depth > 8) return;
+    let names;
+    try {
+      names = await fs.list(dir);
+    } catch (error) {
+      warn('warn', `画布素材目录读不出来，跳过清理：${message(error)}`);
+      return;
+    }
+    for (const name of names) {
+      if (typeof name !== 'string' || name === '' || name === '.' || name === '..') continue;
+      const abs = join(dir, name);
+      const rel = prefix === '' ? portableName(name) : `${prefix}/${portableName(name)}`;
+      let isFile;
+      try {
+        await fs.size(abs);
+        isFile = true;
+      } catch {
+        isFile = false;
+      }
+      if (!isFile) {
+        // 目录：只看里面的文件，不把目录本身送回收站。
+        await walk(abs, rel, depth + 1);
+        continue;
+      }
+      const relPath = `${ASSETS_DIR}/${rel}`;
+      if (keep.has(relPath)) continue;
+      let modified;
+      try {
+        modified = await fs.modifiedAt(abs);
+      } catch {
+        continue;
+      }
+      if (!Number.isFinite(modified) || modified >= cutoff) continue;
+      try {
+        await fs.trash(abs);
+        trashed.push(relPath);
+      } catch (error) {
+        warn('warn', `画布素材送回收站没成，原件保留：${relPath}（${message(error)}）`);
+      }
+    }
+  }
+  await walk(paths.assets, '', 0);
+  return trashed;
+}

@@ -9,6 +9,8 @@ import {
   canvasNameValid,
   canvasPaths,
   createCanvas,
+  gcAssets,
+  ASSET_GC_OLDER_THAN_MS,
   listCanvases,
   loadCanvas,
   saveCanvas,
@@ -17,6 +19,7 @@ import {
 
 const COMMAND_EVENT = 'canvas/command';
 const STATE_EVENT = 'canvas/state';
+const PLUGIN_LOG_EVENT = 'plugin/log';
 const PLUGIN_ID = 'canvas';
 /** 单张素材最大 30 MB；再大不读进内存。 */
 const MAX_ASSET_BYTES = 30 * 1024 * 1024;
@@ -29,6 +32,11 @@ const ASSET_MIME = Object.freeze({
   gif: 'image/gif',
   svg: 'image/svg+xml',
 });
+
+/** 插件不写 console：留痕经 plugin/log 交基座写日志。 */
+function log(ctx, level, message) {
+  ctx.emit(PLUGIN_LOG_EVENT, { type: PLUGIN_LOG_EVENT, pluginId: PLUGIN_ID, level, message });
+}
 
 /** 命令回执放进状态事件，外壳按 requestId 认是哪一条。 */
 function emitState(ctx, fields) {
@@ -128,6 +136,30 @@ export default function apply(ctx, resources) {
         if (typeof record['name'] !== 'string') return { ok: false, error: '参数不对' };
         const loaded = await loadCanvas(scopedFs, root, record['name']);
         if (!loaded.ok) return loaded;
+        const paths = canvasPaths(root, record['name']);
+        const keep = new Set();
+        for (const node of loaded.canvas.nodes) {
+          if (!isRecord(node) || !isRecord(node['data'])) continue;
+          const src = node['data']['src'];
+          if (typeof src !== 'string') continue;
+          const rel = src.replaceAll('\\', '/');
+          // 只把真正在「素材/」里的路径算作引用，带 .. 或绝对路径的无效路径不挡清理。
+          if (toAssetAbsolute(paths.dir, rel) !== null) keep.add(rel);
+        }
+        // 只在打开画布时收，不挡回执；保存时不删，撤销删除还有机会保住原件。
+        void gcAssets(scopedFs, paths, keep, {
+          olderThanMs: ASSET_GC_OLDER_THAN_MS,
+          log: (level, message) => log(ctx, level, message),
+        }).then(
+          (trashed) => {
+            if (trashed.length > 0) {
+              log(ctx, 'info', `画布素材清理：送回收站 ${trashed.join('、')}`);
+            }
+          },
+          (error) => {
+            log(ctx, 'warn', `画布素材清理没跑完：${canvasErrorText(error)}`);
+          },
+        );
         return { ok: true, canvas: { nodes: loaded.canvas.nodes, edges: loaded.canvas.edges } };
       }
       case 'canvas.save': {
