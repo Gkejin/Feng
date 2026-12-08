@@ -48,14 +48,21 @@ export function createNotices(shared) {
   function notifyBoardEvents(centerView) {
     const events = Array.isArray(centerView?.events) ? centerView.events : [];
     const tasks = Array.isArray(centerView?.tasks) ? centerView.tasks : [];
-    for (const item of events) {
+    for (const [eventIndex, item] of events.entries()) {
       if (!isRecord(item)) continue;
       const kind = str(item['kind']);
       const label = BOARD_EVENT_LABELS[kind];
       if (label === undefined) continue;
       const taskId = str(item['taskId']);
       if (taskId === '') continue;
-      const key = `${taskId}|${kind}|${Number(item['at'])}`;
+      // 事件没写 at 时 Number(undefined) 是 NaN，两条不同的事会被当成同一条去重掉；
+      // 这会儿改用正文加在这帧里的下标认每条，各发各的。
+      const at = item['at'];
+      const when =
+        at === undefined || at === null || at === ''
+          ? `${str(item['text'])}|${eventIndex}`
+          : String(at);
+      const key = `${taskId}|${kind}|${when}`;
       if (notifiedBoardEvents.has(key)) continue;
       notifiedBoardEvents.add(key);
       if (notifiedBoardEvents.size > NOTIFIED_BOARD_EVENT_LIMIT) {
@@ -113,7 +120,7 @@ export function createNotices(shared) {
 
   /**
    * 一件活上次看到失败了几条：只用来认出这一拍新记下的那几条。
-   * 每帧重算一张新表，换了容器的件按第一眼见处理，不翻旧账补推。
+   * 只更新这一帧还在广播里的任务；暂时不在的那件留着基线，回来后新增的失败照常推，旧的也不翻账补推。
    */
   let seenTaskFailures = new Map();
 
@@ -185,7 +192,8 @@ export function createNotices(shared) {
         emitNotice('member_failed', text, memberId === '' ? [] : [memberId], taskId);
       }
     }
-    seenTaskFailures = seenNow;
+    // 只改这一帧出现的任务：不在广播里的那件留着基线，回来时只推新多的，不整表丢掉。
+    for (const [taskId, count] of seenNow) seenTaskFailures.set(taskId, count);
   }
 
   /**

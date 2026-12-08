@@ -203,4 +203,38 @@ describe('不带任务编号的派活通知：退到最近 24 小时派过活的
       't-unknown',
     ]);
   });
+
+  it('镜像里那件没记派活方，照派活记录发给真正的派活方', () => {
+    const h = makeHarness();
+    // 先挂一条 t1 的镜像，派活方是空串；真正的派活方只在派活记录里。
+    h.dispatchWithRequester('', 't1', 'm-t1');
+    h.dispatchRecords.push({ taskId: 't1', requesterConversationId: 'conv-correct' });
+
+    h.notices.notifyBoardEvents({
+      events: [{ taskId: 't1', kind: 'lost', at: 100, text: '没动静' }],
+      tasks: [{ id: 't1', title: '这件' }],
+    });
+
+    expect(h.messages().map((item) => item.payload['sessionId'])).toEqual(['conv-correct']);
+    expect(h.messages()[0]!.payload['text']).toBe('「这件」失联了：没动静');
+    expect(h.noticesOfKind('center_lost')).toHaveLength(0);
+  });
+
+  it('同一任务两条都缺 at 的失联事件各发一条，不被去重成一条', () => {
+    const h = makeHarness();
+    h.notices.notifyBoardEvents({
+      events: [
+        { taskId: 't-no-at', kind: 'lost', text: '第一条' },
+        { taskId: 't-no-at', kind: 'lost', text: '第二条' },
+      ],
+      tasks: [{ id: 't-no-at', title: '没时间那件' }],
+    });
+
+    const notices = h.noticesOfKind('center_lost');
+    expect(notices).toHaveLength(2);
+    expect(notices.map((item) => item.payload['message'])).toEqual([
+      '「没时间那件」失联了：第一条',
+      '「没时间那件」失联了：第二条',
+    ]);
+  });
 });

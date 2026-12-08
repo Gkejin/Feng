@@ -275,8 +275,8 @@ export function createMirror(shared) {
   }
 
   /**
-   * 这件活的派活方会话：镜像还在就看镜像，镜像已经收了照派活记录里的 requesterConversationId 找；
-   * 两处都没有（任务中心自己发的活、主脑没经 dispatch_task）回空串。
+   * 这件活的派活方会话：镜像里记着派活方就看镜像，镜像已经收了或没记派活方
+   * 照派活记录里的 requesterConversationId 找；两处都没有（任务中心自己发的活、主脑没经 dispatch_task）回空串。
    */
   function requesterConversationOf(taskId, sessionId = '') {
     if (sessionId !== '') {
@@ -284,7 +284,10 @@ export function createMirror(shared) {
       if (mirror !== undefined) return str(mirror['requesterConversationId']);
     }
     for (const mirror of shared.centerMirror.values()) {
-      if (mirror.taskId === taskId) return str(mirror['requesterConversationId']);
+      if (mirror.taskId !== taskId) continue;
+      // 镜像里记着派活方才算数；空串的（比如没带派活方会话的直派件）不算，接着找别的镜像。
+      const conversationId = str(mirror['requesterConversationId']);
+      if (conversationId !== '') return conversationId;
     }
     const record = shared.state.dispatchRecords.find((item) => str(item?.['taskId']) === taskId);
     return str(record?.['requesterConversationId']);
