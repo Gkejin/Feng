@@ -595,6 +595,26 @@ export default async function apply(ctx, resources) {
     log: (message) =>
       ctx.emit('plugin/log', { type: 'plugin/log', pluginId: 'dispatch', level: 'info', message }),
   });
+  // 启动时认领回来的活会话（或正在问活的会话）：调度器接好了，补记进它的会话表，
+  // 免得第一拍任务中心状态帧进来时被 requeueOrphans 误当孤儿放回队里、甚至标脏工作副本。
+  const startupCenter = centerOf();
+  if (startupCenter !== null) {
+    for (const entry of shared.sessions.entries()) {
+      if (!shared.sessions.entryAliveNow(entry)) continue;
+      const taskId = str(entry['taskId']);
+      const sessionId = str(entry['sessionId']);
+      const memberId = str(entry['memberId']);
+      if (taskId === '' || sessionId === '' || memberId === '') continue;
+      const task = centerTaskOf(startupCenter, taskId);
+      if (
+        task !== null &&
+        str(task['status']) === 'claimed' &&
+        str(task['claim']?.['sessionId']) === sessionId
+      ) {
+        shared.sessions.rememberCenterSession(task, sessionId, taskId, memberId, true);
+      }
+    }
+  }
   // 启动时排队的重派：调度器接好了，补记会话表，再按待派队列起会话。
   for (const [
     queuedTaskId,

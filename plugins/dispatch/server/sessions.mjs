@@ -29,7 +29,7 @@ export function createSessions(shared) {
   const sessionRegistry = [];
   /** 成员报错（Marvis 那类）先按会话留一句，关会话时写进退出原因。 */
   const sessionErrors = new Map();
-  /** 同一件任务意外退出过几次、每次什么原因：第一次接着原会话重派，第二次标卡住等人看。 */
+  /** 诊断兼容：历史版本的意外退出计数表（现行规范改为意外退出即标失联报上级、不攒重试账）。 */
   const unexpectedExits = new Map();
   /** 任务收口或会话彻底关闭：把这件任务的意外退出账清掉，不再只加不删。 */
   function forgetUnexpectedExits(taskId) {
@@ -38,6 +38,16 @@ export function createSessions(shared) {
   }
   /** 已经处理过的看门狗事件（任务号|种类|发生时间）：任务中心每次回状态都会重放最近的事件。 */
   const handledHung = new Set();
+  const HANDLED_HUNG_LIMIT = 400;
+  function rememberHandledHung(key) {
+    handledHung.add(key);
+    if (handledHung.size > HANDLED_HUNG_LIMIT) {
+      const oldest = handledHung.values().next().value;
+      if (typeof oldest === 'string') handledHung.delete(oldest);
+    }
+  }
+  /** 正在替 hung 补写任务中心 watchAlert 的任务（任务号 → 预警正文）：防同步 onChange 重入重复推送。 */
+  const writingWatchAlertDetail = new Map();
   /** 已经处理过的上级指令（任务号|指令序号）：只受控停一次，不重复停。 */
   const handledWatchDecisions = new Set();
   /** 本程序按上级指令结束的会话：随后那个关闭事件不再当成又一次意外退出。 */
@@ -249,9 +259,16 @@ export function createSessions(shared) {
       const kind = str(item['kind']);
       if (kind !== 'hung' && kind !== 'watch_alert') continue;
       const taskId = str(item['taskId']);
+      if (taskId === '') continue;
       const key = `${taskId}|${kind}|${Number(item['at'])}`;
       if (handledHung.has(key)) continue;
-      handledHung.add(key);
+      // 同步调用 center.watchAlert 若当场广播 task-board/state 触发重入：
+      // 本函数刚补写进去的那条同正文 watch_alert 是同一件事，登记进已处理表并跳过，不重复推。
+      if (kind === 'watch_alert' && writingWatchAlertDetail.get(taskId) === str(item['text'])) {
+        rememberHandledHung(key);
+        continue;
+      }
+      rememberHandledHung(key);
       const task = tasks.find((row) => isRecord(row) && row['id'] === taskId);
       const title = str(task?.['title'], taskId);
       const detail = str(item['text']);
@@ -260,15 +277,28 @@ export function createSessions(shared) {
       if (kind === 'hung' && shared.centerOf() !== null) {
         const center = shared.centerOf();
         if (typeof center['watchAlert'] === 'function') {
+          writingWatchAlertDetail.set(taskId, text);
           try {
-            center['watchAlert'](shared.DISPATCHER_ACTOR, {
+            const raised = center['watchAlert'](shared.DISPATCHER_ACTOR, {
               taskId,
               kind: 'hung',
               reason: 'hung',
               detail: text,
             });
+            // 把这次补写生成的 watch_alert 记进已处理表：下一帧状态回放时不再当成新预警再推一遍。
+            const created = Array.isArray(raised?.events) ? raised.events : [];
+            for (const ev of created) {
+              if (!isRecord(ev)) continue;
+              const evKind = str(ev['kind']);
+              const evTaskId = str(ev['taskId']);
+              if (evTaskId !== '' && evKind !== '') {
+                rememberHandledHung(`${evTaskId}|${evKind}|${Number(ev['at'])}`);
+              }
+            }
           } catch {
             // 报不上去也不动现场。
+          } finally {
+            writingWatchAlertDetail.delete(taskId);
           }
         }
       }
@@ -675,6 +705,8 @@ export function createSessions(shared) {
     probeTimers.clear();
     probeDeadlines.clear();
     memberAliveSessions.clear();
+    handledHung.clear();
+    writingWatchAlertDetail.clear();
     handledWatchDecisions.clear();
   }
 

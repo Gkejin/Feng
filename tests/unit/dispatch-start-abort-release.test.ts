@@ -1,4 +1,4 @@
-// 覆盖：plugins/dispatch 起会话报 aborted 放名额、意外退出账随任务收口清零
+// 覆盖：plugins/dispatch 起会话报 aborted 放名额、意外退出标失联报上级且不自动重派
 import { describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
@@ -37,6 +37,7 @@ interface Harness {
   readonly center: ReturnType<typeof createCenterService>;
   dispatchRaw(payload: Record<string, unknown>): Promise<void>;
   waitCommand(op: string): Promise<void>;
+  commandCount(op: string): number;
   emit(event: string, payload: Record<string, unknown>): Promise<void>;
   running(sessionId: string): RunningSession | undefined;
   /** 还占着名额的会话数（closed / idle 不算）。 */
@@ -119,6 +120,9 @@ async function makeHarness(): Promise<Harness> {
         expect(commands.some((item) => item['op'] === op)).toBe(true);
       });
     },
+    commandCount(op) {
+      return commands.filter((item) => item['op'] === op).length;
+    },
     async emit(event, payload) {
       for (const handler of [...(listeners.get(event) ?? [])]) {
         await handler(payload);
@@ -160,7 +164,7 @@ function abortedAttention(sessionId: string): Record<string, unknown> {
   };
 }
 
-describe('派活起会话报 aborted 也放名额、意外退出账随收口清零', () => {
+describe('派活起会话报 aborted 放名额、意外退出标失联报上级且不自动重派', () => {
   it('等回话时收到 aborted：会话标 closed、名额空出来', async () => {
     const harness = await makeHarness();
     const sessionId = 'm9-abort-release';
@@ -185,7 +189,7 @@ describe('派活起会话报 aborted 也放名额、意外退出账随收口清�
     expect(harness.task('abort-release')?.claim).toBeNull();
   });
 
-  it('意外退出两次到卡住：任务收口后 unexpectedExits 里没有它', async () => {
+  it('会话意外退出当场标失联并通知上级、释放名额且不自动静默重派', async () => {
     const harness = await makeHarness();
     const sessionId = 'm9-exit-clean';
     const taskId = 'exit-clean';
@@ -209,37 +213,39 @@ describe('派活起会话报 aborted 也放名额、意外退出账随收口清�
     });
     await pending;
     await vi.waitFor(() => expect(harness.activeSessions()).toBe(1));
+    const promptsBeforeExit = harness.commandCount('prompt');
+    const startsBeforeExit = harness.commandCount('start');
 
-    // 第一次崩：记一笔，原会话重派，账还在。
+    // 会话真崩了：按看门狗新规范当场标 lost、记 process_exited、通知上级并释放名额，不自动重派也不攒重试账。
     await harness.emit(ACP_STATE_EVENT, {
       sessionId,
       memberId: 'marvis',
       status: 'closed',
       error: '进程崩了',
     });
-    expect(harness.unexpectedExits(taskId)).toHaveLength(1);
 
-    // 重派把任务领回来：等它走到 claimed，再喂在跑帧让等回话通过。
-    await vi.waitFor(() => expect(harness.task(taskId)?.status).toBe('claimed'), {
-      timeout: 5_000,
-    });
-    await harness.emit(ACP_STATE_EVENT, {
-      sessionId,
-      memberId: 'marvis',
-      status: 'running',
-      state: { conversationId: 'conv-exit-2' },
-    });
-    await vi.waitFor(() => expect(harness.activeSessions()).toBe(1));
-
-    // 第二次崩：标卡住、任务到头，账跟着清掉。
-    await harness.emit(ACP_STATE_EVENT, {
-      sessionId,
-      memberId: 'marvis',
-      status: 'closed',
-      error: '进程又崩了',
-    });
-    expect(harness.task(taskId)?.status).toBe('stuck');
+    expect(harness.task(taskId)?.status).toBe('lost');
+    expect(harness.task(taskId)?.claim).toBeNull();
+    expect(harness.running(sessionId)?.status).toBe('closed');
+    expect(harness.activeSessions()).toBe(0);
     expect(harness.unexpectedExits(taskId)).toHaveLength(0);
-    expect(harness.notices().some((item) => item['kind'] === 'dispatch_exit_stuck')).toBe(true);
+    expect(harness.commandCount('prompt')).toBe(promptsBeforeExit);
+    expect(harness.commandCount('start')).toBe(startsBeforeExit);
+    const exited = harness.center
+      .view()
+      .events.filter((item) => item.taskId === taskId && item.kind === 'process_exited');
+    expect(exited).toHaveLength(1);
+    expect(String(exited[0]?.text ?? '')).toContain('进程崩了');
+    expect(
+      harness
+        .notices()
+        .some(
+          (item) =>
+            item['kind'] === 'dispatch_exit_lost' &&
+            item['taskId'] === taskId &&
+            typeof item['message'] === 'string' &&
+            item['message'].includes('进程崩了'),
+        ),
+    ).toBe(true);
   });
 });

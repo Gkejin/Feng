@@ -14,10 +14,25 @@ const GROUPS_COMMAND_EVENT = 'groups/command';
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
 type Rpc = Record<string, unknown>;
 
-async function makeHarness() {
+async function makeHarness(options: { readonly syncCenterOnChange?: boolean } = {}) {
   const listeners = new Map<string, Listener[]>();
   const emitted: { event: string; payload: Rpc }[] = [];
-  const center = createCenterService({ now: () => 1_000 });
+  let ctxRef: Rpc | null = null;
+  const center = createCenterService({
+    now: () => 1_000,
+    ...(options.syncCenterOnChange === true
+      ? {
+          onChange: (view: unknown) => {
+            if (typeof ctxRef?.['emit'] === 'function') {
+              (ctxRef['emit'] as (event: string, payload: Rpc) => void)(BOARD_STATE_EVENT, {
+                pluginId: 'task-board',
+                state: { center: view, tasks: [] },
+              });
+            }
+          },
+        }
+      : {}),
+  });
   const ctx: Rpc = {
     emit(event: string, payload: Rpc): void {
       emitted.push({ event, payload });
@@ -57,6 +72,7 @@ async function makeHarness() {
     pluginDir: '/plugins/dispatch',
     timer: { setInterval: () => ({ dispose: () => undefined }) },
   };
+  ctxRef = ctx;
   await applyDispatch(ctx, resources);
   return {
     center,
@@ -197,6 +213,30 @@ describe('任务中心报失联、卡住、没进展、卡死时往派活方对�
     await emitBoardEvent(h, 'hung', 't-hung-once', '90 秒没报平安，疑似卡死');
 
     expect(h.messages()).toHaveLength(1);
+    expect(h.notices().filter((item) => item.payload['kind'] === 'watch_alert')).toHaveLength(1);
+  });
+
+  it('同一条 watch_alert 反复回帧只推一次，不发重复群消息也不发表外通知', async () => {
+    const h = await makeHarness();
+    await h.dispatch({ ...task, taskId: 't-alert-once', sessionId: 'm-alert-once' });
+    h.emitted.length = 0;
+    await emitBoardEvent(h, 'watch_alert', 't-alert-once', '10 分钟没有进展，请上级定夺');
+    await emitBoardEvent(h, 'watch_alert', 't-alert-once', '10 分钟没有进展，请上级定夺');
+
+    expect(h.messages()).toHaveLength(1);
+    expect(h.notices().filter((item) => item.payload['kind'] === 'watch_alert')).toHaveLength(1);
+    expect(h.notices().some((item) => item.payload['kind'] === 'center_watch_alert')).toBe(false);
+  });
+
+  it('hung 补写 watchAlert 触发任务中心同步广播重入时也只推一次', async () => {
+    const h = await makeHarness({ syncCenterOnChange: true });
+    await h.dispatch({ ...task, taskId: 't-hung-reenter', sessionId: 'm-hung-reenter' });
+    h.emitted.length = 0;
+    await emitBoardEvent(h, 'hung', 't-hung-reenter', '90 秒没报平安，疑似卡死');
+    await emitBoardEvent(h, 'hung', 't-hung-reenter', '90 秒没报平安，疑似卡死');
+
+    expect(h.messages()).toHaveLength(1);
+    expect(h.notices().filter((item) => item.payload['kind'] === 'watch_alert')).toHaveLength(1);
   });
 });
 

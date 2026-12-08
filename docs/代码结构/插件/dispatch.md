@@ -29,28 +29,28 @@
 - `task-board/command`（`server/index.mjs:546`）
 - `acp/command`（`server/index.mjs:550`）
 - `plugin/log`（`server/index.mjs:596`）
-- `groups/command`（`server/index.mjs:1043`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `groups/command`（`server/index.mjs:1063`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`center-wiring.mjs:269`）
 - `health/report`（`center-wiring.mjs:285`）
 - `worktrees/state`（`center-wiring.mjs:766`）
-- `shutdown/prepare`（`server/index.mjs:666`）
-- `dispatch/command`（`server/index.mjs:671`）
-- `groups/session-deleted`（`server/index.mjs:684`）
-- `session/env`（`server/index.mjs:688`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:691`）
-- `approvals/state`（`server/index.mjs:710`）
-- `acp/read-only`（`server/index.mjs:726`）
-- `acp/pause`（`server/index.mjs:767`）
-- `acp/state`（`server/index.mjs:798`）
-- `groups/state`（`server/index.mjs:843`）
-- `task-board/state`（`server/index.mjs:872`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1031`）
-- `member/attention`（`server/index.mjs:1068`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1072`）
-- `member/quota`（`server/index.mjs:1076`）
+- `shutdown/prepare`（`server/index.mjs:686`）
+- `dispatch/command`（`server/index.mjs:691`）
+- `groups/session-deleted`（`server/index.mjs:704`）
+- `session/env`（`server/index.mjs:708`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:711`）
+- `approvals/state`（`server/index.mjs:730`）
+- `acp/read-only`（`server/index.mjs:746`）
+- `acp/pause`（`server/index.mjs:787`）
+- `acp/state`（`server/index.mjs:818`）
+- `groups/state`（`server/index.mjs:863`）
+- `task-board/state`（`server/index.mjs:892`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1051`）
+- `member/attention`（`server/index.mjs:1088`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1092`）
+- `member/quota`（`server/index.mjs:1096`）
 
 ## 文件
 

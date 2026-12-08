@@ -30,20 +30,18 @@ export function createNotices(shared) {
     return conversationId !== '' ? conversationId : shared.mirror.recentRequesterConversationOf();
   }
 
-  /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展、疑似卡死。 */
+  /** 任务中心这几种事要立刻跟派活方说：失联、卡住、没进展（疑似卡死和看门狗预警由 sessions.handleHungEvents 统一推给上级并去重）。 */
   const BOARD_EVENT_LABELS = {
     lost: '失联了',
     stuck: '卡住了',
     no_progress: '没进展',
-    hung: '疑似卡死',
-    watch_alert: '看门狗预警',
   };
   /** 同一件事只推一次：任务中心状态帧会反复带着同一条事件。 */
   const notifiedBoardEvents = new Set();
   const NOTIFIED_BOARD_EVENT_LIMIT = 200;
 
   /**
-   * 任务中心报失联、卡住、没进展、疑似卡死：事件一到就推给派活方那个对话，
+   * 任务中心报失联、卡住、没进展：事件一到就推给派活方那个对话，
    * 镜像没了照派活记录里的 requesterConversationId 推，不再等下一拍轮询；
    * 查不到派活方的发一条通知，界面和主会话都看得见。
    */
