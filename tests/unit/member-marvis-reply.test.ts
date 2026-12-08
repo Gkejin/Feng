@@ -8,6 +8,8 @@ interface Round {
   reply: string;
   /** 最后一张卡片里 Marvis 说过的全部正文，按顺序；不给就只有 reply 一条。 */
   bodies?: string[];
+  /** 这一轮留在 Marvis 上等确认的卡；给了会话就留在跑，下一轮接着用同一个会话。 */
+  cards?: any[];
 }
 
 interface Event {
@@ -16,7 +18,7 @@ interface Event {
 }
 
 /** 只按给定正文回话的 Marvis 驱动：真驱动给全部正文，假驱动给不了时退回最后一条。 */
-function makeService(rounds: Round[]) {
+function makeService(rounds: Round[], settings: any = { values: {} }) {
   return corePromise.then((coreModule) => {
     const events: Event[] = [];
     let cursor = 0;
@@ -36,12 +38,12 @@ function makeService(rounds: Round[]) {
         return Promise.resolve(round.bodies ?? [round.reply]);
       },
       stop: () => Promise.resolve({ stopped: true }),
-      listPendingCards: () => Promise.resolve([]),
+      listPendingCards: () => Promise.resolve(roundOf(lastIndex).cards ?? []),
       clickCard: () => Promise.resolve({ ok: true }),
     };
     const service = (coreModule.createMarvisService as any)({
       driver,
-      settings: { values: {} },
+      settings,
       emit(event: string, payload: any) {
         events.push({ event, payload });
       },
@@ -104,6 +106,47 @@ describe('Marvis 交回取带「状态：」行的那条正文', () => {
     const answer = await promptOnce(service, 'm3');
     expect(handbackText(events)).toBe(handback);
     expect(answer.handback).toBe(handback);
+  });
+
+  it('同会话第二轮没写状态行时回固定说明，不拿第一轮的状态行顶', async () => {
+    const first = '状态：第一轮做完\n提交号：aaa1111';
+    const second = '这轮只跑了一遍测试，还没写交回。';
+    const { events, service } = await makeService(
+      [
+        // 第一轮留一张待批卡：会话不结束，第二轮还是同一个会话。
+        { reply: first, cards: [{ cardId: 'ask-1', text: '这条改动要现在执行吗？' }] },
+        { reply: second },
+      ],
+      { values: { 'autoConfirm.marvis': false } },
+    );
+    await service.handleAcpCommand({
+      op: 'start',
+      memberId: 'marvis',
+      sessionId: 'm5',
+      taskId: 't1',
+    });
+    const roundOne = await service.handleAcpCommand({
+      op: 'prompt',
+      memberId: 'marvis',
+      sessionId: 'm5',
+      taskId: 't1',
+      text: '第一轮',
+    });
+    expect(roundOne.handback).toBe(first);
+    const roundTwo = await service.handleAcpCommand({
+      op: 'prompt',
+      memberId: 'marvis',
+      sessionId: 'm5',
+      taskId: 't1',
+      text: '第二轮',
+    });
+    const text = handbackText(events);
+    expect(typeof text).toBe('string');
+    expect(text.startsWith('没写状态行')).toBe(true);
+    expect(text).toContain(second);
+    expect(text).not.toContain('第一轮做完');
+    expect(roundTwo.handback).toBe(text);
+    expect(roundTwo.reply).toBe(second);
   });
 
   it('状态行在更早的一条正文里时也取它，不取后面的思考段', async () => {

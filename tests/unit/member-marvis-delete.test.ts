@@ -65,14 +65,17 @@ function makeCtx() {
   };
 }
 
-async function makeService(dataDir: string, driver: any) {
+async function makeService(dataDir: string, driver: any, settings: any = { values: {} }) {
   const core = await corePromise;
   const ctx = makeCtx();
   const provided: Record<string, unknown> = {};
+  const events: { event: string; payload: any }[] = [];
   const service = (core.createMarvisService as any)({
     driver,
-    settings: { values: {} },
-    emit: () => undefined,
+    settings,
+    emit(event: string, payload: any) {
+      events.push({ event, payload });
+    },
     dataDir,
     ctx,
     resources: {
@@ -87,7 +90,7 @@ async function makeService(dataDir: string, driver: any) {
     pollMs: 0,
     pollAttempts: 2,
   });
-  return { service, ctx, provided };
+  return { service, ctx, provided, events };
 }
 
 async function promptOnce(service: any, sessionId: string) {
@@ -140,6 +143,56 @@ describe('member-marvis 对话号落盘与删除', () => {
       });
       expect(driver.deleted).toContain(convId);
       expect(await createMarvisSessionStore(dataDir, openFs).idsFor('g2')).toEqual([]);
+    } finally {
+      await service?.dispose();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('挂着待批卡的会话 cancel 后，这个会话的审批条目清空、每张都发出撤回', async () => {
+    const driver = (await driverPromise).createFakeMarvisDriver();
+    const dataDir = mkdtempSync(join(tmpdir(), 'feng-marvis-delete-'));
+    let service: any;
+    let events: { event: string; payload: any }[];
+    try {
+      ({ service, events } = await makeService(dataDir, driver, {
+        values: { 'autoConfirm.marvis': false },
+      }));
+      // 假驱动只在这种题目里给一张等确认的卡。
+      await service.handleAcpCommand({
+        op: 'start',
+        memberId: 'marvis',
+        sessionId: 'g5',
+        taskId: 't1',
+      });
+      const answer = await service.handleAcpCommand({
+        op: 'prompt',
+        memberId: 'marvis',
+        sessionId: 'g5',
+        taskId: 't1',
+        text: '确认-批准',
+      });
+      expect(answer.approvalCards).toHaveLength(1);
+      const approvalId = answer.approvalCards[0].approvalId as string;
+      expect(service.approvals.size).toBe(1);
+
+      const stopped = await service.handleAcpCommand({
+        op: 'cancel',
+        memberId: 'marvis',
+        sessionId: 'g5',
+      });
+      expect(stopped).toMatchObject({ stopped: true });
+      expect(service.approvals.size).toBe(0);
+      expect(service.sessions.has('g5')).toBe(false);
+      expect(
+        events.filter(
+          (item) =>
+            item.event === 'approvals/command' &&
+            item.payload.op === 'withdraw' &&
+            item.payload.approvalId === approvalId &&
+            item.payload.sessionId === 'g5',
+        ),
+      ).toHaveLength(1);
     } finally {
       await service?.dispose();
       rmSync(dataDir, { recursive: true, force: true });

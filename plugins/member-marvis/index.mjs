@@ -948,10 +948,8 @@ ${MARVIS_REOPEN_HINT}`
       await waitDone(session);
       const lastReply = await driver.getReply(session.conversationId);
       const bodies = await replyBodies(session, lastReply);
-      const handback = pickStatusReply([
-        ...session.conversation.filter((item) => item.role === 'agent').map((item) => item.text),
-        ...bodies,
-      ]);
+      // 交回只从这一轮的正文里取：同一会话上一轮的状态行不能顶这一轮，没写就照实回固定说明。
+      const handback = pickStatusReply(bodies);
       session.conversation.push({ role: 'agent', text: lastReply });
       emit(MEMBER_UPDATE_EVENT, {
         type: MEMBER_UPDATE_EVENT,
@@ -985,14 +983,9 @@ ${MARVIS_REOPEN_HINT}`
     const session = sessions.get(str(payload?.sessionId));
     if (session !== undefined) {
       await driver.stop(session.conversationId);
-      session.status = 'closed';
-      sessions.delete(session.id);
-      for (const key of [...autoRetries.keys()]) {
-        if (key.startsWith(session.id + '|')) autoRetries.delete(key);
-      }
-      await releaseAutoConfirm(session.id);
       emitAttention(session, 'aborted', 'Marvis 已停止', '本轮已请求停止。');
-      emitState(session.id, 'closed', session);
+      // 停掉这一轮就照收口办：会话置 closed、清掉自动确认重试，挂着等批的卡一并撤回，不留悬着的审批。
+      await closeOut(session.id);
     }
     return { stopped: session !== undefined };
   }
@@ -1015,6 +1008,14 @@ ${MARVIS_REOPEN_HINT}`
     for (const [approvalId, pending] of [...approvals]) {
       if (pending.sessionId === sessionId) {
         approvals.delete(approvalId);
+        // 条目删了也要通知审批队列把卡撤掉，不然队列里留一张没人能定的卡。
+        emit(APPROVAL_COMMAND_EVENT, {
+          op: 'withdraw',
+          sessionId,
+          approvalId,
+          reason: '会话已收口',
+          actor: 'member-marvis',
+        });
       }
     }
     emitState(sessionId, 'closed', session);
