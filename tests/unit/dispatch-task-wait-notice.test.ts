@@ -121,6 +121,105 @@ describe('等交回时收到的派活通知', () => {
     expect(value).toMatchObject({ taskId: 't1', returned: true, status: 'submitted' });
   });
 
+  it('task_wait：watch_alert 当场唤醒，回执带齐任务和现场', async () => {
+    let queries = 0;
+    let index = 0;
+    const frames: Rpc[] = [
+      {
+        push: 'watch_alert',
+        payload: {
+          taskId: 't1',
+          kind: 'hung',
+          reason: '90 秒没心跳',
+          detail: '疑似卡死，未停进程',
+          stuckReason: '命令跑太久',
+          command: ['node', 'long.mjs'],
+          tailOutput: 'tail-1',
+          at: START + 1000,
+        },
+      },
+    ];
+    const server = await ready({
+      sendCommand: () => {
+        queries += 1;
+        return Promise.resolve(boardOf({ t1: 'claimed' }));
+      },
+      // 时钟不走、兜底 never：只有预警帧能把等待推进。
+      now: () => START,
+      sleep: () => new Promise<void>(() => undefined),
+      pushStream: (taskId: string) => {
+        expect(taskId).toBe('t1');
+        return {
+          next: () =>
+            index < frames.length
+              ? Promise.resolve(frames[index++])
+              : new Promise<void>(() => undefined),
+          close: () => undefined,
+        };
+      },
+    });
+    const reply = await call(server, 'task_wait', { taskId: 't1', maxMinutes: 5 });
+    expect(reply.result?.isError).toBe(false);
+    expect(queries).toBeGreaterThan(0);
+    const base = valueOf(reply);
+    const watchAlert = (base as unknown as { watchAlert?: Rpc }).watchAlert ?? {};
+    expect(base).toMatchObject({ taskId: 't1', returned: false, status: 'claimed' });
+    expect(watchAlert).toMatchObject({
+      taskId: 't1',
+      kind: 'hung',
+      reason: '90 秒没心跳',
+      stuckReason: '命令跑太久',
+      command: 'node long.mjs',
+      tailOutput: 'tail-1',
+    });
+    const text = String(base['text']);
+    for (const part of ['t1', 'hung', '90 秒没心跳', 'node long.mjs', 'tail-1']) {
+      expect(text).toContain(part);
+    }
+  });
+
+  it('task_wait_batch：等一批时来一条 watch_alert，整批当场回来报预警', async () => {
+    let given = false;
+    const server = await ready({
+      sendCommand: () => Promise.resolve(boardOf({ t1: 'claimed', t2: 'claimed' })),
+      now: () => START,
+      sleep: () => new Promise<void>(() => undefined),
+      pushStream: () => ({
+        next: () => {
+          if (given) return new Promise<void>(() => undefined);
+          given = true;
+          return Promise.resolve({
+            push: 'watch_alert',
+            payload: {
+              taskId: 't2',
+              kind: 'no_progress',
+              reason: '10 分钟没进展',
+              detail: '停在写文件这一步',
+              stuckReason: '写不动',
+              command: 'npm test',
+              tailOutput: '最后一段输出',
+              at: START + 1000,
+            },
+          });
+        },
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_wait_batch', { taskIds: ['t1', 't2'], maxMinutes: 5 });
+    expect(reply.result?.isError).toBe(false);
+    const base = valueOf(reply);
+    const watchAlert = (base as unknown as { watchAlert?: Rpc }).watchAlert ?? {};
+    expect(base).toMatchObject({ verdict: 'watch_alert', returned: false });
+    expect(watchAlert).toMatchObject({
+      taskId: 't2',
+      kind: 'no_progress',
+      reason: '10 分钟没进展',
+      command: 'npm test',
+      tailOutput: '最后一段输出',
+    });
+    expect(String(base['text'])).toContain('预警：任务 t2');
+  });
+
   it('task_wait_batch：等一批时来一条无编号 queue_low，记进通知栏且不当成交回', async () => {
     let now = START;
     let queries = 0;

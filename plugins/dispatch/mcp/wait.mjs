@@ -482,6 +482,7 @@ const STREAM_EVENT_KINDS = Object.freeze({
   requeued: '换人',
   stuck: '卡住',
   lost: '失联',
+  watch_alert: '预警',
 });
 
 function streamText(value) {
@@ -760,10 +761,11 @@ export async function openStreamWatch({ env = process.env, reporter } = {}) {
     if (target === null) return null;
     const net = await import('node:net');
     const noticeEvent = contracts.TASK_MCP_PUSH_DISPATCH_NOTICE ?? 'dispatch_notice';
+    const watchEvent = contracts.TASK_MCP_PUSH_WATCH_ALERT ?? 'watch_alert';
     return await contracts.openTaskMcpPushStream({
       ...target,
       taskId: '',
-      events: [contracts.TASK_MCP_PUSH_TASK_CHANGED ?? 'task_changed', noticeEvent],
+      events: [contracts.TASK_MCP_PUSH_TASK_CHANGED ?? 'task_changed', noticeEvent, watchEvent],
       createConnection: (pipePath) => {
         const socket = net.createConnection(pipePath);
         if (reporter !== undefined) {
@@ -775,6 +777,17 @@ export async function openStreamWatch({ env = process.env, reporter } = {}) {
             for (const line of lines) {
               const frame = readPushFrame(contracts, line);
               if (frame === null || !contracts.isTaskMcpPushFrame(frame)) continue;
+              if (frame.push === watchEvent) {
+                const payload = isRecord(frame.payload) ? frame.payload : {};
+                reporter.notices.push({
+                  kind: 'watch_alert',
+                  status: 'warning',
+                  message: streamText(payload['detail'] || payload['message']) || '看门狗预警',
+                  taskId: streamText(payload['taskId']),
+                  at: typeof payload['at'] === 'number' ? payload['at'] : Date.now(),
+                });
+                continue;
+              }
               if (frame.push !== noticeEvent) continue;
               const notice = contracts.parseTaskMcpDispatchNoticePayload(frame.payload);
               if (notice !== null) reporter.notices.push(notice);

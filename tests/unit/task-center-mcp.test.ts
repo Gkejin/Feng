@@ -220,6 +220,45 @@ describe('任务中心的 MCP 工具', () => {
     expect(executor).not.toContain('task_resume');
   });
 
+  it('看门狗处置只给主会话：调度调 task_watch_decision 原样带到任务中心', async () => {
+    const executorTools = await listed(
+      await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
+    );
+    expect(executorTools).not.toContain('task_watch_decision');
+    const schedulerTools = await listed(await ready({ sendCommand: () => Promise.resolve({}) }));
+    expect(schedulerTools).toContain('task_watch_decision');
+    const fake = bridge(() => ({ ok: true, error: '' }));
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const reply = await call(server, 'task_watch_decision', {
+      taskId: 't7',
+      decision: 'continue',
+      extendMs: 60000,
+      guidance: '继续跑',
+      requeue: false,
+      reason: '先看十分钟',
+    });
+    expect(fake.sent[0]).toMatchObject({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: {
+        op: 'center',
+        action: 'watchDecision',
+        actor: { role: 'scheduler', memberId: 'main-brain' },
+        input: {
+          taskId: 't7',
+          decision: 'continue',
+          extendMs: 60000,
+          guidance: '继续跑',
+          requeue: false,
+          reason: '先看十分钟',
+        },
+      },
+    });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect(value).toMatchObject({ ok: true });
+    expect(reply.result?.isError).toBe(false);
+  });
+
   it('开关的名字统一叫关闭／打开自动派给成员', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({}) });
     const result = (await server.handleMessage({
@@ -1128,7 +1167,7 @@ describe('task_wait 等交回', () => {
     );
   });
 
-  it('等的任务被 sweep 标失联时当场返回状态和原因', async () => {
+  it('等的任务被 sweep 报看门狗预警时当场返回预警现场', async () => {
     const taskId = 't-wait-lost';
     const clk = clock();
     const start = clk.now();
@@ -1143,16 +1182,20 @@ describe('task_wait 等交回', () => {
     };
     const reply = await waitCall(() => Promise.resolve(boardState(task)), clk, { taskId });
     const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
-    expect(value).toMatchObject({
+    expect(value).toMatchObject({ taskId, returned: false, status: 'claimed' });
+    // sweep 只报预警不改状态：租约超时当场唤醒，返回里带齐预警现场。
+    expect(Number(value['waitedMinutes'])).toBeLessThan(5);
+    const watchAlert = (value as unknown as { watchAlert?: Rpc }).watchAlert ?? {};
+    expect(watchAlert).toMatchObject({
       taskId,
-      returned: false,
-      status: 'lost',
-      statusLabel: '失联',
-      reason: 'feng 30 分钟没动静，标失联、放开文件',
+      kind: 'lease_expired',
+      reason: 'lease_expired',
+      detail: 'feng 30 分钟没动静，请上级定夺',
+      stuckReason: 'lease_expired',
     });
     expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
-    expect(String(value.text)).toContain('失联');
-    expect(String(value.text)).toContain('feng 30 分钟没动静，标失联、放开文件');
+    expect(String(value.text)).toContain('预警：任务 t-wait-lost');
+    expect(String(value.text)).toContain('feng 30 分钟没动静');
     expect(reply.result?.isError).toBe(false);
   });
 
@@ -1769,6 +1812,61 @@ describe('task_events 挂着等要紧动静', () => {
       kind: '换人',
       text: '「导出资料」Marvis 起不来，已放回队里换人重派',
     });
+  });
+
+  it('推来 watch_alert 就返回：预警带齐任务号、类型、卡住原因、命令和尾输出', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    const frames = [
+      {
+        push: 'watch_alert',
+        payload: {
+          taskId: 't9',
+          kind: 'verify_timeout',
+          reason: '验收命令超时',
+          detail: '验收命令 12 分钟没跑完，未强杀进程',
+          stuckReason: '验收命令跑不完',
+          command: ['npx', 'pnpm', 'verify'],
+          tailOutput: '最后一行输出',
+          at: start + 1000,
+        },
+      },
+    ];
+    let index = 0;
+    const server = await ready({
+      sendCommand: () => Promise.resolve({ states: {} }),
+      now: clk.now,
+      // sleep 永不返回：只有预警帧能把这趟等结束。
+      sleep: () => new Promise<void>(() => undefined),
+      pushStream: () => ({
+        next: () => Promise.resolve(frames[index++]),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { timeoutSeconds: 60 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    const events = value['events'] as Rpc[];
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ taskId: 't9', kind: '预警' });
+    const first = events[0]!;
+    expect(first['watchAlert']).toMatchObject({
+      taskId: 't9',
+      kind: 'verify_timeout',
+      reason: '验收命令超时',
+      stuckReason: '验收命令跑不完',
+      command: 'npx pnpm verify',
+      tailOutput: '最后一行输出',
+    });
+    const text = String(first.text);
+    for (const part of [
+      't9',
+      'verify_timeout',
+      '验收命令超时',
+      'npx pnpm verify',
+      '最后一行输出',
+    ]) {
+      expect(text).toContain(part);
+    }
   });
 
   it('按 taskIds 过滤：不相关的推送不返回，等到相关的才回来', async () => {

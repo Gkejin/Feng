@@ -19,7 +19,7 @@ import {
 } from './wait.mjs';
 
 /** 等交回时订的推送：状态变化和派活通知都要；通知正文从连接帧里自己抄。 */
-const WAIT_PUSH_EVENTS = Object.freeze(['task_changed', 'dispatch_notice']);
+const WAIT_PUSH_EVENTS = Object.freeze(['task_changed', 'dispatch_notice', 'watch_alert']);
 
 export const SUPPORTED_PROTOCOL_VERSION = '2025-06-18';
 
@@ -48,6 +48,7 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_list',
   'task_pause',
   'task_resume',
+  'task_watch_decision',
   'task_approve',
 ]);
 /** 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 */
@@ -402,6 +403,32 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'task_watch_decision',
+    title: '看门狗处置',
+    description:
+      '看门狗只报预警不替你收进程：收到 watch_alert 后用它定夺。continue 接着做并顺延重复提醒（extendMs 默认 10 分钟），stop_command 只停命令，stop_session 停会话；guidance 写给人看的下一步，停会话可带 requeue 放回去重排，reason 写处置理由。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string', description: '报预警的任务编号' },
+        decision: {
+          type: 'string',
+          enum: ['continue', 'stop_command', 'stop_session'],
+          description: 'continue 接着做；stop_command 停命令；stop_session 停会话',
+        },
+        extendMs: {
+          type: 'number',
+          minimum: 1,
+          description: 'continue 的顺延毫秒数，默认 10 分钟',
+        },
+        guidance: { type: 'string', description: '给成员的下一步交代' },
+        requeue: { type: 'boolean', description: '停会话时放回去重排；默认不放' },
+        reason: { type: 'string', description: '为什么这么处置' },
+      },
+      required: ['taskId', 'decision'],
+    },
+  },
+  {
     name: 'task_card',
     title: '看任务卡',
     description:
@@ -704,6 +731,7 @@ const CENTER_ACTIONS = {
   task_process_exited: 'processExited',
   task_pause: 'pause',
   task_resume: 'resume',
+  task_watch_decision: 'watchDecision',
   task_propose: 'propose',
   task_approve: 'approveProposal',
   commander_take: 'commanderTake',
@@ -712,6 +740,97 @@ const CENTER_ACTIONS = {
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function textValue(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 预警里的命令可能是数组，也可能是敲命令的那个人写的一串。 */
+function commandTextOf(value) {
+  if (Array.isArray(value))
+    return value
+      .map((item) => textValue(item))
+      .filter((item) => item !== '')
+      .join(' ');
+  return textValue(value);
+}
+
+/** watch_alert 的现场：任务号、预警类型、卡住原因、命令、尾输出都带齐，不让上级回头再查一趟。 */
+function watchAlertSummaryOf({ frame = null, task = null, event = null, now = 0 } = {}) {
+  const payload = isRecord(frame?.payload) ? frame.payload : {};
+  const claimAlert = isRecord(task?.claim?.watchAlert) ? task.claim.watchAlert : {};
+  const recorded = isRecord(event) ? event : {};
+  const frameKind = textValue(payload['kind']) === 'watch_alert' ? '' : textValue(payload['kind']);
+  const atValue = payload['at'] ?? recorded['at'] ?? claimAlert['notifiedAt'] ?? now;
+  return {
+    taskId: textValue(payload['taskId']) || textValue(recorded['taskId']) || textValue(task?.id),
+    kind: textValue(payload['alertKind']) || textValue(claimAlert['kind']) || frameKind || 'watch',
+    reason:
+      textValue(payload['reason']) ||
+      textValue(claimAlert['reason']) ||
+      textValue(task?.stuckReason) ||
+      '没报原因',
+    detail:
+      textValue(payload['detail']) ||
+      textValue(payload['message']) ||
+      textValue(claimAlert['detail']) ||
+      textValue(recorded['text']) ||
+      '看门狗预警，请上级定夺',
+    stuckReason:
+      textValue(payload['stuckReason']) ||
+      textValue(task?.stuckReason) ||
+      textValue(claimAlert['reason']),
+    command: commandTextOf(payload['command'] ?? claimAlert['command']),
+    tailOutput: textValue(payload['tailOutput'] ?? claimAlert['tailOutput']),
+    at: typeof atValue === 'number' ? new Date(atValue).toISOString() : textValue(atValue),
+  };
+}
+
+function watchAlertLine(alert) {
+  const parts = [
+    '预警：任务 ' + (alert.taskId || '未知'),
+    '类型 ' + (alert.kind || 'watch'),
+    '原因 ' + (alert.reason || alert.stuckReason || '没报原因'),
+    '命令 ' + (alert.command || '没记录'),
+    '尾输出 ' + (alert.tailOutput || '没记录'),
+  ];
+  if (alert.stuckReason !== '') parts.push('卡住原因 ' + alert.stuckReason);
+  return parts.join('，') + (alert.detail ? '\n现场：' + alert.detail : '');
+}
+
+function isWatchAlertFrame(frame) {
+  return (
+    isRecord(frame) &&
+    (frame.push === 'watch_alert' ||
+      (frame.push === 'dispatch_notice' &&
+        isRecord(frame.payload) &&
+        textValue(frame.payload['kind']) === 'watch_alert'))
+  );
+}
+
+/** 从任务中心状态快照里挑一条没报过的 watch_alert，最新的优先。 */
+function watchAlertFromCenter(center, taskIds, seen, now) {
+  const wanted = taskIds.length === 0 ? null : new Set(taskIds);
+  const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
+  const tasksById = new Map(
+    tasks
+      .filter((task) => isRecord(task) && typeof task.id === 'string')
+      .map((task) => [task.id, task]),
+  );
+  const events = Array.isArray(center?.events) ? center.events : [];
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (!isRecord(event) || event.kind !== 'watch_alert') continue;
+    const taskId = textValue(event.taskId);
+    if (wanted !== null && !wanted.has(taskId)) continue;
+    const key = [taskId, textValue(event.kind), event.at, textValue(event.text)].join('|');
+    if (seen.has(key)) continue;
+    if (typeof seen.add === 'function') seen.add(key);
+    else seen.set(key, true);
+    return watchAlertSummaryOf({ task: tasksById.get(taskId) ?? null, event, now });
+  }
+  return null;
 }
 
 /** 从任务中心状态快照里读在岗记录，回给调度工具一句人话；没有就是空岗。 */
@@ -1490,13 +1609,25 @@ export function createMcpServer(options = {}) {
     return { value: { error: '管家没回话：管家插件可能没开，或者体检还没跑完' }, isError: true };
   }
 
-  /** 等的期间收到的派活通知：一帧一条，重复帧只记一次；没有编号的队列提醒也收。 */
-  function createWaitNotices() {
+  /** 等的期间收到的派活通知和看门狗预警：一帧一条，重复帧只记一次；没有编号的队列提醒也收。 */
+  function createWaitNotices(onWatchAlert = null) {
     const list = [];
     const seen = new Set();
+    const alerts = [];
+    const alertSeen = new Set();
     return {
       add(frame) {
-        if (!isRecord(frame) || frame.push !== 'dispatch_notice') return;
+        if (!isRecord(frame)) return;
+        if (isWatchAlertFrame(frame)) {
+          const alert = watchAlertSummaryOf({ frame });
+          const key = [alert.taskId, alert.kind, alert.detail, alert.at].join('|');
+          if (!alertSeen.has(key)) {
+            alertSeen.add(key);
+            alerts.push(alert);
+            if (typeof onWatchAlert === 'function') onWatchAlert(alert);
+          }
+        }
+        if (frame.push !== 'dispatch_notice') return;
         const payload = isRecord(frame.payload) ? frame.payload : {};
         const kind = typeof payload.kind === 'string' ? payload.kind : '';
         const message = typeof payload.message === 'string' ? payload.message : '';
@@ -1515,6 +1646,9 @@ export function createMcpServer(options = {}) {
       },
       value() {
         return list.map((notice) => ({ ...notice }));
+      },
+      alerts() {
+        return alerts.map((alert) => ({ ...alert }));
       },
     };
   }
@@ -1545,6 +1679,7 @@ export function createMcpServer(options = {}) {
     const events = [
       contracts?.TASK_MCP_PUSH_TASK_CHANGED ?? WAIT_PUSH_EVENTS[0],
       contracts?.TASK_MCP_PUSH_DISPATCH_NOTICE ?? WAIT_PUSH_EVENTS[1],
+      WAIT_PUSH_EVENTS[2],
     ];
     let createConnection;
     if (contracts !== null) {
@@ -1567,7 +1702,8 @@ export function createMcpServer(options = {}) {
               }
               if (frame === null || frame === undefined || !contracts.isTaskMcpPushFrame(frame))
                 continue;
-              if (frame.push === noticeEvent) notices.add(frame);
+              if (frame.push === noticeEvent || frame.push === WAIT_PUSH_EVENTS[2])
+                notices.add(frame);
             }
           });
           return socket;
@@ -1602,8 +1738,13 @@ export function createMcpServer(options = {}) {
     });
     const eventStatus = '__wait_event__';
     let eventHit = null;
+    let alertHit = null;
+    let alertStatus = null;
+    let alertFromPush = false;
     let lastDoing = null;
     const seen = answeredWaitEvents.get(taskId) ?? new Set();
+    // 预警先记待定：只有确认任务还值得上级定夺时才叫醒，失联/交回仍按原状态判。
+    const pendingWatchAlerts = new Map();
     if (answeredWaitEvents.has(taskId) === false) answeredWaitEvents.set(taskId, seen);
     const durationText = (ms) =>
       ms >= 60_000 ? Math.round(ms / 60_000) + ' 分钟' : Math.max(1, Math.round(ms / 1000)) + ' 秒';
@@ -1627,6 +1768,23 @@ export function createMcpServer(options = {}) {
           center.events = [...(Array.isArray(center.events) ? center.events : []), ...swept.events];
         }
         const current = tasks.get(taskId);
+        const currentStatus = isRecord(current) ? String(current.status ?? '') : '';
+        if (alertHit === null) {
+          const found = watchAlertFromCenter(center, [taskId], pendingWatchAlerts, waitNow());
+          if (found !== null) {
+            alertHit = found;
+            alertStatus = currentStatus;
+            if (isRecord(current)) current.status = eventStatus;
+          }
+        }
+        if (alertHit === null && alertFromPush) {
+          const pushed = pendingWatchAlerts.get(taskId);
+          if (pushed !== undefined) {
+            alertHit = pushed;
+            alertStatus = currentStatus;
+            if (isRecord(current)) current.status = eventStatus;
+          }
+        }
         const claim = isRecord(current?.claim) ? current.claim : null;
         const doing = typeof claim?.doing === 'string' && claim.doing !== '' ? claim.doing : '';
         if (doing !== '') {
@@ -1668,7 +1826,13 @@ export function createMcpServer(options = {}) {
     // 结束态：交回类加上无响应、卡住，再加事件哨兵，看到就当场回来，不用等超时。
     const endStatuses = Object.freeze([...WAIT_STOP_STATUSES, 'lost', 'stuck', eventStatus]);
     // 订阅管道推送：状态一变就叫醒，15 秒那一拍只当兜底；订阅不上照旧按间隔查。
-    const notices = createWaitNotices();
+    const notices = createWaitNotices((alert) => {
+      if (alert.taskId !== '' && alert.taskId !== taskId) return;
+      if (alertHit === null && (alert.kind || '') !== '' && (alert.detail || '') !== '') {
+        alertFromPush = true;
+        pendingWatchAlerts.set(taskId, alert);
+      }
+    });
     let pushes = null;
     if (openPushStream !== null) {
       try {
@@ -1698,6 +1862,10 @@ export function createMcpServer(options = {}) {
     if (eventHit !== null) {
       result.status = eventHit.status;
       if (isRecord(result.task)) result.task.status = eventHit.status;
+    }
+    if (alertStatus !== null && result.status === eventStatus) {
+      result.status = alertStatus;
+      if (isRecord(result.task)) result.task.status = alertStatus;
     }
     const status = result.status;
     const trouble = status === 'lost' || status === 'stuck';
@@ -1756,6 +1924,7 @@ export function createMcpServer(options = {}) {
       ...(typeof lastProgressAt === 'number'
         ? { lastProgressAt: new Date(lastProgressAt).toISOString() }
         : {}),
+      ...(alertHit === null ? {} : { watchAlert: { ...alertHit } }),
       notices: notices.value(),
       waitedMinutes: Math.round((result.waitedMs ?? 0) / 60_000),
       ...(result.activity !== null
@@ -1786,7 +1955,8 @@ export function createMcpServer(options = {}) {
             '\n记录：' +
             eventHit.text +
             '\n' +
-            doingLine),
+            doingLine) +
+        (alertHit === null ? '' : '\n' + watchAlertLine(alertHit)),
     };
     return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
   }
@@ -1810,7 +1980,30 @@ export function createMcpServer(options = {}) {
     }
     const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
     // 一条推送订阅整批共用，和命令行 --batch 一样；订阅不上（老版本的风、单测）就退回按间隔查。
-    const notices = createWaitNotices();
+    let alertHit = null;
+    let wakeAlert = () => undefined;
+    const alertInterrupt = new Promise((resolveAlert) => {
+      wakeAlert = resolveAlert;
+    });
+    const seenWatchAlerts = new Set();
+    const notices = createWaitNotices((alert) => {
+      if (alertHit !== null) return;
+      if (alert.taskId !== '' && !taskIds.includes(alert.taskId)) return;
+      alertHit = alert;
+      wakeAlert({ kind: 'interrupted', reason: 'watch_alert' });
+    });
+    const sendWithWatch = async (command) => {
+      const reply = await sendCommand(command);
+      if (alertHit === null) {
+        const center = reply?.states?.['task-board/state']?.state?.center;
+        const found = watchAlertFromCenter(center, taskIds, seenWatchAlerts, waitNow());
+        if (found !== null) {
+          alertHit = found;
+          wakeAlert({ kind: 'interrupted', reason: 'watch_alert' });
+        }
+      }
+      return reply;
+    };
     let pushes = null;
     if (openPushStream !== null) {
       try {
@@ -1826,13 +2019,31 @@ export function createMcpServer(options = {}) {
         taskIds,
         timeoutMs: maxMinutes * 60_000,
         everyMs: WAIT_EVERY_MS,
-        sendCommand,
+        sendCommand: sendWithWatch,
         pushes,
+        interrupts: alertInterrupt,
         sleep: waitSleep,
         now: waitNow,
       });
     } finally {
       if (pushes !== null && typeof pushes.close === 'function') pushes.close();
+    }
+    if (alertHit !== null) {
+      return {
+        value: {
+          taskIds,
+          returned: false,
+          code: result.code,
+          verdict: 'watch_alert',
+          watchAlert: { ...alertHit },
+          notices: notices.value(),
+          text:
+            watchAlertLine(alertHit) +
+            '\n' +
+            (typeof result.output === 'string' ? result.output : ''),
+        },
+        isError: false,
+      };
     }
     const verdict = isRecord(result.verdict) ? result.verdict : {};
     const kind = typeof verdict['kind'] === 'string' ? verdict['kind'] : '';
@@ -1909,7 +2120,24 @@ export function createMcpServer(options = {}) {
       let eventKind = EVENT_KIND_OF_STATUS[status] ?? '';
       let text = '';
       let at = now;
-      if (eventKind !== '') {
+      let watchAlert = null;
+      const taskEvents = Array.isArray(center?.events) ? center.events : [];
+      for (let i = taskEvents.length - 1; i >= 0; i -= 1) {
+        const candidate = taskEvents[i];
+        if (
+          !isRecord(candidate) ||
+          candidate.kind !== 'watch_alert' ||
+          textValue(candidate.taskId) !== taskId
+        )
+          continue;
+        watchAlert = watchAlertSummaryOf({ task, event: candidate, now });
+        at = typeof candidate.at === 'number' ? candidate.at : now;
+        break;
+      }
+      if (watchAlert !== null) {
+        eventKind = '预警';
+        text = watchAlertLine(watchAlert);
+      } else if (eventKind !== '') {
         const note = task.review?.note;
         text = typeof note === 'string' && note !== '' ? note : statusText(status);
         at = typeof task.updatedAt === 'number' ? task.updatedAt : now;
@@ -1932,6 +2160,7 @@ export function createMcpServer(options = {}) {
         kind: eventKind,
         text,
         at: new Date(at).toISOString(),
+        ...(watchAlert === null ? {} : { watchAlert }),
       });
     }
     return found;
@@ -1939,7 +2168,20 @@ export function createMcpServer(options = {}) {
 
   /** 把一帧推送摊成事件：dispatch_notice 自带正文；task_changed 只有编号，正文回头查任务中心补。 */
   function eventFromFrame(frame, taskIds) {
-    if (!isRecord(frame) || frame.push !== 'dispatch_notice') return null;
+    if (!isRecord(frame)) return null;
+    if (isWatchAlertFrame(frame)) {
+      const alert = watchAlertSummaryOf({ frame });
+      if (alert.taskId !== '' && taskIds.length > 0 && !taskIds.includes(alert.taskId)) return null;
+      return {
+        taskId: alert.taskId,
+        title: alert.taskId,
+        kind: '预警',
+        text: watchAlertLine(alert),
+        at: alert.at,
+        watchAlert: alert,
+      };
+    }
+    if (frame.push !== 'dispatch_notice') return null;
     const payload = isRecord(frame.payload) ? frame.payload : {};
     const taskId = typeof payload.taskId === 'string' ? payload.taskId : '';
     if (taskId !== '' && taskIds.length > 0 && !taskIds.includes(taskId)) return null;
@@ -1965,14 +2207,16 @@ export function createMcpServer(options = {}) {
     const timeoutSeconds = positiveNumber(args['timeoutSeconds'], EVENTS_TIMEOUT_SEC);
     const startedAt = waitNow();
     const deadline = startedAt + timeoutSeconds * 1000;
+    const notices = createWaitNotices();
     let pushes = null;
     if (openPushStream !== null) {
       try {
-        pushes = await openPushStream('');
+        pushes = await openPushStream('', notices);
       } catch {
         pushes = null;
       }
     }
+    pushes = watchWaitNotices(pushes, notices);
     const events = [];
     const seen = new Set();
     try {
@@ -1993,11 +2237,30 @@ export function createMcpServer(options = {}) {
         // 这一帧要是派活通知就自带正文，直接摊成事件。
         const fromFrame = eventFromFrame(frame, taskIds);
         if (fromFrame !== null) {
-          const key = fromFrame.taskId + '|' + fromFrame.kind + '|' + fromFrame.at;
+          const frameAlert = isRecord(fromFrame['watchAlert']) ? fromFrame['watchAlert'] : null;
+          const key =
+            fromFrame.kind === '预警' && frameAlert !== null
+              ? frameAlert.taskId + '|预警|' + frameAlert.at + '|' + frameAlert.detail
+              : fromFrame.taskId + '|' + fromFrame.kind + '|' + fromFrame.at;
           if (!seen.has(key)) {
             seen.add(key);
             events.push(fromFrame);
           }
+        }
+        for (const alert of notices.alerts()) {
+          if (alert.taskId !== '' && taskIds.length > 0 && !taskIds.includes(alert.taskId))
+            continue;
+          const key = alert.taskId + '|预警|' + alert.at + '|' + alert.detail;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          events.push({
+            taskId: alert.taskId,
+            title: alert.taskId,
+            kind: '预警',
+            text: watchAlertLine(alert),
+            at: alert.at,
+            watchAlert: { ...alert },
+          });
         }
         if (events.length === 0) {
           // 光有 task_changed 叫醒还不够：回头查一趟任务中心，把到了终态的活补成事件。
