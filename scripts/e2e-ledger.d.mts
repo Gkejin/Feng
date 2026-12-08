@@ -17,11 +17,30 @@ export function pending(prints: ReadonlyMap<string, string>, ledger: Ledger): st
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
 export function summaryMarkdown(ledger: Ledger, prints: ReadonlyMap<string, string>): string;
+export interface BasePipeEnsureOptions {
+  dataRoot: string;
+  repoRoot: string;
+  env: Record<string, string | undefined>;
+  timeoutMs: number;
+  launch: () => { exitCode: number; kill(): void };
+}
+export function taskCenterToken(options: {
+  dataRoot?: string;
+  repoRoot?: string;
+  env?: Record<string, string | undefined>;
+  ensureBasePipeAddress: (
+    options: BasePipeEnsureOptions,
+  ) => Promise<{ address: { token: string } } | null>;
+}): Promise<string>;
 export interface RepairCard {
   title: string;
   repoPath: string;
   writeScope: string[];
   verify: string;
+  goal: string;
+  steps: string[];
+  pinnedMember: string;
+  taskType: string;
   heavy: boolean;
   notes: string;
   stopWhen?: string;
@@ -34,7 +53,11 @@ export function cardsToPublish(
   ledger: Ledger,
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
   root: string,
-  existingTasks?: ReadonlyArray<{ title: string; status?: string }>,
+  existingTasks?: ReadonlyArray<{
+    title?: string;
+    status?: string;
+    writeScope?: string[] | string;
+  }>,
 ): RepairCard[];
 export function runChuKa(options: {
   root: string;

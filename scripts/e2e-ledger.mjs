@@ -10,7 +10,9 @@
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
  *   node scripts/e2e-ledger.mjs 跑 [--分片 2/5] [文件名…]   只跑待测的那些（给了文件名就只在这几个里挑），跑完记进账本
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
- *   node scripts/e2e-ledger.mjs 出卡 [--只列]     给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）
+ *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
+ *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
+ *                                              连任务中心认 FENG_DATA_DIR 或 --数据，从那里读基座令牌
  *
  * 账本放 docs/测试状态/账本.json，跟着仓库走；docs/ 的改动不算进任何指纹，记账不会让别的测试失效。
  */
@@ -256,45 +258,123 @@ function shardOf(list, arg) {
   return list.filter((_, i) => i % total === index - 1);
 }
 
+const MAX_PER_CARD = 4;
+const STOP_WHEN = '根因在写范围外的产品代码';
+
+function groupKeyOf(spec, declarations) {
+  const covers = declarations.get(spec);
+  return covers === ALL || !Array.isArray(covers) ? ALL : (covers[0] ?? '');
+}
+
+function inFlightMentions(task, spec) {
+  const title = typeof task?.title === 'string' ? task.title : '';
+  const scope = task?.writeScope ?? task?.write_scope ?? task?.scope ?? [];
+  const text = Array.isArray(scope) ? scope.join(' ') : typeof scope === 'string' ? scope : '';
+  return title.includes(spec) || text.includes(spec);
+}
+
+function oneCard(specs, ledger, root) {
+  const joined = specs.join('、');
+  const spaced = specs.join(' ');
+  const notes = [
+    ...specs.map((spec) => {
+      const entry = ledger.specs[spec] ?? {};
+      return `账本记没过：${spec}，提交 ${entry.commit ?? ''}，时间 ${entry.at ?? ''}`;
+    }),
+    '不改 tests/e2e/visual.spec.ts 和视觉基线',
+    '不用 git stash/reset/checkout',
+  ].join('\n');
+  return {
+    title: `修端到端：${joined}`,
+    repoPath: root,
+    writeScope: [...specs],
+    verify: `npx playwright test --config config/playwright.config.ts ${spaced}`,
+    goal: '这几套在当前主线单跑全过；先判失败是测试跟不上已有意改过的产品，还是产品坏了',
+    steps: [
+      '副本里没有编好的产物，先 npx pnpm build',
+      `单跑复现：npx playwright test --config config/playwright.config.ts ${spaced}`,
+      '对照产品代码和 git log 判断：是测试跟不上已有意改过的产品，还是产品坏了',
+      '测试跟不上就改测试；产品坏了停下交回，写清文件、行号、怎么坏、建议怎么改',
+      `全过后跑 node scripts/e2e-ledger.mjs 跑 ${spaced} 记账，按路径提交改过的测试和 docs/测试状态/ 两份`,
+    ],
+    stopWhen: STOP_WHEN,
+    pinnedMember: 'feng',
+    taskType: '测试',
+    heavy: true,
+    notes,
+  };
+}
+
 /**
- * 账本里没过、且任务中心没有在途修复卡的端到端，各出一张修复卡。
- * existingTasks 是 task_list 回的任务：同标题、状态非 accepted/cancelled 的算在途，挡住不重复发。
+ * 账本里没过、且任务中心没有在途修复卡的端到端，按覆盖范围第一条归组出卡。
+ * 在途判断看在途卡的标题或写范围里有没有这套测试文件；每组最多 MAX_PER_CARD 套一张卡。
  */
 export function cardsToPublish(ledger, declarations, root, existingTasks = []) {
   const ended = new Set(['accepted', 'cancelled']);
-  const busy = new Set(
-    (Array.isArray(existingTasks) ? existingTasks : [])
-      .filter((task) => typeof task?.title === 'string' && !ended.has(task.status))
-      .map((task) => task.title),
+  const inFlight = (Array.isArray(existingTasks) ? existingTasks : []).filter(
+    (task) => task && !ended.has(task.status),
   );
+  const failed = Object.keys(ledger.specs ?? {})
+    .filter((spec) => ledger.specs[spec]?.result === '没过')
+    .sort();
+  const free = failed.filter((spec) => !inFlight.some((task) => inFlightMentions(task, spec)));
+  const groups = new Map();
+  for (const spec of free) {
+    const key = groupKeyOf(spec, declarations);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(spec);
+  }
   const cards = [];
-  for (const spec of Object.keys(ledger.specs ?? {}).sort()) {
-    const entry = ledger.specs[spec];
-    if (entry === undefined || entry.result !== '没过') continue;
-    const title = `修端到端：${spec}`;
-    if (busy.has(title)) continue;
-    const covers = declarations.get(spec);
-    const all = covers === ALL;
-    cards.push({
-      title,
-      repoPath: root,
-      writeScope: [spec, ...(all || !Array.isArray(covers) ? [] : covers)],
-      verify: `npx playwright test --config config/playwright.config.ts ${spec}`,
-      heavy: true,
-      notes: `账本记没过：提交 ${entry.commit ?? ''}，时间 ${entry.at ?? ''}`,
-      ...(all ? { stopWhen: '根因在写范围外就停下交回写明在哪' } : {}),
-    });
+  for (const specs of groups.values()) {
+    for (let i = 0; i < specs.length; i += MAX_PER_CARD) {
+      cards.push(oneCard(specs.slice(i, i + MAX_PER_CARD), ledger, root));
+    }
   }
   return cards;
 }
 
+/**
+ * 从基座地址文件取任务中心的管道令牌；数据文件夹只认传进来的 dataRoot，不写死本机路径。
+ * ensureBasePipeAddress 注入进来好让单测用假地址文件；真跑传 @feng/contracts 那份。
+ */
+export async function taskCenterToken({ dataRoot, repoRoot, env, ensureBasePipeAddress }) {
+  const dir = (dataRoot ?? '').trim();
+  if (dir === '') throw new Error('要连任务中心，给 FENG_DATA_DIR');
+  if (typeof ensureBasePipeAddress !== 'function') throw new Error('拿不到基座地址助手');
+  const access = await ensureBasePipeAddress({
+    dataRoot: dir,
+    repoRoot,
+    env,
+    timeoutMs: 15_000,
+    // 只连正在跑的风，不自己拉起开发版后台：给一个当场退出的空进程。
+    launch: () => ({ exitCode: 1, kill() {} }),
+  });
+  if (
+    access === null ||
+    typeof access?.address?.token !== 'string' ||
+    access.address.token === ''
+  ) {
+    throw new Error('基座地址文件里没有令牌，连不上任务中心');
+  }
+  return access.address.token;
+}
+
 /** 连任务中心管道，包成 list/publish 客户端：协议和命令构造都复用现成的 MCP 服务。 */
-async function taskCenterClient() {
-  const [{ createMcpServer }, { connectPipeBridge, defaultTaskMcpPipePath }] = await Promise.all([
-    import('../plugins/dispatch/mcp/core.mjs'),
-    import('../plugins/dispatch/mcp/server.mjs'),
-  ]);
-  const bridge = await connectPipeBridge(await defaultTaskMcpPipePath());
+async function taskCenterClient(dataRoot, root) {
+  const [{ createMcpServer }, { connectPipeBridge }, { ensureBasePipeAddress }] = await Promise.all(
+    [
+      import('../plugins/dispatch/mcp/core.mjs'),
+      import('../plugins/dispatch/mcp/server.mjs'),
+      import('@feng/contracts'),
+    ],
+  );
+  const token = await taskCenterToken({
+    dataRoot,
+    repoRoot: root,
+    env: process.env,
+    ensureBasePipeAddress,
+  });
+  const bridge = await connectPipeBridge(undefined, null, token);
   const server = createMcpServer({ sendCommand: (command) => bridge.sendCommand(command) });
   await server.handleMessage({
     jsonrpc: '2.0',
@@ -365,11 +445,17 @@ async function main() {
   const root = ROOT;
   if (command === '出卡') {
     const listOnly = rest.includes('--只列');
+    const dataAt = rest.indexOf('--数据');
+    const dataRoot = (
+      (dataAt >= 0 ? rest[dataAt + 1] : undefined) ??
+      process.env.FENG_DATA_DIR ??
+      ''
+    ).trim();
     const ledger = readLedger(root);
     const { declarations } = readDeclarations(root);
     let client = null;
     try {
-      client = await taskCenterClient();
+      client = await taskCenterClient(dataRoot, root);
     } catch (error) {
       if (!listOnly) throw error;
       console.error(

@@ -5,6 +5,7 @@ import {
   pending,
   resultsFromReport,
   runChuKa,
+  taskCenterToken,
   type Ledger,
   type RepairCard,
   type TaskClient,
@@ -29,7 +30,6 @@ describe('测过账本的指纹', () => {
     const after = fingerprints(new Map([...base, ['docs/x.md', 'x2']]), declarations);
     expect(after).toEqual(before);
   });
-
   it('改别的插件只让登记了「全部」的失效', () => {
     const before = fingerprints(base, declarations);
     const after = fingerprints(
@@ -39,7 +39,6 @@ describe('测过账本的指纹', () => {
     expect(after.get('tests/e2e/a.spec.ts')).toBe(before.get('tests/e2e/a.spec.ts'));
     expect(after.get('tests/e2e/b.spec.ts')).not.toBe(before.get('tests/e2e/b.spec.ts'));
   });
-
   it('改登记的那块、人人都用的代码或测试文件本身，都让它失效', () => {
     const before = fingerprints(base, declarations).get('tests/e2e/a.spec.ts');
     for (const [file, hash] of [
@@ -51,7 +50,6 @@ describe('测过账本的指纹', () => {
       expect(after.get('tests/e2e/a.spec.ts')).not.toBe(before);
     }
   });
-
   it('只挑没记过、没过、指纹变了的', () => {
     const prints = fingerprints(base, declarations);
     const fingerprint = prints.get('tests/e2e/a.spec.ts') ?? '';
@@ -60,7 +58,6 @@ describe('测过账本的指纹', () => {
     ledger.specs['tests/e2e/a.spec.ts'] = { result: '没过', fingerprint };
     expect(pending(prints, ledger)).toEqual(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts']);
   });
-
   it('报告里一个文件有一条失败就算没过', () => {
     const byFile = resultsFromReport({
       suites: [
@@ -100,8 +97,7 @@ describe('没过端到端出修复卡', () => {
     ['tests/e2e/b.spec.ts', '全部'],
     ['tests/e2e/c.spec.ts', '全部'],
   ]);
-
-  it('只给没过且没在途同标题卡的出卡，字段照登记写', () => {
+  it('只给没过且没在途修复卡的出卡，写范围只有测试文件，字段照登记写', () => {
     const cards = cardsToPublish(ledger, decl, 'D:/repo');
     expect(cards.map((card) => card.title)).toEqual([
       '修端到端：tests/e2e/a.spec.ts',
@@ -109,24 +105,45 @@ describe('没过端到端出修复卡', () => {
     ]);
     expect(cards[0]).toMatchObject({
       repoPath: 'D:/repo',
-      writeScope: ['tests/e2e/a.spec.ts', 'plugins/dispatch'],
+      writeScope: ['tests/e2e/a.spec.ts'],
       verify: 'npx playwright test --config config/playwright.config.ts tests/e2e/a.spec.ts',
+      goal: '这几套在当前主线单跑全过；先判失败是测试跟不上已有意改过的产品，还是产品坏了',
+      pinnedMember: 'feng',
+      taskType: '测试',
       heavy: true,
+      stopWhen: '根因在写范围外的产品代码',
     });
+    expect(cards[0]!.steps).toEqual([
+      '副本里没有编好的产物，先 npx pnpm build',
+      '单跑复现：npx playwright test --config config/playwright.config.ts tests/e2e/a.spec.ts',
+      '对照产品代码和 git log 判断：是测试跟不上已有意改过的产品，还是产品坏了',
+      '测试跟不上就改测试；产品坏了停下交回，写清文件、行号、怎么坏、建议怎么改',
+      '全过后跑 node scripts/e2e-ledger.mjs 跑 tests/e2e/a.spec.ts 记账，按路径提交改过的测试和 docs/测试状态/ 两份',
+    ]);
     expect(cards[0]!.notes).toContain('abc123');
-    expect(cards[0]!.stopWhen).toBeUndefined();
+    expect(cards[0]!.notes).toContain('不改 tests/e2e/visual.spec.ts 和视觉基线');
+    expect(cards[0]!.notes).toContain('不用 git stash/reset/checkout');
     expect(cards[1]!.writeScope).toEqual(['tests/e2e/c.spec.ts']);
-    expect(cards[1]!.stopWhen).toBe('根因在写范围外就停下交回写明在哪');
   });
-
-  it('同标题在途卡挡住，已结束的不挡', () => {
+  it('在途卡的标题或写范围里有这套测试文件就挡住，已结束的不挡', () => {
     const cards = cardsToPublish(ledger, decl, 'D:/repo', [
-      { title: '修端到端：tests/e2e/a.spec.ts', status: 'claimed' },
+      { title: '另一件在途的活', writeScope: ['tests/e2e/a.spec.ts'], status: 'claimed' },
       { title: '修端到端：tests/e2e/c.spec.ts', status: 'cancelled' },
     ]);
     expect(cards.map((card) => card.title)).toEqual(['修端到端：tests/e2e/c.spec.ts']);
   });
-
+  it('同块按覆盖范围第一条归组，每张最多 4 套', () => {
+    const specs = ['z1', 'z2', 'z3', 'z4', 'z5'].map((n) => `tests/e2e/${n}.spec.ts`);
+    const many: Ledger = {
+      specs: Object.fromEntries(specs.map((spec) => [spec, { result: '没过' as const }])),
+    };
+    const groups = new Map<string, string[]>(specs.map((spec) => [spec, ['plugins/dispatch']]));
+    const cards = cardsToPublish(many, groups, 'D:/repo');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.title).toBe(`修端到端：${specs.slice(0, 4).join('、')}`);
+    expect(cards[1]!.title).toBe(`修端到端：${specs[4]}`);
+    expect(cards[0]!.writeScope).toEqual(specs.slice(0, 4));
+  });
   it('假客户端：只列不发，发过一遍再跑不重复发', async () => {
     const tasks: { title: string; status: string }[] = [];
     const sent: RepairCard[] = [];
@@ -163,5 +180,37 @@ describe('没过端到端出修复卡', () => {
     expect(second.published).toEqual([]);
     expect(second.blocked).toBe(2);
     expect(sent.length).toBe(2);
+  });
+});
+
+describe('从基座地址文件取任务中心令牌', () => {
+  it('用传进来的数据文件夹读令牌，注入的助手拿到空进程；没给就报错', async () => {
+    interface EnsureOptions {
+      dataRoot: string;
+      repoRoot: string;
+      env: Record<string, string | undefined>;
+      timeoutMs: number;
+      launch: () => { exitCode: number; kill(): void };
+    }
+    const seen: EnsureOptions[] = [];
+    const tokenValue = `tok-${'from-address-file'}`;
+    const fake = (options: EnsureOptions) => {
+      seen.push(options);
+      return Promise.resolve({ address: { token: tokenValue } });
+    };
+    const token = await taskCenterToken({
+      dataRoot: 'D:/某数据文件夹',
+      repoRoot: 'D:/repo',
+      env: { FENG_X: '1' },
+      ensureBasePipeAddress: fake,
+    });
+    expect(token).toBe(tokenValue);
+    expect(seen[0]!.dataRoot).toBe('D:/某数据文件夹');
+    expect(seen[0]!.repoRoot).toBe('D:/repo');
+    expect(seen[0]!.timeoutMs).toBe(15_000);
+    expect(seen[0]!.launch()).toMatchObject({ exitCode: 1 });
+    await expect(taskCenterToken({ dataRoot: '  ', ensureBasePipeAddress: fake })).rejects.toThrow(
+      '要连任务中心，给 FENG_DATA_DIR',
+    );
   });
 });
