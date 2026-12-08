@@ -260,6 +260,11 @@ function shardOf(list, arg) {
 }
 
 const MAX_PER_CARD = 4;
+/**
+ * 视觉基线对比：界面有意改了就会不过，要主会话看过截图、定了新样子才更新基线，不发自动修复卡
+ * （卡片模板本就写着「不改 visual.spec.ts 和视觉基线」，把它放进写范围是自相矛盾）。
+ */
+const NO_AUTO_CARD_SPECS = new Set(['tests/e2e/visual.spec.ts']);
 const IN_FLIGHT_STATUSES = ['open', 'claimed', 'submitted', 'stuck', 'replan', 'lost'];
 const STOP_WHEN = '根因在写范围外的产品代码';
 
@@ -317,7 +322,7 @@ export function cardsToPublish(ledger, declarations, root, existingTasks = []) {
     (task) => task && !ended.has(task.status),
   );
   const failed = Object.keys(ledger.specs ?? {})
-    .filter((spec) => ledger.specs[spec]?.result === '没过')
+    .filter((spec) => ledger.specs[spec]?.result === '没过' && !NO_AUTO_CARD_SPECS.has(spec))
     .sort();
   const free = failed.filter((spec) => !inFlight.some((task) => inFlightMentions(task, spec)));
   const groups = new Map();

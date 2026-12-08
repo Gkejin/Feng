@@ -98,6 +98,22 @@ describe('没过端到端出修复卡', () => {
     ['tests/e2e/b.spec.ts', '全部'],
     ['tests/e2e/c.spec.ts', '全部'],
   ]);
+  it('视觉基线那套没过也不出卡：要主会话看过截图才更新基线', () => {
+    const withVisual = {
+      ...ledger,
+      specs: {
+        ...ledger.specs,
+        'tests/e2e/visual.spec.ts': {
+          result: '没过',
+          at: '2026-12-11T00:00:00.000Z',
+          commit: 'aaa111',
+        },
+      },
+    };
+    const cards = cardsToPublish(withVisual, decl, 'D:/repo');
+    expect(cards.some((card) => card.writeScope.includes('tests/e2e/visual.spec.ts'))).toBe(false);
+  });
+
   it('只给没过且没在途修复卡的出卡，写范围只有测试文件，字段照登记写', () => {
     const cards = cardsToPublish(ledger, decl, 'D:/repo');
     expect(cards.map((card) => card.title)).toEqual([
