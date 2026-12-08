@@ -13,6 +13,11 @@ export interface TestBuildCheckPlan {
   e2eSpecs: string[];
 }
 
+export type TestBuildUnitCommand =
+  | { mode: 'skip' }
+  | { mode: 'changed'; command: 'vitest'; args: string[] }
+  | { mode: 'related'; command: 'vitest'; files: string[] };
+
 export function e2eUnitOf(file: string): string;
 export function selectE2e(
   changed: readonly string[],
@@ -28,6 +33,10 @@ export function planTestBuildChecks(
   changed: readonly string[],
   options?: SelectOptions,
 ): TestBuildCheckPlan;
+export function planTestBuildUnitCommand(
+  base: string | null,
+  unitTargets: readonly string[],
+): TestBuildUnitCommand;
 export function readDeclarations(root: string): {
   declarations: Map<string, string[] | '全部'>;
   problems: string[];

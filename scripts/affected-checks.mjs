@@ -5,7 +5,8 @@
  *   端到端按每份测试文件第一行「// 覆盖：」选（本机从不全跑端到端，只加跑冒烟组 SMOKE_E2E，全量交 GitHub 自动检查）。
  * - 测试版（--测试版）：纯轻量增量，绝不跑全仓 lint / typecheck / 全量单测 / 全量端到端：
  *   只对相对上次出包有变动的现存文件跑精准 eslint 与 prettier、只跑受影响包/应用的 tsconfig 类型检查、
- *   单测只跑 vitest related 受影响子集（纯文档改动直接跳过）、端到端只在有界面/外壳/核心插件改动时跑最小冒烟子集。
+ *   单测有基线提交时单次跑 vitest --changed <base>（无基线时才回退 vitest related，纯文档改动直接跳过）、
+ *   端到端只在有界面/外壳/核心插件改动时跑最小冒烟子集。
  * 用法：
  *   node scripts/affected-checks.mjs [--全部 | --测试版]
  *   node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）
@@ -394,6 +395,36 @@ export function planTestBuildChecks(changed, options) {
 }
 
 /**
+ * 规划测试版单测执行方式：
+ * - unitTargets 为空（纯文档/锁文件改动）：跳过单测；
+ * - 有上次出包基线提交 base：单次调用 vitest run --changed <base>，只建一次依赖图、零重复执行；
+ * - 无基线提交（base 为 null）：回退按少量现存变动文件跑 vitest related。
+ * @param {string | null} base
+ * @param {readonly string[]} unitTargets
+ * @returns {{ mode: 'skip' } | { mode: 'changed'; command: 'vitest'; args: string[] } | { mode: 'related'; command: 'vitest'; files: string[] }}
+ */
+export function planTestBuildUnitCommand(base, unitTargets) {
+  if (unitTargets.length === 0) return { mode: 'skip' };
+  const normalizedBase = base === null ? '' : base.trim();
+  if (normalizedBase !== '') {
+    return {
+      mode: 'changed',
+      command: 'vitest',
+      args: [
+        'run',
+        '--config',
+        'config/vitest.config.ts',
+        '--changed',
+        normalizedBase,
+        '--coverage=false',
+        '--passWithNoTests',
+      ],
+    };
+  }
+  return { mode: 'related', command: 'vitest', files: [...unitTargets] };
+}
+
+/**
  * 读每份端到端第一行的「// 覆盖：」。
  * @param {string} root
  * @returns {{ declarations: Map<string, string[] | '全部'>, problems: string[] }}
@@ -507,6 +538,7 @@ function runInBatches(command, beforeArgs, files, afterArgs = []) {
 function runTestBuildChecks(base) {
   const { source, files: changed } = changedForTestBuild(base);
   const plan = planTestBuildChecks(changed);
+  const unitPlan = planTestBuildUnitCommand(base, plan.unitTargets);
   console.log(`起点（测试版增量）：${source}，共 ${changed.length} 个变动文件`);
   console.log(
     `类型检查：${plan.tsconfigs.length === 0 ? '跳过（无 TS/JS 改动）' : `跑 ${plan.tsconfigs.length} 份：${plan.tsconfigs.join('、')}`}`,
@@ -518,7 +550,11 @@ function runTestBuildChecks(base) {
     `Prettier：${plan.prettierFiles.length === 0 ? '跳过' : `检查 ${plan.prettierFiles.length} 个变动文件`}`,
   );
   console.log(
-    `单测：${plan.unitTargets.length === 0 ? '跳过（无代码改动）' : `vitest related（${plan.unitTargets.length} 个变动文件）`}`,
+    unitPlan.mode === 'skip'
+      ? '单测：跳过（无代码改动）'
+      : unitPlan.mode === 'changed'
+        ? `单测：vitest --changed ${(base ?? '').slice(0, 7)}（单次运行，${plan.unitTargets.length} 个变动文件）`
+        : `单测：vitest related（无基线回退，${unitPlan.files.length} 个变动文件）`,
   );
   console.log(
     `端到端：${plan.e2eSpecs.length === 0 ? '不用跑' : `跑 ${plan.e2eSpecs.length} 份：${plan.e2eSpecs.join('、')}`}`,
@@ -533,13 +569,17 @@ function runTestBuildChecks(base) {
     ['--config', 'config/.prettierrc', '--ignore-path', 'config/.prettierignore', '--check'],
     plan.prettierFiles,
   );
-  runInBatches('vitest', ['related'], plan.unitTargets, [
-    '--run',
-    '--config',
-    'config/vitest.config.ts',
-    '--coverage=false',
-    '--passWithNoTests',
-  ]);
+  if (unitPlan.mode === 'changed') {
+    run(unitPlan.command, unitPlan.args);
+  } else if (unitPlan.mode === 'related') {
+    runInBatches(unitPlan.command, ['related'], unitPlan.files, [
+      '--run',
+      '--config',
+      'config/vitest.config.ts',
+      '--coverage=false',
+      '--passWithNoTests',
+    ]);
+  }
   if (plan.e2eSpecs.length > 0) {
     run('playwright', ['test', '--config', 'config/playwright.config.ts', ...plan.e2eSpecs]);
   }

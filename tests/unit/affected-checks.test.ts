@@ -4,6 +4,7 @@ import {
   e2eUnitOf,
   needsFullUnit,
   planTestBuildChecks,
+  planTestBuildUnitCommand,
   readDeclarations,
   selectE2e,
   selectEslintFiles,
@@ -227,6 +228,38 @@ describe('测试版轻量增量检查（--测试版）', () => {
       tsconfigs: ['tsconfig.json'],
       unitTargets: ['scripts/affected-checks.mjs', 'tests/unit/affected-checks.test.ts'],
       e2eSpecs: [],
+    });
+  });
+
+  it('planTestBuildUnitCommand：有基线且有代码改动走单次 --changed，纯文档跳过，无基线才回退 related', () => {
+    const manyFiles = Array.from({ length: 120 }, (_, index) => `apps/base/src/file-${index}.ts`);
+
+    expect(planTestBuildUnitCommand('abc123456789', manyFiles)).toEqual({
+      mode: 'changed',
+      command: 'vitest',
+      args: [
+        'run',
+        '--config',
+        'config/vitest.config.ts',
+        '--changed',
+        'abc123456789',
+        '--coverage=false',
+        '--passWithNoTests',
+      ],
+    });
+
+    expect(planTestBuildUnitCommand('abc123456789', [])).toEqual({ mode: 'skip' });
+    expect(planTestBuildUnitCommand(null, [])).toEqual({ mode: 'skip' });
+
+    expect(
+      planTestBuildUnitCommand(null, [
+        'scripts/affected-checks.mjs',
+        'tests/unit/affected-checks.test.ts',
+      ]),
+    ).toEqual({
+      mode: 'related',
+      command: 'vitest',
+      files: ['scripts/affected-checks.mjs', 'tests/unit/affected-checks.test.ts'],
     });
   });
 });
