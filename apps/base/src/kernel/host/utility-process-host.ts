@@ -19,6 +19,7 @@ import {
   type PluginHost,
 } from '@feng/contracts';
 import { log as baseLog } from '../../log';
+import { HOST_START_TIMEOUT_MS } from '../with-timeout';
 import { createRpcClient, type RpcClient } from './rpc';
 
 /** 优雅关停约定时间：prepare-dispose 发出后等这么久，超时直接 kill 并记「未优雅退出」。 */
@@ -43,6 +44,8 @@ export interface UtilityProcessHostOptions {
   readonly readonlyAllow?: readonly string[];
   /** 超时后的强杀函数；默认在 Windows 上用 taskkill 连子进程树一起结束。 */
   readonly forceKillProcess?: (pid: number) => Promise<void>;
+  /** 宿主启动超时；默认复用全局 HOST_START_TIMEOUT_MS（10 秒），可按需覆写。 */
+  readonly startTimeoutMs?: number;
   /** 仅测试用：替换 fork，模拟kill后不肯退的子进程。 */
   readonly forkProcess?: typeof fork;
   readonly onEvent?: (event: string, payload: unknown) => void;
@@ -208,14 +211,17 @@ export function createUtilityProcessHost(options: UtilityProcessHostOptions): Ut
       });
       rpc = client;
 
+      const startTimeoutMs = options.startTimeoutMs ?? HOST_START_TIMEOUT_MS;
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          log(`插件 ${options.pluginId} 的宿主 5 秒内没 ready，判为启动失败。`);
+          log(
+            `插件 ${options.pluginId} 的宿主 ${startTimeoutMs / 1000} 秒内没 ready，判为启动失败。`,
+          );
           spawned.kill();
           reject(new AppError(HOST_ERROR_START_FAILED, `插件 ${options.pluginId} 宿主启动超时`));
         }
-      }, 5000);
+      }, startTimeoutMs);
 
       const onMessage = (message: unknown): void => {
         const ready = parseHostReady(message);

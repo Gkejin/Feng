@@ -12,6 +12,7 @@ export { createProcessExecutor };
 export const PLUGIN_ID = 'session-cleanup';
 export const SESSION_CLEANUP_COMMAND_EVENT = 'session-cleanup/command';
 export const SESSION_CLEANUP_STATE_EVENT = 'session-cleanup/state';
+export const SESSION_CLEANUP_AUTO_CLEANED_EVENT = 'session-cleanup/auto-cleaned';
 export const DISPATCH_SESSION_RECORD_EVENT = 'dispatch/session-record';
 /** 群会话彻底删掉的事件名，和 @feng/contracts 一致；不引包，免得插件依赖多一条。 */
 export const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
@@ -426,7 +427,7 @@ export default function apply(ctx, resources, dependencies = {}) {
   let dailyTimer = null;
   async function runAutoCleanup() {
     try {
-      await enqueue(() =>
+      const state = await enqueue(() =>
         handleSessionCleanupCommand(
           ctx,
           resources,
@@ -434,6 +435,32 @@ export default function apply(ctx, resources, dependencies = {}) {
           boundDependencies,
         ),
       );
+      const deleted = isRecord(state) && Array.isArray(state['deleted']) ? state['deleted'] : [];
+      if (deleted.length > 0) {
+        const members = [
+          ...new Set(
+            deleted
+              .map((row) => (isRecord(row) ? asString(row.cli) : ''))
+              .filter((name) => name !== ''),
+          ),
+        ];
+        try {
+          ctx.emit(SESSION_CLEANUP_AUTO_CLEANED_EVENT, {
+            type: SESSION_CLEANUP_AUTO_CLEANED_EVENT,
+            pluginId: PLUGIN_ID,
+            deletedCount: deleted.length,
+            members,
+            summary:
+              '已自动清理 ' +
+              deleted.length +
+              ' 个会话' +
+              (members.length > 0 ? '（' + members.join('、') + '）' : ''),
+            at: new Date().toISOString(),
+          });
+        } catch {
+          /* 卸载后事件通道已收回 */
+        }
+      }
     } catch (error) {
       try {
         emitState(ctx, 'cleanAll', {

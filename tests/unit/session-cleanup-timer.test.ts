@@ -7,12 +7,14 @@ const {
   AUTO_CLEANUP_INTERVAL_MS,
   SESSION_CLEANUP_COMMAND_EVENT,
   SESSION_CLEANUP_STATE_EVENT,
+  SESSION_CLEANUP_AUTO_CLEANED_EVENT,
   default: applySessionCleanup,
 } = (await import(modulePath)) as unknown as {
   AUTO_CLEANUP_FIRST_DELAY_MS: number;
   AUTO_CLEANUP_INTERVAL_MS: number;
   SESSION_CLEANUP_COMMAND_EVENT: string;
   SESSION_CLEANUP_STATE_EVENT: string;
+  SESSION_CLEANUP_AUTO_CLEANED_EVENT: string;
   default: (ctx: unknown, resources: unknown, deps: { executor: unknown }) => Promise<void> | void;
 };
 
@@ -26,6 +28,7 @@ interface Call {
 interface Harness {
   calls: Call[];
   states: Record<string, unknown>[];
+  notifications: Record<string, unknown>[];
   dispatch(payload: Record<string, unknown>): Promise<Record<string, unknown> | undefined>;
   unload(): void;
 }
@@ -56,6 +59,7 @@ function makeHarness(
   } = {},
 ): Harness {
   const states: Record<string, unknown>[] = [];
+  const notifications: Record<string, unknown>[] = [];
   const calls: Call[] = [];
   const disposers: Dispose[] = [];
   const listeners = new Map<string, Set<Listener>>();
@@ -77,6 +81,7 @@ function makeHarness(
     },
     emit(event: string, payload: Record<string, unknown>) {
       if (event === SESSION_CLEANUP_STATE_EVENT) states.push(payload);
+      if (event === SESSION_CLEANUP_AUTO_CLEANED_EVENT) notifications.push(payload);
     },
     effect(cb: () => Dispose | void) {
       const stop = cb();
@@ -105,6 +110,7 @@ function makeHarness(
   return {
     calls,
     states,
+    notifications,
     async dispatch(payload) {
       await Promise.all(
         [...(listeners.get(SESSION_CLEANUP_COMMAND_EVENT) ?? [])].map((l) => l(payload)),
@@ -228,5 +234,35 @@ describe('辅助蜂群会话清理插件：每天自动清一次', () => {
     await Promise.all([first, second]);
     expect(maxActive).toBe(1);
     expect(harness.states.filter((state) => state['op'] === 'cleanAll')).toHaveLength(2);
+  });
+
+  it('自动清理真删掉会话时发一条摘要通知，含 deletedCount、members、summary、at', async () => {
+    const harness = makeHarness();
+    await advance(10 * MINUTE_MS);
+    expect(harness.states.at(-1)).toMatchObject({
+      type: SESSION_CLEANUP_STATE_EVENT,
+      op: 'cleanAll',
+      ok: true,
+      confirmed: true,
+      message: '已清理 1 个会话',
+    });
+    expect(harness.notifications).toHaveLength(1);
+    const notice = harness.notifications[0]!;
+    expect(notice).toMatchObject({
+      type: SESSION_CLEANUP_AUTO_CLEANED_EVENT,
+      pluginId: 'session-cleanup',
+      deletedCount: 1,
+      members: ['风'],
+    });
+    expect(String(notice['summary'])).toContain('1');
+    expect(Number.isNaN(Date.parse(String(notice['at'])))).toBe(false);
+  });
+
+  it('自动清理一条都删不动时不发多余通知', async () => {
+    const harness = makeHarness({
+      executor: () => Promise.resolve({ stdout: '', stderr: '', exitCode: 0, timedOut: false }),
+    });
+    await advance(10 * MINUTE_MS);
+    expect(harness.notifications).toEqual([]);
   });
 });

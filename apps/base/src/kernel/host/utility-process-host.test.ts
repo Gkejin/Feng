@@ -2,7 +2,13 @@ import type { ChildProcess, ForkOptions } from 'node:child_process';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { HOST_ERROR_DISABLED, HOST_ERROR_TIMEOUT, type PluginManifestLike } from '@feng/contracts';
+import {
+  HOST_ERROR_DISABLED,
+  HOST_ERROR_START_FAILED,
+  HOST_ERROR_TIMEOUT,
+  type PluginManifestLike,
+} from '@feng/contracts';
+import { HOST_START_TIMEOUT_MS } from '../with-timeout';
 import { createUtilityProcessHost, HOST_EXIT_WAIT_TIMEOUT_MS } from './utility-process-host';
 
 const fixture = join(process.cwd(), 'tests', 'probes', 'host-fixture.mjs');
@@ -40,6 +46,24 @@ function processAlive(pid: number | null): boolean {
   } catch {
     return false;
   }
+}
+
+/** 永远不报 ready 的假宿主，kill 时同步发 exit，便于在假时钟下测启动超时。 */
+function stalledFork(pid: number) {
+  const child = Object.assign(new EventEmitter(), {
+    pid,
+    connected: true,
+    exitCode: null,
+    signalCode: null,
+    stdout: null,
+    stderr: null,
+    send: () => true,
+    kill: () => {
+      child.emit('exit', null, 'SIGKILL');
+      return true;
+    },
+  });
+  return (): ChildProcess => child as unknown as ChildProcess;
 }
 
 describe('每插件一进程宿主：懒启动与调用', () => {
@@ -136,6 +160,54 @@ describe('坏探针不拖垮基座', () => {
     // 无论是否已到上限，日志里要么在重拉要么已停用
     expect(logs.join('\n')).toMatch(/重拉|停用/);
     await host.dispose();
+  });
+
+  it('宿主启动超时统一用 10 秒常量，不再 5 秒就判失败', async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, logs } = makeHost('ok', { forkProcess: stalledFork(777001) });
+      await host.start(manifest);
+      let settled = false;
+      const invoking = host.invoke('invoke', { channel: 'ping' });
+      void invoking.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(HOST_START_TIMEOUT_MS - 5000);
+      expect(settled).toBe(true);
+      await expect(invoking).rejects.toMatchObject({ code: HOST_ERROR_START_FAILED });
+      expect(logs.join('\n')).toContain(`${HOST_START_TIMEOUT_MS / 1000} 秒`);
+      await host.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('宿主启动超时可被 startTimeoutMs 覆写', async () => {
+    vi.useFakeTimers();
+    try {
+      const { host } = makeHost('ok', { forkProcess: stalledFork(777002), startTimeoutMs: 2000 });
+      await host.start(manifest);
+      let settled = false;
+      const invoking = host.invoke('invoke', { channel: 'ping' });
+      void invoking.catch(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+      await expect(invoking).rejects.toMatchObject({ code: HOST_ERROR_START_FAILED });
+      await host.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
