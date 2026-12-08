@@ -16,8 +16,8 @@ test('插件命令失败会带着码和文案传到界面，不再吞成空列�
     await expect(failed).rejects.toThrow(/PLUGIN_NOT_FOUND|不在清单/);
 
     const banner = page.locator('.app-command-banner');
-    await expect(banner).toContainText('插件不在清单里');
-    await expect(banner).toContainText('PLUGIN_NOT_FOUND');
+    await expect(banner).toContainText('没能改插件开关：找不到这个插件，什么都没动。');
+    await expect(banner).toContainText('检查插件设置');
     await expect(banner.getByRole('button', { name: '重试' })).toBeVisible();
     await expect(page.getByText('没有已加载的插件面板')).toHaveCount(0);
   } finally {

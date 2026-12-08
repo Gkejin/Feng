@@ -61,7 +61,9 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     await page.getByRole('textbox', { name: '新画布的名字' }).fill('验收空画布');
     await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
     await expect(page.locator('.cv-list-item').filter({ hasText: '验收空画布' })).toBeVisible();
-    await expect(page.locator('.cv-empty-note')).toHaveText('点下面加文字或图片，就能开始摆');
+    await expect(page.locator('.cv-empty-note')).toHaveText(
+      '点下面加文字或图片，也可以把图片拖进来或按 Ctrl+V 粘贴',
+    );
     await shot(page, join(shotDir, '验收-空画布-1440.png'));
 
     // 系统选图窗口点不了：换成直接交回临时目录里的一张真 PNG，走的仍是界面「图片」按钮。

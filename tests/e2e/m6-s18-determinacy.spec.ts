@@ -31,10 +31,10 @@ test('S18 执行条三档确定性标记', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await groups(page, { op: 'createGroup', id: 'g-s18', name: 'S18', members: [FAKE] });
-    // createGroup 不切当前群，不切就落进「主对话」，执行条上是风那一条
     await groups(page, { op: 'switchGroup', groupId: 'g-s18' });
-    await say(page, 'm6-kinds compact');
-    const work = page.locator('[data-kind="work"]').first();
+    // 没 @ 谁时按分工规则发给风；要点假成员的执行条就得点名它
+    await say(page, '@fake-member m6-kinds compact');
+    const work = page.getByRole('region', { name: FAKE.label + '的执行过程' });
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
 
     const state = await electronApp.evaluate(
