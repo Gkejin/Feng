@@ -258,6 +258,47 @@
   justify-self: start;
 }
 
+/* 恢复点按任务分组：组头照右栏组头那套，左写任务、右写条数，下面一条细线。 */
+.worktree-checkpoint-groups {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.checkpoint-group-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--c-line);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+/* 预览就地展开在这一条下面：按钮留在右上，不跟着展开区往中间挪。 */
+.worktree-checkpoint-list li {
+  align-items: flex-start;
+}
+
+/* 「这件开始前」：跟任务中心的小标签同一套字样。列表项的 span 样式会套过来，用两级类名压过去。 */
+.undo-item-body .checkpoint-first {
+  margin-right: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-accent-fg);
+}
+
+/* 就地展开的预览里，文件清单是普通列表，不套列表项的卡片样子。 */
+.undo-checkpoint-preview .undo-preview-files li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
 /* 右栏点过来定位到的那一条闪一下：跟设置搜索命中同一套底色和左边竖线，淡出 */
 .worktree-undo-list li {
   transition: background-color 0.5s var(--ease-exit);

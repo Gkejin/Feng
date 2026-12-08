@@ -39,6 +39,19 @@
 | --- | --- | --- | --- |
 | `default` | 转出 | 2 | 从 ./ui/index.ts |
 
+### `client/ui/checkpoint-groups.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `NO_TASK_GROUP` | 常量 | 9 | 没挂在任务上的那一组的组头。 |
+| `FIRST_OF_TASK_TAG` | 常量 | 12 | 这件任务在全部恢复点里最早那条的标签：回到它就是回到这件开工前。 |
+| `CheckpointGroup` | 接口 | 16 |  |
+| `groupCheckpoints(items)` | 函数 | 28 | 按任务分组：组按组里最新一条排、新的在前；组内新的在前；时间一样的照原来的先后。 |
+| `checkpointGroupTitle(taskId, title)` | 函数 | 47 | 组头写什么：读得到任务标题写标题，读不到写「任务 编号」（跟上面的任务筛选一样），没挂任务的写那一组的名字。 |
+| `checkpointCountText(count)` | 函数 | 53 | 组头右边那个数：这一组列出来的条数。 |
+| `checkpointTag(item)` | 函数 | 58 | 这条要不要加「这件开始前」：服务端在全部恢复点里算的 firstOfTask，没挂任务的不标；不标是空串。 |
+| `moreCheckpointText(total, shown)` | 函数 | 65 | 列表底那行：总数比已翻出来的多就写「还有 N 个更早的恢复点」，全翻完是空串、不出这行。 |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -106,9 +119,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `moreUndoText(total, shown)` | 函数 | 93 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
-| `mergeUndoPage(shown, page, offset)` | 函数 | 102 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
-| `UndoCenter()` | 函数 | 184 |  |
+| `moreUndoText(total, shown)` | 函数 | 101 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
+| `mergeUndoPage(shown, page, offset)` | 函数 | 110 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
+| `UndoCenter()` | 函数 | 192 |  |
 
 ### `client/ui/UndoCenterDialog.tsx`
 

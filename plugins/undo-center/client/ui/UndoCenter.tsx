@@ -28,6 +28,13 @@ import {
   worktreesCommand,
   type StoreApi,
 } from '@host';
+import {
+  checkpointCountText,
+  checkpointGroupTitle,
+  checkpointTag,
+  groupCheckpoints,
+  moreCheckpointText,
+} from './checkpoint-groups';
 import { DETAIL_LOADING, detailFromState, type DetailView } from './line-diff';
 import { msUntilNextDeadline } from './undo-clock';
 import {
@@ -65,6 +72,7 @@ const OP_FAILED: Readonly<Partial<Record<string, string>>> = {
   undoWrite: '没能撤回',
   undoCheckpoint: '没能回到这个恢复点',
   previewUndoCheckpoint: '没能预览这个恢复点',
+  checkpointHistoryPage: '没能读到更早的恢复点',
 };
 
 function time(value: number): string {
@@ -202,7 +210,12 @@ export function UndoCenter() {
   const [worktreeCheckpoints, setWorktreeCheckpoints] = useState<readonly WorktreeCheckpointItem[]>(
     [],
   );
+  // 恢复点也一页只推 200 个：总数比已翻出来的多，列表底写「还有 N 个更早的恢复点」。
+  const [checkpointTotal, setCheckpointTotal] = useState(0);
+  const [loadingOlderCheckpoints, setLoadingOlderCheckpoints] = useState(false);
   const [undoPreview, setUndoPreview] = useState<WorktreeUndoPreview | null>(null);
+  // 「预览回到这里」同一时间只开一条：记着开的是哪条，回包的预览编号对上才在那条下面展开。
+  const [previewOpen, setPreviewOpen] = useState('');
   // 「看完整差异」同一时间只开一条：记着开的是哪条、展开区现在什么样；回包按编号对上才用。
   const [detail, setDetail] = useState<{ readonly id: string; readonly view: DetailView } | null>(
     null,
@@ -273,8 +286,15 @@ export function UndoCenter() {
         if (parsedWorktrees.state.undoTotal !== undefined) {
           setUndoTotal(parsedWorktrees.state.undoTotal);
         }
-        if (parsedWorktrees.state.checkpoints !== undefined) {
-          setWorktreeCheckpoints(parsedWorktrees.state.checkpoints);
+        const points = parsedWorktrees.state.checkpoints;
+        if (points !== undefined) {
+          // 跟撤回记录一样按页拼：第 0 页换掉最前面那段，翻出来的更早的留着接在后面。
+          const offset = parsedWorktrees.state.checkpointOffset ?? 0;
+          setWorktreeCheckpoints((shown) => mergeUndoPage(shown, points, offset));
+          if (offset > 0) setLoadingOlderCheckpoints(false);
+        }
+        if (parsedWorktrees.state.checkpointTotal !== undefined) {
+          setCheckpointTotal(parsedWorktrees.state.checkpointTotal);
         }
         if (parsedWorktrees.state.undoPreview !== undefined) {
           setUndoPreview(parsedWorktrees.state.undoPreview);
@@ -285,6 +305,10 @@ export function UndoCenter() {
         if (parsedWorktrees.state.errors.length > 0 && parsedWorktrees.state.op !== 'undoDetail') {
           const failed = OP_FAILED[parsedWorktrees.state.op] ?? '工作副本没能办完这一步';
           setError(`${failed}：${parsedWorktrees.state.errors.join('；')}`);
+          // 预览没读成：收起那条下面的「正在读预览…」，原因写在面板顶。
+          if (parsedWorktrees.state.op === 'previewUndoCheckpoint') setPreviewOpen('');
+          if (parsedWorktrees.state.op === 'checkpointHistoryPage')
+            setLoadingOlderCheckpoints(false);
         }
         if (parsedWorktrees.state.notice !== undefined && parsedWorktrees.state.notice !== '') {
           setNotice(parsedWorktrees.state.notice);
@@ -379,7 +403,20 @@ export function UndoCenter() {
     void loadDetail(item);
   };
 
+  const loadOlderCheckpoints = async (): Promise<void> => {
+    setError('');
+    setLoadingOlderCheckpoints(true);
+    try {
+      await worktreesCommand({ op: 'checkpointHistoryPage', offset: worktreeCheckpoints.length });
+    } catch (failure: unknown) {
+      setLoadingOlderCheckpoints(false);
+      setError(`没能读到更早的恢复点：${messageOf(failure)}。再点一次试试`);
+    }
+  };
+
+  /** 预览在点的那一条下面就地展开；回包经状态事件到，编号对上才画出来。 */
   const previewCheckpoint = async (item: WorktreeCheckpointItem): Promise<void> => {
+    setPreviewOpen(item.id);
     setBusy(`preview:${item.id}`);
     setError('');
     setNotice('');
@@ -387,10 +424,22 @@ export function UndoCenter() {
     try {
       await worktreesCommand({ op: 'previewUndoCheckpoint', id: item.id });
     } catch (failure: unknown) {
+      setPreviewOpen('');
       setError(`没能预览这个恢复点：${messageOf(failure)}。再点一次「预览回到这里」试试`);
     } finally {
       setBusy('');
     }
+  };
+
+  const closePreview = (): void => {
+    setPreviewOpen('');
+    setUndoPreview(null);
+  };
+
+  /** 「预览回到这里」和「收起」是同一个按钮：开着的这条再点就收起，点别的条就换成那条，跟「看完整差异」一样。 */
+  const togglePreview = (item: WorktreeCheckpointItem): void => {
+    if (previewOpen === item.id) closePreview();
+    else void previewCheckpoint(item);
   };
 
   const undoCheckpoint = async (preview: WorktreeUndoPreview): Promise<void> => {
@@ -407,7 +456,7 @@ export function UndoCenter() {
         expectedCurrentTree: preview.expectedCurrentTree,
       });
       setNotice(preview.requiresApproval ? CHECKPOINT_SENT_NOTICE : '已发出，马上回到这个恢复点');
-      setUndoPreview(null);
+      closePreview();
       await refresh();
     } catch (failure: unknown) {
       setSentUndo((sent) => withoutSent(sent, 'checkpoint', preview.checkpointId));
@@ -495,6 +544,7 @@ export function UndoCenter() {
   }): boolean => matchesFilters({ id: '', ...item }, filters);
   const filteredUndo = worktreeUndo.filter(matches);
   const filteredCheckpoints = worktreeCheckpoints.filter(matches);
+  const checkpointGroups = groupCheckpoints(filteredCheckpoints);
   const taskOptions = unique([
     ...worktreeRows.map((row) => row.taskId),
     ...worktreeUndo.map((item) => item.taskId),
@@ -720,102 +770,166 @@ export function UndoCenter() {
       {filteredCheckpoints.length === 0 ? (
         <p className="undo-empty">{loaded ? '没有符合筛选条件的恢复点。' : '正在读…'}</p>
       ) : null}
-      <ul className="undo-list worktree-checkpoint-list" data-testid="worktree-checkpoint-list">
-        {filteredCheckpoints.map((item) => {
-          const expired = item.state === 'available' && now >= item.deadline;
-          const canUndo = checkpointUndoable(item);
-          const waiting = canUndo && awaiting('checkpoint', item.id);
+      {/* 按任务分组，组头用右栏组头那套样子；预览就地展开在点的那一条下面，同一时间只开一条。 */}
+      <div className="worktree-checkpoint-groups" data-testid="worktree-checkpoint-list">
+        {checkpointGroups.map((group) => {
+          const title = checkpointGroupTitle(group.taskId, taskTitle(group.taskId));
           return (
-            <li
-              key={item.id}
-              data-testid="worktree-checkpoint-item"
-              data-state={item.state}
-              data-can-undo={canUndo ? 'yes' : 'no'}
-              data-awaiting={waiting ? 'yes' : undefined}
+            <section
+              key={`task:${group.taskId}`}
+              className="checkpoint-group"
+              data-testid="worktree-checkpoint-group"
+              aria-label={title}
             >
-              <div className="undo-item-body">
-                <strong>{item.label}</strong>
-                <span title={item.tool}>
-                  {memberName(item.memberId)} · {toolText(item.tool)}
-                  {taskText(item.taskId)} · {time(item.createdAt)}
-                </span>
-                {waiting ? (
-                  <span className="undo-awaiting" data-testid="worktree-checkpoint-awaiting">
-                    {UNDO_AWAITING}
-                  </span>
-                ) : (
-                  <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
-                    {checkpointStateLabel(item, expired, worktreeActive(item.worktreeId))}
-                  </span>
-                )}
-              </div>
-              <div className="undo-actions">
-                <button
-                  className="ctl"
-                  type="button"
-                  data-testid="worktree-checkpoint-preview"
-                  aria-label={`预览回到「${item.label}」这个恢复点`}
-                  disabled={!canUndo || busy !== '' || waiting}
-                  onClick={() => void previewCheckpoint(item)}
-                >
-                  {busy === `preview:${item.id}` ? '正在读预览…' : '预览回到这里'}
-                </button>
-              </div>
-            </li>
+              <h4 className="checkpoint-group-head">
+                <span>{title}</span>
+                <span>{checkpointCountText(group.items.length)}</span>
+              </h4>
+              <ul className="undo-list worktree-checkpoint-list">
+                {group.items.map((item) => {
+                  const expired = item.state === 'available' && now >= item.deadline;
+                  const canUndo = checkpointUndoable(item);
+                  const waiting = canUndo && awaiting('checkpoint', item.id);
+                  const open = previewOpen === item.id;
+                  const preview =
+                    open && undoPreview?.checkpointId === item.id ? undoPreview : null;
+                  const tag = checkpointTag(item);
+                  return (
+                    <li
+                      key={item.id}
+                      data-testid="worktree-checkpoint-item"
+                      data-state={item.state}
+                      data-can-undo={canUndo ? 'yes' : 'no'}
+                      data-awaiting={waiting ? 'yes' : undefined}
+                    >
+                      <div className="undo-item-body">
+                        <strong>
+                          {tag === '' ? null : (
+                            <span className="checkpoint-first" data-testid="checkpoint-first">
+                              {tag}
+                            </span>
+                          )}
+                          {item.label}
+                        </strong>
+                        {/* 组头已经写了任务，这里不再重复任务名。 */}
+                        <span title={item.tool}>
+                          {memberName(item.memberId)} · {toolText(item.tool)} ·{' '}
+                          {time(item.createdAt)}
+                        </span>
+                        {waiting ? (
+                          <span
+                            className="undo-awaiting"
+                            data-testid="worktree-checkpoint-awaiting"
+                          >
+                            {UNDO_AWAITING}
+                          </span>
+                        ) : (
+                          <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
+                            {checkpointStateLabel(item, expired, worktreeActive(item.worktreeId))}
+                          </span>
+                        )}
+                        {!open ? null : preview === null ? (
+                          <p
+                            id={`checkpoint-preview-${item.id}`}
+                            className="undo-checkpoint-preview undo-empty"
+                            role="status"
+                          >
+                            正在读预览…
+                          </p>
+                        ) : (
+                          <section
+                            id={`checkpoint-preview-${item.id}`}
+                            className="undo-checkpoint-preview"
+                            data-testid="worktree-undo-preview"
+                          >
+                            <h4>回到这个恢复点，会撤回这些文件的改动</h4>
+                            {preview.blocked ? (
+                              <p className="undo-error" role="alert">
+                                回不到这个恢复点：{preview.reason}
+                              </p>
+                            ) : (
+                              <>
+                                {preview.files.length === 0 ? (
+                                  <p className="undo-empty">没有文件变化。</p>
+                                ) : (
+                                  <ul className="undo-preview-files">
+                                    {preview.files.map((file) => (
+                                      <li key={file}>{file}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <p>
+                                  {preview.requiresApproval
+                                    ? '要先在「审批」里批准，批准后才会改回这些文件。'
+                                    : '不用审批，确认后马上改回这些文件。'}
+                                </p>
+                                <button
+                                  className="ctl"
+                                  type="button"
+                                  data-testid="worktree-checkpoint-run"
+                                  disabled={
+                                    busy !== '' || awaiting('checkpoint', preview.checkpointId)
+                                  }
+                                  onClick={() => void undoCheckpoint(preview)}
+                                >
+                                  {busy === preview.checkpointId
+                                    ? '正在撤回…'
+                                    : preview.requiresApproval
+                                      ? '确认回到这个恢复点（需审批）'
+                                      : '确认回到这个恢复点'}
+                                </button>
+                              </>
+                            )}
+                            <button className="ctl" type="button" onClick={closePreview}>
+                              不回了
+                            </button>
+                          </section>
+                        )}
+                      </div>
+                      <div className="undo-actions">
+                        <button
+                          className="ctl"
+                          type="button"
+                          data-testid="worktree-checkpoint-preview"
+                          aria-label={
+                            open
+                              ? `收起「${item.label}」的预览`
+                              : `预览回到「${item.label}」这个恢复点`
+                          }
+                          aria-expanded={open}
+                          aria-controls={open ? `checkpoint-preview-${item.id}` : undefined}
+                          disabled={!open && (!canUndo || busy !== '' || waiting)}
+                          onClick={() => togglePreview(item)}
+                        >
+                          {busy === `preview:${item.id}`
+                            ? '正在读预览…'
+                            : open
+                              ? '收起'
+                              : '预览回到这里'}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           );
         })}
-      </ul>
-      {undoPreview !== null ? (
-        <section className="undo-checkpoint-preview" data-testid="worktree-undo-preview">
-          <h4>回到这个恢复点，会撤回这些文件的改动</h4>
-          <p>
-            {undoPreview.label} · {memberName(undoPreview.memberId)}
-            {taskText(undoPreview.taskId)}
-          </p>
-          {undoPreview.blocked ? (
-            <p className="undo-error" role="alert">
-              回不到这个恢复点：{undoPreview.reason}
-            </p>
-          ) : (
-            <>
-              {undoPreview.files.length === 0 ? (
-                <p className="undo-empty">没有文件变化。</p>
-              ) : (
-                <ul className="undo-preview-files">
-                  {undoPreview.files.map((file) => (
-                    <li key={file}>{file}</li>
-                  ))}
-                </ul>
-              )}
-              <p>
-                {undoPreview.requiresApproval
-                  ? '要先在「审批」里批准，批准后才会改回这些文件。'
-                  : '不用审批，确认后马上改回这些文件。'}
-              </p>
-              <button
-                className="ctl"
-                type="button"
-                data-testid="worktree-checkpoint-run"
-                disabled={
-                  busy !== '' ||
-                  undoPreview.blocked ||
-                  awaiting('checkpoint', undoPreview.checkpointId)
-                }
-                onClick={() => void undoCheckpoint(undoPreview)}
-              >
-                {busy === undoPreview.checkpointId
-                  ? '正在撤回…'
-                  : undoPreview.requiresApproval
-                    ? '确认回到这个恢复点（需审批）'
-                    : '确认回到这个恢复点'}
-              </button>
-            </>
-          )}
-          <button className="ctl" type="button" onClick={() => setUndoPreview(null)}>
-            不回了
+      </div>
+      {moreCheckpointText(checkpointTotal, worktreeCheckpoints.length) === '' ? null : (
+        <p className="undo-empty undo-more">
+          {moreCheckpointText(checkpointTotal, worktreeCheckpoints.length)}
+          <button
+            className="link-btn"
+            type="button"
+            data-testid="worktree-checkpoint-more"
+            disabled={loadingOlderCheckpoints}
+            onClick={() => void loadOlderCheckpoints()}
+          >
+            {loadingOlderCheckpoints ? '正在读…' : '再看更早的恢复点'}
           </button>
-        </section>
-      ) : null}
+        </p>
+      )}
       <h3>记忆</h3>
       {memory.length === 0 ? (
         <p className="undo-empty">{loaded ? '没有能撤回的记忆改动。' : '正在读…'}</p>
