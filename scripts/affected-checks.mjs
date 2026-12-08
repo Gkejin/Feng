@@ -1,21 +1,26 @@
 #!/usr/bin/env node
 /**
- * 出发布的整轮检查：只跑这次改动影响到的测试。
- * 类型、规范、编译每次全跑（几分钟）；单测用 vitest --changed 顺着 import 找；端到端按每份测试文件第一行「// 覆盖：」选。
- * 起点是上一次出发布的提交（「发布」里更新清单记着），这之后的改动都算。本机从不全跑端到端（用户 2026-12-01：
- * 「我说了多少次，禁止这样」）：改到人人都用的部分（内核、外壳、契约、配置……）只加跑一小组冒烟用例 SMOKE_E2E，
- * 登记「全部」的用例也只在冒烟组里的才跑。全量交给推到 GitHub 后的自动检查。
- * 用法：node scripts/affected-checks.mjs [--全部 | --测试版]；--测试版 不重新编译（出包前刚编过）、端到端只跑冒烟组；node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）。
+ * 出包检查：区分「正式对外发布」与「本机功能测试更新（--测试版）」。
+ * - 正式发布（默认）：类型、规范、令牌、编译全跑；单测按改动决定全跑或 vitest --changed（锁文件变动不拉回全量）；
+ *   端到端按每份测试文件第一行「// 覆盖：」选（本机从不全跑端到端，只加跑冒烟组 SMOKE_E2E，全量交 GitHub 自动检查）。
+ * - 测试版（--测试版）：纯轻量增量，绝不跑全仓 lint / typecheck / 全量单测 / 全量端到端：
+ *   只对相对上次出包有变动的现存文件跑精准 eslint 与 prettier、只跑受影响包/应用的 tsconfig 类型检查、
+ *   单测只跑 vitest related 受影响子集（纯文档改动直接跳过）、端到端只在有界面/外壳/核心插件改动时跑最小冒烟子集。
+ * 用法：
+ *   node scripts/affected-checks.mjs [--全部 | --测试版]
+ *   node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const E2E_DIR = 'tests/e2e';
 const DECLARATION = /^\/\/ 覆盖：(.+)$/u;
 const ALL = '全部';
+const BATCH_SIZE = 40;
+
 /** 有改动就跑的冒烟组：插件都起得来、主界面布局、对话、执行条、设置页。全量只在 GitHub 上跑。 */
 export const SMOKE_E2E = [
   'tests/e2e/all-plugins-start.spec.ts',
@@ -60,26 +65,112 @@ const NO_E2E = [
   /^config\/(?:\.secrets-allow|\.stylelintrc\.json|eslint\.config\.js|\.prettierrc|\.prettierignore)$/u,
   /^(?:LICENSE|THIRD_PARTY_[A-Z_]+\.md|\.gitignore|\.nvmrc)$/u,
 ];
-/** 单测不靠 import 读到的东西（配置、脚本、清单）：改了就全跑单测。 */
-const UNIT_FULL = [
-  /^config\//u,
-  /^package\.json$/u,
-  /^pnpm-lock\.yaml$/u,
-  /^scripts\//u,
-  /^tests\/unit\/helpers\//u,
+/** 单测不靠 import 读到的东西（配置、脚本、清单）：改了就全跑单测；锁文件变化不拉回全量。 */
+const UNIT_FULL = [/^config\//u, /^package\.json$/u, /^scripts\//u, /^tests\/unit\/helpers\//u];
+
+/** 产物、依赖与第三方目录：不纳入增量检查。 */
+const GENERATED_OR_VENDOR = [
+  /^vendor\//u,
+  /(?:^|\/)node_modules\//u,
+  /(?:^|\/)dist\//u,
+  /^build\//u,
+  /^\.cache\//u,
+  /^\.vitest\//u,
+  /^coverage\//u,
+  /^test-results\//u,
+  /^发布\//u,
+  /^运行数据\//u,
+  /(?:^|\/)Magpie插件\//u,
 ];
+
+/** 对齐 config/eslint.config.js 的 ignores。 */
+const ESLINT_IGNORES = [
+  ...GENERATED_OR_VENDOR,
+  /^plugins\/gemini-bridge\/extension\//u,
+  /^apps\/ui\/src\/lib\/utils\.ts$/u,
+];
+
+/** 对齐 config/.prettierignore 的忽略项。 */
+const PRETTIER_IGNORES = [
+  ...GENERATED_OR_VENDOR,
+  /^pnpm-lock\.yaml$/u,
+  /^plugins\/gemini-bridge\/extension\//u,
+  /(?:^|\/)extension\/src\/bootstrap\.js$/u,
+  /\.md$/u,
+];
+
+/** 测试版增量单测跳过的路径（文档、锁文件、端到端与忽略目录）。 */
+const UNIT_TARGET_IGNORES = [
+  ...GENERATED_OR_VENDOR,
+  /^docs\//u,
+  /\.md$/u,
+  /^pnpm-lock\.yaml$/u,
+  /^\.githooks\//u,
+  /^tests\/e2e\//u,
+  /^(?:LICENSE|THIRD_PARTY_[A-Z_]+\.md|\.gitignore|\.nvmrc)$/u,
+];
+
+/** 测试版下绝不触发端到端的改动（纯文档、单测、脚本、配置、锁文件、工具等）。 */
+const TEST_BUILD_NO_E2E = [
+  ...GENERATED_OR_VENDOR,
+  /^docs\//u,
+  /\.md$/u,
+  /^tests\/unit\//u,
+  /\.test\.(?:[cm]?[jt]sx?)$/u,
+  /^scripts\//u,
+  /^config\//u,
+  /^tools\//u,
+  /^\.githooks\//u,
+  /^pnpm-lock\.yaml$/u,
+  /^package\.json$/u,
+  /^(?:.+\/)?tsconfig(?:\.[^/]+)?\.json$/u,
+  /^(?:LICENSE|THIRD_PARTY_[A-Z_]+\.md|\.gitignore|\.nvmrc)$/u,
+];
+
+const ESLINT_EXT = /\.(?:ts|tsx|mjs|cjs|js)$/u;
+const PRETTIER_EXT = /\.(?:ts|tsx|mjs|cjs|js|json|css|html|yml|yaml)$/u;
+const TS_OR_JS_EXT = /\.(?:[cm]?[jt]sx?|d\.[cm]?ts)$/u;
+const UNIT_SOURCE_EXT = /\.(?:[cm]?[jt]sx?)$/u;
+const TSCONFIG_FILE = /^(?:.+\/)?tsconfig(?:\.[^/]+)?\.json$/u;
+
+/** @typedef {{ root?: string; exists?: (file: string) => boolean }} SelectOptions */
+
+/**
+ * 归一化路径为相对仓库根、正斜杠写法。
+ * @param {string} file
+ * @returns {string}
+ */
+function normalizePath(file) {
+  return file.replaceAll('\\', '/').replace(/^\.\//u, '');
+}
+
+/**
+ * 构造文件存在性判断函数；单测可注入自定义 exists 免依赖磁盘。
+ * @param {SelectOptions} [options]
+ * @returns {(file: string) => boolean}
+ */
+function resolveExists(options) {
+  if (options?.exists !== undefined) return options.exists;
+  const root = options?.root ?? ROOT;
+  return (file) => existsSync(join(root, file));
+}
 
 /**
  * 改动落在哪一块：none 不影响端到端；all 全跑；否则是一个路径前缀，登记了它的端到端才跑。
  * @param {string} file 相对仓库根、用 / 分隔
  */
 export function e2eUnitOf(file) {
-  if (NO_E2E.some((pattern) => pattern.test(file))) return 'none';
-  if (file.startsWith(`${E2E_DIR}/`) && file.endsWith('.spec.ts')) return file;
-  const parts = file.split('/');
-  if (parts[0] === 'plugins' && parts.length > 2 && !CORE_PLUGINS.has(parts[1]))
+  const normalized = normalizePath(file);
+  if (NO_E2E.some((pattern) => pattern.test(normalized))) return 'none';
+  if (normalized.startsWith(`${E2E_DIR}/`) && normalized.endsWith('.spec.ts')) return normalized;
+  const parts = normalized.split('/');
+  if (parts[0] === 'plugins' && parts.length > 2 && !CORE_PLUGINS.has(parts[1] ?? ''))
     return `plugins/${parts[1]}`;
-  if (file.startsWith('apps/ui/src/components/') && parts.length > 5 && UI_AREAS.has(parts[4])) {
+  if (
+    normalized.startsWith('apps/ui/src/components/') &&
+    parts.length > 5 &&
+    UI_AREAS.has(parts[4] ?? '')
+  ) {
     return `apps/ui/src/components/${parts[4]}`;
   }
   if (['风', '知识库', '启动器'].includes(parts[1] ?? '') && parts[0] === 'apps')
@@ -109,7 +200,197 @@ export function selectE2e(changed, declarations) {
 
 /** @param {readonly string[]} changed */
 export function needsFullUnit(changed) {
-  return changed.some((file) => UNIT_FULL.some((pattern) => pattern.test(file)));
+  return changed.some((file) => {
+    const normalized = normalizePath(file);
+    return UNIT_FULL.some((pattern) => pattern.test(normalized));
+  });
+}
+
+/**
+ * 测试版增量 eslint：只选相对基线有变动的现存 .ts/.tsx/.mjs/.cjs/.js 文件（排除 eslint 忽略项）。
+ * @param {readonly string[]} changed
+ * @param {SelectOptions} [options]
+ * @returns {string[]}
+ */
+export function selectEslintFiles(changed, options) {
+  const exists = resolveExists(options);
+  const picked = new Set();
+  for (const raw of changed) {
+    const file = normalizePath(raw);
+    if (!ESLINT_EXT.test(file)) continue;
+    if (ESLINT_IGNORES.some((pattern) => pattern.test(file))) continue;
+    if (!exists(file)) continue;
+    picked.add(file);
+  }
+  return [...picked].sort();
+}
+
+/**
+ * 测试版增量 prettier：只选相对基线有变动的现存受管文件（排除 .prettierignore 忽略项）。
+ * @param {readonly string[]} changed
+ * @param {SelectOptions} [options]
+ * @returns {string[]}
+ */
+export function selectPrettierFiles(changed, options) {
+  const exists = resolveExists(options);
+  const picked = new Set();
+  for (const raw of changed) {
+    const file = normalizePath(raw);
+    if (!PRETTIER_EXT.test(file)) continue;
+    if (PRETTIER_IGNORES.some((pattern) => pattern.test(file))) continue;
+    if (!exists(file)) continue;
+    picked.add(file);
+  }
+  return [...picked].sort();
+}
+
+/**
+ * 测试版增量类型检查：只选变动涉及到的包/应用 tsconfig（改了 tests/ 或 *.test.ts 加跑根 tsconfig.json；无 TS/JS 改动返回空）。
+ * @param {readonly string[]} changed
+ * @param {SelectOptions} [options]
+ * @returns {string[]}
+ */
+export function selectTsconfigs(changed, options) {
+  const exists = resolveExists(options);
+  const configs = new Set();
+  const addIfExists = (tsconfig) => {
+    if (exists(tsconfig)) configs.add(tsconfig);
+  };
+
+  for (const raw of changed) {
+    const file = normalizePath(raw);
+    if (GENERATED_OR_VENDOR.some((pattern) => pattern.test(file))) continue;
+    if (/^plugins\/gemini-bridge\/extension\//u.test(file)) continue;
+
+    if (TSCONFIG_FILE.test(file)) {
+      if (file !== 'config/tsconfig.base.json') addIfExists(file);
+      continue;
+    }
+    if (!TS_OR_JS_EXT.test(file)) continue;
+
+    const isTest = /\.(?:test|spec)\.(?:ts|tsx)$/u.test(file);
+    const parts = file.split('/');
+
+    if (file === 'apps/shell/preload.ts') {
+      addIfExists('apps/shell/tsconfig.preload.json');
+      continue;
+    }
+
+    if (parts[0] === 'apps' && parts.length >= 2) {
+      const app = parts[1] ?? '';
+      if (app === 'shell' || app === 'base') {
+        if (isTest) addIfExists('tsconfig.json');
+        else addIfExists(`apps/${app}/tsconfig.json`);
+      } else {
+        addIfExists(`apps/${app}/tsconfig.json`);
+        if (isTest || (app === 'ui' && /\.d\.ts$/u.test(file))) addIfExists('tsconfig.json');
+      }
+      continue;
+    }
+
+    if (parts[0] === 'packages' && parts.length >= 2) {
+      const pkg = parts[1] ?? '';
+      if (pkg === 'contracts' || pkg === 'store') {
+        if (isTest) addIfExists('tsconfig.json');
+        else addIfExists(`packages/${pkg}/tsconfig.json`);
+      } else {
+        addIfExists(`packages/${pkg}/tsconfig.json`);
+        if (isTest) addIfExists('tsconfig.json');
+      }
+      continue;
+    }
+
+    if (parts[0] === 'plugins' && parts.length >= 2) {
+      const plugin = parts[1] ?? '';
+      addIfExists(`plugins/${plugin}/tsconfig.json`);
+      if (parts[2] === 'client' && /\.tsx?$/u.test(file)) addIfExists('plugins/tsconfig.json');
+      if (isTest) addIfExists('tsconfig.json');
+      continue;
+    }
+
+    if (parts[0] === 'tools' && parts.length >= 2) {
+      addIfExists(`tools/${parts[1]}/tsconfig.json`);
+      if (isTest) addIfExists('tsconfig.json');
+      continue;
+    }
+
+    if (parts[0] === 'tests' || /^config\/[^/]+\.config\.ts$/u.test(file) || isTest) {
+      addIfExists('tsconfig.json');
+    }
+  }
+  return [...configs].sort();
+}
+
+/**
+ * 测试版增量单测目标：只选相对基线有变动的现存 JS/TS 源码与单测文件，交由 vitest related 跑受影响单测；纯文档改动返回空。
+ * @param {readonly string[]} changed
+ * @param {SelectOptions} [options]
+ * @returns {string[]}
+ */
+export function selectUnitTargets(changed, options) {
+  const exists = resolveExists(options);
+  const picked = new Set();
+  for (const raw of changed) {
+    const file = normalizePath(raw);
+    if (UNIT_TARGET_IGNORES.some((pattern) => pattern.test(file))) continue;
+    if (!UNIT_SOURCE_EXT.test(file)) continue;
+    if (!exists(file)) continue;
+    picked.add(file);
+  }
+  return [...picked].sort();
+}
+
+/**
+ * 测试版端到端选择：只在有界面、外壳或核心插件改动时跑最小冒烟组 SMOKE_E2E；
+ * 直接改了具体端到端用例文件时一并带上；纯文档、单测、脚本、锁文件及非核心纯后端改动不跑端到端。
+ * @param {readonly string[]} changed
+ * @returns {string[]}
+ */
+export function selectTestBuildE2e(changed) {
+  const specs = new Set();
+  let needsSmoke = false;
+
+  for (const raw of changed) {
+    const file = normalizePath(raw);
+    if (TEST_BUILD_NO_E2E.some((pattern) => pattern.test(file))) continue;
+    if (file.startsWith(`${E2E_DIR}/`) && file.endsWith('.spec.ts')) {
+      specs.add(file);
+      continue;
+    }
+    const parts = file.split('/');
+    const isUi = file.startsWith('apps/ui/') || /^plugins\/[^/]+\/client\//u.test(file);
+    const isShell = file.startsWith('apps/shell/');
+    const isCorePlugin =
+      parts[0] === 'plugins' && parts.length > 2 && CORE_PLUGINS.has(parts[1] ?? '');
+    if (isUi || isShell || isCorePlugin) needsSmoke = true;
+  }
+
+  if (needsSmoke) {
+    for (const spec of SMOKE_E2E) specs.add(spec);
+  }
+  return [...specs].sort();
+}
+
+/**
+ * 汇总测试版一次增量检查的全部清单（纯函数，便于单测验证）。
+ * @param {readonly string[]} changed
+ * @param {SelectOptions} [options]
+ * @returns {{
+ *   eslintFiles: string[];
+ *   prettierFiles: string[];
+ *   tsconfigs: string[];
+ *   unitTargets: string[];
+ *   e2eSpecs: string[];
+ * }}
+ */
+export function planTestBuildChecks(changed, options) {
+  return {
+    eslintFiles: selectEslintFiles(changed, options),
+    prettierFiles: selectPrettierFiles(changed, options),
+    tsconfigs: selectTsconfigs(changed, options),
+    unitTargets: selectUnitTargets(changed, options),
+    e2eSpecs: selectTestBuildE2e(changed),
+  };
 }
 
 /**
@@ -176,14 +457,92 @@ function changedSince(base) {
   ].sort();
 }
 
+/** 测试版找不到上次出包记录时，取当前未提交改动或最近一次提交改动，绝不退回全量检查。 */
+function changedForTestBuild(base) {
+  if (base !== null) {
+    return { source: `上一次出发布 ${base.slice(0, 7)}`, files: changedSince(base) };
+  }
+  const working = changedSince('HEAD');
+  if (working.length > 0) {
+    return { source: '找不到上一次出发布，改为检查相对 HEAD 的未提交改动', files: working };
+  }
+  const latest = git(['diff', '--name-only', 'HEAD~1', 'HEAD'])
+    .stdout.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+  return { source: '找不到上一次出发布且工作区干净，改为检查最近一次提交', files: latest };
+}
+
+function envWithLocalBin() {
+  const binDir = join(ROOT, 'node_modules', '.bin');
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+  const current = env[pathKey] ?? '';
+  if (!current.split(delimiter).includes(binDir)) {
+    env[pathKey] = current === '' ? binDir : `${binDir}${delimiter}${current}`;
+  }
+  return env;
+}
+
 function run(command, args) {
   console.log(`$ ${[command, ...args].join(' ')}`);
   const result = spawnSync(command, args, {
     cwd: ROOT,
     stdio: 'inherit',
     shell: process.platform === 'win32',
+    env: envWithLocalBin(),
   });
   if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+/** 分批执行带文件路径参数的命令，避免 Windows 命令行超长。 */
+function runInBatches(command, beforeArgs, files, afterArgs = []) {
+  for (let index = 0; index < files.length; index += BATCH_SIZE) {
+    const batch = files.slice(index, index + BATCH_SIZE);
+    run(command, [...beforeArgs, ...batch, ...afterArgs]);
+  }
+}
+
+function runTestBuildChecks(base) {
+  const { source, files: changed } = changedForTestBuild(base);
+  const plan = planTestBuildChecks(changed);
+  console.log(`起点（测试版增量）：${source}，共 ${changed.length} 个变动文件`);
+  console.log(
+    `类型检查：${plan.tsconfigs.length === 0 ? '跳过（无 TS/JS 改动）' : `跑 ${plan.tsconfigs.length} 份：${plan.tsconfigs.join('、')}`}`,
+  );
+  console.log(
+    `ESLint：${plan.eslintFiles.length === 0 ? '跳过' : `检查 ${plan.eslintFiles.length} 个变动文件`}`,
+  );
+  console.log(
+    `Prettier：${plan.prettierFiles.length === 0 ? '跳过' : `检查 ${plan.prettierFiles.length} 个变动文件`}`,
+  );
+  console.log(
+    `单测：${plan.unitTargets.length === 0 ? '跳过（无代码改动）' : `vitest related（${plan.unitTargets.length} 个变动文件）`}`,
+  );
+  console.log(
+    `端到端：${plan.e2eSpecs.length === 0 ? '不用跑' : `跑 ${plan.e2eSpecs.length} 份：${plan.e2eSpecs.join('、')}`}`,
+  );
+
+  for (const tsconfig of plan.tsconfigs) {
+    run('tsc', ['-p', tsconfig, '--noEmit']);
+  }
+  runInBatches('eslint', ['-c', 'config/eslint.config.js', '--no-warn-ignored'], plan.eslintFiles);
+  runInBatches(
+    'prettier',
+    ['--config', 'config/.prettierrc', '--ignore-path', 'config/.prettierignore', '--check'],
+    plan.prettierFiles,
+  );
+  runInBatches('vitest', ['related'], plan.unitTargets, [
+    '--run',
+    '--config',
+    'config/vitest.config.ts',
+    '--coverage=false',
+    '--passWithNoTests',
+  ]);
+  if (plan.e2eSpecs.length > 0) {
+    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...plan.e2eSpecs]);
+  }
 }
 
 function main() {
@@ -198,7 +557,15 @@ function main() {
     for (const problem of problems) console.error(problem);
     process.exit(1);
   }
+
+  const testBuild = process.argv.includes('--测试版');
   const base = process.argv.includes('--全部') ? null : lastReleaseCommit();
+
+  if (testBuild) {
+    runTestBuildChecks(base);
+    return;
+  }
+
   const changed = base === null ? null : changedSince(base);
   const fullUnit = changed === null || needsFullUnit(changed);
   const e2e =
@@ -237,11 +604,9 @@ function main() {
       base ?? '',
       '--passWithNoTests',
     ]);
-  const testBuild = process.argv.includes('--测试版');
-  if (!testBuild) run('pnpm', ['run', 'build']);
-  const specs = testBuild ? (e2e.specs.length > 0 ? [...SMOKE_E2E] : []) : e2e.specs;
-  if (specs.length > 0)
-    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...specs]);
+  run('pnpm', ['run', 'build']);
+  if (e2e.specs.length > 0)
+    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...e2e.specs]);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

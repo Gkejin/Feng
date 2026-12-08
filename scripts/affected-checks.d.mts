@@ -1,10 +1,33 @@
 export declare const SMOKE_E2E: readonly string[];
+
+export interface SelectOptions {
+  root?: string;
+  exists?: (file: string) => boolean;
+}
+
+export interface TestBuildCheckPlan {
+  eslintFiles: string[];
+  prettierFiles: string[];
+  tsconfigs: string[];
+  unitTargets: string[];
+  e2eSpecs: string[];
+}
+
 export function e2eUnitOf(file: string): string;
 export function selectE2e(
   changed: readonly string[],
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
 ): { all: boolean; specs: string[] };
 export function needsFullUnit(changed: readonly string[]): boolean;
+export function selectEslintFiles(changed: readonly string[], options?: SelectOptions): string[];
+export function selectPrettierFiles(changed: readonly string[], options?: SelectOptions): string[];
+export function selectTsconfigs(changed: readonly string[], options?: SelectOptions): string[];
+export function selectUnitTargets(changed: readonly string[], options?: SelectOptions): string[];
+export function selectTestBuildE2e(changed: readonly string[]): string[];
+export function planTestBuildChecks(
+  changed: readonly string[],
+  options?: SelectOptions,
+): TestBuildCheckPlan;
 export function readDeclarations(root: string): {
   declarations: Map<string, string[] | '全部'>;
   problems: string[];
