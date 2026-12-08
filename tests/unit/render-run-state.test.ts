@@ -609,3 +609,47 @@ describe('render-run 服务端用量与压缩按轮次分别记条', () => {
     expect(bars.map((bar) => bar['body'])).toEqual(['摘要一', '摘要二']);
   });
 });
+
+describe('render-run 会话被删后不再写回', () => {
+  it('删会话后迟到的更新和状态命令都推不出这一会话的帧', async () => {
+    const harness = await makeRestoreHarness();
+    const update = (sessionId: string, round: number, text: string): Dict => ({
+      sessionId,
+      memberId: 'member-1',
+      round,
+      kind: 'message',
+      text,
+    });
+
+    await harness.emit('member/update', update('sess-gone', 1, '删除前'));
+    const bars = lastState(harness.events)['bars'] as Dict[];
+    expect(bars.map((bar) => bar['body'])).toEqual(['删除前']);
+
+    await harness.emit('groups/session-deleted', {
+      type: 'groups/session-deleted',
+      pluginId: 'groups',
+      sessionId: 'sess-gone',
+      memberIds: ['member-1'],
+    });
+    const countAfterDelete = harness.events.filter(
+      (item) => item.event === RENDER_RUN_STATE,
+    ).length;
+
+    await harness.emit('member/update', update('sess-gone', 2, '删除后迟到'));
+    await harness.emit('member/update', update('sess-gone~member-1', 3, '成员拼号迟到'));
+    await harness.emit(RENDER_RUN_COMMAND, { op: 'state', sessionId: 'sess-gone' });
+
+    // 快照已清掉：普通帧、成员拼号帧、只读状态命令都推不出这一会话的状态帧。
+    expect(
+      harness.events.filter((item) => item.event === RENDER_RUN_STATE).slice(countAfterDelete),
+    ).toHaveLength(0);
+
+    // 别的会话照常出帧，确认只是这一个会话被挡住。
+    await harness.emit(RENDER_RUN_COMMAND, { op: 'state', sessionId: 'sess-live' });
+    const live = harness.events
+      .filter((item) => item.event === RENDER_RUN_STATE)
+      .slice(countAfterDelete);
+    expect(live).toHaveLength(1);
+    expect((live[0]?.payload['state'] as Dict)['sessionId']).toBe('sess-live');
+  });
+});

@@ -8,7 +8,12 @@
  *
  * 纯状态逻辑在 ../state.mjs；本文件只做事件/命令接线，不执行真实命令、不打开编辑器。
  */
-import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
+import {
+  ACP_DRIVER_PLUGIN_ID,
+  GROUPS_SESSION_DELETED_EVENT,
+  parseGroupsSessionDeletedEvent,
+  PLUGIN_TARGET_FIELD,
+} from '@feng/contracts';
 import {
   clearDeterminacy,
   createRunState,
@@ -44,6 +49,8 @@ const RESTORE_FILE_TIMEOUT_MS = 660_000;
 const RESTORE_OPTIONS_TIMEOUT_MS = 30_000;
 /** 查过的句子只留最近 20 条，旧的丢掉。 */
 const RESTORE_OPTIONS_LIMIT = 20;
+/** 已删会话只记最近这些，挡住迟到更新把执行条快照建回来；有上限才不会一直涨。 */
+const DELETED_SESSION_LIMIT = 64;
 
 function asRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
@@ -66,6 +73,7 @@ function newSession(sessionId) {
 
 export default async function apply(ctx, resources) {
   const sessions = new Map();
+  const deletedSessions = [];
 
   /** 起一个定时器，回收掉它的函数：插件服务端碰不到全局定时器，走宿主给的那套。 */
   function armTimer(callback, ms) {
@@ -79,9 +87,24 @@ export default async function apply(ctx, resources) {
     };
   }
 
+  /** 编号本身或 sessionId~memberId 这种拼法，只要落在已删名单里就当这会话没了。 */
+  function isDeletedSession(id) {
+    return deletedSessions.some((base) => id === base || id.startsWith(base + '~'));
+  }
+
+  /** 记一条已删会话，只留最近 DELETED_SESSION_LIMIT 条。 */
+  function rememberDeletedSession(sessionId) {
+    if (sessionId === '') return;
+    const at = deletedSessions.indexOf(sessionId);
+    if (at !== -1) deletedSessions.splice(at, 1);
+    deletedSessions.push(sessionId);
+    while (deletedSessions.length > DELETED_SESSION_LIMIT) deletedSessions.shift();
+  }
+
   function sessionFor(payload) {
     const record = asRecord(payload);
     const id = str(record['sessionId'], DEFAULT_SESSION);
+    if (isDeletedSession(id)) return null;
     let session = sessions.get(id);
     if (session === undefined) {
       session = newSession(id);
@@ -91,6 +114,8 @@ export default async function apply(ctx, resources) {
   }
 
   function emitState(session) {
+    // 会话被删后，手里攥着旧 session 的异步流程也别再往外推状态。
+    if (sessions.get(session.sessionId) !== session) return;
     const state = {
       sessionId: session.sessionId,
       bars: session.state.bars.map((bar) => ({ ...bar })),
@@ -150,17 +175,18 @@ export default async function apply(ctx, resources) {
 
   /**
    * 等一帧指定的状态回帧：到点没回就当没等到（null），监听和定时器当场收掉。
-   * 写法照派活等工作副本回帧那段。
+   * sessionId 用来在会话被删时把这帧等待和定时器一起收掉。
    */
-  function waitFrame(event, match, timeoutMs) {
+  function waitFrame(event, match, timeoutMs, sessionId = '') {
     return new Promise((resolveWait) => {
       let finished = false;
       let stop = null;
       let disarm = null;
+      const entry = { sessionId, cancel: null };
       const settle = (frame) => {
         if (finished) return;
         finished = true;
-        restoreWaiters.delete(settle);
+        restoreWaiters.delete(entry);
         if (typeof stop === 'function') stop();
         stop = null;
         if (disarm !== null) {
@@ -169,13 +195,28 @@ export default async function apply(ctx, resources) {
         }
         resolveWait(frame);
       };
-      restoreWaiters.add(settle);
+      entry.cancel = settle;
+      restoreWaiters.add(entry);
       stop = ctx.on(event, (payload) => {
         const frame = match(asRecord(payload));
         if (frame !== null) settle(frame);
       });
       disarm = armTimer(() => settle(null), timeoutMs);
     });
+  }
+
+  /** 群里删了会话：快照和等回帧的定时器一起收掉，编号进短名单挡住迟到更新。 */
+  function forgetSession(sessionId) {
+    if (sessionId === '') return;
+    rememberDeletedSession(sessionId);
+    for (const key of [...sessions.keys()]) {
+      if (key === sessionId || key.startsWith(sessionId + '~')) sessions.delete(key);
+    }
+    for (const entry of [...restoreWaiters]) {
+      if (entry.sessionId === sessionId || entry.sessionId.startsWith(sessionId + '~')) {
+        entry.cancel(null);
+      }
+    }
   }
 
   /** 对话那路：让帮手小组把这条消息（含）之后收起，回收起条数。 */
@@ -191,6 +232,7 @@ export default async function apply(ctx, resources) {
         return rewind;
       },
       RESTORE_TALK_TIMEOUT_MS,
+      session.sessionId,
     );
     ctx.emit(GROUPS_COMMAND_EVENT, {
       type: GROUPS_COMMAND_EVENT,
@@ -221,6 +263,7 @@ export default async function apply(ctx, resources) {
         return restore;
       },
       RESTORE_FILE_TIMEOUT_MS,
+      session.sessionId,
     );
     ctx.emit(DISPATCH_COMMAND_EVENT, {
       type: DISPATCH_COMMAND_EVENT,
@@ -259,6 +302,7 @@ export default async function apply(ctx, resources) {
         return point;
       },
       RESTORE_OPTIONS_TIMEOUT_MS,
+      session.sessionId,
     );
     ctx.emit(DISPATCH_COMMAND_EVENT, {
       type: DISPATCH_COMMAND_EVENT,
@@ -334,6 +378,7 @@ export default async function apply(ctx, resources) {
     const stopUpdate = ctx.on(MEMBER_UPDATE_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
+      if (session === null) return;
       const kind = str(record['kind'], 'config');
       // usage / compaction 由专门事件补充，避免同一条更新画两根条。
       if (kind === 'usage' || kind === 'compaction') {
@@ -359,6 +404,7 @@ export default async function apply(ctx, resources) {
     const stopUsage = ctx.on(USAGE_UPDATED_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
+      if (session === null) return;
       const used = typeof record['used'] === 'number' ? record['used'] : 0;
       const size = typeof record['size'] === 'number' ? record['size'] : 0;
       projectUpdate(session.state, {
@@ -376,6 +422,7 @@ export default async function apply(ctx, resources) {
     const stopCompacted = ctx.on(CONTEXT_COMPACTED_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
+      if (session === null) return;
       const summary = str(record['summary']);
       projectUpdate(session.state, {
         kind: 'compaction',
@@ -391,6 +438,7 @@ export default async function apply(ctx, resources) {
     const stopAttention = ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
+      if (session === null) return;
       const reason = str(record['reason'], 'completed');
       if (reason === 'completed') {
         setDeterminacy(session.state, 'certain', str(record['title']));
@@ -404,6 +452,7 @@ export default async function apply(ctx, resources) {
     const stopAcpState = ctx.on(ACP_STATE_EVENT, (payload) => {
       const record = asRecord(payload);
       const session = sessionFor(record);
+      if (session === null) return;
       const view = asRecord(record['state']);
       session.acp = {
         round: typeof view['round'] === 'number' ? view['round'] : 0,
@@ -412,12 +461,20 @@ export default async function apply(ctx, resources) {
       emitState(session);
     });
 
+    // 群里彻底删会话：快照、等回帧的定时器和这个会话的编号一起清掉。
+    const stopSessionDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) => {
+      const deleted = parseGroupsSessionDeletedEvent(payload);
+      if (deleted === null) return;
+      forgetSession(deleted.sessionId);
+    });
+
     return () => {
       stopUpdate?.();
       stopUsage?.();
       stopCompacted?.();
       stopAttention?.();
       stopAcpState?.();
+      stopSessionDeleted?.();
     };
   }, 'render-run:events');
 
@@ -426,6 +483,7 @@ export default async function apply(ctx, resources) {
       const record = asRecord(payload);
       const op = str(record['op']);
       const session = sessionFor(record);
+      if (session === null) return;
 
       if (op === 'state') {
         // 只读快照，不改状态。
@@ -476,11 +534,12 @@ export default async function apply(ctx, resources) {
     });
     return () => {
       stopCommand?.();
-      for (const settle of [...restoreWaiters]) settle(null);
+      for (const entry of [...restoreWaiters]) entry.cancel(null);
     };
   }, 'render-run:commands');
 
   // 装载后发一次快照，让壳侧 debug 立刻能看到 render-run 已上线。
-  emitState(sessionFor({ sessionId: DEFAULT_SESSION }));
+  const bootSession = sessionFor({ sessionId: DEFAULT_SESSION });
+  if (bootSession !== null) emitState(bootSession);
   return undefined;
 }
