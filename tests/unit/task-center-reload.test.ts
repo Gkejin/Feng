@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createTaskCenterStore, openStore } from '../../packages/store/src/index';
-import { createCenter, publish } from '../../plugins/task-board/center.mjs';
+import {
+  createCenter,
+  publish,
+  SELF_LEASE_MS,
+  WATCH_ALERT_REPEAT_MS,
+} from '../../plugins/task-board/center.mjs';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 import type { Actor, ActionResult } from '../../plugins/task-board/center.mjs';
 import type { CenterService } from '../../plugins/task-board/center-service.mjs';
@@ -197,7 +202,7 @@ describe('任务中心：事件驱动看门狗，空闲零轮询', () => {
     return published.task as unknown as Record<string, unknown>;
   }
 
-  /** 造一件领了活、心跳刚报过、真动静停在 5 分钟前的件：看门狗一到点就该判它失联。 */
+  /** 造一件领了活、心跳刚报过、真动静停在 5 分钟前的件：看门狗一到点就该写预警，不擅自判失联。 */
   function claimedTask(): Record<string, unknown> {
     const task = publishedTask('领了没人干的活');
     const now = Date.now();
@@ -225,15 +230,16 @@ describe('任务中心：事件驱动看门狗，空闲零轮询', () => {
     expect(h.timeouts.filter((timer) => timer.ms !== 5_000)).toEqual([]);
   });
 
-  it('有 claim 时只挂一个看门狗；到点重读库、判失联、发状态，队列空了当场清掉', () => {
+  it('有 claim 时只挂一个看门狗；到点重读库、写 watchAlert 预警并按顺延重挂，真退出失联后才清掉', () => {
     const h = setup();
-    h.writeTaskToStore(claimedTask());
+    const task = claimedTask();
+    h.writeTaskToStore(task);
     // 领活以后重新发一次状态（派活发命令就是这么来的）：看门狗按最近的真动静挂上。
     h.handler({ op: 'state', requestId: 'r-state' });
     const watch = h.watchdog();
     expect(watch).toBeDefined();
     expect(h.timeouts.filter((timer) => timer.ms !== 5_000)).toHaveLength(1);
-    // 真动静已经过了 5 分钟：一挂上就该判，延迟是 0。
+    // 真动静已经过了 5 分钟：一挂上就该报警，延迟是 0。
     expect(watch?.ms).toBe(0);
 
     const before = h.states.length;
@@ -241,8 +247,34 @@ describe('任务中心：事件驱动看门狗，空闲零轮询', () => {
 
     const after = h.states.at(-1)!.state;
     expect(h.states.length).toBeGreaterThan(before);
-    expect(after.center.tasks.find((task) => task['status'] === 'lost')).toBeDefined();
-    // 判完队列里没活了：定时器当场清掉，不留下一个空转的。
+    expect(after.center.tasks.find((item) => item['status'] === 'lost')).toBeUndefined();
+    const alerted = after.center.tasks.find((item) => item['id'] === task['id']);
+    expect(alerted?.['status']).toBe('claimed');
+    expect(
+      (alerted?.['claim'] as Record<string, unknown> | undefined)?.['watchAlert'],
+    ).toMatchObject({
+      kind: 'no_real_activity',
+      reason: 'real_activity_quiet',
+      repeatCount: 1,
+    });
+    // 报完警还在做：按顺延窗口重挂看门狗，不在顺延期里空转。
+    const snoozed = h.watchdog();
+    expect(snoozed).toBeDefined();
+    expect(snoozed?.ms).toBeGreaterThan(0);
+    expect(snoozed?.ms).toBeLessThanOrEqual(WATCH_ALERT_REPEAT_MS);
+
+    // 真实进程退出标失联后队列里没待看管的活了：看门狗当场清掉，不留下一个空转的。
+    h.handler({
+      op: 'center',
+      action: 'processExited',
+      requestId: 'r-exit',
+      actor: { role: 'dispatcher' },
+      input: { taskId: task['id'], reason: '会话进程退出' },
+    });
+    const afterExit = h.states.at(-1)!.state;
+    expect(afterExit.center.tasks.find((item) => item['id'] === task['id'])?.['status']).toBe(
+      'lost',
+    );
     expect(h.watchdog()).toBeUndefined();
   });
 
@@ -456,6 +488,39 @@ describe('任务中心定时重读：库没变不重建、变了发一次且是�
       expect(p.a.reload()).toBe(false);
     } finally {
       p.close();
+    }
+  });
+
+  it('看门狗到点写 watchAlert 后重载：保留 claimed 与预警信息，不擅自改 lost', () => {
+    const path = tempDb();
+    const dbA = openStore(path, migrationsDir);
+    const dbB = openStore(path, migrationsDir);
+    let now = 1_000_000;
+    try {
+      const sa = createTaskCenterStore(dbA);
+      const sb = createTaskCenterStore(dbB);
+      sa.save([], { seq: 0, paused: false });
+      const a = asServiceLike(createCenterService({ store: sa, now: () => now }));
+      const b = asServiceLike(createCenterService({ store: sb, now: () => now }));
+
+      const pub = a.publish(scheduler, validInput('看门狗到点预警的活'));
+      expect(pub.ok).toBe(true);
+      const id = resultTask(pub).id;
+      expect(a.act('startBySelf', scheduler, { taskId: id, who: '主助手' }).ok).toBe(true);
+      now += SELF_LEASE_MS + 1;
+      expect(a.sweep().ok).toBe(true);
+
+      expect(b.reload()).toBe(true);
+      const reloaded = b.view().tasks.find((task) => task.id === id);
+      expect(reloaded?.status).toBe('claimed');
+      expect(reloaded?.claim?.watchAlert).toMatchObject({
+        kind: 'lease_expired',
+        reason: 'lease_expired',
+        repeatCount: 1,
+      });
+    } finally {
+      dbA.close();
+      dbB.close();
     }
   });
 });

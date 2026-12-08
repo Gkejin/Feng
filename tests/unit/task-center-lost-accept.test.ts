@@ -56,12 +56,32 @@ describe('任务中心：自做件续租和失联件验收', () => {
     expect(center.tasks.get(id)?.status).toBe('claimed');
   });
 
+  it('自做件租期到点后 sweep 只写 watchAlert 预警，不擅自标失联', () => {
+    const center = createCenter();
+    const id = published(center);
+    startBySelf(center, scheduler, { taskId: id, who: '主助手' }, NOW);
+    const expiredAt = NOW + SELF_LEASE_MS + 1;
+    const swept = sweep(center, expiredAt);
+    expect(swept.changed).toEqual([id]);
+    expect(swept.events.some((ev) => ev.kind === 'watch_alert')).toBe(true);
+    expect(center.tasks.get(id)?.status).toBe('claimed');
+    expect(center.tasks.get(id)?.claim?.watchAlert).toMatchObject({
+      kind: 'lease_expired',
+      reason: 'lease_expired',
+      repeatCount: 1,
+    });
+    expect(center.tasks.get(id)?.lastClaim).toBeNull();
+  });
+
   it('自做件失联后 note 带提交号直接验收，不用先 task_start', () => {
     const center = createCenter();
     const id = published(center);
     startBySelf(center, scheduler, { taskId: id, who: '主助手' }, NOW);
-    const lostAt = NOW + SELF_LEASE_MS + 1;
-    expect(sweep(center, lostAt).changed).toEqual([id]);
+    const lostAt = NOW + 1;
+    expect(
+      processExited(center, scheduler, { taskId: id, reason: '主会话退出' }, lostAt).changed,
+    ).toEqual([id]);
+    expect(center.tasks.get(id)?.status).toBe('lost');
     expect(center.tasks.get(id)?.lastClaim).toMatchObject({ bySelf: true, memberId: '主助手' });
 
     // 存档读回来仍认得出是自做件。
@@ -101,12 +121,14 @@ describe('任务中心：自做件续租和失联件验收', () => {
     const center = createCenter();
     const selfId = published(center);
     startBySelf(center, scheduler, { taskId: selfId, who: '主助手' }, NOW);
-    sweep(center, NOW + SELF_LEASE_MS + 1);
+    expect(
+      processExited(center, scheduler, { taskId: selfId, reason: '主会话退出' }, NOW + 1).ok,
+    ).toBe(true);
     const selfBad = accept(
       center,
       scheduler,
       { taskId: selfId, note: '做完了，改了 src/login/a.ts' },
-      NOW + SELF_LEASE_MS + 2,
+      NOW + 2,
     );
     expect(selfBad.ok).toBe(false);
     expect(selfBad.error).toContain('失联');
@@ -214,32 +236,59 @@ interface AcceptResult {
   ok: boolean;
   error: string;
   task?: { id: string };
+  events?: { kind: string }[];
 }
 interface TaskView {
   id: string;
   status: string;
+  claim?: {
+    watchAlert?: {
+      kind?: string;
+      reason?: string;
+      repeatCount?: number;
+    } | null;
+  } | null;
 }
 interface ServiceLike {
   publish(actor: unknown, input: unknown): AcceptResult;
   startBySelf(actor: unknown, input: unknown): AcceptResult;
+  processExited(actor: unknown, input: unknown): AcceptResult;
   sweep(): AcceptResult;
   accept(actor: unknown, input: unknown): AcceptResult | Promise<AcceptResult>;
   view(): { tasks: TaskView[] };
 }
 
-/** 建一件自做后失联的件，note 里的提交号要经服务层核过才准验收。 */
+/** 建一件自做后因会话退出进入失联的件，note 里的提交号要经服务层核过才准验收。 */
 function lostService() {
   let now = NOW;
   const service = createCenterService({ exec, now: () => now }) as unknown as ServiceLike;
   const id = service.publish(scheduler, leaf({ repoPath: tempRepo })).task!.id;
   expect(service.startBySelf(scheduler, { taskId: id, who: '主助手' }).ok).toBe(true);
-  now += SELF_LEASE_MS + 1;
-  service.sweep();
+  now += 1;
+  expect(service.processExited(scheduler, { taskId: id, reason: '主会话退出' }).ok).toBe(true);
   expect(service.view().tasks.find((task) => task.id === id)?.status).toBe('lost');
   return { service, id };
 }
 
 describe('任务中心服务：失联件验收前核 note 里的提交号', () => {
+  it('自做件租期到点后服务层 sweep 只写 watchAlert 预警，保持进行中不擅自标失联', () => {
+    let now = NOW;
+    const service = createCenterService({ exec, now: () => now }) as unknown as ServiceLike;
+    const id = service.publish(scheduler, leaf({ repoPath: tempRepo })).task!.id;
+    expect(service.startBySelf(scheduler, { taskId: id, who: '主助手' }).ok).toBe(true);
+    now += SELF_LEASE_MS + 1;
+    const swept = service.sweep();
+    expect(swept.ok).toBe(true);
+    expect(swept.events?.some((ev) => ev.kind === 'watch_alert')).toBe(true);
+    const task = service.view().tasks.find((item) => item.id === id);
+    expect(task?.status).toBe('claimed');
+    expect(task?.claim?.watchAlert).toMatchObject({
+      kind: 'lease_expired',
+      reason: 'lease_expired',
+      repeatCount: 1,
+    });
+  });
+
   it('提交号在临时仓库里不存在：回失败带原因，状态仍是失联', async () => {
     const { service, id } = lostService();
     const result = await service.accept(scheduler, { taskId: id, note: '提交 a3f9c21' });

@@ -132,7 +132,7 @@ describe('scanKnowledgeGraph 目录链接', () => {
     expect(Date.now() - started).toBeLessThan(2000);
     expect(graph.nodes).toHaveLength(2);
     expect(graph.nodes.map((node) => node.id).sort()).toEqual(['根.md', '资料/子.md'].sort());
-  }, 2000);
+  });
 
   it('同一个真实目录经多个目录链接进来只扫一遍', async () => {
     const base = await makeTempRoot();
