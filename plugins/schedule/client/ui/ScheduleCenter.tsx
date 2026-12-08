@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { ScheduleView } from '@feng/contracts';
 import {
   messageOf,
@@ -8,6 +8,18 @@ import {
   REGISTRY_MEMBERS,
   useHost,
 } from '@host';
+import {
+  COMMAND_REPLY_TIMEOUT_MS,
+  isScheduleFailureNotice,
+  noReplyOutcome,
+  outcomeFromError,
+  outcomeFromNotice,
+  outcomeFromState,
+  startCommand,
+  type CommandOutcome,
+  type PendingCommand,
+  type ScheduleCommandOp,
+} from './command-result';
 import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
 import './schedule-center.css';
 
@@ -70,18 +82,65 @@ export function ScheduleCenter() {
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** 保存没成的那句，写在表单里；表单不关、刚填的字都留着。 */
+  const [formProblem, setFormProblem] = useState('');
+  /** 暂停、继续、删除没成的那句，写在那一条下面。 */
+  const [rowProblem, setRowProblem] = useState<{
+    readonly id: string;
+    readonly text: string;
+  } | null>(null);
   const formId = useId();
   const host = useHost();
+  // 等结果的那条命令和它的半分钟上限；清单和提示推来时拿它对。
+  const pending = useRef<PendingCommand | null>(null);
+  const pendingTimer = useRef<number | null>(null);
+  const latestSchedules = useRef<readonly ScheduleView[]>([]);
+
+  /** 认出这条命令成没成：成了收表单或确认，没成把原因写在表单里或那一条下面。 */
+  const settle = useCallback((command: PendingCommand, outcome: CommandOutcome) => {
+    if (pending.current !== command) return;
+    pending.current = null;
+    if (pendingTimer.current !== null) {
+      window.clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
+    }
+    setBusy('');
+    if (command.op === 'schedule-add') {
+      if (outcome.ok) {
+        setDraft(null);
+        setFormProblem('');
+      } else {
+        setFormProblem(outcome.text);
+      }
+      return;
+    }
+    if (outcome.ok) {
+      setRowProblem(null);
+      if (command.op === 'schedule-remove') setConfirmRemove('');
+    } else {
+      setRowProblem({ id: command.id, text: outcome.text });
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
     const offState = onDispatchState((view) => {
       if (!active) return;
-      setSchedules(view.schedules ?? []);
+      const next = view.schedules ?? [];
+      latestSchedules.current = next;
+      setSchedules(next);
       setLoaded(true);
+      const command = pending.current;
+      const outcome = command === null ? null : outcomeFromState(command, next);
+      if (command !== null && outcome !== null) settle(command, outcome);
     });
     const offNotice = onDispatchNotice((event) => {
-      if (active && (event.kind === 'schedule_error' || event.kind === 'schedule_storage')) {
+      if (!active) return;
+      const command = pending.current;
+      const outcome = command === null ? null : outcomeFromNotice(command, event);
+      if (command !== null && outcome !== null) {
+        settle(command, outcome);
+      } else if (isScheduleFailureNotice(event.kind)) {
         setProblem(event.message);
       }
     });
@@ -92,32 +151,43 @@ export function ScheduleCenter() {
       active = false;
       offState();
       offNotice();
+      pending.current = null;
+      if (pendingTimer.current !== null) window.clearTimeout(pendingTimer.current);
+      pendingTimer.current = null;
     };
-  }, [host]);
+  }, [host, settle]);
 
+  /** 发命令：送到了不算成，等插件推来的清单或提示认出结果；没送到当场算没成。 */
   const send = useCallback(
-    async (key: string, op: string, payload: Record<string, unknown>, failText: string) => {
-      setBusy(key);
-      setProblem('');
-      try {
-        await host.dispatch.command(op, payload);
-        return true;
-      } catch (error: unknown) {
-        setProblem(`${failText}：${messageOf(error)}。再试一次`);
-        return false;
-      } finally {
-        setBusy('');
-      }
+    (op: ScheduleCommandOp, id: string, payload: Record<string, unknown>, failText: string) => {
+      const command = startCommand(op, id, latestSchedules.current, failText);
+      pending.current = command;
+      setBusy(command.key);
+      if (op === 'schedule-add') setFormProblem('');
+      else setRowProblem(null);
+      if (pendingTimer.current !== null) window.clearTimeout(pendingTimer.current);
+      pendingTimer.current = window.setTimeout(
+        () => settle(command, noReplyOutcome(command)),
+        COMMAND_REPLY_TIMEOUT_MS,
+      );
+      void host.dispatch.command(op, payload).catch((error: unknown) => {
+        settle(command, outcomeFromError(command, messageOf(error)));
+      });
     },
-    [host],
+    [host, settle],
   );
 
-  async function save(event: FormEvent): Promise<void> {
+  function openDraft(next: Draft): void {
+    setDraft(next);
+    setFormProblem('');
+  }
+
+  function save(event: FormEvent): void {
     event.preventDefault();
     if (draft === null || draft.text.trim() === '' || draft.cron.trim() === '') return;
-    const ok = await send(
-      'add',
+    send(
       'schedule-add',
+      '',
       {
         text: draft.text.trim(),
         memberId: draft.memberId,
@@ -128,7 +198,6 @@ export function ScheduleCenter() {
       },
       '没能保存定时任务',
     );
-    if (ok) setDraft(null);
   }
 
   const human = draft === null ? '' : cronText(draft.cron);
@@ -139,7 +208,7 @@ export function ScheduleCenter() {
       <div className="schedule-toolbar">
         <p>到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。</p>
         {draft === null ? (
-          <button type="button" className="btn btn-primary" onClick={() => setDraft(EMPTY_DRAFT)}>
+          <button type="button" className="btn btn-primary" onClick={() => openDraft(EMPTY_DRAFT)}>
             新建定时任务
           </button>
         ) : null}
@@ -150,11 +219,7 @@ export function ScheduleCenter() {
       ) : null}
 
       {draft !== null ? (
-        <form
-          className="schedule-form"
-          aria-label="新建定时任务"
-          onSubmit={(event) => void save(event)}
-        >
+        <form className="schedule-form" aria-label="新建定时任务" onSubmit={save}>
           <label className="field" htmlFor={`${formId}-text`}>
             <span className="field-label">到点做什么</span>
             <textarea
@@ -234,8 +299,20 @@ export function ScheduleCenter() {
               ))}
             </div>
           </fieldset>
+          {formProblem !== '' ? (
+            <p className="field-error" role="alert" data-testid="schedule-form-problem">
+              {formProblem}
+            </p>
+          ) : null}
           <div className="dialog-actions">
-            <button type="button" className="btn" onClick={() => setDraft(null)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setDraft(null);
+                setFormProblem('');
+              }}
+            >
               取消
             </button>
             <button
@@ -260,7 +337,9 @@ export function ScheduleCenter() {
                 key={example.label}
                 type="button"
                 className="schedule-segment"
-                onClick={() => setDraft({ ...EMPTY_DRAFT, text: example.text, cron: example.cron })}
+                onClick={() =>
+                  openDraft({ ...EMPTY_DRAFT, text: example.text, cron: example.cron })
+                }
               >
                 {example.label}
               </button>
@@ -280,6 +359,11 @@ export function ScheduleCenter() {
                     <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span> · 派给{' '}
                     {memberName(entry.memberId)} · {nextRunText(entry)}
                   </span>
+                  {rowProblem?.id === entry.id ? (
+                    <p className="field-error" role="alert" data-testid="schedule-row-problem">
+                      {rowProblem.text}
+                    </p>
+                  ) : null}
                 </div>
                 {confirmRemove === entry.id ? (
                   <div
@@ -295,17 +379,19 @@ export function ScheduleCenter() {
                       className="btn btn-danger"
                       disabled={busy !== ''}
                       onClick={() =>
-                        void send(
-                          `remove:${entry.id}`,
-                          'schedule-remove',
-                          { id: entry.id },
-                          '没能删除定时任务',
-                        ).then(() => setConfirmRemove(''))
+                        send('schedule-remove', entry.id, { id: entry.id }, '没能删除定时任务')
                       }
                     >
                       删除
                     </button>
-                    <button type="button" className="btn" onClick={() => setConfirmRemove('')}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setConfirmRemove('');
+                        if (rowProblem?.id === entry.id) setRowProblem(null);
+                      }}
+                    >
                       不删
                     </button>
                   </div>
@@ -317,9 +403,9 @@ export function ScheduleCenter() {
                       aria-label={`${entry.paused ? '继续' : '暂停'}定时任务「${name}」`}
                       disabled={busy !== ''}
                       onClick={() =>
-                        void send(
-                          `toggle:${entry.id}`,
+                        send(
                           entry.paused ? 'schedule-resume' : 'schedule-pause',
+                          entry.id,
                           { id: entry.id },
                           entry.paused ? '没能继续定时任务' : '没能暂停定时任务',
                         )
