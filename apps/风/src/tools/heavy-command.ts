@@ -16,7 +16,7 @@ const SLOT_PREFIX = 'slot-';
 const SLOT_SUFFIX = '.lock';
 
 export const DEFAULT_HEAVY_SLOTS = 2;
-export const DEFAULT_HEAVY_SILENT_MINUTES = 5;
+export const DEFAULT_HEAVY_SILENT_MINUTES = 3;
 
 /** 排队时写进命令输出的一行，免得看着像卡住。 */
 export function formatHeavyWaitMessage(ahead: number): string {

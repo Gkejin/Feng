@@ -409,3 +409,141 @@ describe('nul 重定向改写', () => {
     expect(ops.calls[0]?.command).toBe(expected);
   });
 });
+
+describe('上级接入：预警不擅杀、叫停带指导', () => {
+  it('alert_only 静默到点只上报预警，不中止命令，命令自然结束后正常返回', async () => {
+    const dir = await isolatedSlotDir();
+    vi.stubEnv('PA_HEAVY_SILENT_MINUTES', '0.01');
+    const alerts: {
+      kind: string;
+      command: string;
+      elapsedMs: number;
+      tailOutput: string;
+      pid: number | undefined;
+    }[] = [];
+    let finish: (() => void) | undefined;
+    const exec: BashOperations['exec'] = (_command, _cwd, options) => {
+      options.onPid?.(4242);
+      options.onData(Buffer.from('倒数第二行\n尾行输出\n'));
+      return new Promise((resolve) => {
+        finish = () => resolve({ exitCode: 0 });
+      });
+    };
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      watchMode: 'alert_only',
+      onCommandAlert: (alert) => {
+        alerts.push(alert);
+        finish?.();
+      },
+    });
+    try {
+      const result = await tool.execute(
+        'alert-silent',
+        { command: 'vitest run' },
+        undefined,
+        undefined,
+      );
+      // 预警内容看得见：类型、命令、尾输出、进程号都上报了。
+      expect(alerts.length).toBeGreaterThan(0);
+      expect(alerts[0]?.kind).toBe('silent');
+      expect(alerts[0]?.command).toBe('vitest run');
+      expect(alerts[0]?.tailOutput).toContain('尾行输出');
+      expect(alerts[0]?.pid).toBe(4242);
+      expect(alerts[0]?.elapsedMs).toBeGreaterThan(0);
+      // 没被擅自中止：命令自然结束后正常返回，不是报错。
+      expect(result.isError).toBeFalsy();
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('alert_only 到 timeout 只上报 timeout 预警，不 kill，命令跑完后正常返回', async () => {
+    const alerts: { kind: string; elapsedMs: number }[] = [];
+    let finish: (() => void) | undefined;
+    let receivedTimeout: number | undefined = -1;
+    const exec: BashOperations['exec'] = (_command, _cwd, options) => {
+      receivedTimeout = options.timeout;
+      options.onPid?.(777);
+      options.onData(Buffer.from('进度输出\n'));
+      return new Promise((resolve) => {
+        finish = () => resolve({ exitCode: 0 });
+      });
+    };
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      watchMode: 'alert_only',
+      defaultTimeoutSeconds: 0.05,
+      onCommandAlert: (alert) => {
+        alerts.push(alert);
+        finish?.();
+      },
+    });
+    const result = await tool.execute(
+      'alert-timeout',
+      { command: 'echo long' },
+      undefined,
+      undefined,
+    );
+    // alert_only 不把超时下发给会 killProcessTree 的底层后端。
+    expect(receivedTimeout).toBeUndefined();
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(alerts[0]?.kind).toBe('timeout');
+    expect(alerts[0]?.elapsedMs).toBeGreaterThan(0);
+    expect(result.isError).toBeFalsy();
+  });
+
+  it('外部带指导意见叫停当前命令：中止进程并拼上「禁止原样重跑」与指导意见', async () => {
+    const commandControl: { stopCurrent?: (options?: { guidance?: string }) => void } = {};
+    let abortSeen = false;
+    let execStarted = false;
+    const exec: BashOperations['exec'] = (_command, _cwd, options) =>
+      new Promise((_resolve, reject) => {
+        execStarted = true;
+        if (options.signal?.aborted) {
+          abortSeen = true;
+          reject(new Error('aborted'));
+          return;
+        }
+        options.signal?.addEventListener(
+          'abort',
+          () => {
+            abortSeen = true;
+            reject(new Error('aborted'));
+          },
+          { once: true },
+        );
+      });
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      watchMode: 'alert_only',
+      commandControl,
+    });
+    const pending = tool
+      .execute('stopped', { command: 'echo stopped' }, undefined, undefined)
+      .then(() => undefined)
+      .catch((error: unknown) => error as Error);
+    await waitFor(() => execStarted && commandControl.stopCurrent !== undefined, 2_000);
+    commandControl.stopCurrent?.({ guidance: '先把搜索范围缩到 apps/风 再重跑' });
+    const error = await pending;
+    expect(abortSeen).toBe(true);
+    expect(error).toBeInstanceOf(Error);
+    expect(error?.message).toContain('此命令已由上级叫停，禁止原样重跑同一命令');
+    expect(error?.message).toContain('上级指导意见：先把搜索范围缩到 apps/风 再重跑');
+    expect(commandControl.stopCurrent).toBeUndefined();
+  });
+
+  it('abort 模式超时报错也提醒禁止原样重跑同一命令', async () => {
+    const exec: BashOperations['exec'] = (_command, _cwd, options) => {
+      options.onData(Buffer.from('已有输出\n'));
+      return Promise.reject(new Error(`timeout:${options.timeout}`));
+    };
+    const tool = createBashToolDefinition(cwd, { operations: { exec } });
+    const error = await tool
+      .execute('abort-timeout', { command: 'echo x', timeout: 1 }, undefined, undefined)
+      .then(() => undefined)
+      .catch((e: unknown) => e as Error);
+    expect(error?.message).toContain('禁止原样重跑同一命令');
+  });
+});

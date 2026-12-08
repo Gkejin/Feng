@@ -32,6 +32,8 @@ import {
 import { MAX_TIMEOUT_MS as PTC_MAX_TIMEOUT_MS } from '../ptc/types.ts';
 
 const BASH_UPDATE_THROTTLE_MS = 100;
+/** alert_only 下到点只报预警，之后每隔这么久重报一次，直到命令自然结束或上级叫停。 */
+const ALERT_REPEAT_MS = 3 * 60_000;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 /** Output limit of `structuredContent.output`, which programmatic callers such as codemode scripts receive. */
 const STRUCTURED_OUTPUT_MAX_BYTES = 1024 * 1024;
@@ -125,6 +127,8 @@ export interface BashOperations {
     cwd: string,
     options: {
       onData: (data: Buffer) => void;
+      /** 拿到子进程号时回调，给看门狗预警上报 pid。 */
+      onPid?: (pid: number | undefined) => void;
       signal?: AbortSignal;
       timeout?: number;
       env?: NodeJS.ProcessEnv;
@@ -155,7 +159,7 @@ export function createLocalShellOperations(
   resolveShellConfig: () => ShellConfig,
 ): BashOperations {
   return {
-    exec: async (command, cwd, { onData, signal, timeout, env }) => {
+    exec: async (command, cwd, { onData, onPid, signal, timeout, env }) => {
       const timeoutMs = resolveTimeoutMs(timeout);
       if (signal?.aborted) {
         throw new Error('aborted');
@@ -186,6 +190,7 @@ export function createLocalShellOperations(
         child.stdin?.end(command);
       }
       if (child.pid) trackDetachedChildPid(child.pid);
+      onPid?.(child.pid);
       const startedAt = performance.now();
       let shellExitedAfterMs: number | undefined;
       child.once('exit', () => {
@@ -289,6 +294,26 @@ function resolveSpawnContext(
   return spawnHook ? spawnHook(baseContext) : baseContext;
 }
 
+/** 看门狗到点时上报的预警；只报不杀，交给上级决定。 */
+export interface CommandAlert {
+  kind: 'silent' | 'timeout';
+  command: string;
+  /** 从命令开始到报警经过的毫秒。 */
+  elapsedMs: number;
+  /** 报警时命令末尾的输出，给上级判断现场。 */
+  tailOutput: string;
+  /** 命令进程号（拿不到时为 undefined）。 */
+  pid: number | undefined;
+}
+
+export type CommandAlertHandler = (alert: CommandAlert) => void;
+
+/** 上级精准叫停当前命令的控制器。工具执行时写入 stopCurrent，外部调用它只停当前这一条命令进程树。 */
+export interface CommandControl {
+  /** 没有命令在跑时为 undefined；上级带指导意见叫停：stopCurrent({ guidance: '…' })。 */
+  stopCurrent?: (options?: { guidance?: string }) => void;
+}
+
 export interface BashToolOptions {
   /** Custom operations for command execution. Default: local shell */
   operations?: BashOperations;
@@ -302,6 +327,12 @@ export interface BashToolOptions {
   spawnHook?: BashSpawnHook;
   /** 未显式传 timeout 时的默认超时（秒）。默认 DEFAULT_TIMEOUT_SECONDS */
   defaultTimeoutSeconds?: number;
+  /** 看门狗模式：abort 到点就停（默认，兼容独立模式）；alert_only 到点只上报预警，不擅自中止。 */
+  watchMode?: 'alert_only' | 'abort';
+  /** 看门狗到点的预警回调；alert_only 下靠它把预警上报给上级。 */
+  onCommandAlert?: CommandAlertHandler;
+  /** 外部叫停控制器：工具执行时把「停当前命令」写进 stopCurrent，上级据此精准叫停并附指导意见。 */
+  commandControl?: CommandControl;
 }
 
 export interface ShellToolConfig {
@@ -324,6 +355,9 @@ export function createShellToolDefinition(
   const exposeSessionEnvironment = options?.exposeSessionEnvironment ?? true;
   const spawnHook = options?.spawnHook;
   const defaultTimeoutSeconds = options?.defaultTimeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+  const watchMode = options?.watchMode ?? 'abort';
+  const onCommandAlert = options?.onCommandAlert;
+  const commandControl = options?.commandControl;
   return {
     name: config.name,
     label: config.label,
@@ -465,6 +499,7 @@ export function createShellToolDefinition(
       const appendStatus = (text: string, status: string) =>
         `${text ? `${text}\n\n` : ''}${status}`;
       const startedAt = performance.now();
+      const alertOnly = watchMode === 'alert_only';
       // 重活才上并发名额和静默看门狗；别的命令原样走。
       const heavy = isHeavyCommand(spawnContext.command);
       const silentMinutes = heavy ? heavySilentMinutes() : undefined;
@@ -476,16 +511,73 @@ export function createShellToolDefinition(
       }
       let slotLease: HeavySlotLease | undefined;
       let silentTimer: NodeJS.Timeout | undefined;
+      let silentRepeatTimer: NodeJS.Timeout | undefined;
       let silentStalled = false;
+      let currentPid: number | undefined;
+      let stoppedBySuperior = false;
+      let superiorGuidance: string | undefined;
+
+      const tailOfOutput = (): string => {
+        const content = output.snapshot().content;
+        const lines = content.split('\n').filter((line) => line.length > 0);
+        return lines.slice(-20).join('\n');
+      };
+      // 预警上报只负责转达，外部回调抛错也不能影响正在跑的命令。
+      const fireAlert = (kind: CommandAlert['kind']) => {
+        const handler = onCommandAlert;
+        if (!handler) return;
+        try {
+          handler({
+            kind,
+            command: spawnContext.command,
+            elapsedMs: Math.round(performance.now() - startedAt),
+            tailOutput: tailOfOutput(),
+            pid: currentPid,
+          });
+        } catch {
+          // 上报失败不影响命令继续跑。
+        }
+      };
       const armSilentTimer = () => {
         if (silentMinutes === undefined) return;
         if (silentTimer) clearTimeout(silentTimer);
+        if (silentRepeatTimer) {
+          clearInterval(silentRepeatTimer);
+          silentRepeatTimer = undefined;
+        }
         silentTimer = setTimeout(() => {
-          silentStalled = true;
-          // abort 会让本地执行后端把整组子进程一起结束。
-          runController.abort();
+          if (alertOnly) {
+            // 上级接入模式：只报预警，不中止；之后每 3 分钟重报一次直到命令自然结束或上级叫停。
+            fireAlert('silent');
+            silentRepeatTimer = setInterval(() => fireAlert('silent'), ALERT_REPEAT_MS);
+          } else {
+            silentStalled = true;
+            // abort 会让本地执行后端把整组子进程一起结束。
+            runController.abort();
+          }
         }, silentMinutes * 60_000);
       };
+      // alert_only 下不把超时交给底层执行后端（那样会 killProcessTree），改由这里只报预警。
+      let timeoutTimer: NodeJS.Timeout | undefined;
+      let timeoutRepeatTimer: NodeJS.Timeout | undefined;
+      const armAlertTimeout = () => {
+        if (!alertOnly) return;
+        const ms = (timeout ?? defaultTimeoutSeconds) * 1000;
+        timeoutTimer = setTimeout(() => {
+          fireAlert('timeout');
+          timeoutRepeatTimer = setInterval(() => fireAlert('timeout'), ALERT_REPEAT_MS);
+        }, ms);
+      };
+      // 上级叫停：只 abort 这条命令自己的控制器（底层据此结束它起的进程树），不碰会话的 signal。
+      let stopFn: ((stopOptions?: { guidance?: string }) => void) | undefined;
+      if (commandControl) {
+        stopFn = (stopOptions) => {
+          stoppedBySuperior = true;
+          superiorGuidance = stopOptions?.guidance;
+          runController.abort();
+        };
+        commandControl.stopCurrent = stopFn;
+      }
 
       try {
         if (heavy) {
@@ -500,6 +592,7 @@ export function createShellToolDefinition(
           });
         }
         armSilentTimer();
+        armAlertTimeout();
         let exitCode: number | null;
         try {
           const result = await ops.exec(execCommand, spawnContext.cwd, {
@@ -507,24 +600,42 @@ export function createShellToolDefinition(
               handleData(data);
               armSilentTimer();
             },
+            onPid: (pid) => {
+              currentPid = pid;
+            },
             signal: runController.signal,
-            // 调用方没传 timeout 时用默认值：全仓搜索这类命令必须能被自动打断。
-            timeout: timeout ?? defaultTimeoutSeconds,
+            // alert_only 下不把超时交给底层执行后端（那样会 killProcessTree），只由上面的定时器报预警；
+            // abort 模式照旧下发超时，让后端到点自动打断并连整组子进程一起结束。
+            ...(alertOnly ? {} : { timeout: timeout ?? defaultTimeoutSeconds }),
             env: spawnContext.env,
           });
           exitCode = result.exitCode;
-          // 自定义后端没理 signal 也要按静默卡死算。
+          // 自定义后端没理 signal 也要按叫停/静默卡死算。
+          if (stoppedBySuperior) throw new Error('aborted by superior');
           if (silentStalled) throw new Error('aborted');
         } catch (err) {
           const snapshot = await finishOutput();
           const { text } = formatOutput(snapshot, '');
+          if (stoppedBySuperior) {
+            const guidance = superiorGuidance ? `\n上级指导意见：${superiorGuidance}` : '';
+            throw new Error(
+              appendStatus(text, `此命令已由上级叫停，禁止原样重跑同一命令${guidance}`),
+              { cause: err },
+            );
+          }
           if (silentStalled) {
-            throw new Error(appendStatus(text, `${silentMinutes} 分钟没有输出，可能卡死，已停`), {
-              cause: err,
-            });
+            throw new Error(
+              appendStatus(
+                text,
+                `${silentMinutes} 分钟没有输出，可能卡死，已停；禁止原样重跑同一命令`,
+              ),
+              { cause: err },
+            );
           }
           if (err instanceof Error && err.message === 'aborted') {
-            throw new Error(appendStatus(text, 'Command aborted'), { cause: err });
+            throw new Error(appendStatus(text, 'Command aborted；禁止原样重跑同一命令'), {
+              cause: err,
+            });
           }
           if (err instanceof Error && err.message.startsWith('timeout:')) {
             const timeoutSecs = err.message.split(':')[1];
@@ -536,7 +647,9 @@ export function createShellToolDefinition(
               // were still writing output when the timeout hit (#11613).
               status += `. The shell exited with code ${err.shellExit.exitCode} after ${err.shellExit.afterSeconds} seconds, but background processes it started kept writing output until the timeout.`;
             }
-            throw new Error(appendStatus(text, status), { cause: err });
+            throw new Error(appendStatus(text, `${status}；禁止原样重跑同一命令`), {
+              cause: err,
+            });
           }
           throw err;
         }
@@ -574,7 +687,13 @@ export function createShellToolDefinition(
       } finally {
         clearUpdateTimer();
         if (silentTimer) clearTimeout(silentTimer);
+        if (silentRepeatTimer) clearInterval(silentRepeatTimer);
+        if (timeoutTimer) clearTimeout(timeoutTimer);
+        if (timeoutRepeatTimer) clearInterval(timeoutRepeatTimer);
         if (signal) signal.removeEventListener('abort', abortFromCaller);
+        if (commandControl && commandControl.stopCurrent === stopFn) {
+          delete commandControl.stopCurrent;
+        }
         if (slotLease) await slotLease.release();
       }
     },

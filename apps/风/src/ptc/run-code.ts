@@ -12,14 +12,19 @@ import {
   MAX_TIMEOUT_MS,
   RUN_CODE_TOOL_NAME,
   type ProgramToolOutput,
+  type PtcAlert,
   type PtcRuntime,
   type PtcSubcallEvent,
+  type PtcWatchMode,
 } from './types.ts';
 import { buildRunCodeDescription } from './type-declarations.ts';
 import { DEFAULT_TIMEOUT_SECONDS as SHELL_DEFAULT_TIMEOUT_SECONDS } from '../tools/bash.ts';
 
 /** 带 timeout 参数的工具到点后还要收尾（结束进程、交回已有输出），子调用多等这么久。 */
 export const SHELL_TIMEOUT_GRACE_MS = 5_000;
+
+/** alert_only 下到点只报预警，之后每隔这么久重报一次，直到命令自然结束或上级叫停。 */
+const ALERT_REPEAT_MS = 3 * 60_000;
 
 /**
  * 一次子调用最多等多久。参数里声明了 timeout（秒）的工具（bash、powershell）按它自己的时限再加
@@ -191,6 +196,10 @@ export interface RunCodeToolOptions {
   totalTimeoutMs?: number;
   perCallTimeoutMs?: number;
   maxReturnBytes?: number;
+  /** 看门狗模式：abort 到点就停（默认）；alert_only 到点只上报预警，不擅自中止。 */
+  watchMode?: PtcWatchMode;
+  /** 看门狗到点的预警回调；alert_only 下靠它把预警上报给上级。 */
+  onAlert?: (alert: PtcAlert) => void;
 }
 
 /** TypeScript → JavaScript。只去类型，不做类型检查；模型写不可擦除的语法会在运行时报错。 */
@@ -378,6 +387,15 @@ export function createRunCodeToolDefinition(
       const controller = new AbortController();
       const abortFromParent = () => controller.abort();
       signal?.addEventListener('abort', abortFromParent, { once: true });
+      const watchMode = options.watchMode ?? 'abort';
+      // 预警上报不能因为外部回调抛错就中断程序；只负责把到点这件事转达出去。
+      const reportAlert = (alert: PtcAlert) => {
+        try {
+          options.onAlert?.(alert);
+        } catch {
+          // 上报失败不影响程序继续跑。
+        }
+      };
       let timedOut = false;
       // 总时限要跟着那条要跑十几分钟的命令往后延，所以定时器得能重新摆：默认 10 分钟，最多 30 分钟。
       let limitMs = totalTimeoutMs;
@@ -387,8 +405,20 @@ export function createRunCodeToolDefinition(
         if (totalTimer !== undefined) clearTimeout(totalTimer);
         totalTimer = setTimeout(
           () => {
-            timedOut = true;
-            controller.abort();
+            if (watchMode === 'alert_only') {
+              // 上级接入模式：到点只上报预警，不中止程序；之后定期重报直到自然结束或外部 signal。
+              const elapsed = Date.now() - start;
+              reportAlert({
+                kind: 'total',
+                elapsedMs: elapsed,
+                limitMs,
+                message: `程序执行已到 ${limitMs}ms 总时限（只预警，不中止）`,
+              });
+              armTotalTimer();
+            } else {
+              timedOut = true;
+              controller.abort();
+            }
           },
           Math.max(0, deadlineAt - Date.now()),
         );
@@ -445,14 +475,29 @@ export function createRunCodeToolDefinition(
             const prepared =
               typeof tool.prepareArguments === 'function' ? tool.prepareArguments(args) : args;
             const pending = tool.execute(subcallId, prepared as never, child.signal, undefined);
-            // 子调用超时：先掐断工具自己拿到的 signal，再让这段等待结束。死等不会被无限拖住。
+            // 子调用超时：abort 模式先掐断工具自己的 signal 再结束等待；
+            // alert_only 模式只上报预警、不掐断，等工具自然完成或外部 signal 取消。
             const raced = await Promise.race([
               pending,
               new Promise<never>((_, reject) => {
-                callTimer = setTimeout(() => {
-                  child.abort();
-                  reject(new Error(`子调用 ${name} 超过 ${callTimeoutMs}ms`));
-                }, callTimeoutMs);
+                const onCallDeadline = (repeatDelayMs?: number) => {
+                  callTimer = setTimeout(() => {
+                    if (watchMode === 'alert_only') {
+                      reportAlert({
+                        kind: 'subcall',
+                        tool: name,
+                        elapsedMs: Date.now() - callStarted,
+                        limitMs: callTimeoutMs,
+                        message: `子调用 ${name} 已到 ${callTimeoutMs}ms 时限（只预警，不中止）`,
+                      });
+                      onCallDeadline(ALERT_REPEAT_MS);
+                    } else {
+                      child.abort();
+                      reject(new Error(`子调用 ${name} 超过 ${callTimeoutMs}ms`));
+                    }
+                  }, repeatDelayMs ?? callTimeoutMs);
+                };
+                onCallDeadline();
                 callSignal.addEventListener('abort', () => reject(new Error('子调用被取消')), {
                   once: true,
                 });
@@ -517,6 +562,8 @@ export function createRunCodeToolDefinition(
               // QuickJS 的同步死循环只能靠运行时自己的中断 handler 打破，宿主 setTimeout 来不及执行。
               timeoutMs: totalTimeoutMs,
               getDeadlineMs: () => deadlineAt,
+              watchMode,
+              onAlert: reportAlert,
             });
             if (!result.ok) {
               programError = result.error ?? '程序执行失败';

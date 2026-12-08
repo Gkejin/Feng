@@ -39,6 +39,24 @@ export interface ProgramToolOutput {
   details: unknown;
 }
 
+/**
+ * 看门狗模式：abort 到点就中止（默认，兼容独立模式）；
+ * alert_only 到点只上报预警，不擅自中止，等上级叫停或自然完成。
+ */
+export type PtcWatchMode = 'alert_only' | 'abort';
+
+/** 看门狗到点时上报的预警；只报不杀。 */
+export interface PtcAlert {
+  kind: 'total' | 'subcall';
+  /** subcall 预警时是哪个工具。 */
+  tool?: string;
+  /** 已经过去的时间（毫秒）。 */
+  elapsedMs: number;
+  /** 到点的时限（毫秒）。 */
+  limitMs: number;
+  message: string;
+}
+
 /** 宿主给运行时的一个工具绑定。 */
 export type PtcToolBinding = (
   args: Record<string, unknown>,
@@ -62,6 +80,10 @@ export interface PtcRunRequest {
    * 不能只认启动时算出的 timeoutMs，否则 QuickJS 的死循环和长命令都会按旧时限结束。
    */
   getDeadlineMs?: () => number;
+  /** 看门狗模式；默认 abort。alert_only 下到点只报 onAlert，不擅自中止。 */
+  watchMode?: PtcWatchMode;
+  /** 看门狗到点的预警回调；alert_only 下靠它把预警上报给上级。 */
+  onAlert?: (alert: PtcAlert) => void;
 }
 
 /** 一次程序执行的结果。错误信息写回对话，不在这里抛异常。 */

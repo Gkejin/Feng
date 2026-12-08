@@ -12,7 +12,13 @@ import {
   truncateToBytes,
 } from './run-code.ts';
 import type { ToolDefinition } from '../tools/types.ts';
-import { MAX_TIMEOUT_MS, type PtcSubcallEvent } from './types.ts';
+import {
+  MAX_TIMEOUT_MS,
+  type PtcAlert,
+  type PtcRuntime,
+  type PtcSubcallEvent,
+  type PtcWatchMode,
+} from './types.ts';
 
 function fakeTool(name: string, execute: AnyAgentTool['execute']): AnyAgentTool {
   return {
@@ -35,8 +41,10 @@ function makeTool(options: {
   totalTimeoutMs?: number;
   perCallTimeoutMs?: number;
   maxReturnBytes?: number;
-  runtime?: ReturnType<typeof createFakeRuntime>;
+  runtime?: PtcRuntime;
   toolDefinitions?: ToolDefinition[];
+  watchMode?: PtcWatchMode;
+  onAlert?: (alert: PtcAlert) => void;
 }) {
   const tools = options.tools ?? {
     first: fakeTool('first', (_id, args) =>
@@ -55,6 +63,8 @@ function makeTool(options: {
     totalTimeoutMs: options.totalTimeoutMs,
     perCallTimeoutMs: options.perCallTimeoutMs,
     maxReturnBytes: options.maxReturnBytes,
+    watchMode: options.watchMode,
+    onAlert: options.onAlert,
   });
   return {
     definition,
@@ -433,5 +443,56 @@ describe('交回结果的写法', () => {
     loop.self = loop;
     expect(renderInspected([loop])).toBe('[object Object]');
     expect(renderInspected([undefined])).toBe('undefined');
+  });
+});
+
+describe('上级接入：到点只预警不擅停', () => {
+  it('alert_only 总时限到点上报 onAlert，不中止程序，程序自然完成后正常返回', async () => {
+    const alerts: PtcAlert[] = [];
+    const runtime: PtcRuntime = {
+      run: async (req) => {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        req.inspect('跑完了');
+        return { ok: true };
+      },
+    };
+    const { run } = makeTool({
+      code: 'const x = 1;',
+      runtime,
+      totalTimeoutMs: 20,
+      watchMode: 'alert_only',
+      onAlert: (alert) => alerts.push(alert),
+    });
+    const result = await run();
+    const text = textOf(result);
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(alerts[0]?.kind).toBe('total');
+    expect(alerts[0]?.limitMs).toBe(20);
+    expect(alerts[0]?.message).toContain('总时限');
+    expect(result.isError).toBeFalsy();
+    expect(text).toContain('跑完了');
+  });
+
+  it('alert_only 子调用到点上报 onAlert，不掐断工具，工具自然完成后正常返回', async () => {
+    const alerts: PtcAlert[] = [];
+    const slow = fakeTool(
+      'slow',
+      () => new Promise((resolve) => setTimeout(() => resolve(toolResult('慢慢跑完了')), 60)),
+    );
+    const { run } = makeTool({
+      code: 'const r = await slow({ value: "x" }); inspect(r.text);',
+      tools: { slow },
+      perCallTimeoutMs: 20,
+      watchMode: 'alert_only',
+      onAlert: (alert) => alerts.push(alert),
+    });
+    const result = await run();
+    const text = textOf(result);
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(alerts[0]?.kind).toBe('subcall');
+    expect(alerts[0]?.tool).toBe('slow');
+    expect(alerts[0]?.message).toContain('slow');
+    expect(result.isError).toBeFalsy();
+    expect(text).toContain('慢慢跑完了');
   });
 });
