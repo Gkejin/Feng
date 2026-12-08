@@ -99,7 +99,7 @@ describe('没过端到端出修复卡', () => {
     ['tests/e2e/c.spec.ts', '全部'],
   ]);
   it('视觉基线那套没过也不出卡：要主会话看过截图才更新基线', () => {
-    const withVisual = {
+    const withVisual: Ledger = {
       ...ledger,
       specs: {
         ...ledger.specs,
