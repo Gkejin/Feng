@@ -411,8 +411,31 @@ export function isTaskMcpReadOnlyCommand(command: unknown): boolean {
   const payload = isRecord(command['payload']) ? command['payload'] : {};
   const op = payload['op'];
   if (op === 'state' || op === 'summary') return true;
-  // 任务中心里的 state（看现状）和 lookup（按编号取）也是只读。
-  return op === 'center' && (payload['action'] === 'state' || payload['action'] === 'lookup');
+  // 任务中心里的 state（看现状）、lookup（按编号取）、finishedPage（翻已结束的页）也是只读。
+  return op === 'center' && CENTER_READ_ONLY_ACTIONS.has(String(payload['action']));
+}
+
+/** 任务中心里只查不改的动作。 */
+const CENTER_READ_ONLY_ACTIONS: ReadonlySet<string> = new Set(['state', 'lookup', 'finishedPage']);
+
+/**
+ * 只续命、记进展、记用量的任务中心动作：不改任务状态，不往下推。
+ * 几个成员 30 秒一跳、主脑在岗心跳都推的话，等的人每几秒被叫醒一次、回头整查任务中心，
+ * 反把任务中心压慢（2026-12-09 派满风日志每 5 秒醒一次）。状态真变了的（交回、卡住、失联）另有命令推。
+ */
+const CENTER_QUIET_ACTIONS: ReadonlySet<string> = new Set([
+  'heartbeat',
+  'renew',
+  'recordUsage',
+  'commanderBeat',
+]);
+
+/** 这条命令改完要不要往下推一帧：只读的、只续命记进展的都不推。 */
+function shouldPushAfter(command: unknown): boolean {
+  if (isTaskMcpReadOnlyCommand(command)) return false;
+  if (!isRecord(command)) return false;
+  const payload = isRecord(command['payload']) ? command['payload'] : {};
+  return !(payload['op'] === 'center' && CENTER_QUIET_ACTIONS.has(String(payload['action'])));
 }
 
 /** 推送里带哪件活：带 taskId 的推送只叫醒等这件活的人，没带的当通用变化。 */
@@ -429,6 +452,7 @@ function pushPayloadOf(command: unknown): Record<string, unknown> {
   return {
     ...(typeof command['pluginId'] === 'string' ? { pluginId: command['pluginId'] } : {}),
     ...(typeof payload['op'] === 'string' ? { op: payload['op'] } : {}),
+    ...(typeof payload['action'] === 'string' ? { action: payload['action'] } : {}),
     ...(taskId === '' ? {} : { taskId }),
   };
 }
@@ -655,8 +679,8 @@ export function serveTaskMcpConnection(
                 : await handlers.sendCommand(command);
           writeLine(socket, { id, ok: true, result });
           // 会改状态的命令往下推一帧：同一处等着的连接立刻去查，不用等下一拍；
-          // 只读查询不推，免得等的人自己叫醒自己。
-          if (!isTaskMcpReadOnlyCommand(command)) {
+          // 只读查询、心跳和记进展不推，免得等的人自己叫醒自己、被别人的心跳频频叫醒。
+          if (shouldPushAfter(command)) {
             hub.publish(TASK_MCP_PUSH_TASK_CHANGED, pushPayloadOf(command));
           }
         } catch (error) {

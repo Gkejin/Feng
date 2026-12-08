@@ -425,6 +425,48 @@ describe('管道推送帧', () => {
     }
   });
 
+  it('心跳、记进展不推：成员 30 秒一跳不把等的人频频叫醒', async () => {
+    const pipe = await startPushPipe(() => Promise.resolve({ ok: true }));
+    const stream = await openTaskMcpPushStream({ path: pipe.path, token: 'test-token' });
+    const bridge = await connectPipeBridge(pipe.path, null, 'test-token');
+    try {
+      for (const action of ['heartbeat', 'renew']) {
+        await bridge.sendCommand({
+          pluginId: 'task-board',
+          event: 'task-board/command',
+          payload: { op: 'center', action, actor: { role: 'dispatcher' }, input: { taskId: 't1' } },
+        });
+      }
+      expect(await wokeWithin(stream!.next(), 300)).toBe(false);
+      // 真改了状态的照推。
+      await bridge.sendCommand(ACCEPT);
+      expect(await wokeWithin(stream!.next(), 3000)).toBe(true);
+    } finally {
+      await bridge.close();
+      stream!.close();
+      await pipe.close();
+    }
+  });
+
+  it('推送帧带上任务中心的动作名', async () => {
+    const hub = createTaskMcpPushHub();
+    const frames: unknown[] = [];
+    const off = hub.subscribe((frame) => frames.push(frame.payload));
+    const pipe = await startPushPipe(() => Promise.resolve({ ok: true }), hub);
+    const bridge = await connectPipeBridge(pipe.path, null, 'test-token');
+    try {
+      await bridge.sendCommand(ACCEPT);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(frames).toEqual([
+        { pluginId: 'task-board', op: 'center', action: 'accept', taskId: 't1' },
+      ]);
+    } finally {
+      off();
+      await bridge.close();
+      await pipe.close();
+    }
+  });
+
   it('推送认任务编号：等 t1 的人不被别的件的推送叫醒，自己那件变了才醒', async () => {
     const hub = createTaskMcpPushHub();
     const pipe = await startPushPipe(() => Promise.resolve({}), hub);
