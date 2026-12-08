@@ -196,12 +196,34 @@ function 跑增量(
   return { 结果, 耗时毫秒: Math.round(performance.now() - 开始) };
 }
 
+/** 索引库里存着的范围配置；库还没建、读不了或没写过就回 null。 */
+function 库里存的范围配置(数据库路径: string): 范围配置 | null {
+  if (!existsSync(数据库路径)) return null;
+  let 打开的: ReturnType<typeof 打开索引数据库> | undefined;
+  try {
+    打开的 = 打开索引数据库(数据库路径);
+    const 标记 = 读取索引状态(打开的.db, '范围配置');
+    if (标记 === undefined || 标记 === '') return null;
+    const 配置 = JSON.parse(标记) as Partial<范围配置>;
+    return Array.isArray(配置.索引范围) && 配置.索引范围.length > 0 ? (配置 as 范围配置) : null;
+  } catch {
+    return null;
+  } finally {
+    打开的?.db.close();
+  }
+}
+
 export async function 主程序(参数: string[]): Promise<void> {
   const 选项 = 读取参数(参数);
   let 配置 = 读取范围配置(选项.配置路径);
   if (选项.配置路径 === 默认配置路径) {
     // 随包的范围配置里 索引范围 是空数组：这时按程序根目录算默认范围，装好就能用，不用另填配置。
-    if (配置.索引范围.length === 0) 配置 = 创建默认范围配置(程序根目录);
+    // 索引库里已写着范围配置（风的资料库插件建过）就照用：命令行和插件各按各的默认范围写，
+    // 两边一交替就判成「配置变了」整库重切，一次二三十秒，搜索跟着超时；命令行默认范围
+    // 还拼不出用户真正的记忆仓库，会把它从索引里整批删掉（2026-12-08 实测）。
+    const 库里的 = 库里存的范围配置(选项.数据库路径);
+    if (库里的 !== null) 配置 = 库里的;
+    else if (配置.索引范围.length === 0) 配置 = 创建默认范围配置(程序根目录);
     else 加用户资料范围(配置.索引范围);
   }
 

@@ -502,6 +502,14 @@ export default function apply(ctx, resources) {
     } catch {
       // 打包后没有 apps/知识库 源码，退回只按资料文件夹搜。
     }
+    // 索引库里写着的范围也算可搜：打包后程序根目录在 app.asar 里，默认范围拼不出 Feng 的
+    // docs/代码结构、docs/机制，可库里明明建了这几份；只按默认范围筛，它们被整批筛掉，
+    // 搜 watchAlert 这类代码里的名字一条都回不来（2026-12-08 实测）。
+    const stored = await storedRangeConfig(null);
+    for (const item of Array.isArray(stored?.['索引范围']) ? stored['索引范围'] : []) {
+      const root = item?.['根目录'];
+      if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+    }
     return { directory, roots };
   }
 
