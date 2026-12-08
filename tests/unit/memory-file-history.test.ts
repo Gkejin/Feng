@@ -89,7 +89,7 @@ async function write(h: Harness, content: string): Promise<Record<string, any>> 
     op: 'writeProjectFile',
     path: h.target,
     content,
-    documentVersion: opened.document.version,
+    documentVersion: opened['document'].version,
   });
   expect(result['code'], String(result['error'] ?? '')).toBeUndefined();
   return result;
@@ -137,7 +137,7 @@ describe('记忆页文件旧版', () => {
       op: 'restoreFileVersion',
       path: h.target,
       versionId: 'v1',
-      documentVersion: current.document.version,
+      documentVersion: current['document'].version,
     });
     expect(restored['code'], String(restored['error'] ?? '')).toBeUndefined();
     expect(readFileSync(h.target, 'utf8')).toBe('原文\n');
@@ -178,7 +178,7 @@ describe('记忆页文件旧版', () => {
     const h = await harness('原文\n');
     await write(h, '改后\n');
     const opened = await h.command({ op: 'readProjectFile', path: h.target });
-    const stale = opened.document.version;
+    const stale = opened['document'].version;
     await write(h, '再改一次\n');
 
     const result = await h.command({
