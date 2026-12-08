@@ -21,6 +21,12 @@ describe('派活通知上不上提示条', () => {
     expect(dispatchNoticeTone('concurrency')).toBeNull();
   });
 
+  it('看门狗预警和会话退出后找不到交回用提醒色，上级下的停会话指令只告诉一声', () => {
+    expect(dispatchNoticeTone('watch_alert')).toBe('warning');
+    expect(dispatchNoticeTone('dispatch_exit_lost')).toBe('warning');
+    expect(dispatchNoticeTone('watch_decision_stop')).toBe('neutral');
+  });
+
   it('契约里的每一种通知都有去处', () => {
     for (const kind of DISPATCH_NOTICE_KINDS) {
       expect(['warning', 'neutral', null]).toContain(dispatchNoticeTone(kind));

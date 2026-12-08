@@ -36,6 +36,9 @@ const WARNING_NOTICE_KINDS: ReadonlySet<string> = new Set([
   'self_release_failed',
   // 派出去的成员一直没动静、不再等它：要人留意它会按失联收回重排。
   'center_renew_skipped',
+  // 看门狗报了预警、等上级定夺（继续等、停命令还是停会话），派出去的会话退出后找不到交回：都要人留意。
+  'watch_alert',
+  'dispatch_exit_lost',
 ]);
 const HIDDEN_NOTICE_KINDS: ReadonlySet<string> = new Set(['paused', 'concurrency', 'rest']);
 
