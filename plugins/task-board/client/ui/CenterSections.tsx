@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { dayLabel, Slot, type ApprovalCard, type PlanCardData } from '@host';
+import { dayLabel, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
 import { cardTarget } from './approval-target';
+import { exportReport, REPORT_INFO, REPORT_KINDS, type ReportKind } from './center-actions';
 import type { CenterData, CenterTaskItem, DecisionItem, TaskItem } from './session';
 import { PlainRow, Preview, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import {
@@ -298,8 +299,21 @@ function download(name: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
-/** 工作统计与导出：收在最底；没统计到的用量和费用不写。 */
+/**
+ * 工作统计与导出：收在最底；没统计到的用量和费用不写。
+ * 三份全文点了导出才向任务中心要：等回执时那个按钮写「正在准备…」点不了，拿不到在按钮下面写原因。
+ */
 export function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
+  const host = useHost();
+  const [preparing, setPreparing] = useState<ReadonlySet<ReportKind>>(() => new Set());
+  const [problems, setProblems] = useState<Partial<Record<ReportKind, string>>>({});
+  const run = async (kind: ReportKind): Promise<void> => {
+    setPreparing((now) => new Set(now).add(kind));
+    setProblems((now) => ({ ...now, [kind]: '' }));
+    const problem = await exportReport(host, kind, download);
+    setPreparing((now) => new Set([...now].filter((item) => item !== kind)));
+    setProblems((now) => ({ ...now, [kind]: problem }));
+  };
   return (
     <details className="tc-reports">
       <summary>工作统计与导出</summary>
@@ -316,28 +330,30 @@ export function ReportPanel({ reports }: { readonly reports: CenterData['reports
         </p>
       ))}
       <div className="tc-report-actions">
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => download('风-全部任务汇总.md', reports.handoff)}
-        >
-          导出全部任务汇总
-        </button>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => download('风-完工改动清单.md', reports.changes)}
-        >
-          导出改动清单
-        </button>
-        <button
-          type="button"
-          className="link-btn"
-          onClick={() => download(reports.diary.filename, reports.diary.text)}
-        >
-          导出今日工作记录
-        </button>
+        {REPORT_KINDS.map((kind) => {
+          const busy = preparing.has(kind);
+          return (
+            <button
+              key={kind}
+              type="button"
+              className="link-btn"
+              aria-busy={busy}
+              disabled={busy}
+              onClick={() => void run(kind)}
+            >
+              {busy ? '正在准备…' : `导出${REPORT_INFO[kind].name}`}
+            </button>
+          );
+        })}
       </div>
+      {REPORT_KINDS.map((kind) => {
+        const problem = problems[kind] ?? '';
+        return problem === '' ? null : (
+          <p key={kind} className="tc-note is-warn" role="alert">
+            {problem}
+          </p>
+        );
+      })}
     </details>
   );
 }

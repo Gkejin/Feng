@@ -1,7 +1,8 @@
 /**
- * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、停下的接着做、翻已结束，加上停下在跑的。
- * 停下以外的都带 requestId 发 center 命令，等 task-board/state 里 center.lastResult 同一个 requestId 的回执；
- * 15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。停下走派活命令，见 stopTask。
+ * 右栏对任务中心能做的几件事：取消、放回排队、重新打开、停下的接着做、翻已结束、导出报告，加上停下在跑的。
+ * 停下以外的都带 requestId 发 center 命令，等 task-board/state 里 center.results（老后端是 lastResult）
+ * 同一个 requestId 的回执；15 秒没回算失败。身份由外壳去掉、后端一律按本人收，能做什么由后端卡。
+ * 停下走派活命令，见 stopTask。
  */
 import { messageOf, type PluginHost } from '@host';
 import { parseCenterTaskList, type CenterTaskItem } from './session';
@@ -12,7 +13,7 @@ export type CenterActionResult =
   | { readonly ok: false; readonly reason: string };
 
 type CenterAction =
-  'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage' | 'pause' | 'resume';
+  'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage' | 'pause' | 'resume' | 'report';
 
 const STATE_EVENT = 'task-board/state';
 const WAIT_MS = 15_000;
@@ -22,12 +23,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。 */
+/**
+ * 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。
+ * 先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。
+ */
 export function centerReplyOf(event: unknown, requestId: string): CenterActionResult | null {
   if (!isRecord(event)) return null;
   const state = isRecord(event['state']) ? event['state'] : event;
   const center = isRecord(state['center']) ? state['center'] : {};
-  const reply = center['lastResult'];
+  const results = isRecord(center['results']) ? center['results'] : {};
+  const reply = results[requestId] ?? center['lastResult'];
   if (!isRecord(reply) || reply['requestId'] !== requestId) return null;
   if (reply['ok'] === true) return { ok: true, reply };
   const error = reply['error'];
@@ -129,4 +134,70 @@ export async function fetchFinishedPage(host: PluginHost, page: number): Promise
     total: typeof total === 'number' && Number.isFinite(total) ? total : 0,
     tasks: parseCenterTaskList(body['tasks']),
   };
+}
+
+/** 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 */
+export type ReportKind = 'handoff' | 'changes' | 'diary';
+
+/** 三个导出按钮的先后。 */
+export const REPORT_KINDS: readonly ReportKind[] = ['handoff', 'changes', 'diary'];
+
+/** 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 */
+export const REPORT_INFO: Readonly<
+  Record<ReportKind, { readonly name: string; readonly filename: string }>
+> = {
+  handoff: { name: '全部任务汇总', filename: '风-全部任务汇总.md' },
+  changes: { name: '改动清单', filename: '风-完工改动清单.md' },
+  diary: { name: '今日工作记录', filename: '风-今日工作记录.md' },
+};
+
+export type ReportFile =
+  | { readonly ok: true; readonly filename: string; readonly text: string }
+  | { readonly ok: false; readonly reason: string };
+
+/** 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 */
+export function reportFileOf(kind: ReportKind, report: unknown): ReportFile {
+  const { filename } = REPORT_INFO[kind];
+  if (kind !== 'diary') {
+    return typeof report === 'string'
+      ? { ok: true, filename, text: report }
+      : { ok: false, reason: '任务中心回的报告缺了正文' };
+  }
+  if (!isRecord(report) || typeof report['text'] !== 'string') {
+    return { ok: false, reason: '任务中心回的日报缺了正文' };
+  }
+  const named = report['filename'];
+  return {
+    ok: true,
+    filename: typeof named === 'string' && named.trim() !== '' ? named : filename,
+    text: report['text'],
+  };
+}
+
+/** 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 */
+export async function fetchReport(host: PluginHost, kind: ReportKind): Promise<ReportFile> {
+  const result = await sendCenterAction(host, 'report', { kind });
+  if (!result.ok) return result;
+  return reportFileOf(kind, result.reply['report']);
+}
+
+/** 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 */
+export function reportProblemText(kind: ReportKind, reason: string): string {
+  const { name } = REPORT_INFO[kind];
+  const text = reason.trim().replace(/[。.！!；;，,]+$/u, '') || '原因不明';
+  return /再试|再点|稍后/u.test(text)
+    ? `没能导出${name}：${text}`
+    : `没能导出${name}：${text}。再点一次「导出${name}」试试`;
+}
+
+/** 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 */
+export async function exportReport(
+  host: PluginHost,
+  kind: ReportKind,
+  save: (filename: string, text: string) => void,
+): Promise<string> {
+  const file = await fetchReport(host, kind);
+  if (!file.ok) return reportProblemText(kind, file.reason);
+  save(file.filename, file.text);
+  return '';
 }

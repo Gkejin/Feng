@@ -9,6 +9,33 @@ vi.mock('@feng/contracts', async (importOriginal) => {
 });
 import { parseTaskBoardState, startTaskBoard, type TaskBoardData } from './session';
 
+describe('工作统计', () => {
+  it('统计取状态里和 center 平级的 reports；三份全文不再从状态里读', () => {
+    const row = {
+      name: '风',
+      tasks: 3,
+      accepted: 2,
+      duration: '1 小时',
+      tokenReported: true,
+      input: 12_000,
+      costReported: false,
+      cost: 0,
+      currency: '',
+    };
+    const state = parseTaskBoardState({
+      center: { tasks: [] },
+      reports: { stats: { byMember: [row], byType: [] }, handoff: '# 不再读' },
+    });
+    expect(state.center.reports).toEqual({ stats: { byMember: [row], byType: [] } });
+  });
+
+  it('没有 reports 时统计为空', () => {
+    expect(parseTaskBoardState({ center: {} }).center.reports).toEqual({
+      stats: { byMember: [], byType: [] },
+    });
+  });
+});
+
 describe('任务中心状态事件来源', () => {
   it('本次交付解析产物、绝对位置和差异，旧状态没有这些字段也能读', () => {
     const state = parseTaskBoardState({

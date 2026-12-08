@@ -194,14 +194,8 @@ export interface CenterData {
   readonly finishedTotal: number;
   readonly schedulerAway: boolean;
   readonly storeProblem: string;
+  /** 工作统计：三份全文不随状态发，点导出时才按 kind 向任务中心要（见 center-actions 的 fetchReport）。 */
   readonly reports: {
-    readonly handoff: string;
-    readonly changes: string;
-    readonly diary: {
-      readonly date: string;
-      readonly filename: string;
-      readonly text: string;
-    };
     readonly stats: {
       readonly byMember: readonly {
         name: string;
@@ -249,12 +243,7 @@ const EMPTY_CENTER: CenterData = {
   finishedTotal: -1,
   schedulerAway: false,
   storeProblem: '',
-  reports: {
-    handoff: '',
-    changes: '',
-    diary: { date: '', filename: '风-今日工作记录.md', text: '' },
-    stats: { byMember: [], byType: [] },
-  },
+  reports: { stats: { byMember: [], byType: [] } },
 };
 
 const EMPTY: TaskBoardData = {
@@ -504,10 +493,10 @@ function parseStats(value: unknown) {
   return { byMember: parse(record['byMember']), byType: parse(record['byType']) };
 }
 
-function parseCenter(value: unknown): CenterData {
+/** reports 是状态里和 center 平级的那份（后端一直这样发），这里只取统计。 */
+function parseCenter(value: unknown, reportsValue: unknown): CenterData {
   const record = asDict(value);
-  const reports = asDict(record['reports']);
-  const diary = asDict(reports['diary']);
+  const reports = asDict(reportsValue);
   return {
     tasks: parseCenterTaskList(record['tasks']),
     events: list(record['events']).map((item) => {
@@ -529,16 +518,7 @@ function parseCenter(value: unknown): CenterData {
         : -1,
     schedulerAway: record['schedulerAway'] === true,
     storeProblem: str(record['storeProblem']),
-    reports: {
-      handoff: str(reports['handoff']),
-      changes: str(reports['changes']),
-      diary: {
-        date: str(diary['date']),
-        filename: str(diary['filename']) || '风-今日工作记录.md',
-        text: str(diary['text']),
-      },
-      stats: parseStats(reports['stats']),
-    },
+    reports: { stats: parseStats(reports['stats']) },
   };
 }
 
@@ -546,7 +526,7 @@ export function parseTaskBoardState(value: unknown): TaskBoardData {
   const state = asDict(value);
   return {
     loaded: true,
-    center: parseCenter(state['center']),
+    center: parseCenter(state['center'], state['reports']),
     tasks: list(state['tasks'])
       .map(parseTask)
       .filter((task): task is TaskItem => task !== null),

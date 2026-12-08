@@ -4,7 +4,15 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginHost } from '@host';
-import { releaseTask, setAutoDispatch, stopTask } from './center-actions';
+import {
+  centerReplyOf,
+  exportReport,
+  fetchReport,
+  releaseTask,
+  reportFileOf,
+  setAutoDispatch,
+  stopTask,
+} from './center-actions';
 
 function fakeHost() {
   const command = vi.fn<(op: string, payload: Record<string, unknown>) => Promise<unknown>>();
@@ -98,5 +106,122 @@ describe('「自动派给成员」开关', () => {
     const { host, command } = fakeCenterHost();
     void setAutoDispatch(host, true);
     expect(command.mock.calls[0]?.[0]).toMatchObject({ op: 'center', action: 'resume' });
+  });
+});
+
+type Listener = (event: unknown) => void;
+
+/** 照后端的样子推一份回执：放进 results，lastResult 换成别的命令的，证明是按编号认的。 */
+function reply(listener: Listener | null, requestId: unknown, body: Record<string, unknown>) {
+  if (listener === null) throw new Error('还没挂上收状态的监听');
+  listener({
+    type: 'task-board/state',
+    state: {
+      center: {
+        lastResult: { requestId: 'center-别的命令', ok: true },
+        results: { [String(requestId)]: { requestId, action: 'report', ...body } },
+      },
+    },
+  });
+}
+
+describe('导出报告：点了才要全文', () => {
+  it('点导出发 center 的 report，带 kind 和 requestId', () => {
+    const { host, command } = fakeCenterHost();
+    void fetchReport(host, 'changes');
+    expect(command).toHaveBeenCalledTimes(1);
+    const payload = command.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ op: 'center', action: 'report', input: { kind: 'changes' } });
+    expect(typeof payload?.['requestId']).toBe('string');
+  });
+
+  it('回执到了就存成文件，汇总的文件名和内容和以前一样', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const save = vi.fn();
+    const pending = exportReport(host, 'handoff', save);
+    reply(receive(), command.mock.calls[0]?.[0]?.['requestId'], {
+      ok: true,
+      error: '',
+      kind: 'handoff',
+      report: '# 全部任务汇总',
+    });
+    await expect(pending).resolves.toBe('');
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith('风-全部任务汇总.md', '# 全部任务汇总');
+  });
+
+  it('日报按回执里带的文件名存', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const save = vi.fn();
+    const pending = exportReport(host, 'diary', save);
+    reply(receive(), command.mock.calls[0]?.[0]?.['requestId'], {
+      ok: true,
+      error: '',
+      kind: 'diary',
+      report: { date: '2026-12-09', filename: '风-日记-2026-12-09.md', text: '今天做了三件' },
+    });
+    await expect(pending).resolves.toBe('');
+    expect(save).toHaveBeenCalledWith('风-日记-2026-12-09.md', '今天做了三件');
+  });
+
+  it('任务中心说不行：不存，按钮旁写原因和下一步', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const save = vi.fn();
+    const pending = exportReport(host, 'changes', save);
+    reply(receive(), command.mock.calls[0]?.[0]?.['requestId'], {
+      ok: false,
+      error: '任务库读不出来',
+    });
+    await expect(pending).resolves.toBe(
+      '没能导出改动清单：任务库读不出来。再点一次「导出改动清单」试试',
+    );
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('15 秒没等到回执：不存，写任务中心一直没回话', async () => {
+    vi.useFakeTimers();
+    try {
+      const { host } = fakeCenterHost();
+      const save = vi.fn();
+      const pending = exportReport(host, 'diary', save);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(pending).resolves.toBe('没能导出今日工作记录：任务中心一直没回话，再试一次');
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('回执先按 results 里的编号认，lastResult 换成别人的也认得出', () => {
+    const event = {
+      state: {
+        center: {
+          lastResult: { requestId: 'b', ok: true },
+          results: { a: { requestId: 'a', ok: true, report: '甲' } },
+        },
+      },
+    };
+    expect(centerReplyOf(event, 'a')).toEqual({
+      ok: true,
+      reply: { requestId: 'a', ok: true, report: '甲' },
+    });
+    expect(centerReplyOf(event, 'b')).toEqual({ ok: true, reply: { requestId: 'b', ok: true } });
+    expect(centerReplyOf(event, 'c')).toBeNull();
+  });
+
+  it('回执里缺正文算没拿到；日报没给文件名用默认的', () => {
+    expect(reportFileOf('handoff', undefined)).toEqual({
+      ok: false,
+      reason: '任务中心回的报告缺了正文',
+    });
+    expect(reportFileOf('diary', { filename: '风-日记.md' })).toEqual({
+      ok: false,
+      reason: '任务中心回的日报缺了正文',
+    });
+    expect(reportFileOf('diary', { filename: ' ', text: '今天' })).toEqual({
+      ok: true,
+      filename: '风-今日工作记录.md',
+      text: '今天',
+    });
   });
 });

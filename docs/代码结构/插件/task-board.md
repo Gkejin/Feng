@@ -26,15 +26,15 @@
 发出的事件（`ctx.emit`）：
 
 - `dispatch/notice`（`server/index.mjs:211`）
-- `task-board/state`（`server/index.mjs:325`）
-- `task-board/log`（`server/index.mjs:348`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:604`）
+- `task-board/state`（`server/index.mjs:304`）
+- `task-board/log`（`server/index.mjs:328`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:606`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:572`）
-- `usage/updated`（`server/index.mjs:621`）
-- `groups/session-deleted`（`server/index.mjs:650`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:574`）
+- `usage/updated`（`server/index.mjs:623`）
+- `groups/session-deleted`（`server/index.mjs:652`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -285,16 +285,24 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CenterActionResult` | 类型 | 10 |  |
-| `centerReplyOf(event, requestId)` | 函数 | 26 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。 |
-| `cancelTask(host, taskId)` | 函数 | 72 |  |
-| `requeueTask(host, taskId)` | 函数 | 77 | 卡住的放回排队，不换人。 |
-| `reopenTask(host, taskId)` | 函数 | 82 | 取消的重新打开，回到排队中。 |
-| `setAutoDispatch(host, on)` | 函数 | 90 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
-| `releaseTask(host, taskId)` | 函数 | 95 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
-| `stopTask(host, taskId, sessionId)` | 函数 | 103 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
-| `FinishedPage` | 类型 | 117 |  |
-| `fetchFinishedPage(host, page)` | 函数 | 122 | 已结束的第几页（从 1 数），新的在前。 |
+| `CenterActionResult` | 类型 | 11 |  |
+| `centerReplyOf(event, requestId)` | 函数 | 30 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
+| `cancelTask(host, taskId)` | 函数 | 77 |  |
+| `requeueTask(host, taskId)` | 函数 | 82 | 卡住的放回排队，不换人。 |
+| `reopenTask(host, taskId)` | 函数 | 87 | 取消的重新打开，回到排队中。 |
+| `setAutoDispatch(host, on)` | 函数 | 95 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
+| `releaseTask(host, taskId)` | 函数 | 100 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
+| `stopTask(host, taskId, sessionId)` | 函数 | 108 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
+| `FinishedPage` | 类型 | 122 |  |
+| `fetchFinishedPage(host, page)` | 函数 | 127 | 已结束的第几页（从 1 数），新的在前。 |
+| `ReportKind` | 类型 | 140 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
+| `REPORT_KINDS` | 常量 | 143 | 三个导出按钮的先后。 |
+| `REPORT_INFO` | 常量 | 146 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
+| `ReportFile` | 类型 | 154 |  |
+| `reportFileOf(kind, report)` | 函数 | 159 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
+| `fetchReport(host, kind)` | 函数 | 178 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
+| `reportProblemText(kind, reason)` | 函数 | 185 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
+| `exportReport(host, kind, save)` | 函数 | 194 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
 
 ### `client/ui/center-view.ts`
 
@@ -370,12 +378,12 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `WaitingSection({…})` | 函数 | 16 | 等你处理：审批、计划、决策、要本人出面的件；只收真要本人出面的。 |
-| `StuckSection({…})` | 函数 | 137 | 卡住：主助手处理，不进等你处理；先露 5 件。 |
-| `QueueSection({…})` | 函数 | 181 | 排队中：按派活顺序先露 5 件，每件写为什么还没开始。 |
-| `ReviewSection({…})` | 函数 | 228 | 待验收：默认收起，主助手会验收。 |
-| `ReportPanel({…})` | 函数 | 302 | 工作统计与导出：收在最底；没统计到的用量和费用不写。 |
-| `oldRunningText(task, now)` | 函数 | 346 | 旧派活记录里在做的一件：有步骤写第几步，没有写做了多久。 |
+| `WaitingSection({…})` | 函数 | 17 | 等你处理：审批、计划、决策、要本人出面的件；只收真要本人出面的。 |
+| `StuckSection({…})` | 函数 | 138 | 卡住：主助手处理，不进等你处理；先露 5 件。 |
+| `QueueSection({…})` | 函数 | 182 | 排队中：按派活顺序先露 5 件，每件写为什么还没开始。 |
+| `ReviewSection({…})` | 函数 | 229 | 待验收：默认收起，主助手会验收。 |
+| `ReportPanel({…})` | 函数 | 306 | 工作统计与导出：收在最底；没统计到的用量和费用不写。三份全文点了导出才向任务中心要：等回执时那个按钮写「正在准备…」点不了，拿不到在按钮下面写原因。 |
+| `oldRunningText(task, now)` | 函数 | 362 | 旧派活记录里在做的一件：有步骤写第几步，没有写做了多久。 |
 
 ### `client/ui/CenterSwitches.tsx`
 
@@ -493,13 +501,13 @@
 | `CenterArtifactItem` | 接口 | 171 |  |
 | `CenterEventItem` | 接口 | 178 |  |
 | `CenterData` | 接口 | 186 |  |
-| `TaskBoardData` | 接口 | 232 |  |
-| `parseCenterTaskList(value)` | 函数 | 481 | 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 |
-| `parseTaskBoardState(value)` | 函数 | 545 |  |
-| `TASK_BOARD_USAGE` | 常量 | 566 | 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 |
-| `TASK_BOARD_OPEN_APPROVAL` | 常量 | 569 | 对外口子：叫任务中心定位某张审批卡；回 false 是任务中心整页开不了。 |
-| `useTaskBoard()` | 函数 | 573 |  |
-| `startTaskBoard(host)` | 函数 | 577 |  |
+| `TaskBoardData` | 接口 | 226 |  |
+| `parseCenterTaskList(value)` | 函数 | 470 | 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 |
+| `parseTaskBoardState(value)` | 函数 | 525 |  |
+| `TASK_BOARD_USAGE` | 常量 | 546 | 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 |
+| `TASK_BOARD_OPEN_APPROVAL` | 常量 | 549 | 对外口子：叫任务中心定位某张审批卡；回 false 是任务中心整页开不了。 |
+| `useTaskBoard()` | 函数 | 553 |  |
+| `startTaskBoard(host)` | 函数 | 557 |  |
 
 ### `client/ui/TaskBoard.tsx`
 
@@ -537,7 +545,8 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `buildDailyDiary(center, date)` | 函数 | 59 |  |
-| `buildTaskReports(center, now)` | 函数 | 86 |  |
+| `buildReportStats(center, now)` | 函数 | 87 | 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 |
+| `buildTaskReports(center, now)` | 函数 | 109 |  |
 
 ### `server/auto-verify.mjs`
 

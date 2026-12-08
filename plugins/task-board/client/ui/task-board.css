@@ -349,6 +349,13 @@
   margin-top: var(--space-2);
 }
 
+/* 等全文时的那个按钮写「正在准备…」：字照样看得清，但不像能点的链接。 */
+.tc-report-actions .link-btn:disabled {
+  color: var(--c-fg-muted);
+  text-decoration: none;
+  cursor: default;
+}
+
 /* 取消后的撤销条：接在任务中心末尾，任务中心长过一屏时贴在看得见的底边；进度条一点点缩短，鼠标停着时不走。 */
 .tc-undo {
   position: sticky;
