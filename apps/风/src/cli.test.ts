@@ -2378,6 +2378,43 @@ describe('命令行挂任务中心', () => {
       changedFiles: ['src/a.ts', 'src/b.ts'],
     });
   });
+  it('共享主仓：交回正文里明写的提交号照交，不拿别人刚提交的 HEAD 顶，也不会被当成没写提交号', async () => {
+    const bridge = fakeTaskBridge();
+    const gitRun = fakeGit((args) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse --git-dir') return '.git' + String.fromCharCode(10);
+      if (key === 'rev-parse --git-common-dir') return '.git' + String.fromCharCode(10);
+      // HEAD 是别的成员刚提交的，不是这件的。
+      if (key === 'rev-parse HEAD') return 'other999' + String.fromCharCode(10);
+      if (key === 'rev-parse --abbrev-ref HEAD') return 'main' + String.fromCharCode(10);
+      return undefined;
+    });
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () =>
+          streamOf(
+            replyOf(
+              ['状态：做完', '', '提交号：db2bd35（4 个文件，228 插入 1 删除）'].join(
+                String.fromCharCode(10),
+              ),
+            ),
+          ),
+        taskBridge: bridge,
+        gitRun,
+      },
+    );
+
+    expect(code).toBe(0);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
+    expect(submit?.payload.input).toMatchObject({
+      taskId: 't12',
+      summary: '状态：做完',
+      commit: 'db2bd35',
+      branch: 'main',
+      commitNote: '提交号：db2bd35',
+    });
+  });
 
   it('共享主仓里只读件没写过文件，交回空清单也不带提交号', async () => {
     const bridge = fakeTaskBridge();

@@ -241,6 +241,8 @@ export interface TaskBridge {
 export interface TaskPipeLink {
   sendCommand(command: unknown): Promise<unknown>;
   close(): void;
+  /** 管道已经断了（风重启、崩了）：下一条命令要先重连。老实现和测试里的假管道可以不给。 */
+  isClosed?(): boolean;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -552,9 +554,15 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
         );
     }
   });
+  let closed = false;
   socket.on('error', () => undefined);
-  socket.on('close', () => rejectAll(new Error('风关了，管道断了')));
+  socket.on('close', () => {
+    closed = true;
+    rejectAll(new Error(PIPE_GONE_ERROR));
+  });
   async function send(command: unknown) {
+    // 管道已断（风重启过）：当场报错交给调用方重连，别往断了的管道里写、再干等满超时。
+    if (closed) throw new Error(PIPE_GONE_ERROR);
     const requestId = `pipe-${(sequence += 1)}`;
     return await new Promise<unknown>((resolveCommand, rejectCommand) => {
       const timer = setTimeout(() => {
@@ -576,6 +584,57 @@ async function connectTaskPipeLink(path: string, token = ''): Promise<TaskPipeLi
       rejectAll(new Error('任务中心管道已关闭'));
       socket.end();
     },
+    isClosed: () => closed,
+  };
+}
+
+/** 管道断了时等着的命令报这一句；重连判断也认它。 */
+const PIPE_GONE_ERROR = '风关了，管道断了';
+
+/** 命令失败的原因是不是「管道断了或风没回话」：是就下一条命令先重连。 */
+function pipeLooksGone(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(PIPE_GONE_ERROR) || message.includes('风没回这条任务中心命令');
+}
+
+/**
+ * 会重连的任务中心桥：风重启（换版、崩了再起）后原来那根管道就断了，
+ * 之后每条命令都等满超时，交回全丢（2026-12-09 换版后 t1815 做完的交回一直没交上，任务挂在「进行中」）。
+ * 管道断了、或上一条命令没回话，下一条命令先按地址文件重连再发；重连不上就照旧用原来那根，命令失败交给调用方重试。
+ */
+export function reconnectingTaskBridge(
+  first: TaskPipeLink,
+  reconnect: () => Promise<TaskPipeLink | undefined>,
+): TaskBridge {
+  let current = first;
+  let stale = false;
+  return {
+    async sendCommand(command: unknown) {
+      if (stale || current.isClosed?.() === true) {
+        let next: TaskPipeLink | undefined;
+        try {
+          next = await reconnect();
+        } catch {
+          next = undefined;
+        }
+        if (next !== undefined) {
+          try {
+            current.close();
+          } catch {
+            // 旧管道已经断了，关不掉也无妨。
+          }
+          current = next;
+          stale = false;
+        }
+      }
+      try {
+        return await current.sendCommand(command);
+      } catch (error) {
+        if (pipeLooksGone(error)) stale = true;
+        throw error;
+      }
+    },
+    close: () => current.close(),
   };
 }
 
@@ -687,19 +746,22 @@ async function openTaskBridge(
   // 先试管道：连得上就经管道发，这条判断就是「风开没开」。
   // 照 派满风.cjs 的 connectOnce：令牌不对连不上就再不带令牌试一次（老版窗口的管道不验令牌）；
   // 两次都连不上才算风没开，退回直写任务库。
-  for (const attempt of token === '' ? [''] : [token, '']) {
-    try {
-      const pipe = await (deps.connectTaskPipe ?? connectTaskPipeLink)(
-        await taskPipePath(),
-        attempt,
-      );
-      return {
-        sendCommand: (command: unknown) => pipe.sendCommand(command),
-        close: () => pipe.close(),
-      };
-    } catch {
-      // 这次没连上：换下一种令牌再试；都连不上才走下面的直写。
+  // 重连只重读地址文件里的令牌和管道，不拉起基座：换版时启动器正在换程序文件夹，成员这边再拉一个会撞上。
+  const connectPipe = async (pipeToken: string): Promise<TaskPipeLink | undefined> => {
+    for (const attempt of pipeToken === '' ? [''] : [pipeToken, '']) {
+      try {
+        return await (deps.connectTaskPipe ?? connectTaskPipeLink)(await taskPipePath(), attempt);
+      } catch {
+        // 这次没连上：换下一种令牌再试。
+      }
     }
+    return undefined;
+  };
+  const pipe = await connectPipe(token);
+  if (pipe !== undefined) {
+    return reconnectingTaskBridge(pipe, () =>
+      connectPipe(dir === '' ? token : readPipeTokenFromAddressFile(dir) || token),
+    );
   }
   if (dir === '') {
     log('没有 FENG_DATA_DIR：这次不挂任务中心，照常干活');
@@ -2126,13 +2188,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     } else if (finished) {
       action = 'submit';
       // 改了哪些文件、交在哪个提交上：独立工作副本按 git 读，共享主仓只报本会话写文件类工具写过的。
+      // 交回正文里明写的提交号一并交上：只交状态行时任务中心看不到它，会按「做完却没写提交号」退回。
+      const namedCommits = commitsNamedIn(reply);
       input = {
         summary: statusLine,
         ...(await collectChangesOf(gitRun, {
           cwd,
           baseCommit: taskBaseCommit,
           sessionFiles: sessionWrittenFiles,
+          namedCommits,
         })),
+        ...(namedCommits.length === 0 ? {} : { commitNote: `提交号：${namedCommits.join(' ')}` }),
         ...(workspaceFallback === '' ? {} : { workspaceNote: workspaceFallback }),
       };
     } else {
@@ -2725,6 +2791,23 @@ async function headAndBranchOf(run: GitRunner): Promise<{ commit?: string; branc
 }
 
 /**
+ * 交回正文里明写的提交号：「提交号：db2bd35」「提交 db2bd35」「commit db2bd35…」这类写法紧跟的那串十六进制。
+ * 共享主仓里用命令行写的文件不进会话写文件清单，收不到提交号，任务中心就按「做完却没写提交号」退回，
+ * 那时会话已经结束、没人重交，件一直挂在进行中（2026-12-09 t1823 交回写了「提交号：db2bd35」也被这样退回）。
+ * 「提交号：无」这类没跟编号的不算。
+ */
+export function commitsNamedIn(reply: string): string[] {
+  const found = new Set<string>();
+  for (const match of reply.matchAll(
+    /(?:提交号|提交|commit)\s*[：:]?\s*`?([0-9a-f]{7,40})(?![0-9a-z])/giu,
+  )) {
+    const hash = (match[1] ?? '').toLowerCase();
+    if (hash !== '') found.add(hash);
+  }
+  return [...found];
+}
+
+/**
  * 交回前采集这次改了什么、交在哪个提交上。
  * 工作目录是独立工作副本时按 git 读：开工时的提交号到现在的提交、以及工作区里还没提交的改动。
  * 共享主仓里这些读出来混着别的成员没提交的改动和别人的提交，一件就整件被退回，只报本会话写文件类工具写过的路径；
@@ -2733,10 +2816,25 @@ async function headAndBranchOf(run: GitRunner): Promise<{ commit?: string; branc
  */
 async function collectChangesOf(
   run: GitRunner,
-  options: { cwd: string; baseCommit: string | undefined; sessionFiles: Iterable<string> },
+  options: {
+    cwd: string;
+    baseCommit: string | undefined;
+    sessionFiles: Iterable<string>;
+    namedCommits?: readonly string[];
+  },
 ): Promise<{ changedFiles: string[]; commit?: string; branch?: string }> {
   const sessionFiles = [...new Set(options.sessionFiles)].sort();
   if (!(await isLinkedWorktree(run, options.cwd))) {
+    // 共享主仓的 HEAD 可能是别的成员刚提交的：交回里明写了自己的提交号就按它报，不拿 HEAD 顶。
+    const named = options.namedCommits?.[0];
+    if (named !== undefined) {
+      const { branch } = await headAndBranchOf(run);
+      return {
+        changedFiles: sessionFiles,
+        commit: named,
+        ...(branch === undefined ? {} : { branch }),
+      };
+    }
     if (sessionFiles.length === 0) return { changedFiles: [] };
     return { changedFiles: sessionFiles, ...(await headAndBranchOf(run)) };
   }
