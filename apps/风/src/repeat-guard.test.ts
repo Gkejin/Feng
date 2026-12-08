@@ -12,6 +12,7 @@ import {
   createRepeatEscalation,
   detectContentLoop,
   detectToolLoop,
+  describeHit,
   EMPTY_FINAL_NUDGE,
   isRepeatInterrupt,
   repeatOfMessage,
@@ -300,5 +301,70 @@ describe('流式中断', () => {
     expect(hits).toHaveLength(0);
     expect(events.at(-1)?.type).toBe('done');
     expect(isRepeatInterrupt(result)).toBe(false);
+  });
+});
+
+describe('命中原因与只报警挂起', () => {
+  it('detectToolLoop 的 reason 带工具名与重复轮数', () => {
+    const tracker = new ToolLoopTracker();
+    let hit: RepeatHit | undefined;
+    for (let index = 0; index < 5; index += 1)
+      hit = tracker.record('read_file', { path: '/tmp/a' });
+    expect(hit?.reason).toContain('read_file');
+    expect(hit?.reason).toContain('5 轮');
+    expect(hit?.reason).toContain('周期 1');
+  });
+
+  it('detectContentLoop 的 reason 带复读片段摘要与次数', () => {
+    const hit = detectContentLoop(`${repeatedSentence}\n`.repeat(12))!;
+    expect(hit.reason).toContain('正文片段');
+    expect(hit.reason).toContain(hit.sample.slice(0, 20));
+    expect(hit.reason).toContain(`${hit.count} 次`);
+    expect(describeHit(hit)).toContain(hit.reason);
+  });
+
+  it('createRepeatEscalation 默认第二次 stop，alert_only 第二次返回 alert', () => {
+    const hit = detectContentLoop(`${repeatedSentence}\n`.repeat(12))!;
+    const normal = createRepeatEscalation();
+    expect(normal.handle(hit)).toEqual({ hitNumber: 1, action: 'continue' });
+    expect(normal.handle(hit)).toEqual({ hitNumber: 2, action: 'stop' });
+
+    const alertOnly = createRepeatEscalation('alert_only');
+    expect(alertOnly.handle(hit)).toEqual({ hitNumber: 1, action: 'continue' });
+    const decision = alertOnly.handle(hit);
+    expect(decision).toEqual({ hitNumber: 2, action: 'alert' });
+  });
+
+  it('onRepeat 回调拿到带 reason 的命中', async () => {
+    const hits: RepeatHit[] = [];
+    const guarded = withRepeatGuard(
+      () => streamOfDeltas(Array.from({ length: 12 }, () => `${repeatedSentence}\n`)),
+      { onRepeat: (hit) => hits.push(hit) },
+    );
+    const stream = await guarded(model, emptyContext, {});
+    await drain(stream);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].reason).toContain(hits[0].sample.slice(0, 20));
+    expect(hits[0].reason).toContain(`${hits[0].count} 次`);
+  });
+
+  it('alert_only 模式不推 error 强停，只上报后正常收尾，且一条流只报一次', async () => {
+    const hits: RepeatHit[] = [];
+    const deltas = Array.from({ length: 30 }, () => `${repeatedSentence}\n`);
+    const final = assistant([{ type: 'text', text: '已完成' }]);
+    const guarded = withRepeatGuard(() => streamOfDeltas(deltas, final), {
+      onRepeat: (hit) => hits.push(hit),
+      stopMode: 'alert_only',
+    });
+    const stream = await guarded(model, emptyContext, {});
+    const events = await drain(stream);
+    const result = await stream.result();
+
+    expect(hits).toHaveLength(1);
+    expect(hits[0].reason?.length ?? 0).toBeGreaterThan(0);
+    expect(events.at(-1)?.type).toBe('done');
+    expect(result.stopReason).toBe('stop');
+    expect(isRepeatInterrupt(result)).toBe(false);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
   });
 });

@@ -95,22 +95,33 @@ export interface RepeatHit {
   period?: number;
   /** 判定时已看的正文字符数。 */
   chars?: number;
+  /** 一句话说清命中原因：重复的工具名或复读片段摘要 + 重复次数，随命中结果与 onRepeat 上报。 */
+  reason?: string;
 }
 
-/** 命中阶梯：第一次继续，第二次结束。 */
+/** 命中阶梯：第一次继续，第二次按 stopMode 结束或只报警挂起。 */
 export interface RepeatEscalation {
   hitNumber: number;
-  action: 'continue' | 'stop';
+  action: 'continue' | 'stop' | 'alert';
 }
 
-/** 同一个任务里的命中计数；风不做「让用户选」。 */
-export function createRepeatEscalation(): { handle: (hit: RepeatHit) => RepeatEscalation } {
+/** 命中后的处置方式：stop 黑箱强停（旧默认）；alert_only 只报警挂起、交给上级决定。 */
+export type RepeatStopMode = 'stop' | 'alert_only';
+
+/**
+ * 同一个任务里的命中计数；风不做「让用户选」。
+ * stopMode 默认 stop 保持旧行为；alert_only 时第二次命中只回 alert，供上层挂起上报而不是强停。
+ */
+export function createRepeatEscalation(stopMode: RepeatStopMode = 'stop'): {
+  handle: (hit: RepeatHit) => RepeatEscalation;
+} {
   let hitNumber = 0;
   return {
     handle: (hit: RepeatHit): RepeatEscalation => {
       void hit;
       hitNumber += 1;
-      return { hitNumber, action: hitNumber >= 2 ? 'stop' : 'continue' };
+      if (hitNumber === 1) return { hitNumber, action: 'continue' };
+      return { hitNumber, action: stopMode === 'alert_only' ? 'alert' : 'stop' };
     },
   };
 }
@@ -166,12 +177,14 @@ export function detectToolLoop(history: readonly ToolCallSignature[]): RepeatHit
       }
     }
     if (matched) {
+      const toolName = cycle.at(-1)?.name ?? '';
       return {
         detection: '工具循环',
         kind: 'tool-loop',
         count: TOOL_CALL_LOOP_THRESHOLD,
-        sample: cycle.at(-1)?.name ?? '',
+        sample: toolName,
         period,
+        reason: `工具「${toolName}」按周期 ${period} 连续重复 ${TOOL_CALL_LOOP_THRESHOLD} 轮`,
       };
     }
   }
@@ -292,12 +305,14 @@ export function detectContentLoop(text: string): RepeatHit | undefined {
       }
       if (periods.size > Math.floor(CONTENT_LOOP_THRESHOLD / 2)) continue;
 
+      const sample = chunk.slice(0, 80);
       return {
         detection: '正文复读',
         kind: 'content-loop',
         count: seen.length,
-        sample: chunk.slice(0, 80),
+        sample,
         chars: text.length,
+        reason: `正文片段「${sample}」重复 ${seen.length} 次`,
       };
     }
   }
@@ -330,10 +345,9 @@ export function repeatOfMessage(message: AgentMessage | undefined): RepeatHit | 
   return body.length > 0 ? detectContentLoop(body) : undefined;
 }
 
-/** 把命中情况写成一句人话，日志和出错原因共用。 */
+/** 把命中情况写成一句人话，日志和出错原因共用；带上随命中上报的可读 reason。 */
 export function describeHit(hit: RepeatHit): string {
-  const sample = hit.sample.length > 0 ? `样本「${hit.sample}」` : '无样本';
-  return `${hit.detection}（${sample}，计数 ${hit.count}${hit.period ? `，周期 ${hit.period}` : ''}）`;
+  return `${hit.detection}：${hit.reason ?? `样本「${hit.sample}」，计数 ${hit.count}`}`;
 }
 
 /** 复读被打断时替代正常回复的助手消息：没有正文、没有工具调用，stopReason 是 error。 */
@@ -364,6 +378,7 @@ function failureMessage(model: Parameters<StreamFn>[0], error: unknown): Assista
     kind: 'content-loop',
     count: 0,
     sample: '',
+    reason: '流式读取异常，未判定复读',
   });
   message.errorMessage = error instanceof Error ? error.message : String(error);
   return message;
@@ -389,9 +404,14 @@ export const defaultRepeatGuardSettings: RepeatGuardSettings = {
 };
 
 export interface RepeatGuardOptions {
-  /** 正文复读命中时调用；工具循环由 cli 的 finishTurn 记录。 */
+  /** 正文复读命中时调用（带可读 reason）；工具循环由 cli 的 finishTurn 记录。 */
   onRepeat: (hit: RepeatHit) => void;
   settings?: RepeatGuardSettings;
+  /**
+   * 命中后的处置：默认 stop 走原来的 error 收尾；alert_only 只通过 onRepeat 上报、不黑箱强停，
+   * 由上层挂起并按 reason 决定下一步。
+   */
+  stopMode?: RepeatStopMode;
 }
 
 /**
@@ -408,6 +428,8 @@ export function withRepeatGuard(inner: StreamFn, options: RepeatGuardOptions): S
     let buffer = '';
     let sinceCheck = 0;
     let finished = false;
+    let alertReported = false;
+    const stopMode = options.stopMode ?? 'stop';
 
     const consume = async () => {
       try {
@@ -434,6 +456,14 @@ export function withRepeatGuard(inner: StreamFn, options: RepeatGuardOptions): S
 
           const hit = detectContentLoop(buffer);
           if (!hit) continue;
+          if (stopMode === 'alert_only') {
+            // 只报警挂起：把原因交给上层，不推 error、不黑箱强停；同一条流只报一次。
+            if (!alertReported) {
+              alertReported = true;
+              options.onRepeat(hit);
+            }
+            continue;
+          }
           finished = true;
           options.onRepeat(hit);
           proxy.push({ type: 'error', reason: 'error', error: interruptMessage(model, hit) });

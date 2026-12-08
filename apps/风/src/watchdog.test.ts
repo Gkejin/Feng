@@ -12,6 +12,7 @@ import {
 import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 import { runCli, type Settings } from './cli.ts';
 import {
+  DEFAULT_POST_FIRST_EVENT_ALERT_MS,
   FIRST_EVENT_TIMEOUT_MS,
   LENGTH_CONTINUE_NUDGE,
   MAX_LENGTH_CONTINUATIONS,
@@ -476,5 +477,212 @@ describe('空闲看门狗分档与续写保活', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(onIdle).toHaveBeenCalledTimes(1);
     expect(calls).toBe(1);
+  });
+});
+
+function isAbortedOrStopped(result: AssistantMessage): boolean {
+  return result.stopReason === 'aborted' || result.stopReason === 'stop';
+}
+
+describe('看门狗原因上报与只报警挂起', () => {
+  it('首包 150 秒无内容触发重发时 onAlert 带完整原因', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      if (calls === 1) return createAssistantMessageEventStream();
+      return streamOf(assistantMessage('重发成功', 'stop'));
+    };
+    const stream = await withIdleWatchdog(inner, { onIdle, onAlert })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAlert).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
+    expect(calls).toBe(2);
+    expect(onAlert).toHaveBeenCalledTimes(1);
+    const info = onAlert.mock.calls[0][0] as {
+      kind: string;
+      attempt: number;
+      maxAttempts: number;
+      elapsedMs: number;
+      reason: string;
+    };
+    expect(info.kind).toBe('first_event_retry');
+    expect(info.attempt).toBe(1);
+    expect(info.maxAttempts).toBe(3);
+    expect(info.elapsedMs).toBe(FIRST_EVENT_TIMEOUT_MS);
+    expect(info.reason).toContain('首个内容事件');
+    expect(info.reason).toContain('重发');
+    await vi.advanceTimersByTimeAsync(0);
+    await collect(stream);
+    expect(onAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('重发次数用尽先 onAlert retries_exhausted 再回调 onIdle', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const events: string[] = [];
+    const inner: StreamFn = () => createAssistantMessageEventStream();
+    const stream = await withIdleWatchdog(inner, {
+      onIdle: () => events.push('idle'),
+      onAlert: (info) => events.push(info.kind),
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS * 3);
+    expect(events).toEqual(['first_event_retry', 'first_event_retry', 'retries_exhausted', 'idle']);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('aborted');
+  });
+
+  it('首包后每满 postFirstEventAlertMs 无新事件触发一次 post_first_event_idle 报警，不再重发', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
+      });
+      return stream;
+    };
+    await withIdleWatchdog(inner, {
+      postFirstEventTimeoutMs: 60 * 60 * 1000,
+      postFirstEventAlertMs: 1_000,
+      onIdle,
+      onAlert,
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onAlert).not.toHaveBeenCalled();
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onAlert).toHaveBeenCalledTimes(1);
+    expect(onAlert.mock.calls[0][0]).toMatchObject({
+      kind: 'post_first_event_idle',
+      attempt: 1,
+      maxAttempts: 3,
+    });
+    expect((onAlert.mock.calls[0][0] as { reason: string }).reason).toContain('首包后');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onAlert).toHaveBeenCalledTimes(2);
+    expect(calls).toBe(1);
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('默认 postFirstEventAlertMs 是 3 分钟', () => {
+    expect(DEFAULT_POST_FIRST_EVENT_ALERT_MS).toBe(3 * 60_000);
+  });
+
+  it('alertOnlyOnIdle 只周期报警不中止，流恢复后结束', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let pushDelta: ((d: string) => void) | undefined;
+    let pushDone: (() => void) | undefined;
+    const inner: StreamFn = () => {
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
+      });
+      pushDelta = (d) =>
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: d,
+          partial: assistantMessage(d, 'stop'),
+        });
+      pushDone = () =>
+        stream.push({ type: 'done', reason: 'stop', message: assistantMessage('收尾', 'stop') });
+      return stream;
+    };
+    const stream = await withIdleWatchdog(inner, {
+      alertOnlyOnIdle: true,
+      postFirstEventAlertMs: 1_000,
+      onIdle,
+      onAlert,
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(3_000);
+    // 3 次报警，一次中止都没有。
+    expect(onAlert.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual([
+      'post_first_event_idle',
+      'post_first_event_idle',
+      'post_first_event_idle',
+    ]);
+    expect(onIdle).not.toHaveBeenCalled();
+    // 流恢复：再来事件并完成，不再报警、正常收尾。
+    pushDelta?.('又写了一点');
+    await vi.advanceTimersByTimeAsync(0);
+    pushDone?.();
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('收尾');
+    const before = onAlert.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onAlert).toHaveBeenCalledTimes(before);
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('alertOnlyOnIdle 下外部 signal 中止会结束流、停止报警', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let pushDone: (() => void) | undefined;
+    const inner: StreamFn = () => {
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '开头',
+          partial: assistantMessage('开头', 'stop'),
+        });
+      });
+      pushDone = () =>
+        stream.push({ type: 'done', reason: 'stop', message: assistantMessage('收尾', 'stop') });
+      return stream;
+    };
+    const controller = new AbortController();
+    const stream = await withIdleWatchdog(inner, {
+      alertOnlyOnIdle: true,
+      postFirstEventAlertMs: 1_000,
+      onIdle,
+      onAlert,
+    })(model(), emptyContext(), { signal: controller.signal });
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onAlert).toHaveBeenCalledTimes(2);
+    controller.abort();
+    pushDone?.();
+    const result = await collect(stream);
+    expect(isAbortedOrStopped(result)).toBe(true);
+    expect(onIdle).not.toHaveBeenCalled();
+    const before = onAlert.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(onAlert).toHaveBeenCalledTimes(before);
   });
 });

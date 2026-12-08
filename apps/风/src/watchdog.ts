@@ -30,6 +30,9 @@ export const DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS = DEFAULT_WATCHDOG_MS;
 /** 首包后（已经连上、在想）的空闲超时：放宽，避免长思考被误杀成 idle timeout。 */
 export const DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS = 15 * 60 * 1000;
 
+/** 首包后只报警的默认周期：满 3 分钟没有新事件就报一次警，不中止请求。 */
+export const DEFAULT_POST_FIRST_EVENT_ALERT_MS = 3 * 60_000;
+
 /** 单次请求的输出额度下限：上下文再满也不让额度被夹到只剩几百 token。 */
 export const MIN_OUTPUT_TOKENS = 4096;
 
@@ -215,6 +218,15 @@ export function withLengthContinuation(
   };
 }
 
+/** 报警的完整现场：给上级看为什么报、报的是哪一次尝试、已经等了多久。 */
+export interface WatchdogAlertInfo {
+  kind: 'first_event_retry' | 'post_first_event_idle' | 'retries_exhausted';
+  attempt: number;
+  maxAttempts: number;
+  elapsedMs: number;
+  reason: string;
+}
+
 export interface WatchdogOptions {
   /** 首包前的空闲超时：连接级卡死（一个流事件都没到）就中止并重发，默认 150 秒。 */
   timeoutMs?: number;
@@ -226,6 +238,19 @@ export interface WatchdogOptions {
   onLog?: (line: string) => void;
   /** 首个事件超时、重发同一请求时调用，带第几次重发：调用方在这里报一次动静，上游慢不算失联。 */
   onRetry?: (attempt: number) => void;
+  /**
+   * 报警上报（不传就不报）。三种情形都带完整原因：
+   * first_event_retry（首包 150 秒无内容要重发）、post_first_event_idle（首包后周期性空闲）、
+   * retries_exhausted（重发次数用尽要按空闲超时收尾）。
+   */
+  onAlert?: (info: WatchdogAlertInfo) => void;
+  /** 首包后每满这个时长没有新事件就报一次警，默认 3 分钟。 */
+  postFirstEventAlertMs?: number;
+  /**
+   * 只报警不擅停：为 true 时首包后空闲只周期性报警，不中止请求、不回调 onIdle；
+   * 只有外部 signal 中止或流自己恢复（done/error）才结束。默认 false 保持旧行为。
+   */
+  alertOnlyOnIdle?: boolean;
   setTimeoutFn?: typeof globalThis.setTimeout;
   clearTimeoutFn?: typeof globalThis.clearTimeout;
 }
@@ -255,6 +280,8 @@ function timeoutMessage(model: Parameters<StreamFn>[0]): AssistantMessage {
 export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): StreamFn {
   const preFirstEventMs = options.timeoutMs ?? DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS;
   const postFirstEventMs = options.postFirstEventTimeoutMs ?? DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS;
+  const postFirstEventAlertMs = options.postFirstEventAlertMs ?? DEFAULT_POST_FIRST_EVENT_ALERT_MS;
+  const alertOnlyOnIdle = options.alertOnlyOnIdle ?? false;
   const setTimer = options.setTimeoutFn ?? globalThis.setTimeout;
   const clearTimer = options.clearTimeoutFn ?? globalThis.clearTimeout;
 
@@ -266,7 +293,20 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
     let firstEventRetries = 0;
     let attemptId = 0;
     let attemptAbort: AbortController | undefined;
+    let attemptStartedAt = 0;
+    /** 首包后空闲起点：默认模式下到 postFirstEventMs 仍无事件就 onIdleTimeout。 */
+    let postFirstEventAt = 0;
     const externalSignal = streamOptions?.signal;
+
+    const alert = (kind: WatchdogAlertInfo['kind'], reason: string) => {
+      options.onAlert?.({
+        kind,
+        attempt: Math.max(1, firstEventRetries + 1),
+        maxAttempts: MAX_FIRST_EVENT_RETRIES + 1,
+        elapsedMs: Date.now() - attemptStartedAt,
+        reason,
+      });
+    };
 
     /** 空闲超时（含重发次数用尽后的首个事件超时）：按原流程回调 onIdle 并给代理一个错误事件收尾。 */
     const onIdleTimeout = () => {
@@ -283,34 +323,72 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
       }
     };
 
+    /**
+     * 看门狗定时回调：首包后空闲且 alertOnlyOnIdle 时只周期报警、重挂报警定时；
+     * 其余情形按首事件超时重发或空闲超时收尾。
+     */
+    const onTimer = () => {
+      if (sawFirstEvent) {
+        // 首包后每满 alertMs 无新事件就报一次（与模式无关）。
+        alert(
+          'post_first_event_idle',
+          `首包后已有 ${Date.now() - attemptStartedAt} 毫秒没有新的流事件${alertOnlyOnIdle ? '，仅报警、不中止请求' : ''}`,
+        );
+        if (!alertOnlyOnIdle && Date.now() - postFirstEventAt >= postFirstEventMs) {
+          onIdleTimeout();
+          return;
+        }
+        if (timer !== undefined) clearTimer(timer);
+        timer = setTimer(
+          onTimer,
+          alertOnlyOnIdle
+            ? postFirstEventAlertMs
+            : Math.min(postFirstEventAlertMs, postFirstEventMs),
+        );
+        return;
+      }
+      if (firstEventRetries < MAX_FIRST_EVENT_RETRIES) {
+        // 首个事件超时（连接级卡死）：中止这次请求、立刻重发同一请求（路由组可能换上游）。
+        alert(
+          'first_event_retry',
+          `首个内容事件 ${Date.now() - attemptStartedAt} 毫秒内未到，中止本次请求并重发（第 ${firstEventRetries + 1} 次）`,
+        );
+        firstEventRetries += 1;
+        options.onLog?.(
+          JSON.stringify({
+            type: 'retry',
+            reason: 'first-event-timeout',
+            attempt: firstEventRetries,
+          }),
+        );
+        options.onRetry?.(firstEventRetries);
+        attemptAbort?.abort();
+        sawFirstEvent = false;
+        void startAttempt();
+        return;
+      }
+      // 重发次数用尽：按现有空闲超时流程走。
+      alert(
+        'retries_exhausted',
+        `首个内容事件重发 ${MAX_FIRST_EVENT_RETRIES} 次后仍未到，按 ${Date.now() - attemptStartedAt} 毫秒空闲超时收尾`,
+      );
+      onIdleTimeout();
+    };
+
     const arm = () => {
       if (timer !== undefined) clearTimer(timer);
-      timer = setTimer(
-        () => {
-          if (sawFirstEvent) {
-            // 已收到首个流事件：按首包后的空闲超时走原流程，不再重发。
-            onIdleTimeout();
-          } else if (firstEventRetries < MAX_FIRST_EVENT_RETRIES) {
-            // 首个事件超时（连接级卡死）：中止这次请求、立刻重发同一请求（路由组可能换上游）。
-            firstEventRetries += 1;
-            options.onLog?.(
-              JSON.stringify({
-                type: 'retry',
-                reason: 'first-event-timeout',
-                attempt: firstEventRetries,
-              }),
-            );
-            options.onRetry?.(firstEventRetries);
-            attemptAbort?.abort();
-            sawFirstEvent = false;
-            void startAttempt();
-          } else {
-            // 重发次数用尽：按现有空闲超时流程走。
-            onIdleTimeout();
-          }
-        },
-        sawFirstEvent ? postFirstEventMs : preFirstEventMs,
-      );
+      if (sawFirstEvent) {
+        postFirstEventAt = Date.now();
+        // 首包后按报警周期计时；默认模式在 onTimer 里再判是否到了空闲超时。
+        timer = setTimer(
+          onTimer,
+          alertOnlyOnIdle
+            ? postFirstEventAlertMs
+            : Math.min(postFirstEventAlertMs, postFirstEventMs),
+        );
+      } else {
+        timer = setTimer(onTimer, preFirstEventMs);
+      }
     };
 
     const consume = async (
@@ -347,6 +425,7 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
 
     const startAttempt = async () => {
       const id = ++attemptId;
+      attemptStartedAt = Date.now();
       const controller = new AbortController();
       attemptAbort = controller;
       // 把上游（agent run）的中断信号串到这一次尝试上：外部中止照样能掐断请求，
