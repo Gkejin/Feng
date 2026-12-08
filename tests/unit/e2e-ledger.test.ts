@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fingerprints, pending, resultsFromReport } from '../../scripts/e2e-ledger.mjs';
+import {
+  fingerprints,
+  pending,
+  resultsFromReport,
+  type Ledger,
+} from '../../scripts/e2e-ledger.mjs';
 
 const declarations = new Map<string, string[] | '全部'>([
   ['tests/e2e/a.spec.ts', ['plugins/dispatch']],
@@ -45,13 +50,10 @@ describe('测过账本的指纹', () => {
 
   it('只挑没记过、没过、指纹变了的', () => {
     const prints = fingerprints(base, declarations);
-    const ledger = {
-      specs: {
-        'tests/e2e/a.spec.ts': { result: '过', fingerprint: prints.get('tests/e2e/a.spec.ts') },
-      },
-    };
+    const fingerprint = prints.get('tests/e2e/a.spec.ts') ?? '';
+    const ledger: Ledger = { specs: { 'tests/e2e/a.spec.ts': { result: '过', fingerprint } } };
     expect(pending(prints, ledger)).toEqual(['tests/e2e/b.spec.ts']);
-    ledger.specs['tests/e2e/a.spec.ts'].result = '没过';
+    ledger.specs['tests/e2e/a.spec.ts'] = { result: '没过', fingerprint };
     expect(pending(prints, ledger)).toEqual(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts']);
   });
 
