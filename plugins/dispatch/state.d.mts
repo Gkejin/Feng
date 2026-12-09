@@ -17,3 +17,8 @@ export declare function setReadOnly(state: any, value: unknown): boolean;
 export declare function recordOperation(state: any, payload: unknown): any;
 export declare function recordDecisionRejection(state: any, message: unknown): string;
 export declare function setMcpServers(state: any, servers: unknown): readonly unknown[];
+/** 会话退出时从状态事件取原因和最后几行输出；acp/state 的 state.reason 有就用它。 */
+export declare function sessionExitInfo(
+  payload: unknown,
+  fallbackReason?: string,
+): { reason: string; tail: string };

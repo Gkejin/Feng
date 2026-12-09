@@ -5,6 +5,10 @@ export declare const MARVIS_CONFIRM_APPROVAL_TYPE: 'marvis_confirm';
 export declare const MARVIS_AUTO_CONFIRM_SETTING: 'autoConfirm.marvis';
 export declare const MARVIS_DRIVER_OPERATIONS: readonly string[];
 export interface MarvisService {
+  /**
+   * 会话对象：status、conversationId、round；等回答期间带 prompting: true，
+   * 自动确认查看循环看到这个记号就跳过，收口归 prompt()。
+   */
   readonly sessions: Map<string, Record<string, unknown>>;
   readonly approvals: Map<string, Record<string, unknown>>;
   /** runAutoConfirm 点成功、还在待确认列表里的卡键（会话|卡片键）；卡从列表消失即清。 */

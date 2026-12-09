@@ -593,6 +593,9 @@ export function createMarvisService(options = {}) {
             paused ||
             !autoConfirmEnabled() ||
             session.status !== 'running' ||
+            // 正在 prompt() 里等回答的会话归 prompt 收口：查看循环判完也不许替它发 closed，
+            // 不然会抢在回答送达之前收口，派活把这一件记成「会话进程退出」转失联。
+            session.prompting === true ||
             session.conversationId === ''
           ) {
             continue;
@@ -716,11 +719,11 @@ export function createMarvisService(options = {}) {
                 ? rows.find(
                     (item) => isRecord(item) && str(item['sessionId']) === session.conversationId,
                   )
-                : null;
-              if (row !== null && observeDone(session, row['status'], now)) {
+                : undefined;
+              if (row !== undefined && observeDone(session, row['status'], now)) {
                 session.status = 'closed';
                 sessions.delete(session.id);
-                emitState(session.id, 'closed', session);
+                emitState(session.id, 'closed', session, '自动确认查看循环判完，会话收口');
                 await releaseAutoConfirm(session.id);
               }
             } catch {
@@ -745,7 +748,7 @@ export function createMarvisService(options = {}) {
     return result;
   }
 
-  function emitState(sessionId, status, session) {
+  function emitState(sessionId, status, session, reason) {
     emit(ACP_STATE_EVENT, {
       type: ACP_STATE_EVENT,
       pluginId: 'member-marvis',
@@ -760,6 +763,8 @@ export function createMarvisService(options = {}) {
         conversation: Array.isArray(session?.conversation)
           ? session.conversation.map((turn) => ({ ...turn }))
           : [],
+        // 收口原因：没有进程可查的会话，派活只能靠这一句写清「会话进程退出」为什么。
+        ...(str(reason) === '' ? {} : { reason: str(reason) }),
       },
     });
   }
@@ -921,12 +926,14 @@ ${MARVIS_REOPEN_HINT}`
   }
 
   async function waitDone(session) {
+    // 和自动确认查看循环各用各的空闲计数：查看循环看到的状态不能替 prompt 判完，反过来也不行。
+    const waiting = { sawRunning: false, idleChecks: 0, sentAt: session.sentAt };
     for (let i = 0; i < pollAttempts; i += 1) {
       const list = await driver.listConversations(session.conversationId);
       const row = Array.isArray(list)
         ? list.find((item) => isRecord(item) && str(item['sessionId']) === session.conversationId)
-        : null;
-      if (row !== null && observeDone(session, row['status'], now)) {
+        : undefined;
+      if (row !== undefined && observeDone(waiting, row['status'], now)) {
         return true;
       }
       await sleep(pollMs);
@@ -959,6 +966,8 @@ ${MARVIS_REOPEN_HINT}`
     if (session === undefined || session.status === 'closed') {
       session = await start({ ...payload, sessionId });
     }
+    // 等回答期间给会话打记号：自动确认查看循环看到它就跳过，收口归这一轮 prompt，不抢在回答送达前发 closed。
+    session.prompting = true;
     try {
       const text = str(payload?.text);
       await ensureConnected();
@@ -978,7 +987,6 @@ ${MARVIS_REOPEN_HINT}`
       emitState(session.id, 'running', session);
       session.round += 1;
       session.sawRunning = false;
-      session.idleChecks = 0;
       session.conversation.push({ role: 'user', text });
       scheduleAutoConfirm();
       await waitDone(session);
@@ -1002,7 +1010,7 @@ ${MARVIS_REOPEN_HINT}`
       const approvalCards = await enqueueCards(session, Array.isArray(cards) ? cards : []);
       emitState(session.id, 'running', session);
       if (approvalCards.length === 0) {
-        await close({ sessionId: session.id });
+        await close({ sessionId: session.id }, '这一轮跑完，回答已交回');
       }
       scheduleAutoConfirm();
       return { sessionId: session.id, reply: lastReply, handback, approvalCards };
@@ -1010,8 +1018,14 @@ ${MARVIS_REOPEN_HINT}`
       // 这一轮出错（Marvis 没开、连不上、题目投不进去、取不到回答）：先给派活发一帧 aborted，
       // 派活当场记失败、把任务放回队里；再跟 close 一样收口，不把会话留在 running 一直占名额。
       emitStartFailure(payload, error);
-      await closeOut(session.id);
+      await closeOut(
+        session.id,
+        '这一轮出错收口：' + (error instanceof Error ? error.message : String(error ?? '')),
+      );
       throw error;
+    } finally {
+      // 回答已交回或这一轮出错：记号清掉，查看循环重新接手这个会话。
+      session.prompting = false;
     }
   }
 
@@ -1021,7 +1035,7 @@ ${MARVIS_REOPEN_HINT}`
       await driver.stop(session.conversationId);
       emitAttention(session, 'aborted', 'Marvis 已停止', '本轮已请求停止。');
       // 停掉这一轮就照收口办：会话置 closed、清掉自动确认重试，挂着等批的卡一并撤回，不留悬着的审批。
-      await closeOut(session.id);
+      await closeOut(session.id, '本人停掉了这一轮');
     }
     return { stopped: session !== undefined };
   }
@@ -1030,7 +1044,7 @@ ${MARVIS_REOPEN_HINT}`
    * 收口一条会话：置 closed、从在跑表删掉、清掉自动确认重试和审批残留，再给派活发一帧 closed。
    * close 和 prompt 出错共用，免得出错那一轮把会话留在 running 一直占名额。
    */
-  async function closeOut(sessionId) {
+  async function closeOut(sessionId, reason = '会话收口') {
     const session = sessions.get(sessionId);
     if (session === undefined) {
       return false;
@@ -1060,12 +1074,12 @@ ${MARVIS_REOPEN_HINT}`
         });
       }
     }
-    emitState(sessionId, 'closed', session);
+    emitState(sessionId, 'closed', session, reason);
     return true;
   }
 
-  async function close(payload) {
-    const closed = await closeOut(str(payload?.sessionId));
+  async function close(payload, reason = '会话收口') {
+    const closed = await closeOut(str(payload?.sessionId), reason);
     return { closed };
   }
 
@@ -1195,7 +1209,7 @@ ${MARVIS_REOPEN_HINT}`
         if (key.startsWith(pending.sessionId + '|')) autoClickFailedNotified.delete(key);
       }
       await releaseAutoConfirm(pending.sessionId);
-      emitState(pending.sessionId, 'closed', session);
+      emitState(pending.sessionId, 'closed', session, '最后一张审批卡已批完，会话收口');
     }
     return { handled: true, choice, approvalId };
   }
@@ -1387,7 +1401,7 @@ ${MARVIS_REOPEN_HINT}`
       await autoRunning.catch(() => undefined);
     }
     for (const session of sessions.values()) {
-      emitState(session.id, 'closed', session);
+      emitState(session.id, 'closed', session, '插件卸载，会话收口');
     }
     sessions.clear();
     approvals.clear();

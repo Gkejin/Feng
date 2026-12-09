@@ -78,6 +78,16 @@ export interface AcpStateView {
   readonly sessionId: string;
   readonly round: number;
   readonly conversation: readonly { readonly role: string; readonly text: string }[];
+  /**
+   * Marvis 那种没有进程可查的会话把对话编号放在状态里，不放在事件外层：
+   * 派活看它在不在，确认题目真的投进 Marvis 了。
+   */
+  readonly conversationId?: string;
+  /**
+   * 这一帧为什么收口：回答已交回、这一轮出错、查看循环判完、审批卡批完、插件卸载。
+   * 没有进程可查的会话，派活只能靠这一句记「会话进程退出」的原因。
+   */
+  readonly reason?: string;
   /** 只暴露工具服务的名字与启动形状；环境变量的值不进事件、不进日志。 */
   readonly mcpServers?: readonly AcpMcpServerView[];
 }
@@ -182,6 +192,8 @@ function isState(value: unknown): value is AcpStateView {
       (item: unknown) =>
         isRecord(item) && isNonEmptyString(item['role']) && typeof item['text'] === 'string',
     ) &&
+    (value['conversationId'] === undefined || typeof value['conversationId'] === 'string') &&
+    (value['reason'] === undefined || typeof value['reason'] === 'string') &&
     (value['mcpServers'] === undefined ||
       (Array.isArray(value['mcpServers']) && value['mcpServers'].every(isMcpServerView)))
   );

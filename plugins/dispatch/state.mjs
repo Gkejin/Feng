@@ -154,8 +154,14 @@ function textOfExitContent(value) {
 /** 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 */
 export function sessionExitInfo(payload, fallbackReason = '') {
   const record = isRecord(payload) ? payload : {};
+  const state = isRecord(record['state']) ? record['state'] : record;
   const errorText =
-    str(record['error']) || str(record['message']) || str(record['reason']) || str(fallbackReason);
+    str(record['error']) ||
+    str(record['message']) ||
+    str(record['reason']) ||
+    // 成员在 acp/state 里写明的收口原因：没有进程可查的会话（Marvis）靠它记失联说明。
+    str(state['reason']) ||
+    str(fallbackReason);
   const rawCode = record['exitCode'] ?? record['exit_code'];
   const code = Number(rawCode ?? (typeof record['code'] === 'number' ? record['code'] : NaN));
   const reason =
@@ -164,7 +170,6 @@ export function sessionExitInfo(payload, fallbackReason = '') {
       : Number.isFinite(code) && code !== 0
         ? '退出码 ' + code
         : '会话进程退出';
-  const state = isRecord(record['state']) ? record['state'] : record;
   const conversation = Array.isArray(state['conversation']) ? state['conversation'] : [];
   const lines = [];
   for (const turn of conversation.slice(-5)) {

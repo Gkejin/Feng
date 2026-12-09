@@ -7,6 +7,7 @@ import {
   createTaskMcpPushHub,
   isTaskMcpPushFrame,
   openTaskMcpPushStream,
+  parsePluginEvent,
   parseTaskMcpDispatchNoticePayload,
   readTaskMcpServerFrame,
   serveTaskMcpConnection,
@@ -156,6 +157,56 @@ async function waitForAddress(
 }
 
 describe('基座自己开的任务中心管道', () => {
+  it('Marvis 实际发的 acp/state（带收口原因）过得了契约，回包里就是解析后的那份', async () => {
+    const path = testPipePath();
+    const bus = createFakeBus();
+    const started = await startTaskMcpPipe({
+      path,
+      platform: 'win32',
+      token: 'test-token',
+      manifests,
+      emit: () => undefined,
+      events: bus,
+    });
+    expect(started.kind).toBe('started');
+    if (started.kind !== 'started') return;
+    // Marvis 的 emitState 实际发的形状：对话编号和收口原因都在 state 里，不在事件外层。
+    const frame = {
+      type: 'acp/state',
+      pluginId: 'member-marvis',
+      memberId: 'marvis',
+      sessionId: 'marvis-1',
+      status: 'closed',
+      state: {
+        sessionId: 'marvis-1',
+        round: 1,
+        conversationId: 'conv-1',
+        conversation: [
+          { role: 'user', text: '题目' },
+          { role: 'agent', text: '回答' },
+        ],
+        reason: '这一轮跑完，回答已交回',
+      },
+    };
+    expect(parsePluginEvent(frame)).not.toBeNull();
+    const bridge = await connectPipeBridge(path, null, 'test-token');
+    try {
+      bus.emit('acp/state', frame);
+      const result = (await bridge.sendCommand({
+        pluginId: 'task-board',
+        event: 'task-board/command',
+        payload: { op: 'state' },
+      })) as { states: Record<string, { state?: { reason?: string; conversationId?: string } }> };
+      const stored = result.states['acp/state'];
+      expect(stored?.state?.reason).toBe('这一轮跑完，回答已交回');
+      expect(stored?.state?.conversationId).toBe('conv-1');
+    } finally {
+      await bridge.close();
+      await started.pipe.close();
+    }
+    expect(bus.count()).toBe(0);
+  });
+
   it('MCP 客户端连上就能拿到任务中心，回包和外壳那条管道一个形状', async () => {
     const path = testPipePath();
     const bus = createFakeBus();
