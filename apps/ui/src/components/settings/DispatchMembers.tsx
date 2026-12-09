@@ -20,6 +20,7 @@ import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
 import { memberRoleText, useMainSession } from './main-session';
+import { runningCountOf, useCenterRunningCounts } from './member-running';
 import { plainReason } from './ModelServices';
 import { messageOf, Slot } from '@host';
 
@@ -193,7 +194,12 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
   };
 
   const readFailure = error !== '' ? error : (config?.error ?? '');
-  const members = readFailure === '' ? (config?.members ?? []) : [];
+  // 「正在干 N 件」：会话数和任务中心里这个成员在做的件数取大的（点名派的、自己领的只记在任务中心）。
+  const centerRunning = useCenterRunningCounts();
+  const members = (readFailure === '' ? (config?.members ?? []) : []).map((member) => {
+    const runningCount = runningCountOf(member.runningCount, centerRunning[member.id]);
+    return runningCount === member.runningCount ? member : { ...member, runningCount };
+  });
   const checkedAtText =
     config?.health === null || config?.health === undefined
       ? ''
