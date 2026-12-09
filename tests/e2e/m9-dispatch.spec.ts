@@ -327,7 +327,11 @@ test('M9 后端：假成员派活、决策门、交接、按群用量、暂停�
     await expect
       .poll(async () => noticeCount(await readDebug(electronApp), 'tone_blocked'))
       .toBeGreaterThan(0);
-    expect(taskOf(await readDebug(electronApp), 'm9-tone-bad')).toBeUndefined();
+    // c87146a 起没发出去的派活当场记失败、写清原因（等这件的人能收到），不再一声不吭不留记录。
+    expect(taskOf(await readDebug(electronApp), 'm9-tone-bad')).toMatchObject({
+      status: 'cancelled',
+      failureReason: expect.stringContaining('口吻检查'),
+    });
 
     await dispatch(page, 'configure', { toneCheckScript: goodScript });
     await expect

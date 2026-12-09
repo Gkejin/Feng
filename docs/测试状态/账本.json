@@ -289,10 +289,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m9-dispatch.spec.ts": {
-      "result": "没过",
-      "fingerprint": "9b8283362fd06112",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "5a9603fe59ef2d20",
+      "at": "2026-12-09T22:28:41.478Z",
+      "commit": "6f46ec29d58f"
     },
     "tests/e2e/m9-global-pause-shots.spec.ts": {
       "result": "过",
@@ -301,10 +301,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m9-global-pause.spec.ts": {
-      "result": "没过",
-      "fingerprint": "d14645c0aebc9055",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "437011918fe8fb7d",
+      "at": "2026-12-09T22:27:36.480Z",
+      "commit": "6f46ec29d58f"
     },
     "tests/e2e/m9-global-readonly-shots.spec.ts": {
       "result": "过",
@@ -313,10 +313,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m9-global-readonly.spec.ts": {
-      "result": "没过",
-      "fingerprint": "cdef4afbf7bc69be",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "81a8f17b66c944a2",
+      "at": "2026-12-09T22:27:36.480Z",
+      "commit": "6f46ec29d58f"
     },
     "tests/e2e/m9-handoff-shots.spec.ts": {
       "result": "过",
@@ -355,10 +355,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m9-usage.spec.ts": {
-      "result": "没过",
-      "fingerprint": "cc0433870d2e541b",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "7b2b01ae0121c338",
+      "at": "2026-12-09T22:27:36.480Z",
+      "commit": "6f46ec29d58f"
     },
     "tests/e2e/model-services.spec.ts": {
       "result": "过",
