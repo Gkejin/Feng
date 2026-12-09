@@ -19,7 +19,16 @@ const { commandTimeoutMs, connectPipeBridge, formatWaitDuration } = (await impor
 async function closeChild(child: ChildProcessWithoutNullStreams) {
   if (child.exitCode !== null) return;
   child.stdin.end();
-  await new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve();
+    }, 2000);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 function testPipePath(): string {
