@@ -1,6 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
@@ -213,7 +221,20 @@ export function loadRecordedPort(stateDir) {
 export function saveRecordedPort(stateDir, port) {
   const file = portRecordPath(stateDir);
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, String(port), 'utf8');
+  // 先写临时文件再改名：直接覆盖写到一半被杀会留下截断的数（18766 截成 1876，正好在
+  // 1024 到 65535 之间被当合法端口），别人照旧记录找过来就跑到错的端口；改名失败旧记录原样。
+  const tmp = file + '.' + randomBytes(4).toString('hex') + '.tmp';
+  try {
+    writeFileSync(tmp, String(port), 'utf8');
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // 临时文件还没建起来就没什么可清。
+    }
+    throw error;
+  }
 }
 
 export function loadOrCreateToken(stateDir) {
@@ -286,9 +307,16 @@ const MANIFEST_NAME = 'manifest.json';
 /** 代码版本文件：稳定目录里由同步写，后台脚本载入它、握手时报出来，连接器据此认出 Chrome 还在跑旧代码。 */
 const BUILD_REL = join('src', 'build.js');
 
-/** 不进扩展的文件：配对文件和版本文件由连接器另写；单测文件 Chrome 用不上，改了单测也不该让扩展重载。 */
-function notExtensionCode(rel) {
-  return rel === BOOTSTRAP_REL || rel === BUILD_REL || /\.test\.[cm]?js$/.test(rel);
+/**
+ * 算不算扩展代码：只有清单和 src 下的 .js、.html。README.md、.gitignore 这类说明文件
+ * 改了也不该让扩展重载——否则指纹一变，清单版本就加一、下次后台开 Chrome 多开一页换新代码页；
+ * 它们也不该被复制进稳定目录。配对文件、版本文件由连接器另写，单测文件 Chrome 用不上，都不算。
+ */
+function isExtensionCode(rel) {
+  if (rel === MANIFEST_NAME) return true;
+  if (!rel.startsWith('src' + sep)) return false;
+  if (!/\.(?:js|html)$/.test(rel)) return false;
+  return rel !== BOOTSTRAP_REL && rel !== BUILD_REL && !/\.test\.[cm]?js$/.test(rel);
 }
 
 /** 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>'。内容没变不重写。 */
@@ -351,7 +379,7 @@ export function extensionFingerprint(sourceDir) {
         walk(childRel);
         continue;
       }
-      if (entry.isFile() && !notExtensionCode(childRel)) files.push(childRel);
+      if (entry.isFile() && isExtensionCode(childRel)) files.push(childRel);
     }
   };
   walk('');
@@ -405,7 +433,7 @@ export function syncExtension(sourceDir, targetDir) {
         walk(childRel);
         continue;
       }
-      if (!entry.isFile() || notExtensionCode(childRel) || childRel === MANIFEST_NAME) {
+      if (!entry.isFile() || !isExtensionCode(childRel) || childRel === MANIFEST_NAME) {
         continue;
       }
       const next = readFileSync(join(source, childRel));

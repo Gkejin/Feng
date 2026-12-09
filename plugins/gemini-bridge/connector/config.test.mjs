@@ -2,10 +2,18 @@
  * Gemini 连接器配置：扩展版本号跟着代码走、代码版本文件、扩展编号和换新代码页、
  * 用完删会话的设置、端口记录、自动开浏览器和固定端口两个参数。
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SOURCE_EXTENSION_DIR,
   extensionFingerprint,
@@ -25,6 +33,19 @@ import {
 const EXTENSION_ID = 'dkfjckffdmlmjhciddfibbopjpnllnmd';
 const tempDirs = [];
 
+/** 让 renameSync 出错一次，看端口记录改名失败时旧记录还在不在。 */
+const fsFault = vi.hoisted(() => ({ renameFails: false }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    renameSync: (from, to) => {
+      if (fsFault.renameFails) throw new Error('改名失败');
+      return actual.renameSync(from, to);
+    },
+  };
+});
+
 afterEach(() => {
   for (const dir of tempDirs.splice(0))
     rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
@@ -36,7 +57,7 @@ function temp() {
   return dir;
 }
 
-/** 一份最小的扩展源目录：清单 + 后台脚本 + 一个单测文件 + 配对文件。 */
+/** 一份最小的扩展源目录：清单 + 后台脚本 + 代码页 + 单测文件 + 配对文件 + 说明文件。 */
 function makeSource(root, code = 'console.log(1);') {
   const source = join(root, 'source');
   mkdirSync(join(source, 'src'), { recursive: true });
@@ -45,8 +66,11 @@ function makeSource(root, code = 'console.log(1);') {
     JSON.stringify({ manifest_version: 3, version: '1.0.0' }),
   );
   writeFileSync(join(source, 'src', 'service-worker.js'), code);
+  writeFileSync(join(source, 'src', 'reload.html'), '<html></html>');
   writeFileSync(join(source, 'src', 'content.test.js'), 'test');
   writeFileSync(join(source, 'src', 'bootstrap.js'), '配对');
+  writeFileSync(join(source, 'README.md'), '# 说明');
+  writeFileSync(join(source, '.gitignore'), '*.zip');
   return source;
 }
 
@@ -86,6 +110,30 @@ describe('Gemini 扩展：版本号跟着代码走', () => {
     expect(extensionFingerprint(source)).toBe(before);
     writeFileSync(join(source, 'src', 'service-worker.js'), 'console.log(2);');
     expect(extensionFingerprint(source)).not.toBe(before);
+  });
+
+  it('指纹只算清单和 src 下的 .js、.html：改 README、.gitignore 不让扩展重载，也不复制进稳定目录', () => {
+    const root = temp();
+    const source = makeSource(root);
+    const target = join(root, 'target');
+    const first = syncExtension(source, target);
+    expect(existsSync(join(target, 'src', 'service-worker.js'))).toBe(true);
+    expect(existsSync(join(target, 'src', 'reload.html'))).toBe(true);
+
+    const before = extensionFingerprint(source);
+    writeFileSync(join(source, 'README.md'), '# 换了说明');
+    writeFileSync(join(source, '.gitignore'), '*.zip\n*.crx');
+    expect(extensionFingerprint(source)).toBe(before);
+
+    const again = syncExtension(source, target);
+    expect(again.version).toBe(first.version);
+    expect(again.copied).toBe(0);
+    expect(existsSync(join(target, 'README.md'))).toBe(false);
+    expect(existsSync(join(target, '.gitignore'))).toBe(false);
+
+    writeFileSync(join(source, 'src', 'content.js'), 'console.log(4);');
+    expect(extensionFingerprint(source)).not.toBe(before);
+    expect(syncExtension(source, target).version).not.toBe(first.version);
   });
 
   it('同步到稳定目录：清单改成带计数的版本、写代码版本文件；单测文件不同步；代码一改版本加一', () => {
@@ -156,6 +204,26 @@ describe('Gemini 连接器：用完删会话的设置', () => {
 });
 
 describe('Gemini 连接器：端口记录', () => {
+  it('先写临时文件再改名：改名失败旧记录原样，成功也不留临时文件', () => {
+    const root = temp();
+    const dir = join(root, '.连接器');
+    saveRecordedPort(root, 18765);
+    expect(loadRecordedPort(root)).toBe(18765);
+
+    fsFault.renameFails = true;
+    try {
+      expect(() => saveRecordedPort(root, 18766)).toThrow();
+    } finally {
+      fsFault.renameFails = false;
+    }
+    expect(loadRecordedPort(root)).toBe(18765);
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+    saveRecordedPort(root, 18766);
+    expect(loadRecordedPort(root)).toBe(18766);
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('记下的端口读得回来；不在 1024 到 65535 的、不是数字的当没记', () => {
     const root = temp();
     expect(loadRecordedPort(root)).toBeUndefined();
