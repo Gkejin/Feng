@@ -57,14 +57,20 @@ function sleep(ms) {
   return new Promise((ok) => globalThis.setTimeout(ok, ms));
 }
 
-/** 假的浏览器开关：只记调用；ours 决定「是不是风起的」，open 决定开浏览器的结果。 */
+/**
+ * 假的浏览器开关：只记调用；ours 决定「是不是风起的」，open 决定开浏览器的结果。
+ * order 按调用先后记 ensureClosed / ensureOpen；state.closedGate 给上就等它解开才退完（模拟旧 Chrome 还在退）。
+ */
 function fakeBrowser(open = { launched: true }) {
   const calls = { ensureOpen: [], isOurs: 0, forget: 0, ensureClosed: 0 };
-  const state = { ours: true, marked: true };
+  const state = { ours: true, marked: true, closedGate: undefined };
+  const order = [];
   return {
     calls,
     state,
+    order,
     async ensureOpen(options) {
+      order.push('ensureOpen');
       calls.ensureOpen.push(options ?? {});
       return open;
     },
@@ -78,7 +84,9 @@ function fakeBrowser(open = { launched: true }) {
       state.marked = false;
     },
     async ensureClosed() {
+      order.push('ensureClosed');
       calls.ensureClosed += 1;
+      if (state.closedGate !== undefined) await state.closedGate;
       state.ours = false;
       state.marked = false;
       return true;
@@ -244,13 +252,36 @@ describe('Gemini 连接器：用完关浏览器', () => {
     expect(browser.calls.forget).toBe(0);
   });
 
-  it('扩展说里面有用户自己的页：不关，删掉「风起的」标记，以后也不替他关', async () => {
+  it('扩展说里面有用户自己的页：这次不关、标记留着，下次空闲再问一次', async () => {
     const browser = fakeBrowser();
     const { ext } = await answeredOnce(browser);
     await frameOf(ext, (f) => f.type === 'close-browser');
     ext.send({ type: 'close-browser-result', id: 'close-1', closed: false, reason: 'user-tabs' });
-    await until(() => browser.calls.forget === 1);
+    // 标记没删：那个 Chrome 还是风起的，用户的页关掉以后还能关得掉。
+    const again = await frameOf(ext, (f) => f.type === 'close-browser' && f.id === 'close-2');
+    expect(again).toEqual({ type: 'close-browser', id: 'close-2' });
+    expect(browser.calls.forget).toBe(0);
+    expect(browser.state.marked).toBe(true);
     expect(browser.calls.ensureClosed).toBe(0);
+  });
+
+  it('扩展没连上到点：走进程级关（只关 isOurs 认准的那个），不发关闭请求', async () => {
+    const browser = fakeBrowser();
+    const ctx = await makeBridge({ browser });
+    ctx.bridge.ask('问一句');
+    await until(() => ctx.bridge.result('1').status === 'failed');
+    await until(() => browser.calls.ensureClosed === 1);
+    expect(browser.calls.isOurs).toBeGreaterThan(0);
+    expect(browser.calls.forget).toBe(0);
+
+    // 不是风起的（用户自己开的 Chrome）：进程级兜底也不碰。
+    const theirs = fakeBrowser();
+    theirs.state.ours = false;
+    const other = await makeBridge({ browser: theirs });
+    other.bridge.ask('问一句');
+    await until(() => other.bridge.result('1').status === 'failed');
+    await sleep(300);
+    expect(theirs.calls.ensureClosed).toBe(0);
   });
 
   it('不是风起的浏览器（用户自己开的）：不发关窗口', async () => {
@@ -260,6 +291,54 @@ describe('Gemini 连接器：用完关浏览器', () => {
     await until(() => browser.calls.isOurs > 0);
     await sleep(200);
     expect(ext.frames.some((f) => f.type === 'close-browser')).toBe(false);
+  });
+
+  it('连接器退出：发的关闭请求带 closeRequestId，扩展回已关后等进程退出', async () => {
+    const browser = fakeBrowser();
+    const ctx = await makeBridge({ browser });
+    const ext = await connectExtension(ctx, { version: ctx.expected, build: ctx.expected });
+    await frameOf(ext, (f) => f.type === 'hello-ok');
+    const closing = ctx.bridge.close();
+    const frame = await frameOf(ext, (f) => f.type === 'close-browser');
+    expect(frame).toEqual({ type: 'close-browser', id: 'close-1' });
+    ext.send({ type: 'close-browser-result', id: frame.id, closed: true });
+    await closing;
+    expect(browser.calls.ensureClosed).toBe(1);
+    expect(browser.calls.forget).toBe(0);
+  });
+
+  it('连接器退出：标记在但不是风起的（残留标记）不发关闭请求', async () => {
+    const browser = fakeBrowser();
+    browser.state.ours = false;
+    browser.state.marked = true;
+    const ctx = await makeBridge({ browser });
+    const ext = await connectExtension(ctx, { version: ctx.expected, build: ctx.expected });
+    await frameOf(ext, (f) => f.type === 'hello-ok');
+    await ctx.bridge.close();
+    expect(ext.frames.some((f) => f.type === 'close-browser')).toBe(false);
+    expect(browser.calls.ensureClosed).toBe(0);
+  });
+
+  it('刚发关闭请求扩展就断线：新题先等旧 Chrome 退完再开浏览器', async () => {
+    const browser = fakeBrowser();
+    const { ctx, ext } = await answeredOnce(browser);
+    await frameOf(ext, (f) => f.type === 'close-browser');
+    // 让进程级关闭停住：模拟旧 Chrome 还在退。
+    let release;
+    browser.state.closedGate = new Promise((ok) => {
+      release = ok;
+    });
+    // 这一轮之前可能已经开过浏览器（题到得比扩展握手早），只看这次新开没新开。
+    const openedBefore = browser.calls.ensureOpen.length;
+    ext.ws.terminate();
+    await until(() => browser.calls.ensureClosed === 1);
+    expect(ctx.bridge.ask('再问一句')).toEqual({ id: '2' });
+    await sleep(150);
+    expect(browser.calls.ensureOpen.length).toBe(openedBefore);
+    release();
+    await until(() => browser.calls.ensureOpen.length === openedBefore + 1);
+    // 旧 Chrome 退完才开新的。
+    expect(browser.order.at(-1)).toBe('ensureOpen');
   });
 
   it('深度研究等审方案时不关；点开始研究、报告收回后才关', async () => {

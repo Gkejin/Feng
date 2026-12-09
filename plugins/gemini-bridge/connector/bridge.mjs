@@ -460,17 +460,33 @@ export async function createBridge(options) {
     }, timing.idleCloseMs);
   }
 
+  /** 标记在、那个 Chrome 还活着才算风起的；查不准按不是算，宁可不关。 */
+  async function oursNow() {
+    if (browser === null) return false;
+    try {
+      return (await browser.isOurs()) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 关掉风自己起的 Chrome：先核 isOurs（只看标记文件会去关别人的 Chrome），再让扩展关窗口；
+   * 扩展没连上就没回执可等，直接按进程关，同样只关 isOurs 认准的那个。
+   */
   async function closeIfIdle() {
     if (browser === null || disposed || closing || hasActiveJobs()) return;
-    if (!connected || current === null) return;
-    let ours;
-    try {
-      ours = (await browser.isOurs()) === true;
-    } catch {
-      ours = false;
+    if (!(await oursNow())) return;
+    if (disposed || closing || hasActiveJobs()) return;
+    if (!connected || current === null) {
+      // 扩展没连上（或刚断线）：等不到回执，走进程级兜底，别让风起的 Chrome 一直开着。
+      await Promise.resolve()
+        .then(() => browser.ensureClosed())
+        .catch(() => false);
+      return;
     }
-    if (!ours || disposed || closing || hasActiveJobs() || !connected || current === null) return;
     closing = true;
+    closedPromise = null;
     closeRequestId = idOf('close-' + String(++closeSeq));
     send(current, { type: 'close-browser', id: closeRequestId });
     // 扩展不回话：多半是还没换上新代码的老扩展，不认这条；别让后面的题一直排着。
@@ -480,6 +496,28 @@ export async function createBridge(options) {
       closing = false;
       pump();
     }, timing.closeReplyMs);
+  }
+
+  /** 等扩展回话：回执到了（closing 变回 false）或扩展说在关（closedPromise 有了）就往下走，最多等 limitMs。 */
+  async function waitCloseReply(limitMs) {
+    const deadline = Date.now() + limitMs;
+    while (closing && closedPromise === null && Date.now() < deadline) {
+      await new Promise((resolveWait) => globalThis.setTimeout(resolveWait, 20));
+    }
+  }
+
+  /** 上一轮的 Chrome 还在退（扩展没回执就断了线）：等它退完再办下一件事，别在它退的时候又开一个。 */
+  function whenClosed(then) {
+    const pending = closedPromise;
+    if (pending === null) {
+      then();
+      return;
+    }
+    void pending.then(() => {
+      closedPromise = null;
+      if (disposed) return;
+      then();
+    });
   }
 
   function clearCloseTimer() {
@@ -535,7 +573,11 @@ export async function createBridge(options) {
       job.step = CLOSING_STEP;
     } else if (!linked) {
       job.step = LAUNCHING_STEP;
-      ensureBrowser();
+      // 上一轮的 Chrome 还在退（扩展没回执就断了线）：等它退完再开，不然会以为 Chrome 还开着、干等扩展。
+      whenClosed(() => {
+        if (connected && current !== null) pump();
+        else if (jobs.some((item) => item.status === 'queued')) ensureBrowser();
+      });
     } else {
       pump();
     }
@@ -700,9 +742,10 @@ export async function createBridge(options) {
             break;
           }
           closing = false;
-          // 用户在这个 Chrome 里开了自己的页：以后不替他关，删掉「风起的」标记。
-          if (payload['reason'] === 'user-tabs' && browser !== null) browser.forget();
           pump();
+          // 用户在这个 Chrome 里开了自己的页：这次不关，但标记留着——它还是风起的那个 Chrome，
+          // 等他的页关掉、下次空闲再问一次扩展（直接删标记就再也没人关得掉它了）。
+          if (payload['reason'] === 'user-tabs') scheduleIdleClose();
           // 扩展还在收尾（删会话没删完）：过一会儿再试着关。
           if (payload['reason'] === 'busy') scheduleIdleClose();
           break;
@@ -813,6 +856,14 @@ export async function createBridge(options) {
       const wasClosing = closing;
       closing = false;
       clearCloseTimer();
+      // 刚让它关、扩展还没回执就断了线：按进程等旧 Chrome 退（只关 isOurs 认准的），
+      // 记在 closedPromise 上——后面来的新题先等它退完再开浏览器。
+      if (wasClosing && closedPromise === null && browser !== null) {
+        closedPromise = Promise.resolve()
+          .then(() => browser.ensureClosed())
+          .catch(() => false);
+      }
+      if (wasClosing) launchedThisTime = false;
       for (const job of jobs) {
         if (job.status === 'queued') job.step = WAITING_STEP;
       }
@@ -822,17 +873,10 @@ export async function createBridge(options) {
       // 还有排着的题（关浏览器那会儿来的、或扩展掉线）：重新开浏览器或等扩展连回来。
       // 刚让它关的，等旧进程真退了再开，不然会以为 Chrome 还开着、干等扩展。
       if (jobs.some((item) => item.status === 'queued')) {
-        const before = wasClosing ? closedPromise : null;
-        closedPromise = null;
-        if (wasClosing) launchedThisTime = false;
-        if (before === null) {
-          ensureBrowser();
-        } else {
-          void before.then(() => {
-            if (disposed || (connected && current !== null)) return;
-            if (jobs.some((item) => item.status === 'queued')) ensureBrowser();
-          });
-        }
+        whenClosed(() => {
+          if (connected && current !== null) pump();
+          else if (jobs.some((item) => item.status === 'queued')) ensureBrowser();
+        });
       }
     };
     ws.on('close', drop);
@@ -957,16 +1001,29 @@ export async function createBridge(options) {
   async function close() {
     if (disposed) return;
     // 连接器要退了：风起的 Chrome 手上又没题，顺手让扩展关掉，别留着占内存（扩展只关空白页和题目页）。
-    if (
-      browser !== null &&
-      current !== null &&
-      !hasActiveJobs() &&
-      !closing &&
-      typeof browser.markedSync === 'function' &&
-      browser.markedSync()
-    ) {
-      send(current, { type: 'close-browser', id: idOf('close-exit') });
-      await new Promise((resolveWait) => globalThis.setTimeout(resolveWait, 300));
+    // 走和空闲关同一条路：先核 isOurs（只看标记文件会去关别人的 Chrome），回执按 closeRequestId 认；
+    // 扩展没连上就走进程级兜底。
+    if (browser !== null && !hasActiveJobs()) {
+      // 已经发过关闭请求（空闲关刚好在路上）：等它的回执，别把发出去的那次丢下就退出。
+      if (!closing) await closeIfIdle();
+      if (closing) {
+        await waitCloseReply(timing.closeReplyMs);
+        const pending = closedPromise;
+        if (pending !== null) {
+          // 扩展说在关：等进程真退，但有上限，别把连接器退出拖成几十秒。
+          await Promise.race([
+            pending.catch(() => false),
+            new Promise((resolveWait) => globalThis.setTimeout(resolveWait, timing.closeReplyMs)),
+          ]);
+        } else if (closing) {
+          // 扩展不回话（老扩展不认这条）：按进程兜底，只关 isOurs 认准的那个。
+          closing = false;
+          clearCloseTimer();
+          await Promise.resolve()
+            .then(() => browser.ensureClosed())
+            .catch(() => false);
+        }
+      }
     }
     disposed = true;
     clearConnectTimer();
