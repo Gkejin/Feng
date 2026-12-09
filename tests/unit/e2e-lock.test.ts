@@ -24,6 +24,20 @@ try {
       process.exit(0);
     }
   });
+  process.on('disconnect', async () => {
+    try {
+      await lock.release();
+    } finally {
+      process.exit(0);
+    }
+  });
+  setTimeout(async () => {
+    try {
+      await lock.release();
+    } finally {
+      process.exit(3);
+    }
+  }, 60_000);
   setInterval(() => {}, 1_000);
 } catch (error) {
   process.stdout.write('ERROR ' + error.message + '\n');
