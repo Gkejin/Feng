@@ -469,10 +469,10 @@
       "commit": "bd7e36d787d1"
     },
     "tests/e2e/s34b2-duty.spec.ts": {
-      "result": "没过",
-      "fingerprint": "45e0f85e72c007e9",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "d9b76053510eda5b",
+      "at": "2026-12-09T22:24:04.014Z",
+      "commit": "cf095ec61ee2"
     },
     "tests/e2e/s34f2-flash.spec.ts": {
       "result": "过",
