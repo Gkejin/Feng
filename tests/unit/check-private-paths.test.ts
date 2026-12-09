@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { privatePathProblems } from '../../scripts/check-private-paths.mjs';
+import { loadPrivateWords, privatePathProblems } from '../../scripts/check-private-paths.mjs';
 
 // 拼出来的私人路径：源码里直接写，这份测试自己就过不了检查。
 const PRIVATE_PATH = ['D:', '工作库', 'Ai项目', '风'].join('/');
@@ -94,5 +94,53 @@ describe('--files 用法', () => {
 
     const run = runCli(['--files', 'clean.ts'], repo);
     expect(run.status).toBe(0);
+  });
+});
+
+describe('本机私人词表', () => {
+  it('词表里的名字、邮箱不分大小写都报，报错不印出命中的字', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-private-words-'));
+    made.push(repo);
+    write(
+      join(repo, 'fixture.ts'),
+      "const who = 'Someone@Example.org';\nconst ok = '某人';\nconst name = '张小某';\n",
+    );
+
+    const problems = privatePathProblems(repo, '', ['someone@example.org', '张小某']);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(/^fixture\.ts:1: 出现本机私人词表里的字/);
+    expect(problems[1]).toMatch(/^fixture\.ts:3: /);
+    expect(problems.join('\n')).not.toContain('example.org');
+    expect(problems.join('\n')).not.toContain('张小某');
+  });
+
+  it('词表文件：一行一个、# 开头是注释、不到两个字的不算；没有文件就是空表', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-private-list-'));
+    made.push(dir);
+    const file = join(dir, '私人词.txt');
+    write(file, '# 本机私人词\nSomeone@Example.org\n\n  张小某  \nx\n');
+
+    expect(loadPrivateWords({ FENG_PRIVATE_WORDS: file })).toEqual([
+      'someone@example.org',
+      '张小某',
+    ]);
+    expect(loadPrivateWords({ FENG_PRIVATE_WORDS: join(dir, '没有这个文件.txt') })).toEqual([]);
+  });
+
+  it('--files 用法也按词表拦：命中退出 1，输出里没有那个字', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-private-words-cli-'));
+    made.push(repo);
+    const list = join(repo, '词表.txt');
+    write(list, 'someone@example.org\n');
+    write(join(repo, 'c.ts'), "const mail = 'someone@example.org';\n");
+
+    const run = spawnSync(process.execPath, [SCRIPT, '--files', 'c.ts'], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, FENG_PRIVATE_WORDS: list },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('c.ts:1: 出现本机私人词表里的字');
+    expect(run.stderr).not.toContain('someone@example.org');
   });
 });

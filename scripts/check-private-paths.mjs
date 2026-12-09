@@ -43,12 +43,45 @@ function localUserPattern(username) {
   return new RegExp(`[A-Za-z]:[\\\\/]+Users[\\\\/]+(?:${names.join('|')})[\\\\/]+`, 'iu');
 }
 
-/** 一行里的问题说明：先看私人工作区盘符路径，再看本机用户目录。 */
-function lineProblem(line, userPattern) {
+/** 本脚本所在仓库的根目录：私人词表跟着它找，查别的目录（公开副本）时也用维护者本机这一份。 */
+const SCRIPT_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * 本机私人词表：维护者自己的名字、邮箱、账号这类不该进公开仓库的字，一行一个，`#` 开头是注释，
+ * 不分大小写按原样找。词表放在不进 Git 的 `运行数据/私人词.txt`（环境变量 FENG_PRIVATE_WORDS 可指别处），
+ * 只在本机生效；没有这个文件就不查。词表本身绝不进仓库，报错时也不把命中的字印出来。
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string[]}
+ */
+export function loadPrivateWords(env = process.env) {
+  const file =
+    typeof env.FENG_PRIVATE_WORDS === 'string' && env.FENG_PRIVATE_WORDS !== ''
+      ? env.FENG_PRIVATE_WORDS
+      : join(SCRIPT_ROOT, '运行数据', '私人词.txt');
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    return [];
+  }
+  return text
+    .split(/\r?\n/u)
+    .map((line) => line.trim().toLowerCase())
+    .filter((word) => word.length >= 2 && !word.startsWith('#'));
+}
+
+/** 一行里的问题说明：先看私人工作区盘符路径，再看本机用户目录，最后看私人词表。 */
+function lineProblem(line, userPattern, privateWords) {
   for (const match of line.matchAll(DRIVE_PATH)) {
     if (isPrivateDrivePath(match[0])) return '出现私人工作区路径';
   }
   if (userPattern !== undefined && userPattern.test(line)) return '出现本机用户目录';
+  if (privateWords.length > 0) {
+    const lower = line.toLowerCase();
+    if (privateWords.some((word) => lower.includes(word))) {
+      return '出现本机私人词表里的字（名字、邮箱、账号这类，测试数据改用「某人」「example.com」占位）';
+    }
+  }
   return undefined;
 }
 
@@ -72,14 +105,21 @@ function walk(dir, found) {
   return found;
 }
 
-/** 返回「文件:行: 说明」，只看公开源码，不看依赖、产物和运行数据；username 默认取本机用户名，测试可注入。 */
-export function privatePathProblems(repoRoot, username = userInfo().username) {
+/**
+ * 返回「文件:行: 说明」，只看公开源码，不看依赖、产物和运行数据；username 默认取本机用户名，
+ * privateWords 默认读本机私人词表（loadPrivateWords），测试都可注入。
+ */
+export function privatePathProblems(
+  repoRoot,
+  username = userInfo().username,
+  privateWords = loadPrivateWords(),
+) {
   const problems = [];
   const userPattern = localUserPattern(username);
   for (const file of walk(repoRoot, [])) {
     const lines = readFileSync(file, 'utf8').split(/\r?\n/u);
     lines.forEach((line, index) => {
-      const problem = lineProblem(line, userPattern);
+      const problem = lineProblem(line, userPattern, privateWords);
       if (problem !== undefined) {
         problems.push(`${relative(repoRoot, file).split(sep).join('/')}:${index + 1}: ${problem}`);
       }
@@ -88,8 +128,12 @@ export function privatePathProblems(repoRoot, username = userInfo().username) {
   return problems;
 }
 
-/** 只查给定文件（提交钩子按 lint-staged 传进的暂存文件查），检测规则和全仓库一致；username 同上。 */
-export function privatePathProblemsInFiles(files, username = userInfo().username) {
+/** 只查给定文件（提交钩子按 lint-staged 传进的暂存文件查），检测规则和全仓库一致；username、privateWords 同上。 */
+export function privatePathProblemsInFiles(
+  files,
+  username = userInfo().username,
+  privateWords = loadPrivateWords(),
+) {
   const problems = [];
   const userPattern = localUserPattern(username);
   for (const file of files) {
@@ -103,7 +147,7 @@ export function privatePathProblemsInFiles(files, username = userInfo().username
       continue;
     }
     lines.forEach((line, index) => {
-      const problem = lineProblem(line, userPattern);
+      const problem = lineProblem(line, userPattern, privateWords);
       if (problem !== undefined) {
         problems.push(`${file.replace(/\\/g, '/')}:${index + 1}: ${problem}`);
       }
