@@ -21,7 +21,8 @@
       "schedule-add",
       "schedule-remove",
       "schedule-pause",
-      "schedule-resume"
+      "schedule-resume",
+      "schedule-set-catchup"
     ],
     "slots": [],
     "permissions": []

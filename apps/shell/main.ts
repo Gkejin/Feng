@@ -346,6 +346,7 @@ const SCHEDULE_COMMAND_OPS: readonly string[] = [
   'schedule-resume',
   'schedule-remove',
   'schedule-list',
+  'schedule-set-catchup',
 ];
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
@@ -2627,6 +2628,7 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'schedule-resume',
     'schedule-remove',
     'schedule-list',
+    'schedule-set-catchup',
     'selfRelease',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
@@ -2642,7 +2644,7 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     commandPayload['baseToken'] = handshake.token;
   }
   try {
-    // 定时任务已经搬进自己的插件：这五条指令转给它，界面发命令的地方下一轮跟着搬。
+    // 定时任务已经搬进自己的插件：这几条指令转给它，界面发命令的地方下一轮跟着搬。
     if (SCHEDULE_COMMAND_OPS.includes(op)) {
       return await sendM7PluginCommand('schedule', SCHEDULE_COMMAND_EVENT, commandPayload);
     }

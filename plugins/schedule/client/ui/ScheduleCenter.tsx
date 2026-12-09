@@ -12,6 +12,7 @@ import {
 } from '@host';
 import {
   COMMAND_REPLY_TIMEOUT_MS,
+  failureText,
   isScheduleFailureNotice,
   noReplyOutcome,
   outcomeFromError,
@@ -22,13 +23,22 @@ import {
   type PendingCommand,
   type ScheduleCommandOp,
 } from './command-result';
+import {
+  CATCH_UP_LABELS,
+  CATCH_UP_NO_REPLY_TEXT,
+  catchUpOutcomeFromNotice,
+  catchUpOutcomeFromState,
+  catchUpSwitchLabel,
+  catchUpText,
+  startCatchUp,
+  type CatchUp,
+  type CatchUpCommand,
+} from './catch-up-switch';
 import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
 import { lastRunTaskId, lastRunText, resultTaskOf } from './last-run';
 import './schedule-center.css';
 
 /** 定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
-
-type CatchUp = 'latest' | 'skip';
 
 interface Draft {
   readonly text: string;
@@ -111,7 +121,7 @@ export function ScheduleCenter() {
     return () => window.clearInterval(timer);
   }, []);
   // 等结果的那条命令和它的半分钟上限；清单和提示推来时拿它对。
-  const pending = useRef<PendingCommand | null>(null);
+  const pending = useRef<PendingCommand | CatchUpCommand | null>(null);
   const pendingTimer = useRef<number | null>(null);
   const latestSchedules = useRef<readonly ScheduleView[]>([]);
   // 上次跑派出去的那几件还在不在任务中心：在的才出「看这次结果」；清单里上次跑的编号变了才再问。
@@ -136,30 +146,33 @@ export function ScheduleCenter() {
   }, [openTask, lastIds]);
 
   /** 认出这条命令成没成：成了收表单或确认，没成把原因写在表单里或那一条下面。 */
-  const settle = useCallback((command: PendingCommand, outcome: CommandOutcome) => {
-    if (pending.current !== command) return;
-    pending.current = null;
-    if (pendingTimer.current !== null) {
-      window.clearTimeout(pendingTimer.current);
-      pendingTimer.current = null;
-    }
-    setBusy('');
-    if (command.op === 'schedule-add') {
-      if (outcome.ok) {
-        setDraft(null);
-        setFormProblem('');
-      } else {
-        setFormProblem(outcome.text);
+  const settle = useCallback(
+    (command: PendingCommand | CatchUpCommand, outcome: CommandOutcome) => {
+      if (pending.current !== command) return;
+      pending.current = null;
+      if (pendingTimer.current !== null) {
+        window.clearTimeout(pendingTimer.current);
+        pendingTimer.current = null;
       }
-      return;
-    }
-    if (outcome.ok) {
-      setRowProblem(null);
-      if (command.op === 'schedule-remove') setConfirmRemove('');
-    } else {
-      setRowProblem({ id: command.id, text: outcome.text });
-    }
-  }, []);
+      setBusy('');
+      if (command.op === 'schedule-add') {
+        if (outcome.ok) {
+          setDraft(null);
+          setFormProblem('');
+        } else {
+          setFormProblem(outcome.text);
+        }
+        return;
+      }
+      if (outcome.ok) {
+        setRowProblem(null);
+        if (command.op === 'schedule-remove') setConfirmRemove('');
+      } else {
+        setRowProblem({ id: command.id, text: outcome.text });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -170,13 +183,23 @@ export function ScheduleCenter() {
       setSchedules(next);
       setLoaded(true);
       const command = pending.current;
-      const outcome = command === null ? null : outcomeFromState(command, next);
+      const outcome =
+        command === null
+          ? null
+          : command.op === 'schedule-set-catchup'
+            ? catchUpOutcomeFromState(command, next)
+            : outcomeFromState(command, next);
       if (command !== null && outcome !== null) settle(command, outcome);
     });
     const offNotice = onDispatchNotice((event) => {
       if (!active) return;
       const command = pending.current;
-      const outcome = command === null ? null : outcomeFromNotice(command, event);
+      const outcome =
+        command === null
+          ? null
+          : command.op === 'schedule-set-catchup'
+            ? catchUpOutcomeFromNotice(command, event)
+            : outcomeFromNotice(command, event);
       if (command !== null && outcome !== null) {
         settle(command, outcome);
       } else if (isScheduleFailureNotice(event.kind)) {
@@ -212,6 +235,27 @@ export function ScheduleCenter() {
       void host.dispatch.command(op, payload).catch((error: unknown) => {
         settle(command, outcomeFromError(command, messageOf(error)));
       });
+    },
+    [host, settle],
+  );
+
+  /** 切换错过补跑档位：和暂停、继续一样等清单认结果，没成写在那一条下面。 */
+  const switchCatchUp = useCallback(
+    (entry: ScheduleView) => {
+      const command = startCatchUp(entry.id, entry.catchUp);
+      pending.current = command;
+      setBusy(command.key);
+      setRowProblem(null);
+      if (pendingTimer.current !== null) window.clearTimeout(pendingTimer.current);
+      pendingTimer.current = window.setTimeout(
+        () => settle(command, { ok: false, text: CATCH_UP_NO_REPLY_TEXT }),
+        COMMAND_REPLY_TIMEOUT_MS,
+      );
+      void host.dispatch
+        .command(command.op, { id: entry.id, catchUp: command.target })
+        .catch((error: unknown) => {
+          settle(command, { ok: false, text: failureText(command.failText, messageOf(error)) });
+        });
     },
     [host, settle],
   );
@@ -319,12 +363,7 @@ export function ScheduleCenter() {
           <fieldset className="field">
             <legend className="field-label">电脑关着或睡着错过了</legend>
             <div className="schedule-presets" role="radiogroup">
-              {(
-                [
-                  ['latest', '醒来补做最近一次'],
-                  ['skip', '不补，等下一次'],
-                ] as const
-              ).map(([value, label]) => (
+              {(['latest', 'skip'] as const).map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -333,7 +372,7 @@ export function ScheduleCenter() {
                   className={'schedule-segment' + (draft.catchUp === value ? ' is-selected' : '')}
                   onClick={() => setDraft({ ...draft, catchUp: value })}
                 >
-                  {label}
+                  {CATCH_UP_LABELS[value]}
                 </button>
               ))}
             </div>
@@ -399,7 +438,7 @@ export function ScheduleCenter() {
                   <span className="schedule-meta">
                     <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span>
                     {/* 每条标出按哪个时区算的：存的时候记下的那个，老存档没记就是这台电脑的。 */}
-                    {`（${entry.timezone || LOCAL_TIMEZONE}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)}`}
+                    {`（${entry.timezone || LOCAL_TIMEZONE}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)} · ${catchUpText(entry.catchUp)}`}
                     {resultId !== '' && (
                       <>
                         {' · '}
@@ -473,6 +512,15 @@ export function ScheduleCenter() {
                       }
                     >
                       {entry.paused ? '继续' : '暂停'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label={`定时任务「${name}」${catchUpSwitchLabel(entry.catchUp)}`}
+                      disabled={busy !== ''}
+                      onClick={() => switchCatchUp(entry)}
+                    >
+                      {catchUpSwitchLabel(entry.catchUp)}
                     </button>
                     <button
                       type="button"
