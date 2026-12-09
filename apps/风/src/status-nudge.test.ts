@@ -126,6 +126,40 @@ describe('状态行抽取', () => {
     expect(extractStatusLine('状态：没做完：还差验证')).toBe('状态：没做完：还差验证');
     expect(extractStatusLine('接下来改测试再跑一遍')).toBe('');
   });
+
+  it('首行状态行优先，正文引用的「状态：没做完」不把它盖掉', () => {
+    expect(
+      extractStatusLine(
+        '**状态：做完**\nMarvis 回的一段：「状态：没做完：原因 —— 卡住，等本人处理」\n提交号：abc1234',
+      ),
+    ).toBe('状态：做完');
+  });
+
+  it('首行是状态行时，正文重写的状态行不改首行', () => {
+    expect(extractStatusLine('状态：做完\n改好了，测试过了。\n状态：没做完：还差验证')).toBe(
+      '状态：做完',
+    );
+  });
+
+  it('首行没有状态行时，末尾重写的状态行照样按它算', () => {
+    expect(extractStatusLine('改好了，测试过了。\n提交号：abc1234\n**状态：做完**')).toBe(
+      '状态：做完',
+    );
+  });
+
+  it('代码块里的状态行不算重写', () => {
+    const fence = '```';
+    expect(extractStatusLine(`说明写在前面\n${fence}\n状态：没做完\n${fence}`)).toBe('');
+    expect(extractStatusLine(`说明写在前面\n${fence}\n状态：没做完\n${fence}\n状态：做完`)).toBe(
+      '状态：做完',
+    );
+  });
+
+  it('> 引用块和「」引文里的状态行不算重写', () => {
+    expect(extractStatusLine('说明写在前面\n> 状态：没做完：等本人')).toBe('');
+    expect(extractStatusLine('正文引用了「状态：没做完：等本人」这一句')).toBe('');
+    expect(extractStatusLine('他写道：「状态：没做完\n原因在这」\n状态：做完')).toBe('状态：做完');
+  });
 });
 
 describe('没写状态行先催两次', () => {

@@ -28,10 +28,57 @@ export const EMPTY_FINAL_NUDGE = '请给出最终答复，或者立即调用工�
 export const STATUS_LINE_NUDGE =
   '你最后一条没写『状态：…』。还没做完就直接调用工具接着做；做完了就只回交回，第一行写『状态：做完』或『状态：没做完：原因』。';
 
+/** 每行是否在代码块里：围栏行按分隔算，围栏之间的内容算块内。 */
+function codeBlockFlags(lines: readonly string[]): boolean[] {
+  const flags: boolean[] = [];
+  let inCodeBlock = false;
+  for (const line of lines) {
+    if (FENCE_PATTERN.test(line)) {
+      flags.push(false);
+      inCodeBlock = !inCodeBlock;
+    } else {
+      flags.push(inCodeBlock);
+    }
+  }
+  return flags;
+}
+
+/** 每行里「」引号覆盖的字符区间；引号可以跨行，上一行没闭合的引号从这行行首接着算。 */
+function quotedIntervals(lines: readonly string[]): [number, number][][] {
+  const intervals: [number, number][][] = [];
+  let open = false;
+  for (const line of lines) {
+    const spans: [number, number][] = [];
+    let start: number = open ? 0 : -1;
+    for (let index = 0; index < line.length; index += 1) {
+      const char = line[index];
+      if (char === '「' && start < 0) start = index + 1;
+      else if (char === '」' && start >= 0) {
+        spans.push([start, index]);
+        start = -1;
+      }
+    }
+    if (start >= 0) spans.push([start, line.length]);
+    open = start >= 0;
+    intervals.push(spans);
+  }
+  return intervals;
+}
+
+/** 这处位置在不在「」引号覆盖的区间里。 */
+function quotedAt(spans: readonly [number, number][], index: number): boolean {
+  return spans.some(([start, end]) => index >= start && index < end);
+}
+
 /**
- * 从一段回复正文里抽出最后一条状态行，没有就返回空串。
+ * 从一段回复正文里抽出状态行，没有就返回空串。
  * 行首可带空白、全角空格、#、*；status（不分大小写）视同「状态」；「状态」后可跟 * 再接冒号，
  * 状态写在行中间也认；同一条回话重写了状态按最后一句算。和 settleTask、派满风.cjs 的判断对齐。
+ *
+ * 2026-12-10 t1878：交回首行「**状态：做完**」，正文引用了 Marvis 回的「状态：没做完：原因 —— 卡住」，
+ * 按末条重写状态判成了没做完、记了卡住。派满风只认另起一句的状态行、跳过代码块，这里照它的口径：
+ * 回复第一句（去掉行首空白、#、*）就是状态行时以它为准；正文里写在「」引号、> 引用块、
+ * 代码块里的「状态：」不算重写。
  */
 export function extractStatusLine(reply: string): string {
   const lines = reply
@@ -39,17 +86,40 @@ export function extractStatusLine(reply: string): string {
     .map((line) => line.replace(/^([\s\u3000#*]*)status/iu, '$1状态'));
   const statusLinePattern = /^[\s\u3000#*]*状态\**[：:]/u;
   const inlinePattern = /状态\**[：:]\s*(?:没做完|未完成|做完|已完成|完成)/gu;
+  const statusAt = (line: string): number => line.search(/状态\**[：:]/u);
+
+  // 第一句就是状态行时以它为准：正文里引用的「状态：没做完」不能盖掉首行的「状态：做完」。
+  const firstLine = lines.find((line) => line.trim() !== '');
+  if (firstLine !== undefined && statusLinePattern.test(firstLine)) {
+    return firstLine.slice(statusAt(firstLine)).trim().replace(/\*+$/u, '').trim();
+  }
+
+  const codeFlags = codeBlockFlags(lines);
+  const quoteSpans = quotedIntervals(lines);
+  // 代码块和 > 引用块里的整行不算重写；「」引文按每处匹配的位置单独判。
+  const skipped = (index: number): boolean => {
+    const line = lines[index] ?? '';
+    return codeFlags[index] === true || QUOTE_PATTERN.test(line);
+  };
+
+  // 从末尾往前找最后一处状态行。
   let at = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (statusLinePattern.test(lines[i] ?? '')) {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (skipped(i)) continue;
+    const line = lines[i] ?? '';
+    if (!statusLinePattern.test(line)) continue;
+    if (!quotedAt(quoteSpans[i] ?? [], statusAt(line))) {
       at = i;
       break;
     }
   }
   let statusLine = '';
-  for (let i = lines.length - 1; i >= Math.max(at, 0); i--) {
+  for (let i = lines.length - 1; i >= Math.max(at, 0); i -= 1) {
+    if (skipped(i)) continue;
     const line = lines[i] ?? '';
-    const matches = [...line.matchAll(inlinePattern)];
+    const matches = [...line.matchAll(inlinePattern)].filter(
+      (match) => !quotedAt(quoteSpans[i] ?? [], match.index ?? 0),
+    );
     const last = matches[matches.length - 1];
     if (last !== undefined) {
       statusLine = line.slice(last.index).trim().replace(/\*+$/u, '').trim();
@@ -58,11 +128,7 @@ export function extractStatusLine(reply: string): string {
   }
   if (statusLine === '' && at >= 0) {
     const line = lines[at] ?? '';
-    statusLine = line
-      .slice(line.search(/状态\**[：:]/u))
-      .trim()
-      .replace(/\*+$/u, '')
-      .trim();
+    statusLine = line.slice(statusAt(line)).trim().replace(/\*+$/u, '').trim();
   }
   return statusLine;
 }
