@@ -91,7 +91,9 @@ function fixtures(): Fixtures {
     [
       "$stream = [System.IO.File]::Open($args[0], 'Open', 'Read', 'None')",
       "Write-Output 'LOCKED'",
-      '[Console]::ReadLine() | Out-Null',
+      // 60 秒自动释放退出，测试没来得及收尾也不留后台进程
+      '$task = [Console]::In.ReadLineAsync()',
+      '$task.Wait(60000) | Out-Null',
       '$stream.Dispose()',
     ].join('\r\n'),
   );
@@ -135,7 +137,10 @@ async function lockFile(file: string, script: string): Promise<ChildProcess> {
     file,
   ]);
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('锁文件超时')), 10_000);
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('锁文件超时'));
+    }, 10_000);
     child.stdout?.on('data', (chunk: Buffer) => {
       if (chunk.toString().includes('LOCKED')) {
         clearTimeout(timer);
@@ -647,8 +652,9 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
 test('S26 没加载出来：文件在但没读出内容，给重试和默认程序', async () => {
   const { electronApp, page } = await launchApp();
   const files = fixtures();
-  const locker = await lockFile(files.locked, files.lockScript);
+  let locker: ChildProcess | undefined;
   try {
+    locker = await lockFile(files.locked, files.lockScript);
     await openPreview(page, files.locked);
     await failPreviewLoad(electronApp);
     const failure = page.locator('[data-kind="preview-failure"]');
@@ -662,7 +668,7 @@ test('S26 没加载出来：文件在但没读出内容，给重试和默认程�
     await expect(failure.getByRole('button', { name: '重试' })).toBeVisible();
     await expect(failure.getByRole('button', { name: '改用系统默认程序打开' })).toBeVisible();
   } finally {
-    locker.kill();
+    locker?.kill();
     await electronApp.close();
   }
 });
@@ -866,8 +872,9 @@ test('S26 截图：文件不在、没加载出来，浅深两色 1280 与 1024',
   test.setTimeout(300_000);
   const { electronApp, page } = await launchApp();
   const files = fixtures();
-  const locker = await lockFile(files.locked, files.lockScript);
+  let locker: ChildProcess | undefined;
   try {
+    locker = await lockFile(files.locked, files.lockScript);
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });
@@ -891,7 +898,7 @@ test('S26 截图：文件不在、没加载出来，浅深两色 1280 与 1024',
       }
     }
   } finally {
-    locker.kill();
+    locker?.kill();
     await electronApp.close();
   }
 });
