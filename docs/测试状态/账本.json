@@ -37,10 +37,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/chat-mention-picker.spec.ts": {
-      "result": "没过",
-      "fingerprint": "e2f090b591092207",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "3a28cd023ed4d465",
+      "at": "2026-12-09T22:21:44.943Z",
+      "commit": "61c766bfb249"
     },
     "tests/e2e/command-failure-shots.spec.ts": {
       "result": "过",
