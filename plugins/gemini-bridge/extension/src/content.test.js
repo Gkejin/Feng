@@ -201,7 +201,8 @@ function loadContent(opts = {}) {
   // typeText：execCommand('insertText') 真把字写进输入框（默认不写，老用例照旧）。
   const holder = { editor: null };
   const doc = {
-    visibilityState: 'visible',
+    // visibility：后台题目页的标签页是隐藏的（hidden），页面脚本被节流、回得慢。
+    visibilityState: opts.visibility ?? 'visible',
     body: root,
     querySelector: (sel) => root.querySelector(sel),
     querySelectorAll: (sel) => {
@@ -869,20 +870,142 @@ describe('Gemini 助手 content.js：后台页里发送不生效时重发', () =
     expect(sendClicks).toBe(1);
   });
 
-  it('页面上的提示框文字记进流水帮着查，带邮箱、写着账号的不记', async () => {
+  it('页面提示只记类别、长度和命中的关键词；对话框里的账号名、会话标题一个字都不进流水', async () => {
     const h = loadContent({ autoStepMs: 0, typeText: true });
     h.send.onClick = () => undefined;
     h.root.append(new El('div', { attrs: { role: 'alert' }, text: '出了点问题，请重试' }));
+    // 弹窗里放的是账号显示名、会话标题、回答片段这类正文：dialog、alertdialog 整类都不读。
     h.root.append(
       new El('div', { attrs: { role: 'dialog' }, text: 'Google 账号：某人 (someone@example.com)' }),
+    );
+    h.root.append(
+      new El('div', { attrs: { role: 'alertdialog' }, text: '会话标题：某人的项目方案' }),
     );
     h.fire({ type: 'ask', id: 'notice-1', prompt: '问一句', deepResearch: false });
     await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
     h.advance(4_100);
     await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
     const detail = h.posted.find((m) => m.type === 'trace' && m.phase === '重发').detail;
-    expect(detail).toContain('页面提示=出了点问题，请重试');
+    expect(detail).toContain('页面提示=alert 长度=9 关键词=重试');
+    expect(detail).not.toContain('出了点问题');
     expect(detail).not.toContain('example.com');
     expect(detail).not.toContain('某人');
+    expect(detail).not.toContain('会话标题');
+    expect(JSON.stringify(h.posted)).not.toContain('someone@example.com');
+  });
+
+  it('点发送就把提问气泡插进页面：这轮题已算发出去，输入框清得慢也不再发', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    let sendClicks = 0;
+    h.send.onClick = () => {
+      sendClicks += 1;
+      // 点下去这一轮的提问气泡就插进来了，输入框却还留着题（页面清得慢）。
+      h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+    };
+    h.fire({ type: 'ask', id: 'bubble-1', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+    h.advance(4_100);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sendClicks).toBe(1);
+    expect(h.posted.filter((m) => m.type === 'trace' && m.phase === '重发')).toEqual([]);
+  });
+
+  it('最后一条提问气泡已经含着这道题：不再重发', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    let sendClicks = 0;
+    // 页面里早就挂着这道题的提问气泡（同一件被重投、页面还没清掉）：基线里已经有它。
+    h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+    h.send.onClick = () => {
+      sendClicks += 1; // 第一下没生效：题还在输入框里
+    };
+    h.fire({ type: 'ask', id: 'bubble-2', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+    h.advance(4_100);
+    await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
+    const resend = h.posted.find((m) => m.type === 'trace' && m.phase === '重发');
+    expect(resend.detail).toContain('最后一条提问气泡已含这道题');
+    expect(sendClicks).toBe(1);
+  });
+
+  it('重发前输入框换成了别的框（修改方案框）：不发到那个框里，只记流水', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    let sendClicks = 0;
+    let typedInOther = 0;
+    h.send.onClick = () => {
+      sendClicks += 1; // 第一下没生效
+      // 点完发送，页面把原输入框换掉了，换成深度研究的「修改方案」框。
+      h.editor.isConnected = false;
+      const other = h.root.append(
+        new El('div', {
+          cls: 'ql-editor',
+          attrs: { contenteditable: 'true' },
+          text: '把第二节改短一点',
+          w: 700,
+          h: 60,
+        }),
+      );
+      other.addEventListener('keydown', () => {
+        typedInOther += 1;
+      });
+      other.onClick = () => {
+        typedInOther += 1;
+      };
+    };
+    h.fire({ type: 'ask', id: 'editor-1', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+    h.advance(4_100);
+    await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
+    const resend = h.posted.find((m) => m.type === 'trace' && m.phase === '重发');
+    expect(resend.detail).toContain('输入框已换成别的框');
+    expect(typedInOther).toBe(0);
+    expect(sendClicks).toBe(1);
+  });
+
+  it('回车只派 keydown 一个事件：页面两处都挂了发送，派三种会发两遍', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    h.send.disabled = true; // 发送键灰着：走回车那条路
+    const events = [];
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      h.editor.addEventListener(type, () => {
+        events.push(type);
+        if (type === 'keydown') {
+          h.editor.textContent = '';
+          h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+          h.addResponse('答一句');
+        }
+      });
+    }
+    h.fire({ type: 'ask', id: 'enter-1', prompt: '问一句', deepResearch: false });
+    await until(() => events.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(events).toEqual(['keydown']);
+  });
+
+  it('页面在后台（隐藏）时等 8 到 10 秒才重发，而且只重发一次', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true, visibility: 'hidden' });
+    let sendClicks = 0;
+    h.send.onClick = () => {
+      sendClicks += 1; // 一直不生效：题留在输入框里
+    };
+    h.fire({ type: 'ask', id: 'hidden-1', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+
+    // 4 秒：可见页这时该重发了，后台页还在等。
+    h.advance(4_100);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(h.posted.filter((m) => m.type === 'trace' && m.phase === '重发')).toEqual([]);
+
+    // 累计 9.1 秒：等够了，重发一次。
+    h.advance(5_000);
+    await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
+    const traces = h.posted.filter((m) => m.type === 'trace' && m.phase === '重发');
+    expect(traces).toHaveLength(1);
+    expect(traces[0].detail).toMatch(/^第 2 次/);
+    expect(sendClicks).toBe(1);
+
+    // 再等很久也不会有第三次：重发次数只有 2。
+    h.advance(30_000);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(h.posted.filter((m) => m.type === 'trace' && m.phase === '重发')).toHaveLength(1);
   });
 });

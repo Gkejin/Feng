@@ -712,8 +712,30 @@
   }
 
   // 发送最多点几次、每次点完等多久看有没有发出去。
-  const SEND_ATTEMPTS = 3;
+  // 后台标签页里页面脚本被节流、回得慢：等的时间拉到 8 到 10 秒，重发只留 1 次（t1876 复审）。
+  const SEND_ATTEMPTS = 2;
   const SEND_CHECK_MS = 4000;
+  const SEND_CHECK_HIDDEN_MS = 9000;
+  // 重发前比对最后一条提问气泡，只比这道题开头这么多字：气泡可能被页面截断或改写。
+  const BUBBLE_HEAD_CHARS = 12;
+
+  /** 这一次等多久再看有没有发出去：页面在后台（隐藏）时页面脚本被节流，等得更久。 */
+  function sendCheckMs() {
+    return document.visibilityState === 'hidden' ? SEND_CHECK_HIDDEN_MS : SEND_CHECK_MS;
+  }
+
+  /**
+   * 最后一条提问气泡里是不是已经有这道题：含了说明题已经发出去了、只是回答还没开写，
+   * 再点一次会把同一道题发两遍（t1876）。只比开头一段，不把整道题摆进流水。
+   */
+  function promptInLastBubble(userSel, prompt) {
+    const head = norm(prompt).slice(0, BUBBLE_HEAD_CHARS);
+    if (head === '') return false;
+    const list = document.querySelectorAll(userSel);
+    if (!list.length) return false;
+    const last = list[list.length - 1];
+    return norm(last.innerText || last.textContent || '').indexOf(head) !== -1;
+  }
 
   /** 输入框里还剩几个字：发出去后 Gemini 会清空输入框。 */
   function editorTextLength(editor) {
@@ -750,7 +772,8 @@
     pressEnter(editor);
   }
 
-  /** 往编辑器派发一次回车（按下、按住、抬起），Gemini 把它当发送。 */
+  /** 往编辑器派发一次回车（只派 keydown），Gemini 把它当发送。 */
+  // 只派 keydown：keypress、keyup 一起派时，页面两处都挂了发送，同一道题会发两遍（t1876 复审）。
   function pressEnter(editor) {
     try {
       editor.focus();
@@ -763,26 +786,58 @@
       bubbles: true,
       cancelable: true,
     };
-    for (const type of ['keydown', 'keypress', 'keyup']) {
-      try {
-        editor.dispatchEvent(new KeyboardEvent(type, init));
-      } catch (e) {}
-    }
+    try {
+      editor.dispatchEvent(new KeyboardEvent('keydown', init));
+    } catch (e) {}
   }
 
-  // 页面上的提示框、报错条：发不出去时把它们的文字记进流水，看是不是被弹窗、限流或报错挡住了。
-  // 只取这几类小提示，不碰回答正文；带邮箱、写着账号的不记。
+  // 页面上的小提示条：发不出去时记一笔进流水，看是不是被限流或报错挡住了。
+  // 只留 alert 和 snack-bar 两类；dialog、alertdialog 里放的是账号显示名、会话标题、回答片段这类正文，
+  // 整类都不读（t1876 复审）。流水只记类别、长度和命中的已知关键词，不记原文。
   const NOTICE_SEL =
-    '[role="alert"], [role="alertdialog"], [role="dialog"], mat-snack-bar-container, .mat-mdc-snack-bar-container, simple-snack-bar';
-  const NOTICE_PRIVATE_RE = /@|账号|帐号|account/i;
+    '[role="alert"], mat-snack-bar-container, .mat-mdc-snack-bar-container, simple-snack-bar';
+  // 已知关键词：只记命中了哪个，不记提示原文。
+  const NOTICE_KEYWORDS = [
+    '限流',
+    '请稍后',
+    '重试',
+    '错误',
+    '失败',
+    '登录',
+    '网络',
+    '超时',
+    'quota',
+    'rate limit',
+    'error',
+    'failed',
+    'try again',
+    'network',
+    'timeout',
+  ];
+
+  /** 命中的已知关键词（只记词本身）；一个都没命中记「无」。 */
+  function noticeKeyword(text) {
+    const low = text.toLowerCase();
+    for (const kw of NOTICE_KEYWORDS) {
+      if (low.indexOf(kw) !== -1) return kw;
+    }
+    return '无';
+  }
+
+  /** 提示条的类别：alert 或 snack-bar，只记类别不记它写了什么。 */
+  function noticeKind(el) {
+    return el.getAttribute('role') === 'alert' ? 'alert' : 'snack-bar';
+  }
 
   function pageNotices() {
     const out = [];
     for (const el of document.querySelectorAll(NOTICE_SEL)) {
       if (!isVisible(el)) continue;
-      const text = norm(el.innerText || el.textContent || '').slice(0, 60);
-      if (text === '' || NOTICE_PRIVATE_RE.test(text) || out.indexOf(text) !== -1) continue;
-      out.push(text);
+      const text = norm(el.innerText || el.textContent || '');
+      if (text === '') continue;
+      const one = noticeKind(el) + ' 长度=' + text.length + ' 关键词=' + noticeKeyword(text);
+      if (out.indexOf(one) !== -1) continue;
+      out.push(one);
       if (out.length >= 3) break;
     }
     return out.length === 0 ? ' 页面提示=无' : ' 页面提示=' + out.join(' | ');
@@ -1179,11 +1234,13 @@
     })();
     const prevText = prevResponse ? answerText(prevResponse) : '';
 
-    progress(id, '点发送');
-    sendPrompt(editor);
-
+    // 基线要在点发送之前取：这一轮自己的提问气泡可能点下去就插进页面，
+    // 取晚了会把它算进基线，输入框清得慢一点就被当成「没发出去」再发一遍（t1876 复审）。
     const respBefore = document.querySelectorAll(respSel).length;
     const userBefore = document.querySelectorAll(userSel).length;
+
+    progress(id, '点发送');
+    sendPrompt(editor);
     const answerStarted = function () {
       return (
         stopVisible() ||
@@ -1217,12 +1274,24 @@
     };
 
     // 后台标签页里第一下「发送」有时不生效（2026-12-09 实测题一直停在输入框里）：
-    // 几秒内没发出去、输入框里还留着题，就再点一次，一共最多点三次；题已经不在输入框里就不再点。
+    // 等够时间还没发出去、输入框里还留着题，就再点一次，一共最多点两次；题已经不在输入框里就不再点。
     for (let attempt = 2; attempt <= SEND_ATTEMPTS; attempt++) {
-      const checkUntil = Date.now() + SEND_CHECK_MS;
+      const checkUntil = Date.now() + sendCheckMs();
       while (Date.now() < checkUntil && !promptSent()) await sleep(200);
       if (promptSent()) break;
-      editor = findEditor() || editor;
+      // 最后一条提问气泡已经含着这道题：发出去了，只是回答还没开写，别再发一遍。
+      if (promptInLastBubble(userSel, prompt)) {
+        trace(id, '重发', '第 ' + attempt + ' 次：跳过，最后一条提问气泡已含这道题');
+        break;
+      }
+      // 页面上可能冒出别的框（深度研究修改方案框、图片编辑框）：只认原来那个输入框，
+      // 换了框就不再发，免得把这道题发到别处去（t1876 复审）。
+      const again = findEditor();
+      if (again && again !== editor) {
+        trace(id, '重发', '第 ' + attempt + ' 次：跳过，输入框已换成别的框');
+        break;
+      }
+      if (again) editor = again;
       const left = editorTextLength(editor);
       if (left === 0) break;
       // 点击和回车交替着来：哪一种在后台页里先生效就用哪一种。
