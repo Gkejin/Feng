@@ -2155,6 +2155,66 @@ describe('命令行挂任务中心', () => {
     });
   });
 
+  it('额度用完：只请求一次就停手，卡住原因写明额度用完和原始报错，不报没写状态行', async () => {
+    const bridge = fakeTaskBridge();
+    let calls = 0;
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => {
+          calls += 1;
+          return streamOf(
+            message({
+              stopReason: 'error',
+              errorMessage: '429 RESOURCE_EXHAUSTED: You exceeded your current quota',
+              content: [{ type: 'thinking', thinking: 'x' }],
+            }),
+            'error',
+          );
+        },
+        taskBridge: bridge,
+        sleepFn: () => Promise.resolve(),
+      },
+    );
+
+    expect(code).not.toBeUndefined();
+    expect(calls).toBe(1);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(taskCalls(bridge.calls)[1]?.payload.input).toMatchObject({
+      taskId: 't12',
+      reason: '模型额度用完：429 RESOURCE_EXHAUSTED: You exceeded your current quota',
+    });
+  });
+
+  it('连不上模型：退避两次后停手，卡住原因写明连不上模型', async () => {
+    const bridge = fakeTaskBridge();
+    let calls = 0;
+    await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => {
+          calls += 1;
+          return streamOf(
+            message({
+              stopReason: 'error',
+              errorMessage: 'Connection error: fetch failed ECONNREFUSED',
+              content: [{ type: 'thinking', thinking: 'x' }],
+            }),
+            'error',
+          );
+        },
+        taskBridge: bridge,
+        sleepFn: () => Promise.resolve(),
+      },
+    );
+
+    expect(calls).toBe(3);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'stuck']);
+    expect(String(taskCalls(bridge.calls)[1]?.payload.input.reason)).toBe(
+      '连不上模型：Connection error: fetch failed ECONNREFUSED',
+    );
+  });
+
   it('前言在前、状态行在中段认作做完', async () => {
     const bridge = fakeTaskBridge();
     const code = await runWithTask(

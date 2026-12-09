@@ -369,6 +369,21 @@ const HEARTBEAT_BACKOFF_MS = [30_000, 60_000, 120_000] as const;
 const START_ATTEMPTS = 3;
 const START_RETRY_MS = 400;
 /** 收尾命令（交回、报卡住、放回）没回话或任务库忙时，第几次重发前等多久；用完还不成就照旧落到「会话中断」。 */
+/** 模型额度用完、连不上模型、限流等满次数时写进卡住原因的话：类别加原始报错前 300 字。 */
+export function modelGiveUpReason(
+  kind: 'quota-exhausted' | 'unreachable' | 'rate-limited',
+  error: string,
+): string {
+  const head =
+    kind === 'quota-exhausted'
+      ? '模型额度用完'
+      : kind === 'unreachable'
+        ? '连不上模型'
+        : '模型一直限流或服务端出错';
+  const text = error.trim().slice(0, 300);
+  return `${head}：${text === '' ? '上游没给报错原文' : text}`;
+}
+
 const SETTLE_RETRY_DELAYS_MS = [5_000, 15_000, 45_000] as const;
 /** 这些失败是「任务库这会儿忙」，不是「这件领不到」：等半拍重发同一件事。 */
 const TRANSIENT_TASK_ERRORS = ['别处刚改过这件', '任务没存进任务库'] as const;
@@ -1045,7 +1060,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
               reportWatchAlert({
                 kind: `bash_${alert.kind}`,
                 reason: alert.kind,
-                detail: `命令${alert.kind === 'silent' ? '静默' : '超时'}预警（只报警，未擅杀）：${alert.command}`,
+                detail:
+                  alert.kind === 'system'
+                    ? `命令因本机系统资源故障失败（不是代码问题，别改代码）：${alert.command}`
+                    : `命令${alert.kind === 'silent' ? '静默' : '超时'}预警（只报警，未擅杀）：${alert.command}`,
                 command: alert.command,
                 elapsedMs: alert.elapsedMs,
                 tailOutput: alert.tailOutput,
@@ -1678,6 +1696,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let stoppedByCompaction = false;
   /** 空闲超时催促的次数用满、整件停下：也是程序自己判出来的中断，同样放回队里重派。 */
   let stoppedByIdleTimeout = false;
+  // 模型额度用完、连不上模型、限流等满次数：收尾时把类别和原始报错写进卡住原因，不报「交回没写状态行」。
+  let modelGiveUp:
+    { kind: 'quota-exhausted' | 'unreachable' | 'rate-limited'; error: string } | undefined;
   /** 模型把工具调用写成正文、被追问的次数；同一轮最多追问两次。 */
   let textToolCallNudges = 0;
 
@@ -1965,7 +1986,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const last = all.at(-1);
     if (
       last?.role === 'assistant' &&
-      (classifyTurn(last) === 'empty-reply' || classifyTurn(last) === 'rate-limited')
+      (classifyTurn(last) === 'empty-reply' ||
+        classifyTurn(last) === 'rate-limited' ||
+        classifyTurn(last) === 'unreachable')
     ) {
       agent.state.messages = all.slice(0, -1);
       sessionWriter.sync(agent.state.messages);
@@ -2215,11 +2238,14 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       action = 'stuck';
       const withReason = /^状态\**[：:]\s*(?:没做完|未完成)[：:]\s*(.+)$/u.exec(statusLine);
       input = {
-        reason: withReason
-          ? (withReason[1] ?? '').trim()
-          : statusLine !== ''
-            ? statusLine
-            : `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
+        reason:
+          modelGiveUp !== undefined
+            ? modelGiveUpReason(modelGiveUp.kind, modelGiveUp.error)
+            : withReason
+              ? (withReason[1] ?? '').trim()
+              : statusLine !== ''
+                ? statusLine
+                : `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
       };
     }
     // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再重复发命令。
@@ -2580,7 +2606,21 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
         break;
       }
       if (action.kind === 'give-up') {
-        if (action.reason === 'total-limit') {
+        if (
+          action.reason === 'quota-exhausted' ||
+          action.reason === 'unreachable' ||
+          action.reason === 'rate-limited'
+        ) {
+          const error = (last as { errorMessage?: string }).errorMessage ?? '';
+          modelGiveUp = { kind: action.reason, error };
+          log(
+            JSON.stringify({
+              type: 'error',
+              reason: action.reason,
+              message: modelGiveUpReason(modelGiveUp.kind, error),
+            }),
+          );
+        } else if (action.reason === 'total-limit') {
           log(
             JSON.stringify({
               type: 'empty_reply_limit',
