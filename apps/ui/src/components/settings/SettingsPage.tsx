@@ -119,8 +119,16 @@ export const DISPATCH_INDEX = [
   {
     key: 'dispatch.feng.magpie',
     groupName: 'Magpie 换模型',
-    name: 'Magpie 换模型',
-    aliases: ['用 Magpie 换模型', '接进 Magpie', 'Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
+    name: '插件文件夹位置',
+    aliases: [
+      'Magpie 换模型',
+      '用 Magpie 换模型',
+      '接进 Magpie',
+      'Magpie',
+      'Magpie 插件',
+      '风的模型',
+      '给风换模型',
+    ],
   },
   {
     key: 'dispatch.chatDefaultTarget',
