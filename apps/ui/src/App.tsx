@@ -38,6 +38,7 @@ import {
 import { CommandPalette, type PaletteItem } from './components/status/CommandPalette';
 import { dispatchPaletteItems } from './components/status/dispatch-commands';
 import { DispatchPauseNotice, useDispatchPause } from './components/status/DispatchPause';
+import { OPEN_PLUGIN_CENTER_EVENT } from './components/status/NoPluginPanel';
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
 import { InNoticeStack, NoticeFrame, NoticeStack } from './components/status/NoticeStack';
@@ -692,12 +693,15 @@ export function App() {
     // 插件要打开「用量」浮层（时间线额度用完那行的「看用量」）：记一个待开请求，状态栏的「用量」按钮接走。
     const openUsage = (): void => requestOpenUsage();
     window.addEventListener('feng-open-usage', openUsage);
+    // 「这次没打开插件」卡上的「打开插件中心」。
+    window.addEventListener(OPEN_PLUGIN_CENTER_EVENT, openPluginCenter);
     return () => {
       window.removeEventListener('hashchange', syncHash);
       window.removeEventListener('feng-open-setting', openSetting);
       window.removeEventListener('feng-open-usage', openUsage);
+      window.removeEventListener(OPEN_PLUGIN_CENTER_EVENT, openPluginCenter);
     };
-  }, [goToSetting]);
+  }, [goToSetting, openPluginCenter]);
 
   // 状态栏与设置页共用同一把尺：和出厂值不同才算「已改」，不是「本地存过」。
   const changedCount = modifiedSettingKeys(settings?.values ?? {}).size;

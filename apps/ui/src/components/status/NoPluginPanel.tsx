@@ -1,3 +1,10 @@
+/** 叫外壳打开插件中心的事件：插件开关表搬进了插件中心（b1c2f42），App 听到就打开那一整页。 */
+export const OPEN_PLUGIN_CENTER_EVENT = 'feng-open-plugin-center';
+
+export function requestPluginCenter(target: EventTarget = window): void {
+  target.dispatchEvent(new Event(OPEN_PLUGIN_CENTER_EVENT));
+}
+
 /** S15 「没有已加载的插件面板」：按错误态呈现，跟命令失败横幅分开。 */
 export function NoPluginPanel() {
   return (
@@ -7,11 +14,10 @@ export function NoPluginPanel() {
       <button
         type="button"
         className="link-btn"
-        onClick={() => {
-          window.location.hash = '#/settings/plugins';
-        }}
+        data-testid="no-plugin-panel-open-center"
+        onClick={() => requestPluginCenter()}
       >
-        看看插件设置
+        打开插件中心
       </button>
     </div>
   );
