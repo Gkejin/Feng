@@ -27,8 +27,12 @@ function alive(pid: number): boolean {
 
 describe('独立进程插件的 exec.run', () => {
   let dataDir: string | undefined;
+  const hosts: { dispose: () => Promise<void> }[] = [];
 
   afterEach(async () => {
+    for (const h of hosts.splice(0)) {
+      await h.dispose().catch(() => undefined);
+    }
     if (dataDir !== undefined) {
       await rm(dataDir, { recursive: true, force: true });
       dataDir = undefined;
@@ -47,6 +51,7 @@ describe('独立进程插件的 exec.run', () => {
       hostEntry: realHostEntry,
       onEvent: (event, payload) => events.push({ event, payload }),
     });
+    hosts.push(host);
     await host.start(manifest);
     await expect(host.invoke('invoke', { channel: 'ping' })).resolves.toMatchObject({ ok: true });
 

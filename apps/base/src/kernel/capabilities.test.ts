@@ -15,7 +15,7 @@ import {
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AppError, type PluginManifestLike } from '@feng/contracts';
 import {
   CAPABILITY_ERROR_CODES,
@@ -33,6 +33,14 @@ import { createUtilityProcessHost } from './host/utility-process-host';
 const hostEntry = join(process.cwd(), 'plugins', 'plugin-host', 'main.ts');
 const probeRoot = join(process.cwd(), 'plugins', '__tests__', '越权探针');
 
+// 登记探针起的宿主，afterEach 统一回收，断言失败或超时也不留子进程。
+const spawnedHosts: { dispose: () => Promise<void> }[] = [];
+afterEach(async () => {
+  for (const h of spawnedHosts.splice(0)) {
+    await h.dispose().catch(() => undefined);
+  }
+});
+
 function makeProbe(dir: string, id: string) {
   const dataDir = mkdtempSync(join(tmpdir(), `assistant-cap-${id}-`));
   const host = createUtilityProcessHost({
@@ -43,6 +51,7 @@ function makeProbe(dir: string, id: string) {
     inject: [],
     hostEntry,
   });
+  spawnedHosts.push(host);
   const manifest: PluginManifestLike = {
     id,
     server: 'server/index.mjs',
@@ -661,6 +670,7 @@ describe('子进程宿主的 readBytes 与进程内同一套口径', () => {
       inject: [],
       hostEntry,
     });
+    spawnedHosts.push(host);
     const manifest: PluginManifestLike = {
       id: pluginId,
       server: 'server/index.mjs',

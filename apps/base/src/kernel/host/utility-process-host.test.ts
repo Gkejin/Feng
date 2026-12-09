@@ -1,7 +1,7 @@
 import type { ChildProcess, ForkOptions } from 'node:child_process';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   HOST_ERROR_DISABLED,
   HOST_ERROR_START_FAILED,
@@ -19,6 +19,14 @@ const manifest: PluginManifestLike = {
   provides: [],
 };
 
+// 登记 makeHost 起的宿主，afterEach 统一回收，断言失败或超时也不留子进程。
+const spawned: { dispose: () => Promise<void> }[] = [];
+afterEach(async () => {
+  for (const h of spawned.splice(0)) {
+    await h.dispose().catch(() => undefined);
+  }
+});
+
 function makeHost(mode: string, overrides: Record<string, unknown> = {}) {
   const logs: string[] = [];
   const events: { event: string; payload: unknown }[] = [];
@@ -33,6 +41,7 @@ function makeHost(mode: string, overrides: Record<string, unknown> = {}) {
     log: (message) => logs.push(message),
     ...overrides,
   });
+  spawned.push(host);
   return { host, logs, events };
 }
 

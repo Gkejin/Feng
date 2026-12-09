@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   HOST_ERROR_DISABLED,
   HOST_ERROR_GONE,
@@ -45,16 +45,31 @@ async function settle(condition: () => boolean, what: string): Promise<void> {
   await expect.poll(condition, { timeout: SETTLE_LIMIT_MS, message: what }).toBe(true);
 }
 
+// 登记用例起的宿主，afterEach 统一回收，断言失败或超时也不留子进程。
+const spawned: { dispose: () => Promise<void> }[] = [];
+afterEach(async () => {
+  for (const h of spawned.splice(0)) {
+    await h.dispose().catch(() => undefined);
+  }
+});
+
+function track<T extends { dispose: () => Promise<void> }>(host: T): T {
+  spawned.push(host);
+  return host;
+}
+
 function make(mode: string, log: (m: string) => void = () => undefined) {
-  return createUtilityProcessHost({
-    pluginId: 'isolation-probe',
-    pluginDir: join(process.cwd(), 'plugins', 'isolation-probe'),
-    serverEntry: mode,
-    dataDir: join(process.cwd(), '运行数据', 'plugins', 'isolation-probe'),
-    inject: [],
-    hostEntry: fixture,
-    log,
-  });
+  return track(
+    createUtilityProcessHost({
+      pluginId: 'isolation-probe',
+      pluginDir: join(process.cwd(), 'plugins', 'isolation-probe'),
+      serverEntry: mode,
+      dataDir: join(process.cwd(), '运行数据', 'plugins', 'isolation-probe'),
+      inject: [],
+      hostEntry: fixture,
+      log,
+    }),
+  );
 }
 
 describe('verify:isolation — 三类坏探针，基座不受害', () => {
@@ -196,16 +211,18 @@ describe('verify:isolation — 装卸与热重载', () => {
   });
 });
 
-describe('verify:isolation — 隔4 优雅关停协议', () => {
+describe('verify:isolation — 隔 4 优雅关停协议', () => {
   it('正常卸载：示例插件在 prepare-dispose 里写完标记文件，基座才确认 graceful', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'assistant-graceful-'));
-    const host = createUtilityProcessHost({
-      pluginId: 'sample-panel',
-      pluginDir: join(process.cwd(), 'plugins', 'sample-panel'),
-      serverEntry: join(process.cwd(), 'plugins', 'sample-panel', 'server', 'index.mjs'),
-      dataDir,
-      inject: [],
-    });
+    const host = track(
+      createUtilityProcessHost({
+        pluginId: 'sample-panel',
+        pluginDir: join(process.cwd(), 'plugins', 'sample-panel'),
+        serverEntry: join(process.cwd(), 'plugins', 'sample-panel', 'server', 'index.mjs'),
+        dataDir,
+        inject: [],
+      }),
+    );
     await host.start({ ...manifest, id: 'sample-panel', provides: ['samplePanel'] });
     await host.invoke('invoke', { channel: 'ping' });
     const marker = join(dataDir, 'stopped.marker');
@@ -235,7 +252,7 @@ describe('verify:isolation — 隔4 优雅关停协议', () => {
   }, 90_000);
 });
 
-describe('verify:isolation — 隔5 日志归因不丢', () => {
+describe('verify:isolation — 隔 5 日志归因不丢', () => {
   it('日志链探针按 pluginId 拉出装载→崩→重拉→停用，别的插件不串台', async () => {
     const logs: string[] = [];
     const host = make('logging', (message) => logs.push(message));

@@ -48,6 +48,10 @@ if (mode === 'events') {
     send({ type: HOST_EVENT, pluginId, seq, event: 'probe/tick', payload: { value } });
   }
 }
+// 父通道断开（基座或测试进程已退出）时自己退出，不留后台进程。
+process.on('disconnect', () => {
+  process.exit(0);
+});
 process.on('message', (message) => {
   if (message === null || typeof message !== 'object' || message.type !== HOST_REQUEST) {
     return;
@@ -71,7 +75,9 @@ process.on('message', (message) => {
       return;
     } else if (inner.channel === 'loop') {
       // 同步死循环：宿主自己占死，基座靠超时+kill 收场。
-      while (true) {
+      // 最多忙等 15 秒，防测试异常时残留。
+      const busyUntil = Date.now() + 15000;
+      while (Date.now() < busyUntil) {
         /* 故意卡住 */
       }
     } else if (inner.channel === 'crash') {

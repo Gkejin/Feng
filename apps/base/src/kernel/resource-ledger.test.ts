@@ -122,8 +122,12 @@ describe('createResourceLedger', () => {
 
 describe('createPluginResources', () => {
   let tempDir: string | undefined;
+  const ledgers: ReturnType<typeof createResourceLedger>[] = [];
 
   afterEach(async () => {
+    for (const l of ledgers.splice(0)) {
+      await l.releaseAll().catch(() => undefined);
+    }
     if (tempDir !== undefined) {
       await rm(tempDir, { recursive: true, force: true });
       tempDir = undefined;
@@ -135,6 +139,7 @@ describe('createPluginResources', () => {
     resources: ReturnType<typeof createPluginResources>;
   } {
     const ledger = createResourceLedger('p', () => undefined);
+    ledgers.push(ledger);
     const resources = createPluginResources(ledger, {
       slots: createSlotService(),
       ctx: fakeCtx,
@@ -309,6 +314,7 @@ describe('createPluginResources', () => {
 
   it('子进程由内核结束', async () => {
     const ledger = createResourceLedger('p', () => undefined);
+    ledgers.push(ledger);
     const resources = createPluginResources(ledger, {
       slots: createSlotService(),
       ctx: fakeCtx,
