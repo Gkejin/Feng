@@ -1,4 +1,4 @@
-/* global process, Buffer, setInterval */
+/* global process, Buffer, setTimeout */
 // 只给测试用的假「风」命令行：参数照 apps/风/src/cli.ts 认，话从标准输入读，按话里的字演几种情形。
 // 每次起来都往 FAKE_FENG_RECORD 追加一行：收到的参数、话、环境里的 MCP 清单和模型，测试拿它核对。
 //   话里有「出错」：打一行 error 事件，退出码 1。
@@ -46,7 +46,8 @@ if (task.includes('崩')) {
 }
 if (task.includes('慢')) {
   assistant([{ type: 'text', text: '我慢慢做' }]);
-  setInterval(() => undefined, 1000);
+  // 最多活 30 秒自动退出，免得卡住后永远空转。
+  setTimeout(() => process.exit(0), 30_000);
 } else {
   say({ type: 'mcp_warning', message: 'MCP web 连接失败：连不上' });
   assistant([
