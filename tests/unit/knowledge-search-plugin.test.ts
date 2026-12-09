@@ -79,6 +79,7 @@ const {
   noteTags,
   noteTitle,
   recommendRelatedNotes,
+  refreshKnowledgeGraph,
   scanKnowledgeGraph,
   searchPassages,
   searchImages,
@@ -86,6 +87,11 @@ const {
   IMAGE_INDEX_FILE_NAME: string;
   noteTags: (text: string) => string[];
   noteTitle: (text: string, fallback: string) => string;
+  refreshKnowledgeGraph: (
+    directory: string,
+    previous: KnowledgeGraph | null,
+    dependencies?: KnowledgeSearchDependencies,
+  ) => Promise<KnowledgeGraph>;
   scanKnowledgeGraph: (
     directory: string,
     dependencies?: KnowledgeSearchDependencies,
@@ -273,6 +279,83 @@ describe('scanKnowledgeGraph', () => {
         realpath: () => Promise.reject(new Error('no')),
       }),
     ).resolves.toEqual({ nodes: [], links: [], skipped: { count: 0, reasons: [] } });
+  });
+});
+
+describe('refreshKnowledgeGraph', () => {
+  it('文件没变时不重读，变了或新增的才重读，删掉的去掉', async () => {
+    const root = resolve('/vault');
+    const files = new Map<string, { text: string; mtimeMs: number; size: number }>([
+      [join(root, 'a.md'), { text: '# A\n\n内容甲', mtimeMs: 1000, size: 12 }],
+      [join(root, 'b.md'), { text: '# B\n\n内容乙', mtimeMs: 2000, size: 12 }],
+    ]);
+    const directories = new Set<string>([root]);
+    for (const path of files.keys()) {
+      let parent = dirname(path);
+      while (parent.startsWith(root)) {
+        directories.add(parent);
+        if (parent === root) break;
+        parent = dirname(parent);
+      }
+    }
+    let readCalls = 0;
+    const dependencies: KnowledgeSearchDependencies = {
+      readdir(directory) {
+        if (!directories.has(directory)) return Promise.reject(new Error('目录不存在'));
+        const names = new Set<string>();
+        for (const path of files.keys()) {
+          if (dirname(path) === directory) names.add(basename(path));
+        }
+        return Promise.resolve(
+          [...names].sort().map((name): KnowledgeDirent => ({
+            name,
+            isDirectory: () => false,
+            isFile: () => true,
+            isSymbolicLink: () => false,
+          })),
+        );
+      },
+      readFile(path) {
+        readCalls += 1;
+        const node = files.get(path);
+        if (node !== undefined) return Promise.resolve(Buffer.from(node.text));
+        return Promise.reject(new Error('文件不存在'));
+      },
+      realpath(path) {
+        if (files.has(path) || directories.has(path)) return Promise.resolve(path);
+        return Promise.reject(new Error('路径不存在'));
+      },
+      stat(path) {
+        const node = files.get(path);
+        if (node !== undefined) return Promise.resolve({ size: node.size, mtimeMs: node.mtimeMs });
+        return Promise.reject(new Error('路径不存在'));
+      },
+    };
+
+    // 首次全量扫描：两篇都读。
+    const first = await refreshKnowledgeGraph(root, null, dependencies);
+    expect(first.nodes).toHaveLength(2);
+    expect(readCalls).toBe(2);
+
+    // 文件都没变：增量刷新不重读任何文件，节点照旧。
+    readCalls = 0;
+    const second = await refreshKnowledgeGraph(root, first, dependencies);
+    expect(readCalls).toBe(0);
+    expect(second.nodes.map((node) => node.id).sort()).toEqual(['a.md', 'b.md']);
+
+    // 改一篇的修改时间：只重读这一篇。
+    files.get(join(root, 'a.md'))!.mtimeMs = 3000;
+    readCalls = 0;
+    const third = await refreshKnowledgeGraph(root, second, dependencies);
+    expect(readCalls).toBe(1);
+    expect(third.nodes).toHaveLength(2);
+
+    // 删掉一篇：节点里去掉，剩下的没变不重读。
+    files.delete(join(root, 'b.md'));
+    readCalls = 0;
+    const fourth = await refreshKnowledgeGraph(root, third, dependencies);
+    expect(readCalls).toBe(0);
+    expect(fourth.nodes.map((node) => node.id)).toEqual(['a.md']);
   });
 });
 

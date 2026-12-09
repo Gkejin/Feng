@@ -124,19 +124,9 @@ export function noteTags(text) {
   }
   return [...new Set(tags)];
 }
-/** 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 */
-export async function scanKnowledgeGraph(directory, dependencies = {}) {
-  const readdir = dependencies.readdir ?? missingFs('readdir');
-  const readFile = dependencies.readFile ?? missingFs('readFile');
-  const realpath = dependencies.realpath ?? missingFs('realpath');
-  const stat = dependencies.stat ?? missingFs('stat');
-  const io = { readdir, readFile, realpath };
-  let root;
-  try {
-    root = resolve(await realpath(resolve(directory)));
-  } catch {
-    return { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
-  }
+/** 遍历目录，收集所有 Markdown 文件的真实路径；目录链接去重，超上限的记下来。 */
+async function walkMarkdownFiles(root, io) {
+  const readdir = io.readdir;
   const pending = [root];
   const visited = new Set([root]);
   const files = [];
@@ -171,35 +161,32 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
     }
     pending.push(...directories.reverse());
   }
-  const nodes = [];
-  let tooLarge = 0;
-  for (const file of files) {
-    try {
-      if ((await stat(file.actual)).size > MAX_KNOWLEDGE_BYTES) {
-        tooLarge += 1;
-        continue;
-      }
-      const bytes = await readFile(file.actual);
-      if (bytes.byteLength > MAX_KNOWLEDGE_BYTES) {
-        tooLarge += 1;
-        continue;
-      }
-      const text = decoder().decode(bytes);
-      const id = portable(relative(root, file.actual));
-      const parent = portable(dirname(id));
-      nodes.push({
-        id,
-        title: noteTitle(text, basename(file.actual, extname(file.actual))),
-        path: file.actual,
-        text,
-        links: [],
-        dir: parent === '.' ? '' : parent.replace(/^\.\//u, ''),
-        tags: noteTags(text),
-      });
-    } catch {
-      // 单个文件消失、无权限或读取失败，不影响其余笔记。
-    }
-  }
+  return { files, overLimit };
+}
+
+/** 读一篇笔记建节点，带修改时间和大小供增量刷新比对；过大或读不到返回 null。 */
+async function readNoteNode(file, root, io, stats) {
+  if (stats.size > MAX_KNOWLEDGE_BYTES) return null;
+  const bytes = await io.readFile(file.actual);
+  if (bytes.byteLength > MAX_KNOWLEDGE_BYTES) return null;
+  const text = decoder().decode(bytes);
+  const id = portable(relative(root, file.actual));
+  const parent = portable(dirname(id));
+  return {
+    id,
+    title: noteTitle(text, basename(file.actual, extname(file.actual))),
+    path: file.actual,
+    text,
+    links: [],
+    dir: parent === '.' ? '' : parent.replace(/^\.\//u, ''),
+    tags: noteTags(text),
+    mtimeMs: stats.mtimeMs,
+    size: stats.size,
+  };
+}
+
+/** 按节点正文里的链接关系建边；节点先按 id 排序，basename 相同才按名字兜底。 */
+async function buildLinks(nodes, root, io) {
   nodes.sort((left, right) => left.id.localeCompare(right.id));
   const byBasename = new Map();
   for (const node of nodes) {
@@ -210,6 +197,7 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
   }
   const links = [];
   for (const node of nodes) {
+    node.links = [];
     const seen = new Set();
     for (const match of node.text.matchAll(/(\[\[[^\]\n]+\]\]|!?\[[^\]\n]*\]\([^\n)]*\))/g)) {
       const wiki = match[1].startsWith('[[');
@@ -235,6 +223,93 @@ export async function scanKnowledgeGraph(directory, dependencies = {}) {
       }
     }
   }
+  return links;
+}
+
+/** 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 */
+export async function scanKnowledgeGraph(directory, dependencies = {}) {
+  const readdir = dependencies.readdir ?? missingFs('readdir');
+  const readFile = dependencies.readFile ?? missingFs('readFile');
+  const realpath = dependencies.realpath ?? missingFs('realpath');
+  const stat = dependencies.stat ?? missingFs('stat');
+  const io = { readdir, readFile, realpath };
+  let root;
+  try {
+    root = resolve(await realpath(resolve(directory)));
+  } catch {
+    return { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
+  }
+  const { files, overLimit } = await walkMarkdownFiles(root, io);
+  const nodes = [];
+  let tooLarge = 0;
+  for (const file of files) {
+    try {
+      const stats = await stat(file.actual);
+      const node = await readNoteNode(file, root, io, stats);
+      if (node === null) {
+        tooLarge += 1;
+        continue;
+      }
+      nodes.push(node);
+    } catch {
+      // 单个文件消失、无权限或读取失败，不影响其余笔记。
+    }
+  }
+  const links = await buildLinks(nodes, root, io);
+  const skipped = { count: tooLarge + overLimit, reasons: [] };
+  if (tooLarge > 0) skipped.reasons.push('过大');
+  if (overLimit > 0) skipped.reasons.push('超过上限');
+  return { nodes, links, skipped };
+}
+
+/**
+ * 增量刷新扫描图：TTL 一过不再整图重读，只按文件修改时间和大小重扫变了的。
+ * 没变的文件复用旧节点（正文、标题、标签都不动），变了或新增的重读，删掉的从节点里去掉；
+ * 链接按全量节点重算（纯内存，不读文件）。previous 为空时等同全量扫描。
+ */
+export async function refreshKnowledgeGraph(directory, previous, dependencies = {}) {
+  const readdir = dependencies.readdir ?? missingFs('readdir');
+  const readFile = dependencies.readFile ?? missingFs('readFile');
+  const realpath = dependencies.realpath ?? missingFs('realpath');
+  const stat = dependencies.stat ?? missingFs('stat');
+  const io = { readdir, readFile, realpath };
+  let root;
+  try {
+    root = resolve(await realpath(resolve(directory)));
+  } catch {
+    return { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
+  }
+  const { files, overLimit } = await walkMarkdownFiles(root, io);
+  const prevByPath = new Map(
+    Array.isArray(previous?.nodes) ? previous.nodes.map((node) => [node.path, node]) : [],
+  );
+  const nodes = [];
+  let tooLarge = 0;
+  for (const file of files) {
+    let stats;
+    try {
+      stats = await stat(file.actual);
+    } catch {
+      continue;
+    }
+    // 修改时间和大小都没变：复用旧节点，不重读文件。
+    const prev = prevByPath.get(file.actual);
+    if (prev !== undefined && prev.mtimeMs === stats.mtimeMs && prev.size === stats.size) {
+      nodes.push({ ...prev, links: [] });
+      continue;
+    }
+    try {
+      const node = await readNoteNode(file, root, io, stats);
+      if (node === null) {
+        tooLarge += 1;
+        continue;
+      }
+      nodes.push(node);
+    } catch {
+      // 单个文件消失、无权限或读取失败，不影响其余笔记。
+    }
+  }
+  const links = await buildLinks(nodes, root, io);
   const skipped = { count: tooLarge + overLimit, reasons: [] };
   if (tooLarge > 0) skipped.reasons.push('过大');
   if (overLimit > 0) skipped.reasons.push('超过上限');

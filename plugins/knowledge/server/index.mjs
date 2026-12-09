@@ -22,6 +22,7 @@ import {
 import { redact } from '@feng/redact';
 import {
   scanKnowledgeGraph,
+  refreshKnowledgeGraph,
   recommendRelatedNotes,
   knowledgePassages,
   searchPassages,
@@ -55,7 +56,7 @@ const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
 const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
 /** 知识库主力对话模型一次请求最多等这么久；超时就退回字面结果。 */
-const KNOWLEDGE_CHAT_TIMEOUT_MS = 20_000;
+const KNOWLEDGE_CHAT_TIMEOUT_MS = 15_000;
 /** 扩词后送去挑段的最大候选段数。 */
 const KNOWLEDGE_RERANK_CANDIDATES = 12;
 /** apps/知识库 的仓库根：优先读 FENG_REPO_ROOT，未设时回落到源码位置（仅开发期找默认范围配置用）。 */
@@ -320,7 +321,13 @@ export default function apply(ctx, resources) {
     ) {
       return graphCache.graph;
     }
-    const graph = await scanKnowledgeGraph(directory, knowledgeFsFor(directory));
+    // 同一份目录 TTL 一过：按文件修改时间和大小只重扫变了的，没变的复用旧节点，不整图重读。
+    const previous =
+      graphCache !== null && graphCache.directory === normalized ? graphCache.graph : null;
+    const graph =
+      previous !== null
+        ? await refreshKnowledgeGraph(directory, previous, knowledgeFsFor(directory))
+        : await scanKnowledgeGraph(directory, knowledgeFsFor(directory));
     if (!disposed) {
       graphCache = { directory: normalized, graph, at: Date.now() };
     }
@@ -663,7 +670,20 @@ export default function apply(ctx, resources) {
   async function findPassages(directory, question, values, limit, filters, options = {}) {
     const wanted = limit ?? SEARCH_DEFAULT;
     const candidateLimit = Math.max(wanted, LITERAL_HIT_THRESHOLD);
+    // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回。
+    const timings = { indexMs: 0, literalMs: 0, modelMs: 0 };
+    let modelNote = '';
+
+    // 增量索引：按需刷新字面索引库，按修改时间加大小只补变了的。
+    const indexStart = Date.now();
+    await refreshKnowledgeIndex();
+    timings.indexMs = Date.now() - indexStart;
+
+    // 字面检索：SQLite 全文加标题索引。
+    const literalStart = Date.now();
     const indexed = await indexedPassages(question, candidateLimit, filters);
+    timings.literalMs = Date.now() - literalStart;
+
     const chatTarget = await chatTargetOf(values);
     const semanticOn = semanticChoice(values) !== null;
     const needChat =
@@ -673,10 +693,19 @@ export default function apply(ctx, resources) {
     let passages = [];
     let usedChat = false;
     if (needChat) {
+      // 扩词加挑段共用一段模型预算：15 秒一到整个中断，超时或出错退回字面结果。
+      const controller = new globalThis.AbortController();
+      let timedOut = false;
+      const modelStart = Date.now();
+      const budgetTimer = globalThis.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, chatTimeoutMs());
       try {
         const terms = await expandQuery(question, chatTarget, {
           fetch: chatFetch(),
           timeoutMs: chatTimeoutMs(),
+          signal: controller.signal,
         });
         const pool = [...indexed];
         if (Array.isArray(terms) && terms.length > 0) {
@@ -700,6 +729,7 @@ export default function apply(ctx, resources) {
             fetch: chatFetch(),
             timeoutMs: chatTimeoutMs(),
             topN: wanted,
+            signal: controller.signal,
           },
         );
         if (ranked.ok) {
@@ -708,6 +738,12 @@ export default function apply(ctx, resources) {
         }
       } catch {
         // 模型那半绝不往外抛；这里兜底，命中照字面结果来。
+      } finally {
+        globalThis.clearTimeout(budgetTimer);
+        timings.modelMs = Date.now() - modelStart;
+      }
+      if (!usedChat) {
+        modelNote = timedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
       }
     }
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
@@ -719,7 +755,13 @@ export default function apply(ctx, resources) {
           wanted,
         );
       }
-      return { passages, semantic: { state: 'off' }, mode: usedChat ? MODE_CHAT : MODE_LITERAL };
+      return {
+        passages,
+        semantic: { state: 'off' },
+        mode: usedChat ? MODE_CHAT : MODE_LITERAL,
+        timings,
+        ...(modelNote === '' ? {} : { note: modelNote }),
+      };
     }
     // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，状态照语义那一路。
     const graph = await getKnowledgeGraph(directory);
@@ -735,6 +777,8 @@ export default function apply(ctx, resources) {
       passages: merged,
       semantic: semantic.status,
       mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
+      timings,
+      ...(modelNote === '' ? {} : { note: modelNote }),
     };
   }
 

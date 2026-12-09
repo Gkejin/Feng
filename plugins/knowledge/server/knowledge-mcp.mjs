@@ -74,6 +74,12 @@ export async function handleKnowledgeMcp(command, deps) {
     }
     return {
       mode,
+      ...(typeof found.note === 'string' && found.note !== '' ? { note: found.note } : {}),
+      timings: {
+        indexMs: Number(found.timings?.['indexMs']) || 0,
+        literalMs: Number(found.timings?.['literalMs']) || 0,
+        modelMs: Number(found.timings?.['modelMs']) || 0,
+      },
       passages: passages.map((passage) => {
         const titlePath =
           Array.isArray(passage.titlePath) && passage.titlePath.length > 0

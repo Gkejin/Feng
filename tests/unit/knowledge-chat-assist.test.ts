@@ -35,6 +35,8 @@ interface Passage {
 }
 interface McpResult {
   mode: string;
+  note?: string;
+  timings?: { indexMs: number; literalMs: number; modelMs: number };
   passages: Passage[];
 }
 interface Service {
@@ -388,7 +390,7 @@ describe('知识库主力对话模型', () => {
     }
   });
 
-  it('模型报错或超时自动降级为字面结果，不抛错', async () => {
+  it('模型报错或超时自动降级为字面结果，不抛错，回包写明说明', async () => {
     const boom: FetchImpl = () => Promise.reject(new Error('服务挂了'));
     const h = setup({ chatModel: 'svc/chat-model', fetchImpl: boom });
     try {
@@ -399,6 +401,7 @@ describe('知识库主力对话模型', () => {
         limit: 5,
       });
       expect(result.mode).toBe('字面与标题索引');
+      expect(result.note).toBe('模型出错，按字面结果');
       expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
     } finally {
       h.dispose();
@@ -416,9 +419,39 @@ describe('知识库主力对话模型', () => {
         limit: 5,
       });
       expect(result.mode).toBe('字面与标题索引');
+      expect(result.note).toBe('模型超时，按字面结果');
       expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
     } finally {
       t.dispose();
+    }
+  });
+
+  it('慢模型在预算内退回字面结果，回包带各步耗时', async () => {
+    const hang: FetchImpl = (_url, init) =>
+      new Promise((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new Error('超时'))),
+      );
+    const h = setup({ chatModel: 'svc/chat-model', fetchImpl: hang, timeoutMs: 20 });
+    try {
+      const started = Date.now();
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '独有的词丁',
+        limit: 5,
+      });
+      const elapsed = Date.now() - started;
+      expect(result.mode).toBe('字面与标题索引');
+      expect(result.note).toBe('模型超时，按字面结果');
+      // 慢模型在预算内退回，不会一直等满管道超时。
+      expect(elapsed).toBeLessThan(5000);
+      expect(result.timings?.indexMs).toBeTypeOf('number');
+      expect(result.timings?.literalMs).toBeTypeOf('number');
+      expect(result.timings?.modelMs).toBeTypeOf('number');
+      expect(result.timings?.modelMs).toBeLessThan(5000);
+      expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
+    } finally {
+      h.dispose();
     }
   });
 

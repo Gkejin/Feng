@@ -11,7 +11,7 @@ import {
 } from '@feng/contracts';
 
 /** 一次扩词、挑段或问答最多等这么久，超时就退回字面结果。 */
-export const CHAT_TIMEOUT_MS = 20_000;
+export const CHAT_TIMEOUT_MS = 15_000;
 /** 扩词和挑段给的候选关键词条数。 */
 export const EXPAND_MIN = 3;
 export const EXPAND_MAX = 6;
@@ -159,7 +159,7 @@ export function chatTextFrom(body) {
   return null;
 }
 
-/** 受控调用：带超时与打码；失败只回 null，不带服务商原文、不带密钥。 */
+/** 受控调用：带超时与打码；失败只回 null，不带服务商原文、不带密钥。外部可传整段预算的 signal，一并中断。 */
 async function callChat(target, instructions, userText, options = {}) {
   if (!isRecord(target) || text(target.baseUrl) === '' || text(target.model) === '') return null;
   const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
@@ -175,7 +175,16 @@ async function callChat(target, instructions, userText, options = {}) {
       : CHAT_TIMEOUT_MS;
   const controller = new globalThis.AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  // 外部信号（如整次搜索的模型预算）一到，这次请求一并中断。
+  const external = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
+    // 信号已经中断（外部预算用完或本机超时先到）：不必再发请求，直接回 null。
+    if (controller.signal.aborted) return null;
     const response = await fetchImpl(request.url, {
       method: 'POST',
       headers: request.headers,
@@ -190,6 +199,9 @@ async function callChat(target, instructions, userText, options = {}) {
     return null;
   } finally {
     globalThis.clearTimeout(timer);
+    if (external && typeof external.removeEventListener === 'function') {
+      external.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
