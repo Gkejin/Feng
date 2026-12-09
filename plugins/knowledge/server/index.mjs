@@ -57,6 +57,18 @@ const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
 /** 知识库主力对话模型一次请求最多等这么久；超时就退回字面结果。 */
 const KNOWLEDGE_CHAT_TIMEOUT_MS = 15_000;
+/** 搜索等在途建库的上限：等不到照读老库，在途那次继续在后台跑，不拖住搜索。 */
+const KNOWLEDGE_INDEX_WAIT_MS = 10_000;
+/** 在途建库的最长寿命：超过这么久还没落地就放掉，下次搜索重新建。 */
+const KNOWLEDGE_INDEX_STALE_MS = 5 * 60_000;
+/** 字面检索（SQLite 索引库）一步最多等这么久。 */
+const KNOWLEDGE_LITERAL_WAIT_MS = 15_000;
+/** 取对话模型（含管家密钥服务解密钥）一步最多等这么久。 */
+const KNOWLEDGE_CHAT_TARGET_WAIT_MS = 5_000;
+/** 扫描图一步最多等这么久。 */
+const KNOWLEDGE_GRAPH_WAIT_MS = 10_000;
+/** 整次搜索的封顶时长：每一步的时限按剩余预算收紧，预算用完就不再等。 */
+const KNOWLEDGE_SEARCH_BUDGET_MS = 60_000;
 /** 扩词后送去挑段的最大候选段数。 */
 const KNOWLEDGE_RERANK_CANDIDATES = 12;
 /** apps/知识库 的仓库根：优先读 FENG_REPO_ROOT，未设时回落到源码位置（仅开发期找默认范围配置用）。 */
@@ -80,6 +92,36 @@ function knowledgeIndexFileOf(resources) {
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 给一步等待加时限：Promise 和定时器赛跑，到时回超时标记、不抛错，
+ * 被等的那步留在后台自己落地，不会拖住调用方。超时之后原 Promise 才落地的
+ * 拒绝由空 catch 兜底，不会变成未处理拒绝；先落地的拒绝照常传给调用方。
+ */
+async function withDeadline(label, promise, ms) {
+  const raced = Promise.resolve(promise);
+  raced.catch(() => undefined);
+  if (!(ms > 0)) return { timedOut: true, step: label, waitedMs: 0 };
+  let timer;
+  try {
+    return await Promise.race([
+      raced,
+      new Promise((resolve) => {
+        timer = globalThis.setTimeout(
+          () => resolve({ timedOut: true, step: label, waitedMs: ms }),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+/** 是不是 withDeadline 到时回的超时标记。 */
+function isDeadline(value) {
+  return isRecord(value) && value.timedOut === true;
 }
 
 function textOf(values, key) {
@@ -226,6 +268,46 @@ export default function apply(ctx, resources) {
     return typeof injected === 'number' && Number.isFinite(injected) && injected > 0
       ? injected
       : KNOWLEDGE_CHAT_TIMEOUT_MS;
+  }
+
+  /** 注入或默认的等在途建库上限；0 表示不等，直接照读老库。 */
+  function indexWaitMs() {
+    const injected = resources?.indexWaitMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_INDEX_WAIT_MS;
+  }
+
+  /** 注入或默认的字面检索等待上限；0 表示跳过这一步。 */
+  function literalWaitMs() {
+    const injected = resources?.literalWaitMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_LITERAL_WAIT_MS;
+  }
+
+  /** 注入或默认的取对话模型等待上限；0 表示跳过这一步。 */
+  function chatTargetWaitMs() {
+    const injected = resources?.chatTargetWaitMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_CHAT_TARGET_WAIT_MS;
+  }
+
+  /** 注入或默认的扫描图等待上限；0 表示跳过这一步。 */
+  function graphWaitMs() {
+    const injected = resources?.graphWaitMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_GRAPH_WAIT_MS;
+  }
+
+  /** 注入或默认的整次搜索封顶时长。 */
+  function searchBudgetMs() {
+    const injected = resources?.searchBudgetMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_SEARCH_BUDGET_MS;
   }
 
   /**
@@ -419,6 +501,8 @@ export default function apply(ctx, resources) {
   let indexRefreshedAt = Date.now();
   /** 在途的那次建库：这段时间里的搜索共用它，不重复建。 */
   let indexRefreshInFlight = null;
+  /** 在途建库的起跑时刻：用来认领超期放掉。 */
+  let indexRefreshStartedAt = 0;
 
   /**
    * 库里已经写着的范围配置优先：和命令行建的那份对得上，增量比对才认得「没改动的文件」，
@@ -481,9 +565,18 @@ export default function apply(ctx, resources) {
    */
   async function refreshKnowledgeIndex() {
     if (disposed) return;
-    if (indexRefreshInFlight !== null) return indexRefreshInFlight;
+    if (indexRefreshInFlight !== null) {
+      // 在途的那次超过 5 分钟还没落地：放掉，下次搜索重新建，
+      // 别让一次卡住的建库永久占住，把之后所有搜索一起拖住。
+      if (Date.now() - indexRefreshStartedAt >= KNOWLEDGE_INDEX_STALE_MS) {
+        indexRefreshInFlight = null;
+      } else {
+        return indexRefreshInFlight;
+      }
+    }
     if (Date.now() - indexRefreshedAt < indexRefreshIntervalMs) return;
     indexRefreshedAt = Date.now();
+    indexRefreshStartedAt = Date.now();
     const 本次 = Promise.resolve()
       .then(() =>
         typeof resources?.buildKnowledgeIndex === 'function'
@@ -575,8 +668,9 @@ export default function apply(ctx, resources) {
 
   /** 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。 */
   async function indexedPassages(question, limit, filters) {
-    // 先按需建一次增量索引：新加、改过、删掉的笔记这次搜索就看得到；建不成继续读老库。
-    await refreshKnowledgeIndex();
+    // 先按需建一次增量索引：新加、改过、删掉的笔记这次搜索就看得到；
+    // 等在途的那次最多 10 秒，等不到照读老库，建库继续在后台跑。
+    await withDeadline('刷新索引', refreshKnowledgeIndex(), indexWaitMs());
     try {
       // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
       await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
@@ -670,21 +764,53 @@ export default function apply(ctx, resources) {
   async function findPassages(directory, question, values, limit, filters, options = {}) {
     const wanted = limit ?? SEARCH_DEFAULT;
     const candidateLimit = Math.max(wanted, LITERAL_HIT_THRESHOLD);
-    // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回。
-    const timings = { indexMs: 0, literalMs: 0, modelMs: 0 };
+    // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回；超时步记在 timedOut 里。
+    const timings = { indexMs: 0, literalMs: 0, modelMs: 0, timedOut: [] };
     let modelNote = '';
+    const timeoutNotes = [];
+    // 整次搜索封顶：每一步的时限按剩余预算收紧，预算用完就不再等这步。
+    const budgetEnd = Date.now() + searchBudgetMs();
+    const budgetOf = (cap) => Math.max(0, Math.min(cap, budgetEnd - Date.now()));
+    /** 记一步超时：步骤名和等了多久写进 timings，说明里同一步只记一句。 */
+    const noteTimeout = (step, waitedMs) => {
+      timings.timedOut.push({ step, waitedMs });
+      if (!timeoutNotes.some((note) => note.startsWith(`${step}超时`))) {
+        timeoutNotes.push(`${step}超时，按字面结果`);
+      }
+    };
+    /** 回包上的说明：模型那半用原有两句，其余超时步逐句拼上。 */
+    const noteOf = () => [modelNote, ...timeoutNotes].filter((item) => item !== '').join('；');
 
-    // 增量索引：按需刷新字面索引库，按修改时间加大小只补变了的。
+    // 增量索引：按需刷新字面索引库，按修改时间加大小只补变了的；最多等 10 秒，等不到照读老库。
     const indexStart = Date.now();
-    await refreshKnowledgeIndex();
+    const refreshed = await withDeadline(
+      '刷新索引',
+      refreshKnowledgeIndex(),
+      budgetOf(indexWaitMs()),
+    );
     timings.indexMs = Date.now() - indexStart;
+    if (isDeadline(refreshed)) noteTimeout('刷新索引', refreshed.waitedMs);
 
     // 字面检索：SQLite 全文加标题索引。
     const literalStart = Date.now();
-    const indexed = await indexedPassages(question, candidateLimit, filters);
+    const indexedWait = await withDeadline(
+      '字面检索',
+      indexedPassages(question, candidateLimit, filters),
+      budgetOf(literalWaitMs()),
+    );
     timings.literalMs = Date.now() - literalStart;
+    const indexed = isDeadline(indexedWait) ? null : indexedWait;
+    if (isDeadline(indexedWait)) noteTimeout('字面检索', indexedWait.waitedMs);
 
-    const chatTarget = await chatTargetOf(values);
+    // 取对话模型：配不上或这一步超时都只按字面找。
+    const targetWait = await withDeadline(
+      '取对话模型',
+      chatTargetOf(values),
+      budgetOf(chatTargetWaitMs()),
+    );
+    const chatTarget = isDeadline(targetWait) ? null : targetWait;
+    if (isDeadline(targetWait)) noteTimeout('取对话模型', targetWait.waitedMs);
+
     const semanticOn = semanticChoice(values) !== null;
     const needChat =
       chatTarget !== null &&
@@ -692,27 +818,45 @@ export default function apply(ctx, resources) {
       (options.smart === true || indexed.length < LITERAL_HIT_THRESHOLD);
     let passages = [];
     let usedChat = false;
+    let modelTimedOut = false;
     if (needChat) {
-      // 扩词加挑段共用一段模型预算：15 秒一到整个中断，超时或出错退回字面结果。
+      // 扩词加挑段共用一段模型预算：预算一到整个中断，超时或出错退回字面结果。
+      // 模型调用也走带时限的小函数：就算请求不响应中断，也不会把搜索拖住。
       const controller = new globalThis.AbortController();
-      let timedOut = false;
       const modelStart = Date.now();
       const budgetTimer = globalThis.setTimeout(() => {
-        timedOut = true;
+        modelTimedOut = true;
         controller.abort();
       }, chatTimeoutMs());
       try {
-        const terms = await expandQuery(question, chatTarget, {
-          fetch: chatFetch(),
-          timeoutMs: chatTimeoutMs(),
-          signal: controller.signal,
-        });
+        const termsWait = await withDeadline(
+          '模型调用',
+          expandQuery(question, chatTarget, {
+            fetch: chatFetch(),
+            timeoutMs: chatTimeoutMs(),
+            signal: controller.signal,
+          }),
+          budgetOf(chatTimeoutMs()),
+        );
+        let terms = null;
+        if (isDeadline(termsWait)) {
+          modelTimedOut = true;
+          timings.timedOut.push({ step: '模型调用', waitedMs: termsWait.waitedMs });
+        } else if (Array.isArray(termsWait)) {
+          terms = termsWait;
+        }
         const pool = [...indexed];
         if (Array.isArray(terms) && terms.length > 0) {
-          const extra = await indexedPassages(terms.join(' '), candidateLimit, filters);
-          if (extra !== null) {
+          const extraWait = await withDeadline(
+            '字面检索',
+            indexedPassages(terms.join(' '), candidateLimit, filters),
+            budgetOf(literalWaitMs()),
+          );
+          if (isDeadline(extraWait)) {
+            noteTimeout('字面检索', extraWait.waitedMs);
+          } else if (extraWait !== null) {
             const seen = new Set(pool.map((item) => `${item.path}:${item.startLine}`));
-            for (const item of extra) {
+            for (const item of extraWait) {
               const key = `${item.path}:${item.startLine}`;
               if (!seen.has(key)) {
                 seen.add(key);
@@ -721,19 +865,21 @@ export default function apply(ctx, resources) {
             }
           }
         }
-        const ranked = await rerankPassages(
-          pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES),
-          question,
-          chatTarget,
-          {
+        const rankedWait = await withDeadline(
+          '模型调用',
+          rerankPassages(pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES), question, chatTarget, {
             fetch: chatFetch(),
             timeoutMs: chatTimeoutMs(),
             topN: wanted,
             signal: controller.signal,
-          },
+          }),
+          budgetOf(chatTimeoutMs()),
         );
-        if (ranked.ok) {
-          passages = ranked.passages;
+        if (isDeadline(rankedWait)) {
+          modelTimedOut = true;
+          timings.timedOut.push({ step: '模型调用', waitedMs: rankedWait.waitedMs });
+        } else if (rankedWait?.ok === true) {
+          passages = rankedWait.passages;
           usedChat = true;
         }
       } catch {
@@ -743,32 +889,55 @@ export default function apply(ctx, resources) {
         timings.modelMs = Date.now() - modelStart;
       }
       if (!usedChat) {
-        modelNote = timedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
+        modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
       }
     }
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
     if (!semanticOn) {
       if (passages.length === 0) {
-        const graph = await getKnowledgeGraph(directory);
-        passages = searchPassages(question, { graph, limit: 20, ...(filters ?? {}) }).slice(
-          0,
-          wanted,
+        const graphWait = await withDeadline(
+          '扫描图',
+          getKnowledgeGraph(directory),
+          budgetOf(graphWaitMs()),
         );
+        if (isDeadline(graphWait)) {
+          noteTimeout('扫描图', graphWait.waitedMs);
+        } else {
+          passages = searchPassages(question, {
+            graph: graphWait,
+            limit: 20,
+            ...(filters ?? {}),
+          }).slice(0, wanted);
+        }
       }
       return {
         passages,
         semantic: { state: 'off' },
         mode: usedChat ? MODE_CHAT : MODE_LITERAL,
         timings,
-        ...(modelNote === '' ? {} : { note: modelNote }),
+        ...(noteOf() === '' ? {} : { note: noteOf() }),
       };
     }
     // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，状态照语义那一路。
-    const graph = await getKnowledgeGraph(directory);
-    const keyword = searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
+    const graphWait = await withDeadline(
+      '扫描图',
+      getKnowledgeGraph(directory),
+      budgetOf(graphWaitMs()),
+    );
+    let graph = null;
+    if (isDeadline(graphWait)) {
+      noteTimeout('扫描图', graphWait.waitedMs);
+    } else {
+      graph = graphWait;
+    }
+    const keyword =
+      graph === null ? [] : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
     const base =
       passages.length > 0 ? passages : indexed !== null && indexed.length > 0 ? indexed : keyword;
-    const semantic = await semanticPassages(question, graph, values);
+    const semantic =
+      graph === null
+        ? { passages: [], status: { state: 'failed', reason: '扫描图超时，按字面结果' } }
+        : await semanticPassages(question, graph, values);
     const merged = mergeByRank(
       [base, semantic.passages],
       (passage) => `${passage.path}:${passage.startLine}`,
@@ -778,7 +947,7 @@ export default function apply(ctx, resources) {
       semantic: semantic.status,
       mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
       timings,
-      ...(modelNote === '' ? {} : { note: modelNote }),
+      ...(noteOf() === '' ? {} : { note: noteOf() }),
     };
   }
 
@@ -901,6 +1070,8 @@ export default function apply(ctx, resources) {
 
   /** 各家 AI 经任务那条线查知识库：搜索笔记、读原文，只读设置里的知识目录。 */
   function mcp(command) {
+    // 搜索原始回包里的 timings（含超时步）留给日志用；MCP 回包只透出毫秒字段。
+    let rawTimings = null;
     const handled = handleKnowledgeMcp(command, {
       directory: async () => {
         const { values } = await getSettings();
@@ -908,8 +1079,18 @@ export default function apply(ctx, resources) {
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
       graph: mcpGraph,
-      search: async (directory, question, limit, filters, options) =>
-        findPassages(directory, question, (await getSettings()).values, limit, filters, options),
+      search: async (directory, question, limit, filters, options) => {
+        const found = await findPassages(
+          directory,
+          question,
+          (await getSettings()).values,
+          limit,
+          filters,
+          options,
+        );
+        rawTimings = isRecord(found?.timings) ? found.timings : null;
+        return found;
+      },
       validate: async (directory, node) => {
         const { roots } = await knowledgeScope();
         const scoped = adaptFs(openFs({ readonlyAllow: roots }));
@@ -934,24 +1115,52 @@ export default function apply(ctx, resources) {
     });
     // 只有搜索记日志；读原文是顺带的读文件，不算一次知识搜索。
     if (command.op !== 'search') return handled;
-    return handled.then(async (result) => {
-      const passages = Array.isArray(result?.passages) ? result.passages : [];
-      await appendKnowledgeLog(
-        `${JSON.stringify({
-          time: new Date().toISOString(),
-          caller: '在线',
-          question: redact(String(command.question ?? '')),
-          filters: knowledgeLogFilters(command),
-          limit: command.limit ?? SEARCH_DEFAULT,
-          hits: passages.length,
-          mode: String(result?.mode ?? ''),
-          files: passages
-            .map((passage) => String(passage.file ?? ''))
-            .filter((file) => file !== ''),
-        })}\n`,
-      );
-      return result;
-    });
+    return handled.then(
+      async (result) => {
+        const passages = Array.isArray(result?.passages) ? result.passages : [];
+        await appendKnowledgeLog(
+          `${JSON.stringify({
+            time: new Date().toISOString(),
+            caller: '在线',
+            question: redact(String(command.question ?? '')),
+            filters: knowledgeLogFilters(command),
+            limit: command.limit ?? SEARCH_DEFAULT,
+            hits: passages.length,
+            mode: String(result?.mode ?? ''),
+            files: passages
+              .map((passage) => String(passage.file ?? ''))
+              .filter((file) => file !== ''),
+            // 各步耗时和超时步（步骤名、等了多久）随日志一起记下。
+            timings: isRecord(rawTimings)
+              ? rawTimings
+              : isRecord(result?.timings)
+                ? result.timings
+                : {},
+            ...(typeof result?.note === 'string' && result.note !== ''
+              ? { note: result.note }
+              : {}),
+          })}\n`,
+        );
+        return result;
+      },
+      async (error) => {
+        // 搜索报错或超时也记一行，别让失败的搜索在日志里凭空消失。
+        await appendKnowledgeLog(
+          `${JSON.stringify({
+            time: new Date().toISOString(),
+            caller: '在线',
+            question: redact(String(command.question ?? '')),
+            filters: knowledgeLogFilters(command),
+            limit: command.limit ?? SEARCH_DEFAULT,
+            hits: 0,
+            mode: '',
+            files: [],
+            error: redact(error instanceof Error ? error.message : String(error)),
+          })}\n`,
+        );
+        throw error;
+      },
+    );
   }
 
   /** 问答与扩词、挑段共用同一位主力对话模型；原文先经 @feng/redact 打码再发。 */
