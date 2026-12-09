@@ -12,6 +12,22 @@
 
   const KEY = 'reloadedForVersion';
 
+  /**
+   * 垫的空白页是扩展自己开的：把编号报给后台记进它自己开的页，
+   * 关浏览器时算本扩展的页，不当成用户的页（用户开的空白页照旧一页不碰）。
+   */
+  function reportOwnTab(tab) {
+    const tabId = tab && tab.id;
+    if (tabId === undefined || tabId === null) return;
+    try {
+      chrome.runtime.sendMessage({ type: 'own-tab', tabId: tabId }, function () {
+        // 带了回调就不会报未检查的 lastError；后台没接住也不要紧，重载照旧。
+      });
+    } catch (e) {
+      /* 后台不在、发不出去就算了 */
+    }
+  }
+
   function becomeBlank() {
     try {
       chrome.tabs.getCurrent(function (tab) {
@@ -33,7 +49,8 @@
         // 重载会关掉本扩展的页；这一页要是浏览器里唯一的页，窗口跟着关、Chrome 就退了。先垫一个空白页再重载。
         chrome.tabs.query({}, function (tabs) {
           if (Array.isArray(tabs) && tabs.length <= 1) {
-            chrome.tabs.create({ url: 'chrome://newtab/', active: false }, function () {
+            chrome.tabs.create({ url: 'chrome://newtab/', active: false }, function (tab) {
+              reportOwnTab(tab);
               chrome.runtime.reload();
             });
             return;

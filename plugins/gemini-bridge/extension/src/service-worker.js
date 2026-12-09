@@ -57,7 +57,51 @@
   // 一件题一个标签页：id -> { id, prompt, deepResearch, site, tabId }。
   const asks = new Map();
   // 本扩展自己开的标签页编号。关浏览器只关这些和自己扩展的页，用户开的页（哪怕空白页）一律不碰。
+  // MV3 后台随时可能被回收，只放内存的话重启就丢、认不出自己开的题页：同时存进 chrome.storage.session
+  // （同一次浏览器会话里后台重启还在），启动时读回、关页时删掉。
+  const OWN_TABS_KEY = 'ownTabIds';
   const ownTabIds = new Set();
+
+  /** 把 ownTabIds 写进 storage.session；没有这个接口（老版 Chrome、单测的假环境）就只留内存。 */
+  function saveOwnTabs() {
+    try {
+      const session = chrome.storage && chrome.storage.session;
+      if (!session || !session.set) return;
+      session.set({ [OWN_TABS_KEY]: Array.from(ownTabIds) });
+    } catch (e) {
+      /* 存不下就算了，至少这次运行里还认得 */
+    }
+  }
+
+  /** 记下自己开的页：内存和 storage.session 一起记。 */
+  function addOwnTab(tabId) {
+    if (tabId === null || tabId === undefined) return;
+    ownTabIds.add(tabId);
+    saveOwnTabs();
+  }
+
+  /** 这页已经关了：内存和 storage.session 一起删。 */
+  function forgetOwnTab(tabId) {
+    if (!ownTabIds.delete(tabId)) return;
+    saveOwnTabs();
+  }
+
+  /** 后台被回收重启后读回自己开过的页：只并进来，不覆盖这次运行里已经记下的。 */
+  function loadOwnTabs() {
+    try {
+      const session = chrome.storage && chrome.storage.session;
+      if (!session || !session.get) return;
+      session.get(OWN_TABS_KEY, function (saved) {
+        const list = saved && saved[OWN_TABS_KEY];
+        if (!Array.isArray(list)) return;
+        for (const tabId of list) {
+          if (typeof tabId === 'number') ownTabIds.add(tabId);
+        }
+      });
+    } catch (e) {
+      /* 读不回来就只认这次运行里开的页 */
+    }
+  }
 
   /** 只记状态，不记口令。 */
   function setStatus(state, detail) {
@@ -148,7 +192,7 @@
     // 关页是一条流水的最后一站：先记下来，再动手关。
     if (id !== undefined && id !== null) postTrace(id, '关页', '');
     if (tabId === null || tabId === undefined) return;
-    ownTabIds.delete(tabId);
+    forgetOwnTab(tabId);
     try {
       chrome.tabs.remove(tabId);
     } catch (e) {
@@ -236,7 +280,7 @@
         return;
       }
       // 先记下这页是本扩展开的：关浏览器时只认这些编号。
-      ownTabIds.add(tab.id);
+      addOwnTab(tab.id);
       const cur = asks.get(String(job.id));
       if (!cur) {
         closeTab(tab.id, job.id);
@@ -250,6 +294,12 @@
   /** content script 用 runtime.sendMessage 回 progress/trace/plan/answer/error，按编号转给本机。 */
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
+    // 换新代码页（reload.js）重载前垫的空白页是它自己开的：把编号记进来，关浏览器时算本扩展的页。
+    if (msg.type === 'own-tab') {
+      const fromSender = sender && sender.tab ? sender.tab.id : undefined;
+      addOwnTab(typeof fromSender === 'number' ? fromSender : msg.tabId);
+      return;
+    }
     if (
       msg.type !== 'progress' &&
       msg.type !== 'trace' &&
@@ -318,7 +368,7 @@
   }
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
-    ownTabIds.delete(tabId);
+    forgetOwnTab(tabId);
     for (const [id, ask] of asks) {
       if (ask.tabId !== tabId) continue;
       if (ask.cleaning) {
@@ -481,7 +531,7 @@
     }
     asks.clear();
     for (const tabId of tabIds) {
-      ownTabIds.delete(tabId);
+      forgetOwnTab(tabId);
       try {
         chrome.tabs.remove(tabId);
       } catch (e) {
@@ -640,5 +690,7 @@
   } else {
     setStatus('unpaired', '没找到 src/bootstrap.js 里的配对信息');
   }
+  // 后台被回收重启时先把上次记下的自己开的页读回来，再连连接器。
+  loadOwnTabs();
   startBridge();
 })();

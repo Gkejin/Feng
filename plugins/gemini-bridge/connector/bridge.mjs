@@ -1000,7 +1000,7 @@ export async function createBridge(options) {
 
   async function close() {
     if (disposed) return;
-    // 连接器要退了：风起的 Chrome 手上又没题，顺手让扩展关掉，别留着占内存（扩展只关空白页和题目页）。
+    // 连接器要退了：风起的 Chrome 手上又没题，顺手让扩展关掉，别留着占内存（扩展只关它自己开的页，用户的页一页不碰）。
     // 走和空闲关同一条路：先核 isOurs（只看标记文件会去关别人的 Chrome），回执按 closeRequestId 认；
     // 扩展没连上就走进程级兜底。
     if (browser !== null && !hasActiveJobs()) {

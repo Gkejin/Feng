@@ -1,5 +1,6 @@
 /*
  * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器（只关本扩展自己开的页）、
+ * 自己开的页记进 storage.session（后台被回收重启后还认得）、换新代码垫的页算自己开的、
  * 用完删会话的收尾（每种结局都报 cleanup-done）、题目页带 #feng-job、断线丢题。
  * chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
  */
@@ -23,6 +24,8 @@ function loadWorker(opts = {}) {
   let reloads = 0;
   let windows = opts.windows ?? [{ id: 1, tabs: [{ id: 5, url: 'chrome://newtab/' }] }];
   const sockets = [];
+  // chrome.storage.session 的假实现：后台被回收重启后这份还在，浏览器会话结束才清。
+  const sessionStore = opts.ownTabs ? { ownTabIds: [...opts.ownTabs] } : {};
 
   class FakeWebSocket {
     constructor(url) {
@@ -80,7 +83,15 @@ function loadWorker(opts = {}) {
           reloads += 1;
         },
       },
-      storage: { local: { set: () => undefined, get: (keys, cb) => cb && cb({}) } },
+      storage: {
+        local: { set: () => undefined, get: (keys, cb) => cb && cb({}) },
+        session: {
+          set: (obj) => {
+            Object.assign(sessionStore, obj);
+          },
+          get: (key, cb) => cb && cb({ [key]: sessionStore[key] }),
+        },
+      },
       alarms: { create: () => undefined, onAlarm: { addListener: on('alarm') } },
       windows: {
         getAll: (info, cb) => cb(windows),
@@ -116,6 +127,9 @@ function loadWorker(opts = {}) {
     removedTabs,
     removedWindows,
     reloads: () => reloads,
+    /** storage.session 里记下的自己开的页：后台重启后靠它认回。 */
+    ownTabsInStorage: () =>
+      Array.isArray(sessionStore.ownTabIds) ? [...sessionStore.ownTabIds] : [],
     setWindows(next) {
       windows = next;
     },
@@ -359,5 +373,47 @@ describe('Gemini service worker：用完关浏览器', () => {
       userTabs: 0,
     });
     expect(h.removedWindows).toEqual([1, 2]);
+  });
+
+  it('后台被回收重启：从 storage.session 读回自己开的题页，关浏览器时照样认得、把窗口关掉', async () => {
+    // 上一轮后台开题页 42 时记下的；后台被回收后内存里的集合没了，只剩这份。
+    const h = await ready({
+      build: '1.0.0.9',
+      ownTabs: [42],
+      windows: [{ id: 1, tabs: [{ id: 42, url: 'https://gemini.google.com/app#feng-job' }] }],
+    });
+    expect(h.ownTabsInStorage()).toEqual([42]);
+    h.fromBridge({ type: 'close-browser', id: 'close-6' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-6',
+      closed: true,
+      userTabs: 0,
+    });
+    expect(h.removedWindows).toEqual([1]);
+  });
+
+  it('换新代码垫的空白页：reload.js 报上编号后算本扩展的页，关浏览器时一起关掉', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    // reload.js 垫完空白页（编号 99）再重载，重载前把编号报给后台。
+    h.fromPage({ type: 'own-tab', tabId: 99 }, 99);
+    expect(h.ownTabsInStorage()).toEqual([99]);
+    h.setWindows([{ id: 1, tabs: [{ id: 99, url: 'chrome://newtab/' }] }]);
+    h.fromBridge({ type: 'close-browser', id: 'close-7' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-7',
+      closed: true,
+      userTabs: 0,
+    });
+    expect(h.removedWindows).toEqual([1]);
+  });
+
+  it('自己开的页记进 storage.session，关掉后删掉', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'p-1', prompt: '问一句', deleteChat: false });
+    await settle();
+    expect(h.ownTabsInStorage()).toEqual([42]);
+    h.fromPage({ type: 'answer', id: 'p-1', text: '答', links: [] });
+    expect(h.removedTabs).toEqual([42]);
+    expect(h.ownTabsInStorage()).toEqual([]);
   });
 });
