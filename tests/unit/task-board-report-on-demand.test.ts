@@ -28,6 +28,7 @@ interface Receipt {
   error: string;
   kind?: string;
   report?: unknown;
+  delivered?: boolean;
 }
 interface StatePayload {
   state: {
@@ -239,6 +240,50 @@ describe('任务中心报告全文按需取', () => {
     expect(receipt).toMatchObject({ requestId: 'r-bad', action: 'report', ok: false });
     expect(receipt.error).toContain('kind');
     expect('report' in receipt).toBe(false);
+  });
+
+  it('report 全文只在回执发出那一次状态里，之后的广播只留回执不带全文', () => {
+    const h = setupServer();
+    const before = JSON.stringify(h.states.at(-1)!.state).length;
+    h.command({
+      op: 'center',
+      action: 'report',
+      requestId: 'once',
+      actor: {},
+      input: { kind: 'handoff' },
+    });
+    const first = h.states.at(-1)!;
+    const full = first.state.center.lastResult.report as string;
+    expect(full).toContain('# 全部任务汇总');
+    expect(first.state.center.results['once']!.report).toBe(full);
+    const withFull = JSON.stringify(first.state).length;
+
+    // 再触发一次状态广播：同一条回执还在，但全文已经不在 lastResult 和 results 槽里。
+    h.command({ op: 'state' });
+    const next = h.states.at(-1)!;
+    const receipt = next.state.center.results['once']!;
+    expect(receipt).toMatchObject({
+      requestId: 'once',
+      action: 'report',
+      ok: true,
+      kind: 'handoff',
+      delivered: true,
+    });
+    expect('report' in receipt).toBe(false);
+    const last = next.state.center.lastResult;
+    expect(last).toMatchObject({
+      requestId: 'once',
+      action: 'report',
+      ok: true,
+      kind: 'handoff',
+      delivered: true,
+    });
+    expect('report' in last).toBe(false);
+
+    // 长度回到导出前的量级：省下的正是那份全文，只多出一条十几字节的回执。
+    const after = JSON.stringify(next.state).length;
+    expect(withFull - after).toBeGreaterThanOrEqual(full.length);
+    expect(after).toBeLessThan(before + 300);
   });
 
   it('并发按 requestId 各取回自己的回执', () => {

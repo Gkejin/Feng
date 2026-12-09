@@ -187,6 +187,8 @@ export default async function apply(ctx, resources) {
    * 分槽，调用方（命令行、MCP）才认得到自己这次的结果，不会把别人的成功当成自己领上了。
    */
   const receipts = new Map();
+  /** 刚发出去的 report 回执：全文只在这一次广播里带，广播完换成不带全文的回执。 */
+  const reportReceiptsToSlim = new Set();
 
   /** 把这条命令的回执按编号留下，超过上限先丢最早的。 */
   function rememberReceipt(result) {
@@ -198,6 +200,16 @@ export default async function apply(ctx, resources) {
       if (oldest.done === true) break;
       receipts.delete(oldest.value);
     }
+  }
+
+  /** report 全文只发一次：把广播过的回执换成不带全文的副本，已经发出的那份状态载荷不受影响。 */
+  function slimDeliveredReport(receipt) {
+    if (!isRecord(receipt) || receipt['report'] === undefined) return;
+    const delivered = { ...receipt, delivered: true };
+    delete delivered['report'];
+    if (lastResult === receipt) lastResult = delivered;
+    const requestId = str(receipt['requestId']);
+    if (requestId !== '' && receipts.get(requestId) === receipt) receipts.set(requestId, delivered);
   }
   const center = createCenterService({
     store: storeOf(ctx),
@@ -317,6 +329,9 @@ export default async function apply(ctx, resources) {
         handoff: lastHandoff,
       },
     });
+    // report 全文只在这一次广播里带：发完换成不带全文的回执，之后的心跳不再重复这份大文本。
+    for (const receipt of reportReceiptsToSlim) slimDeliveredReport(receipt);
+    reportReceiptsToSlim.clear();
     // 每次发状态都按最新的活重挂看门狗：领了活才挂、活都结了当场清掉。
     armWatch(view);
   }
@@ -546,6 +561,7 @@ export default async function apply(ctx, resources) {
         ...(report === undefined ? {} : { kind, report }),
       };
       rememberReceipt(lastResult);
+      if (report !== undefined) reportReceiptsToSlim.add(lastResult);
       return;
     } else if (action === 'release') {
       // 界面「接着派」：清掉停下留的停住记号；状态机的 release 只放用户角色，经放回排队那条路进来。
