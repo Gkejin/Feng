@@ -79,16 +79,16 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/first-run-memory-choice.spec.ts": {
-      "result": "没过",
-      "fingerprint": "722d550b95a844ba",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "bd9f2ce4884e1fbc",
+      "at": "2026-12-09T21:59:42.687Z",
+      "commit": "00319fefccde"
     },
     "tests/e2e/first-run-own-memory.spec.ts": {
-      "result": "没过",
-      "fingerprint": "0e3f19993304f089",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "0dcc48afbcdd1c38",
+      "at": "2026-12-09T21:59:42.687Z",
+      "commit": "00319fefccde"
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
@@ -127,10 +127,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m11-memory.spec.ts": {
-      "result": "没过",
-      "fingerprint": "41a539a8b82cb4ce",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "6e93765f4feb9039",
+      "at": "2026-12-09T21:59:42.687Z",
+      "commit": "00319fefccde"
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
@@ -391,10 +391,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/o6d-first-run.spec.ts": {
-      "result": "没过",
-      "fingerprint": "a402a50d34d85175",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "f47b76a3e334e31b",
+      "at": "2026-12-09T21:59:42.687Z",
+      "commit": "00319fefccde"
     },
     "tests/e2e/plugin-control-validation.spec.ts": {
       "result": "过",

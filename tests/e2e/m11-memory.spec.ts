@@ -111,6 +111,14 @@ test('M11 假成员写入打码落盘，撤销回到上一版', async () => {
           installed: false,
           selected: false,
         },
+        // 7a317ee 起记忆同步也能写进 Antigravity。
+        {
+          id: 'antigravity',
+          label: 'Antigravity（桌面端和命令行）',
+          path: expect.any(String),
+          installed: false,
+          selected: false,
+        },
         { id: 'feng', label: '风', path: '', installed: true, selected: false },
       ]);
 

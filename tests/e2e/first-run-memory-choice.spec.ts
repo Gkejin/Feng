@@ -53,8 +53,10 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
       await expect
         .poll(() => (existsSync(mine) ? readdirSync(mine) : []))
         .toEqual(
+          // 核心记忆在「记忆/通用记忆.md」（78938d3 起不再放最外层），空白模板还带 git 仓库。
           expect.arrayContaining([
-            '通用记忆.md',
+            '.git',
+            '.gitignore',
             '记忆',
             '经验',
             '技能',
@@ -73,6 +75,7 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
         .toBe(true);
       const values = (await page.evaluate(() => window.fengApp.getSettings())).values;
       expect(same(values['memory.rulesPath'], mine)).toBe(true);
+      expect(existsSync(join(mine, '记忆', '通用记忆.md'))).toBe(true);
       expect(same(values['knowledge.directory'], mine)).toBe(true);
       // 空白模板只有骨架，带进对话没用，不打开「新对话带上规则」。
       expect(values['memory.loadRules']).not.toBe(true);
@@ -148,7 +151,7 @@ test('选自己已有的记忆文件夹：小卡能收起，取消不报错，�
       expect(same(values['memory.rulesPath'], own)).toBe(true);
       expect(same(values['knowledge.directory'], own)).toBe(true);
       expect(values['memory.loadRules']).not.toBe(true);
-      expect(existsSync(join(mine, '通用记忆.md'))).toBe(true);
+      expect(existsSync(join(mine, '记忆', '通用记忆.md'))).toBe(true);
     } finally {
       await launched.electronApp.close();
     }

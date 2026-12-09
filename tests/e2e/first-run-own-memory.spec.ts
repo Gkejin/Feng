@@ -128,6 +128,30 @@ test('带着自己数据的新用户：第一次打开就接上「我的」，�
 
       // 派活给成员：新对话的第一条带着「我的」通用记忆；同一条对话接着派的活不再带一遍。
       const logFile = join(dataDir, '假成员收到的话.jsonl');
+      // 386172f 起点名的成员要在派活规则的名单里才派：先把假成员登记进去。
+      await page.evaluate(async () => {
+        await (
+          window as unknown as {
+            fengApp: { dispatchRulesCommand(value: Record<string, unknown>): Promise<unknown> };
+          }
+        ).fengApp.dispatchRulesCommand({
+          op: 'set',
+          data: {
+            members: [
+              {
+                memberId: 'fake-member',
+                enabled: true,
+                tags: [],
+                // 第一件派出去后还算在跑、占着名额：上限 1 时同一条对话的第二件会排队，名额给够。
+                maxConcurrent: 4,
+                keepSession: true,
+                modelSelectable: false,
+              },
+            ],
+            defaultMemberOrder: ['fake-member'],
+          },
+        });
+      });
       const dispatchTask = async (taskId: string, text: string): Promise<void> => {
         await page.evaluate(
           async (payload) => {
