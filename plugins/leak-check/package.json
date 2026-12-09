@@ -8,6 +8,7 @@
     "id": "leak-check",
     "title": "卸载检查（开发用）",
     "summary": "查插件卸载后有没有留下进程、端口和文件，只给验收用。",
+    "category": "开发用",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

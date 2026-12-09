@@ -95,6 +95,7 @@ describe('pluginCatalog', () => {
       optional?: string[];
       client?: string;
       summary?: string;
+      category?: string;
     } = {},
   ) {
     return {
@@ -106,6 +107,7 @@ describe('pluginCatalog', () => {
       requires: overrides.requires ?? [],
       ...(overrides.optional === undefined ? {} : { optional: overrides.optional }),
       ...(overrides.summary === undefined ? {} : { summary: overrides.summary }),
+      ...(overrides.category === undefined ? {} : { category: overrides.category }),
       slots: [],
       permissions: [],
     };
@@ -170,6 +172,27 @@ describe('pluginCatalog', () => {
   it('清单没写 summary 时那行没有 summary 这个键', () => {
     const entry = pluginCatalog([manifest('groups')])[0];
     expect(entry).not.toHaveProperty('summary');
+    expect(entry).toEqual({ pluginId: 'groups', title: 'groups 插件', requires: [] });
+  });
+
+  it('清单写了 category 时目录那行带上同一个分类', () => {
+    const manifests = [
+      manifest('memory', { category: '工作台' }),
+      manifest('groups', { category: '成员' }),
+    ];
+    const entries = pluginCatalog(manifests);
+    expect(entries[0]).toEqual({
+      pluginId: 'memory',
+      title: 'memory 插件',
+      category: '工作台',
+      requires: [],
+    });
+    expect(entries[1]?.category).toBe('成员');
+  });
+
+  it('清单没写 category 时那行没有 category 这个键', () => {
+    const entry = pluginCatalog([manifest('groups')])[0];
+    expect(entry).not.toHaveProperty('category');
     expect(entry).toEqual({ pluginId: 'groups', title: 'groups 插件', requires: [] });
   });
 });

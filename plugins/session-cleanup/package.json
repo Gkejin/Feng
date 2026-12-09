@@ -9,6 +9,7 @@
     "id": "session-cleanup",
     "title": "清理帮手对话",
     "summary": "每天自动清掉风和 Marvis 留下的帮手对话，也能一条条删。",
+    "category": "维护",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],

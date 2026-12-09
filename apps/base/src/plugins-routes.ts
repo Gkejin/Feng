@@ -77,7 +77,7 @@ export function resolvePluginClientFile(
   return withinDir(sourceRoot, sourceFile) ? sourceFile : null;
 }
 
-/** 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。清单写了 summary 就带上一句说明，没写就没有 summary 这个键。 */
+/** 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。清单写了 summary 就带上一句说明，没写就没有 summary 这个键；清单写了 category 就带上分类，没写就没有 category 这个键。 */
 export function pluginCatalog(manifests: readonly PluginManifest[]): PluginCatalogEntry[] {
   const providesOf = new Map<string, readonly string[]>(
     manifests.map((manifest) => [manifest.id, manifest.provides]),
@@ -106,6 +106,9 @@ export function pluginCatalog(manifests: readonly PluginManifest[]): PluginCatal
       ...(manifest.summary === undefined || manifest.summary === ''
         ? {}
         : { summary: manifest.summary }),
+      ...(manifest.category === undefined || manifest.category === ''
+        ? {}
+        : { category: manifest.category }),
     };
   });
 }

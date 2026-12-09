@@ -8,6 +8,7 @@
     "id": "magpie-agent",
     "title": "Magpie 换模型",
     "summary": "自动配好 Magpie，用它给风换模型，还能把资料库接给它。",
+    "category": "接外部服务",
     "description": "在风的家里写好 Magpie 能导入的智能体插件，导入后能在 Magpie 里给风换模型",
     "server": "server/index.mjs",
     "client": "client/index.mjs",

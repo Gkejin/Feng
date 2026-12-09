@@ -13,6 +13,7 @@
     "id": "member-antigravity",
     "title": "Antigravity 成员",
     "summary": "把 Antigravity 当成员干活，删对话时顺手清掉旧记录。",
+    "category": "成员",
     "server": "server/index.mjs",
     "provides": [
       "service"

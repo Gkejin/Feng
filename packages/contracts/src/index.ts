@@ -1014,6 +1014,8 @@ export interface PluginCatalogEntry {
   readonly title: string;
   /** 设置页插件列表名字下面那句说明；插件清单没写就没有这个键。 */
   readonly summary?: string;
+  /** 插件中心的分类；插件清单没写就没有这个键，界面归「其他」。 */
+  readonly category?: string;
   /** 它硬依赖的别的插件编号：去重、不含自己。 */
   readonly requires: readonly string[];
 }

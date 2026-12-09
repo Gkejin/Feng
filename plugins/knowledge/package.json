@@ -9,6 +9,7 @@
     "id": "knowledge",
     "title": "资料库",
     "summary": "把你的笔记变成能搜的资料库，聊天时能查、能搜图。",
+    "category": "工作台",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

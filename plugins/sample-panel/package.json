@@ -8,6 +8,7 @@
     "id": "sample-panel",
     "title": "示例面板（开发用）",
     "summary": "给开发者验插件装卸、热更新有没有残留。",
+    "category": "开发用",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [
