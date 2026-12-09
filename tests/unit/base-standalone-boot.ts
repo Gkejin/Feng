@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -158,5 +158,31 @@ export async function stopBase(base: BaseProcess): Promise<number | null> {
   } else {
     base.child.kill('SIGTERM');
   }
-  return await base.exited;
+  const stopTimeoutMs = 5000;
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = Symbol('timedOut');
+  const result = await Promise.race([
+    base.exited,
+    new Promise<typeof timedOut>((resolve) => {
+      timer = setTimeout(() => resolve(timedOut), stopTimeoutMs);
+    }),
+  ]);
+  if (timer !== undefined) clearTimeout(timer);
+  if (result !== timedOut) return result;
+  // 5 秒没退：按进程树强杀，不留在后台。
+  const pid = base.child.pid;
+  if (pid !== undefined) {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } else {
+      base.child.kill('SIGKILL');
+    }
+  }
+  return await Promise.race([
+    base.exited,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000).unref()),
+  ]);
 }
