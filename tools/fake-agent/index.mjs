@@ -116,11 +116,15 @@ async function spawnGrandchild() {
   if (typeof pidFile !== 'string' || pidFile === '') {
     return;
   }
-  const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
+  const grandchild = spawn(
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000)'],
+    {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    },
+  );
   mkdirSync(dirname(pidFile), { recursive: true });
   writeFileSync(pidFile, JSON.stringify({ grand: grandchild.pid ?? null }), 'utf8');
   grandchild.unref();

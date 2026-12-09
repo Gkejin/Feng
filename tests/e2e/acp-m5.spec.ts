@@ -180,6 +180,15 @@ test('假成员的孙进程在父进程被杀后由作业对象清掉', async ()
     await acpCommand(page, 'kill-parent', { sessionId: 'acp-grand' });
     await expect.poll(inspect, { timeout: 10000 }).toBe('GONE');
   } finally {
+    // 兜底：断言失败时孙进程可能还活着，读 pidFile 强杀
+    try {
+      const leftover = (JSON.parse(readFileSync(pidFile, 'utf8')) as { grand?: number }).grand;
+      if (typeof leftover === 'number' && leftover > 0) {
+        process.kill(leftover);
+      }
+    } catch {
+      // 已退出或文件不存在
+    }
     await electronApp.close();
   }
 });
