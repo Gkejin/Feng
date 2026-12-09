@@ -573,11 +573,11 @@ describe('空回复处理', () => {
     ).toHaveLength(0);
   });
 
-  it('连续两次空回复才催，error 空回复也照此处理', async () => {
+  it('连续四次空回复才催，error 空回复也照此处理', async () => {
     let calls = 0;
     const streamFn: StreamFn = () => {
       calls += 1;
-      const empty = calls <= 3;
+      const empty = calls <= 5;
       const final = empty
         ? blank('error')
         : message({ content: [{ type: 'text', text: '真正结果' }] });
@@ -597,11 +597,11 @@ describe('空回复处理', () => {
     );
 
     expect(code).toBe(0);
-    expect(calls).toBe(4);
-    // 连着第几次空回复就等多久：重发两次、催一次，等待一次比一次长。
-    expect(waits).toEqual([2_000, 4_000, 8_000]);
+    expect(calls).toBe(6);
+    // 连着第几次空回复就等多久：重发四次、催一次，等待一次比一次长，最长 20 秒。
+    expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 20_000]);
     const events = lines.map(parseLog);
-    expect(events.filter((event) => event.type === 'retry')).toHaveLength(2);
+    expect(events.filter((event) => event.type === 'retry')).toHaveLength(4);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
     expect(events.find(isNudgeEvent)?.reason).toContain('空回复');
   });
@@ -644,7 +644,7 @@ describe('空回复处理', () => {
     let calls = 0;
     const streamFn: StreamFn = () => {
       calls += 1;
-      return streamOf(calls % 4 === 0 ? toolProgress() : blank());
+      return streamOf(calls % 6 === 0 ? toolProgress() : blank());
     };
     const lines: string[] = [];
     const waits: number[] = [];
@@ -661,12 +661,12 @@ describe('空回复处理', () => {
     );
 
     expect(code).toBe(1);
-    // 每段连着 3 次失败、有了进展退一格：净涨 2，攒满 12 次要到第 6 段，第 23 次回复触发上限。
-    expect(calls).toBe(23);
+    // 每段连着 5 次失败（原样重发 4 次、催 1 次）、有了进展退一格：净涨 4，攒满 12 次要到第 3 段，第 17 次回复触发上限。
+    expect(calls).toBe(17);
     const events = lines.map(parseLog);
     expect(events.filter((event) => event.type === 'retry')).toHaveLength(12);
-    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(5);
-    expect(waits).toHaveLength(17);
+    expect(events.filter((event) => event.type === 'nudge')).toHaveLength(2);
+    expect(waits).toHaveLength(14);
     expect(Math.max(...waits)).toBeLessThanOrEqual(20_000);
     expect(events.find(isEmptyReplyLimitEvent)?.reason).toContain('空回复太多');
     expect(readdirSync(sessionsDir)).toHaveLength(1);
