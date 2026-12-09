@@ -1,5 +1,5 @@
 // 覆盖：全部
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -48,11 +48,23 @@ async function runShot(
       },
     );
     let stdout = '';
+    // 30 秒没跑完就杀整棵进程树并报错，不留截图器在后台
+    const timer = setTimeout(() => {
+      if (child.pid !== undefined) {
+        spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+      }
+      child.kill();
+      reject(new Error('截图器超过 30 秒没跑完，已结束进程树'));
+    }, 30_000);
     child.stdout.on('data', (chunk: Buffer) => {
       stdout += chunk.toString();
     });
-    child.on('error', reject);
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
     child.on('close', (code) => {
+      clearTimeout(timer);
       resolve({ code: code ?? -1, stdout });
     });
   });
