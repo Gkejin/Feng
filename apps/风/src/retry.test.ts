@@ -74,16 +74,60 @@ describe('限流与服务端出错先等再重试', () => {
     expect(retryWaitMsOf(broken, 6)).toBe(MAX_RATE_LIMIT_WAIT_MS);
   });
 
-  it('上游要等超过 60 秒的不等，退回原来的空回复处理', () => {
+  it('上游要等超过 60 秒的不等，算额度用完直接放弃', () => {
     const tooLong = assistantMessage({
       errorMessage: '429 rate limited; Server requested 120s retry delay (max: 60s)',
     });
     expect(retryWaitMsOf(tooLong)).toBeUndefined();
 
     const state = counters();
-    expect(planTurn(tooLong, state)).toEqual({ kind: 'retry', reason: 'empty-reply' });
-    expect(state.emptyRetries).toBe(1);
-    expect(state.waitRetries).toBe(0);
+    expect(planTurn(tooLong, state)).toEqual({ kind: 'give-up', reason: 'quota-exhausted' });
+    expect(state.emptyRetries).toBe(0);
+    expect(state.total).toBe(0);
+  });
+
+  it('限流等满次数后直接放弃，不再退回空回复那套', () => {
+    const limited = assistantMessage({ errorMessage: '503 Service Unavailable' });
+    const state = counters();
+    expect(planTurn(limited, state).kind).toBe('retry');
+    expect(planTurn(limited, state).kind).toBe('retry');
+    expect(planTurn(limited, state)).toEqual({ kind: 'give-up', reason: 'rate-limited' });
+    expect(state.emptyRetries).toBe(0);
+    expect(state.nudges).toBe(0);
+  });
+});
+
+describe('额度用完和连不上模型', () => {
+  it('额度类报错直接放弃，不重发也不催', () => {
+    for (const errorMessage of [
+      'RESOURCE_EXHAUSTED: Quota exceeded for model',
+      'You have reached your usage limit',
+      'insufficient_quota',
+      '账户余额不足',
+      '本月额度已用完',
+    ]) {
+      const turn = assistantMessage({ errorMessage });
+      expect(classifyTurn(turn)).toBe('quota-exhausted');
+      const state = counters();
+      expect(planTurn(turn, state)).toEqual({ kind: 'give-up', reason: 'quota-exhausted' });
+      expect(state.total).toBe(0);
+    }
+  });
+
+  it('连不上模型先有限退避，满次数后放弃', () => {
+    const turn = assistantMessage({
+      errorMessage: 'fetch failed: connect ECONNREFUSED 127.0.0.1:443',
+    });
+    expect(classifyTurn(turn)).toBe('unreachable');
+    const state = counters();
+    expect(planTurn(turn, state)).toEqual({ kind: 'retry', reason: 'rate-limited', waitMs: 1_000 });
+    expect(planTurn(turn, state)).toEqual({ kind: 'retry', reason: 'rate-limited', waitMs: 2_000 });
+    expect(planTurn(turn, state)).toEqual({ kind: 'give-up', reason: 'unreachable' });
+  });
+
+  it('思考吃光输出额度不算额度用完', () => {
+    const turn = assistantMessage({ errorMessage: 'empty reply: reasoning used the output 额度' });
+    expect(classifyTurn(turn)).toBe('reasoning-budget');
   });
 });
 

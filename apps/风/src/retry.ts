@@ -21,7 +21,11 @@ export type FailureKind =
   /** 限流（429）或服务端出错（5xx）：要按 retry-after 等一等再重发。 */
   | 'rate-limited'
   /** 中途断了：上游回 error，但已经吐出半截正文。 */
-  | 'interrupted';
+  | 'interrupted'
+  /** 模型额度用完：再发也是一样，直接放弃。 */
+  | 'quota-exhausted'
+  /** 连不上模型（拒绝连接、找不到地址、连接被断、超时）：有限退避后放弃。 */
+  | 'unreachable';
 export type TurnKind = FailureKind | 'progress' | undefined;
 
 /**
@@ -48,7 +52,19 @@ export type TurnAction =
   | { kind: 'retry'; reason: 'empty-reply' | 'rate-limited'; waitMs?: number }
   | { kind: 'nudge'; reason: FailureKind; text: string }
   | { kind: 'progress' }
-  | { kind: 'give-up'; reason: 'total-limit' | 'nudge-limit' | 'error' };
+  | {
+      kind: 'give-up';
+      reason:
+        | 'total-limit'
+        | 'nudge-limit'
+        | 'error'
+        /** 额度用完（含 429 且上游要等超过上限）。 */
+        | 'quota-exhausted'
+        /** 连不上模型，退避满次数。 */
+        | 'unreachable'
+        /** 限流或服务端出错，等满次数还是不行。 */
+        | 'rate-limited';
+    };
 
 interface AssistantTurn {
   stopReason?: string;
@@ -103,6 +119,24 @@ export function isRateLimitedError(message: AgentMessage | undefined): boolean {
     );
   }
   return true;
+}
+
+/** 上游报的是额度用完：再发也是一样，不能当空回复原样重发。 */
+export function isQuotaError(message: AgentMessage | undefined): boolean {
+  const turn = asTurn(message);
+  if (turn?.stopReason !== 'error') return false;
+  return /RESOURCE_EXHAUSTED|usage.?limit|insufficient_quota|quota|余额不足|额度/iu.test(
+    turn.errorMessage ?? '',
+  );
+}
+
+/** 连不上模型：网络层的报错，不是模型没回话。 */
+export function isUnreachableError(message: AgentMessage | undefined): boolean {
+  const turn = asTurn(message);
+  if (turn?.stopReason !== 'error') return false;
+  return /ECONNREFUSED|ENOTFOUND|ECONNRESET|ETIMEDOUT|fetch failed|connection error/iu.test(
+    turn.errorMessage ?? '',
+  );
 }
 
 /** 上游给的等待时长：retry-after 头、或「Server requested 12s retry delay」这类原文。 */
@@ -160,7 +194,10 @@ export function classifyTurn(message: AgentMessage | undefined): TurnKind {
   if (isReasoningBudgetError(message)) return 'reasoning-budget';
   // 任务卡：没有文字也没有工具调用时，不管 stopReason 是 stop 还是 error，都先按空回复处理。
   if (turn.stopReason === 'aborted') return 'aborted';
-  // 唯一的例外：上游回 429 或 5xx，先按 retry-after 等一等再重试，不原样白烧额度。
+  // 例外：额度用完直接放弃；连不上模型有限退避；上游回 429 或 5xx 先按 retry-after 等一等。
+  // 都不能当空回复原样重发加催促，白烧额度还把真实原因盖掉。
+  if (isQuotaError(message)) return 'quota-exhausted';
+  if (isUnreachableError(message)) return 'unreachable';
   if (isRateLimitedError(message)) return 'rate-limited';
   return 'empty-reply';
 }
@@ -213,7 +250,7 @@ function planEmptyReply(
 /**
  * 决定一条失败消息之后怎么办：
  * 空回复先原样重来两次，再催；思考超额度/超时沿用上一轮的催促话术；
- * 限流、服务端出错按 retry-after 先等再重发，等太久就退回空回复那套处理；
+ * 额度用完直接放弃；限流、服务端出错、连不上模型按 retry-after 或退避先等再重发，等满次数或要等太久就放弃；
  * 中途断了（有半截正文）催一句接着说完，计入催促次数。
  * 所有次数都记在同一个 counters 里，有进展就清零连续部分。
  */
@@ -230,18 +267,24 @@ export function planTurn(message: AgentMessage | undefined, counters: TurnCounte
   const totalLimit = counters.totalLimit ?? 12;
   const waitRetryLimit = counters.waitRetryLimit ?? 2;
 
+  // 额度用完：再发也是一样，马上停手，把真实报错交给收尾写进卡住原因。
+  if (kind === 'quota-exhausted') return { kind: 'give-up', reason: 'quota-exhausted' };
+
   if (counters.total >= totalLimit) return { kind: 'give-up', reason: 'total-limit' };
 
-  // 限流、服务端出错：先按 retry-after 等一等再重发，不占空回复的重试名额。
-  // 上游要等超过 60 秒、或已经等满次数，就退回空回复那套处理，别在这儿一直空等。
-  if (kind === 'rate-limited') {
+  // 限流、服务端出错、连不上模型：先按 retry-after 或退避等一等再重发，不占空回复的重试名额。
+  // 上游要等超过 60 秒算额度用完；等满次数还不行就放弃，不再退回空回复那套白重试。
+  if (kind === 'rate-limited' || kind === 'unreachable') {
     const waited = counters.waitRetries ?? 0;
     const waitMs = retryWaitMsOf(message, waited);
-    if (waitMs !== undefined && waited < waitRetryLimit) {
+    if (waitMs === undefined) {
+      return { kind: 'give-up', reason: kind === 'rate-limited' ? 'quota-exhausted' : kind };
+    }
+    if (waited < waitRetryLimit) {
       countRetry(counters, 'wait');
       return { kind: 'retry', reason: 'rate-limited', waitMs };
     }
-    return planEmptyReply(counters, emptyRetryLimit, nudgeLimit);
+    return { kind: 'give-up', reason: kind };
   }
 
   // 中途断了、已经吐出半截正文：催一句接着说完，计入现有的催促次数上限。
