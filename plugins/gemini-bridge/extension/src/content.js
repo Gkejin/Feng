@@ -141,6 +141,8 @@
 
   let busy = false;
   let currentId = null;
+  // 刚收尾完的那一件：3 秒回执兜底会把同一件重投一次，记着它，别在同一页上再跑一遍、再删一次。
+  let doneId = null;
 
   /** 只认真正的站点变化；Gemini 发题后从 /app 变成 /app/<id> 是正常 SPA 跳址，不算 page-changed。 */
   function onGeminiPage() {
@@ -180,7 +182,6 @@
   function fail(id, reason) {
     trace(id, '报错', '原因=' + reason);
     post({ type: 'error', id: id, reason: reason });
-    reset(id);
   }
 
   function sleep(ms) {
@@ -893,6 +894,8 @@
   // 网页删完紧跟着发的一条（刷新这条会话的后台任务），照着一起发；它失败不影响删除结果。
   const CHAT_TASKS_RPC = 'qWymEb';
   const DELETE_TIMEOUT_MS = 15000;
+  // 发题后地址从 /app 换成 /app/<会话号> 是页面自己跳的：这么多次、每次 200ms 地等它换过来（最多 5 秒）。
+  const CONVERSATION_WAIT_TRIES = 25;
 
   /** 地址是 /app/<会话号>（多账号时前面带 /u/<序号>）：这一轮真开出了会话，才有东西可删。 */
   function conversationPath() {
@@ -913,11 +916,35 @@
   /**
    * 看 batchexecute 的回话：这条 RPC 回了字符串结果算成（'ok'），回 null 带错误码算被拒（'error'），
    * 回话里压根没有这条算看不懂（'unknown'）。
+   * 回了字符串也可能是错：内层 JSON 里带 er 段（[["er",…]]）就是这条 RPC 报错，别当成功（2026-12-10 t1875 复审）。
    */
   function rpcVerdict(text, rpcid) {
-    const m = new RegExp('\\["wrb\\.fr","' + rpcid + '",(null|")').exec(String(text || ''));
+    const re = new RegExp('\\["wrb\\.fr","' + rpcid + '",\\s*(null|"(?:[^"\\\\]|\\\\.)*")');
+    const m = re.exec(String(text || ''));
     if (!m) return 'unknown';
-    return m[1] === '"' ? 'ok' : 'error';
+    if (m[1] === 'null') return 'error';
+    let inner;
+    try {
+      inner = JSON.parse(m[1]);
+    } catch (e) {
+      inner = m[1];
+    }
+    return hasErSegment(inner) ? 'error' : 'ok';
+  }
+
+  /** 内层回话里有没有 er 段（[["er",…]]）：Gemini 的 batchexecute 用它表示这条 RPC 出错。 */
+  function hasErSegment(value) {
+    if (value === 'er') return true;
+    if (Array.isArray(value)) {
+      for (const item of value) if (hasErSegment(item)) return true;
+      return false;
+    }
+    if (value && typeof value === 'object') {
+      for (const key of Object.keys(value)) if (hasErSegment(value[key])) return true;
+      return false;
+    }
+    if (typeof value === 'string') return value.indexOf('"er"') >= 0;
+    return false;
   }
 
   /** 在本页发一条 batchexecute，回 { ok, status, text }；超时或网络错抛出。 */
@@ -965,24 +992,40 @@
   }
 
   /**
-   * 删掉这一轮开出的会话：回答已经交回之后才删，删不成只记流水，不影响已经取回的回答。
+   * 删掉这道题自己开出的会话：回答已经交回之后才删，删不成只记流水，不影响已经取回的回答。
+   * 只按发题时记下的那个会话号删，不看收尾那一刻的地址：后台题目页可能已经被导航到用户自己的对话上，
+   * 照当前地址删会删掉用户的会话（2026-12-10 t1875 复审）。
+   * 题没发出去就没什么可删；发出去了没记下会话号记 no-cid；地址已经不是那个会话就不删。
    * 回 { ok, step }，step 是停在哪一步。
    */
-  async function deleteConversation(id) {
-    const path = conversationPath();
-    if (!path) {
-      trace(id, '删会话', '没开出会话，不用删');
+  async function deleteConversation(id, state) {
+    if (!state || state.sent !== true) {
+      trace(id, '删会话', '题没发出去，没开出会话，不用删');
       return { ok: true, step: 'none' };
+    }
+    const own = state.conversation;
+    if (!own) {
+      trace(id, '删会话', '题发出去了，但没记下这道题的会话号，没删');
+      return { ok: false, step: 'no-cid' };
+    }
+    const path = conversationPath();
+    if (!path || path.id !== own.id || path.prefix !== own.prefix) {
+      trace(
+        id,
+        '删会话',
+        '会话已不是这道题的（地址' + (path ? '是别的会话' : '不在会话页上') + '），没删',
+      );
+      return { ok: false, step: 'other-conversation' };
     }
     const at = pageValue('SNlM0e');
     if (at === '') {
       trace(id, '删会话', '页面里没取到删除要用的令牌，没删');
       return { ok: false, step: 'no-token' };
     }
-    const cid = 'c_' + path.id;
+    const cid = 'c_' + own.id;
     let res;
     try {
-      res = await batchExecute(DELETE_CHAT_RPC, [cid], at, path);
+      res = await batchExecute(DELETE_CHAT_RPC, [cid], at, own);
     } catch (e) {
       trace(id, '删会话', '请求没发成（' + ((e && e.name) || '出错') + '），没删');
       return { ok: false, step: 'request' };
@@ -1001,11 +1044,11 @@
       return { ok: false, step: verdict === 'error' ? 'rejected' : 'unknown' };
     }
     try {
-      await batchExecute(CHAT_TASKS_RPC, [cid, [1, null, 0, 1]], at, path);
+      await batchExecute(CHAT_TASKS_RPC, [cid, [1, null, 0, 1]], at, own);
     } catch (e) {
       /* 跟着发的那条失败不影响删除 */
     }
-    trace(id, '删会话', '已删除');
+    trace(id, '删会话', '已提交删除');
     return { ok: true, step: 'done' };
   }
 
@@ -1013,13 +1056,14 @@
    * 收尾：要删会话就先说一声（扩展等删完再关标签页），删完报 cleanup-done。
    * 回答、报错都走这里，进了会话的都删。
    */
-  async function cleanupAfter(id, job) {
+  async function cleanupAfter(id, job, state) {
     if (!job || job.deleteChat !== true) return;
     let outcome = { ok: false, step: 'error' };
     try {
-      outcome = await deleteConversation(id);
+      outcome = await deleteConversation(id, state);
     } catch (e) {
-      trace(id, '删会话', '出错：' + ((e && e.message) || e));
+      // 只记错误名：报错信息里可能带着 f.sid 这类账号会话标识，不进流水（2026-12-10 t1875 复审）。
+      trace(id, '删会话', '出错：' + ((e && e.name) || '出错'));
     }
     post({ type: 'cleanup-done', id: id, ok: outcome.ok, step: outcome.step });
   }
@@ -1068,7 +1112,7 @@
     }
   }
 
-  async function handleAsk(job) {
+  async function handleAsk(job, state) {
     const id = job.id;
     const prompt = typeof job.prompt === 'string' ? job.prompt : '';
     const deep = job.deepResearch === true;
@@ -1152,6 +1196,26 @@
       return answerStarted() || (deep && (!!findPlanCard() || !!findStartResearch()));
     };
 
+    // 题发出去的那一刻记下这道题自己开出的会话号：收尾只删记下的这一个。
+    // 之后页面可能被导航到用户自己的对话上，那时候的地址不能拿来删（2026-12-10 t1875 复审）。
+    // 地址从 /app 换成 /app/<会话号> 是页面自己跳的，所以隔一会儿看一眼；记不下就记不下，宁可不删也不删错。
+    // 只是看一眼，不挡住后面的等回答。
+    const noteConversation = function () {
+      if (state.sent) return;
+      state.sent = true;
+      const watch = async function () {
+        for (let tries = 0; tries < CONVERSATION_WAIT_TRIES; tries++) {
+          const path = conversationPath();
+          if (path) {
+            state.conversation = path;
+            return;
+          }
+          await sleep(200);
+        }
+      };
+      watch().catch(function () {});
+    };
+
     // 后台标签页里第一下「发送」有时不生效（2026-12-09 实测题一直停在输入框里）：
     // 几秒内没发出去、输入框里还留着题，就再点一次，一共最多点三次；题已经不在输入框里就不再点。
     for (let attempt = 2; attempt <= SEND_ATTEMPTS; attempt++) {
@@ -1179,6 +1243,9 @@
       if (byEnter) pressEnter(editor);
       else sendPrompt(editor);
     }
+
+    // 题发出去了：趁地址还是这道题自己的会话，先把会话号记下来。
+    if (promptSent()) noteConversation();
 
     // 深度研究是两段交互：Gemini 先给拟定方案，回传给调用方审核，
     // 收到 plan-action 的 start 才点「开始研究」等最终报告；revise 就把意见发回同一会话等新方案。
@@ -1209,6 +1276,7 @@
         }
         await sleep(200);
       }
+      if (card || legacyStart) noteConversation();
       if (card) {
         const outcome = await reviewPlan(id, card);
         if (!outcome.ok) {
@@ -1229,7 +1297,10 @@
         fail(id, 'rate-limited');
         return;
       }
-      if (answerStarted()) break;
+      if (answerStarted()) {
+        noteConversation();
+        break;
+      }
       await sleep(200);
     }
     trace(
@@ -1354,7 +1425,7 @@
           text: outText,
           links: container ? answerLinks(container) : [],
         });
-        reset(id);
+        // busy 留到收尾结束：这期间同一件被回执兜底重投，也不会在同一页上再跑一遍、再删一次。
         return;
       }
       await sleep(150);
@@ -1396,6 +1467,11 @@
       if (typeof sendResponse === 'function') sendResponse({ ok: true, duplicate: true });
       return;
     }
+    // 已经收尾完的那一件被重投（3 秒回执兜底）：同样回重复，不再跑一遍、不再删一次会话。
+    if (doneId !== null && String(doneId) === String(msg.id)) {
+      if (typeof sendResponse === 'function') sendResponse({ ok: true, duplicate: true });
+      return;
+    }
     if (busy) {
       post({ type: 'error', id: msg.id, reason: 'busy' });
       if (typeof sendResponse === 'function') sendResponse({ ok: true, busy: true });
@@ -1403,18 +1479,26 @@
     }
     busy = true;
     currentId = msg.id;
+    doneId = null;
     pendingPlanAction = null;
+    // 这一件自己的记录：题发出去没有、开出的是哪个会话。收尾只按它删，不看收尾那一刻的地址。
+    const state = { sent: false, conversation: null };
     if (typeof sendResponse === 'function') sendResponse({ ok: true });
-    handleAsk(msg)
+    handleAsk(msg, state)
       .catch(function () {
         fail(msg.id, 'page-changed');
       })
       .then(function () {
         // 回答或报错都已交回：按设置删掉这一轮开出的会话，删完扩展才关标签页。
-        return cleanupAfter(msg.id, msg);
+        return cleanupAfter(msg.id, msg, state);
       })
       .catch(function () {
         post({ type: 'cleanup-done', id: msg.id, ok: false, step: 'error' });
+      })
+      .then(function () {
+        // 收尾做完才放开：这期间同一件重投、别的题来投都按重复/占线回，不会再跑一遍。
+        doneId = msg.id;
+        reset(msg.id);
       });
   });
 })();

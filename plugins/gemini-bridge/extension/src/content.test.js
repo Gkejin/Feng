@@ -204,7 +204,17 @@ function loadContent(opts = {}) {
     visibilityState: 'visible',
     body: root,
     querySelector: (sel) => root.querySelector(sel),
-    querySelectorAll: (sel) => root.querySelectorAll(sel),
+    querySelectorAll: (sel) => {
+      // throwOnScript：收尾时页面读不出来（报错信息里带着地址上的 f.sid），看流水会不会漏它。
+      if (opts.throwOnScript && sel === 'script') {
+        const err = new Error(
+          '页面读取失败（https://gemini.google.com/app/leak111aaa?f.sid=-4242）',
+        );
+        err.name = 'TypeError';
+        throw err;
+      }
+      return root.querySelectorAll(sel);
+    },
     createRange: () => ({ selectNodeContents: () => undefined }),
     execCommand: (cmd, ui, value) => {
       if (opts.typeText && cmd === 'insertText' && holder.editor && typeof value === 'string') {
@@ -295,6 +305,8 @@ function loadContent(opts = {}) {
     editor,
     send,
     posted,
+    // 地址：用例可以中途改 pathname，模拟后台题目页被导航到别的会话。
+    location: context.location,
     fire: (job) => listener(job, undefined, () => undefined),
     advance: (ms) => {
       fakeNow += ms;
@@ -591,6 +603,21 @@ function fakeFetch(replyText, status = 200) {
   return { calls, fn };
 }
 
+/** 删除请求先挂着，由用例决定什么时候回：用来看清「收尾还没做完」这一段。 */
+function deferredFetch(replyText) {
+  const calls = [];
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const fn = async (url, init) => {
+    calls.push({ url: String(url), init });
+    await gate;
+    return { ok: true, status: 200, text: async () => replyText };
+  };
+  return { calls, fn, release: () => release() };
+}
+
 const DELETED = ")]}'\n\n120\n" + '[["wrb.fr","GzXR5e","[]",null,null,null,"generic"],["di",42]]';
 const REFUSED = ")]}'\n\n120\n" + '[["wrb.fr","GzXR5e",null,null,null,[3],"generic"],["di",42]]';
 
@@ -626,6 +653,10 @@ describe('Gemini 助手 content.js：用完删会话（直接发请求，不点�
     ]);
     // 网页删完紧跟着的那一条也照发。
     expect(new URL(net.calls[1].url).searchParams.get('rpcids')).toBe('qWymEb');
+    // 发出去的只是删除请求：流水写「已提交删除」，不写「已删除」。
+    expect(
+      h.posted.some((m) => m.type === 'trace' && m.phase === '删会话' && m.detail === '已提交删除'),
+    ).toBe(true);
     // 删除要用的令牌只在页面里用，流水里一个字都不出现。
     expect(JSON.stringify(h.posted)).not.toContain('口令-123');
   });
@@ -686,16 +717,125 @@ describe('Gemini 助手 content.js：用完删会话（直接发请求，不点�
     expect(h.posted.some((m) => m.type === 'cleanup-done')).toBe(false);
   });
 
-  it('没开出会话（地址还是 /app）：不用删，直接报收尾完成', async () => {
+  it('题发出去了但地址一直没换成会话页（拿不到会话号）：报 no-cid，不发删除请求', async () => {
     const net = fakeFetch(DELETED);
     const h = loadContent({ autoStepMs: 0, fetch: net.fn });
     addPageValues(h);
     await answerQuickly(h, 'none-1', true);
     await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
     expect(h.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
-      ok: true,
-      step: 'none',
+      ok: false,
+      step: 'no-cid',
     });
+    const trace = h.posted.filter((m) => m.type === 'trace' && m.phase === '删会话');
+    expect(trace.some((m) => /没记下这道题的会话号/.test(m.detail))).toBe(true);
+    expect(net.calls).toEqual([]);
+  });
+
+  it('题跑着时后台页被导航到用户自己的会话：收尾不删，写明会话已不是这道题的', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, pathname: '/app/ours111aaa', fetch: net.fn });
+    addPageValues(h);
+    let stop = null;
+    h.send.onClick = () => {
+      h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+      h.addResponse('答一句');
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+    };
+    h.fire({ type: 'ask', id: 'nav-1', prompt: '问一句', deepResearch: false, deleteChat: true });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    // 用户在自己的标签页里点开了别的对话，这道题的页面也被带到了那个会话上。
+    h.location.pathname = '/app/users222bbb';
+    stop.isConnected = false;
+    h.advance(4_000);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+
+    expect(h.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'other-conversation',
+    });
+    const trace = h.posted.filter((m) => m.type === 'trace' && m.phase === '删会话');
+    expect(trace.some((m) => /会话已不是这道题的/.test(m.detail))).toBe(true);
+    // 用户的会话一个请求都没碰。
+    expect(net.calls).toEqual([]);
+  });
+
+  it('同一件被回执兜底重投：收尾没做完、收尾做完都不重跑不重删', async () => {
+    const net = deferredFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, pathname: '/app/dup111aaa', fetch: net.fn });
+    addPageValues(h);
+    let sends = 0;
+    let stop = null;
+    h.send.onClick = () => {
+      sends += 1;
+      h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+      h.addResponse('答一句');
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+    };
+    const ask = {
+      type: 'ask',
+      id: 'dup-1',
+      prompt: '问一句',
+      deepResearch: false,
+      deleteChat: true,
+    };
+    h.fire(ask);
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    stop.isConnected = false;
+    h.advance(4_000);
+    // 回答已经交回、删除请求还挂着：3 秒回执兜底这时把同一件重投一次。
+    await until(() => h.posted.some((m) => m.type === 'answer'));
+    h.fire(ask);
+    net.release();
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+    // 收尾完、标签页还没关，又投一次：记着这一件已经收尾，同样不重跑。
+    h.fire(ask);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(sends).toBe(1);
+    expect(h.posted.filter((m) => m.type === 'answer')).toHaveLength(1);
+    expect(h.posted.filter((m) => m.type === 'cleanup-done')).toHaveLength(1);
+    // 删除只发了一次（加紧跟的那条后台任务刷新），同一个会话没删两次。
+    expect(
+      net.calls.filter((c) => new URL(c.url).searchParams.get('rpcids') === 'GzXR5e'),
+    ).toHaveLength(1);
+    expect(net.calls).toHaveLength(2);
+  });
+
+  it('回话里内层带 er 段：不算删成，报 rejected，也不再发跟着的那条', async () => {
+    const INNER_ER =
+      ")]}'\n\n120\n" +
+      '[["wrb.fr","GzXR5e","[[\\"er\\",null,null,null,null,null,3]]",null,null,null,"generic"],["di",42]]';
+    const net = fakeFetch(INNER_ER);
+    const h = loadContent({ autoStepMs: 0, pathname: '/app/err111aaa', fetch: net.fn });
+    addPageValues(h);
+    await answerQuickly(h, 'er-1', true);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+    expect(h.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'rejected',
+    });
+    expect(net.calls).toHaveLength(1);
+  });
+
+  it('收尾时页面出错：流水只记错误名，不出现 f.sid 这类账号会话标识', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({
+      autoStepMs: 0,
+      pathname: '/app/leak111aaa',
+      fetch: net.fn,
+      throwOnScript: true,
+    });
+    addPageValues(h);
+    await answerQuickly(h, 'leak-1', true);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+    expect(h.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'error',
+    });
+    const trace = h.posted.filter((m) => m.type === 'trace' && m.phase === '删会话');
+    expect(trace.some((m) => m.detail === '出错：TypeError')).toBe(true);
+    expect(JSON.stringify(h.posted)).not.toContain('f.sid');
     expect(net.calls).toEqual([]);
   });
 });
