@@ -3,7 +3,7 @@
  * 状态一律从 gemini-bridge/state 事件取，不读 service.status（已经没有这个 fields 命令）。
  */
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import {
@@ -21,21 +21,32 @@ const saveDir = '/virtual/save';
 // 「连上过」标记落在插件私有数据目录；内存 fs 的键就是相对路径。
 const connectedFile = 'gemini-bridge-connected.json';
 
-/** 内存文件系统：只实现插件用到的两个方法，读不到就报 ENOENT，和真实 fs 的判定一致。 */
-function createMemoryFs() {
+function notFound(path) {
+  const error = new Error('ENOENT: ' + path);
+  error.code = 'ENOENT';
+  return error;
+}
+
+/**
+ * 内存文件系统：只实现插件用到的几个方法，读不到就报 ENOENT，和真实 fs 的判定一致。
+ * requireDirs 为 true 时照真实 fs 管文件夹：所在文件夹没建过就写不进去。
+ */
+function createMemoryFs({ requireDirs = false } = {}) {
   const files = new Map();
+  const dirs = new Set();
   return {
     files,
+    dirs,
     async readText(path) {
-      if (!files.has(path)) {
-        const error = new Error('ENOENT: ' + path);
-        error.code = 'ENOENT';
-        throw error;
-      }
+      if (!files.has(path)) throw notFound(path);
       return files.get(path);
     },
     async writeText(path, text) {
+      if (requireDirs && !dirs.has(dirname(path))) throw notFound(path);
       files.set(path, text);
+    },
+    async mkdir(path) {
+      for (let at = path; !dirs.has(at) && dirname(at) !== at; at = dirname(at)) dirs.add(at);
     },
   };
 }
@@ -506,6 +517,23 @@ describe('Gemini 网页版插件后端：用完删会话的开关', () => {
     });
     expect(await receiptOf(harness, 'req-keep-off')).toMatchObject({ keepChats: false });
     expect(JSON.parse(disk.files.get(pluginSettingsPath(saveDir)))).toEqual({ keepChats: false });
+  });
+
+  it('连接器没跑过、.连接器 文件夹还没有：先建文件夹再写，照样存得上', async () => {
+    const disk = createMemoryFs({ requireDirs: true });
+    const { harness } = await applyPlugin({ disk });
+    harness.send('gemini-bridge/command', {
+      op: 'set-keep-chats',
+      requestId: 'req-keep-fresh',
+      keepChats: true,
+    });
+    expect(await receiptOf(harness, 'req-keep-fresh')).toMatchObject({
+      op: 'status',
+      ok: true,
+      keepChats: true,
+    });
+    expect(disk.dirs.has(dirname(pluginSettingsPath(saveDir)))).toBe(true);
+    expect(JSON.parse(disk.files.get(pluginSettingsPath(saveDir)))).toEqual({ keepChats: true });
   });
 
   it('设置文件写不进去：回 ok:false 和原因，开关照旧', async () => {

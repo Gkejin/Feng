@@ -152,6 +152,8 @@ export default function apply(ctx, resources) {
   async function setKeepChats(requestId, value) {
     keepChats = value === true;
     try {
+      // .连接器 文件夹要连接器跑过才有：新装、连接器还没起过时先建出来，否则开关存不上。
+      await scopedFs.mkdir(dirname(settingsFile));
       await scopedFs.writeText(settingsFile, JSON.stringify({ keepChats }, null, 2) + '\n');
     } catch {
       await loadSettings();

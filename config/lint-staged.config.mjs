@@ -60,7 +60,13 @@ export function copyAndStaticTests(files) {
   }
   // 外壳 src 下加了新文件：本体范围检查（scripts/check-shell-scope.mjs）只在 lint 里跑，提交时漏过一次
   // （2026-12-09 t1794 新加 shell-log.ts 没登记就进了主线），改到外壳 src 的提交当场查，一秒内结束。
-  if (list.some((file) => /^apps\/shell\/src\/[^/]+\.ts$/.test(file))) {
+  // 界面 components 下新建目录也归它查：2026-12-10 plugin-center/ 没登记就进了主线，到下一次碰外壳的提交才拦下。
+  if (
+    list.some(
+      (file) =>
+        /^apps\/shell\/src\/[^/]+\.ts$/.test(file) || file.startsWith('apps/ui/src/components/'),
+    )
+  ) {
     commands.push('node scripts/check-shell-scope.mjs');
   }
   return commands;

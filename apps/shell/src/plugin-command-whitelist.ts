@@ -140,8 +140,8 @@ export function isButlerCommandOp(value: unknown): value is ButlerCommandOp {
   return BUTLER_COMMAND_OPS.some((op) => op === value);
 }
 
-/** Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 */
-export const GEMINI_BRIDGE_COMMAND_OPS = ['status'] as const;
+/** Gemini 桥接：界面问连接状态、改「用完删掉会话」开关；问话与回执只给任务中心 MCP，不对界面开放。 */
+export const GEMINI_BRIDGE_COMMAND_OPS = ['status', 'set-keep-chats'] as const;
 
 export type GeminiBridgeCommandOp = (typeof GEMINI_BRIDGE_COMMAND_OPS)[number];
 

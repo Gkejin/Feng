@@ -106,7 +106,7 @@ describe('体检命令白名单', () => {
   });
 });
 
-describe('任务清单命令白名单', () => {
+describe('任务中心命令白名单', () => {
   it('界面只能要快照，任务中心里能发新任务、取消、放回排队、重新打开、翻已结束、开关自动派给成员', () => {
     expect([...TASK_BOARD_COMMAND_OPS]).toEqual([
       'state',
@@ -218,9 +218,10 @@ describe('风成员命令白名单', () => {
 });
 
 describe('Gemini 桥接命令白名单', () => {
-  it('界面只放行 status，问话与回执不放行', () => {
-    expect([...GEMINI_BRIDGE_COMMAND_OPS]).toEqual(['status']);
+  it('界面只放行 status 和「用完删掉会话」开关，问话与回执不放行', () => {
+    expect([...GEMINI_BRIDGE_COMMAND_OPS]).toEqual(['status', 'set-keep-chats']);
     expect(isGeminiBridgeCommandOp('status')).toBe(true);
+    expect(isGeminiBridgeCommandOp('set-keep-chats')).toBe(true);
     for (const op of ['ask', 'result', '', 'STATUS', null, undefined, {}, []]) {
       expect(isGeminiBridgeCommandOp(op)).toBe(false);
     }

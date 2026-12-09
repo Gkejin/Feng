@@ -84,6 +84,7 @@ export const PENDING = new Map([]);
 export const HOST_UI_DIRS = new Map([
   ['health', '底座：成员装没装的体检卡'],
   ['inbox', '底座：任务中心的活动记录'],
+  ['plugin-center', '外壳：管插件开和关的整页'],
   ['plugin-page', '框架：插件页面的容器'],
   ['preview', '底座：预览窗格'],
   ['quick-ask', '底座：随手问快捷键聚焦对话输入框'],
