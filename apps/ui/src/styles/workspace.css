@@ -625,6 +625,7 @@
  * 谁也不盖住谁的「关上」。栈本身不挡鼠标，每条自己能点；进了栈的提示条不再各自固定定位，只留样子。
  */
 .notice-stack {
+  /* 默认贴状态栏上方 8、整窗居中；有输入框区时由 NoticeStack 挪到输入框区上方（见 notice-placement.ts）。 */
   position: fixed;
   left: 0;
   right: 0;
@@ -641,6 +642,11 @@
   position: static;
   transform: none;
   pointer-events: auto;
+}
+
+/* 栈贴着输入框区时宽度跟中栏走（左边、宽度、离窗底由 NoticeStack 量出来写在行内样式上），每条不超过中栏宽减 32。 */
+.notice-stack[data-anchor='composer'] > .app-notice {
+  max-width: min(480px, calc(100% - 32px));
 }
 
 /*

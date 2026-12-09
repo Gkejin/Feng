@@ -1,9 +1,10 @@
-import { useCallback, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { noticePlacement, type BoxRect } from './notice-placement';
 
 /**
- * 提示条栈：窗口里只挂一次。同时出几条提示条时，从状态栏上方 8 起往上依次排开、间距 8，
- * 新来的贴近状态栏，谁也不盖住谁的按钮。提示条经门户放进栈里；没挂栈（单测、独立页）时照旧原地渲染。
+ * 提示条栈：窗口里只挂一次。同时出几条提示条时，从中栏输入框区上沿再往上 8 起往上依次排开、间距 8，
+ * 新来的贴近输入框区，谁也不盖住谁的按钮，也不压住输入框区的按钮；没有输入框区时退回状态栏上方 8。提示条经门户放进栈里；没挂栈（单测、独立页）时照旧原地渲染。
  */
 let stackElement: Element | null = null;
 const listeners = new Set<() => void>();
@@ -109,9 +110,90 @@ export function NoticeFrame({
   );
 }
 
-/** 窗口里只挂一次的提示条栈：栈本身不挡鼠标，每条提示条自己能点。 */
+function rectOf(element: Element | null): BoxRect | null {
+  if (element === null || element.getClientRects().length === 0) return null;
+  const rect = element.getBoundingClientRect();
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+}
+
+/**
+ * 输入框区露没露在外面：它中间那一点、跳过提示条栈自己以后最上层的元素还在输入框区里才算
+ * （设置页、插件整页盖住时不算）。要跳过栈：摆好之前提示条还在老位置，正好压在输入框区上。
+ */
+function composerVisible(composer: Element, rect: BoxRect, stack: Element): boolean {
+  const hits = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  const top = hits.find((element) => !stack.contains(element));
+  return top !== undefined && composer.contains(top);
+}
+
+/** 量一次输入框区和中栏，把栈摆到输入框区上方；量不到就清掉，退回 CSS 默认位置。 */
+function placeStack(stack: HTMLElement): void {
+  const composer = document.querySelector('.col-center .composer');
+  const composerRect = rectOf(composer);
+  const placement = noticePlacement(
+    composerRect,
+    rectOf(document.querySelector('.col-center')),
+    window.innerHeight,
+    composer !== null && composerRect !== null && composerVisible(composer, composerRect, stack),
+  );
+  if (placement === null) {
+    stack.style.removeProperty('left');
+    stack.style.removeProperty('right');
+    stack.style.removeProperty('width');
+    stack.style.removeProperty('bottom');
+    stack.removeAttribute('data-anchor');
+    return;
+  }
+  stack.style.left = `${placement.left}px`;
+  stack.style.right = 'auto';
+  stack.style.width = `${placement.width}px`;
+  stack.style.bottom = `${placement.bottom}px`;
+  stack.setAttribute('data-anchor', 'composer');
+}
+
+/**
+ * 窗口里只挂一次的提示条栈：栈本身不挡鼠标，每条提示条自己能点。
+ * 有提示条时贴在中栏输入框区上沿再往上 8，不压住输入框区的按钮；进出提示条、窗口和输入框区变大小时重摆。
+ */
 export function NoticeStack() {
-  return <div ref={attachStack} className="notice-stack" data-testid="notice-stack" />;
+  const [stack, setStack] = useState<HTMLDivElement | null>(null);
+  const ref = useCallback((element: HTMLDivElement | null) => {
+    attachStack(element);
+    setStack(element);
+  }, []);
+  useEffect(() => {
+    if (stack === null) return undefined;
+    let frame = 0;
+    const sizes =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
+    const schedule = (): void => {
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        // 输入框区可能比栈晚挂上（对话插件后装），每次都补着盯一下；同一个元素重复盯不碍事。
+        const composer = document.querySelector('.col-center .composer');
+        if (composer !== null) sizes?.observe(composer);
+        // 没有提示条时不用量；来了第一条再摆，免得空栈白量。
+        if (stack.childElementCount > 0) placeStack(stack);
+      });
+    };
+    const children = new MutationObserver(schedule);
+    children.observe(stack, { childList: true });
+    const watched = [
+      document.querySelector('.col-center'),
+      document.querySelector('.col-center .composer'),
+    ];
+    for (const element of watched) if (element !== null) sizes?.observe(element);
+    window.addEventListener('resize', schedule);
+    schedule();
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      children.disconnect();
+      sizes?.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [stack]);
+  return <div ref={ref} className="notice-stack" data-testid="notice-stack" />;
 }
 
 /** 不是 NoticeBar 画的提示条（比如命令失败那条）包一层，也进同一个栈；只给窗口这一层用。 */
