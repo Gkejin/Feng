@@ -401,6 +401,9 @@ export function createRunCodeToolDefinition(
       let limitMs = totalTimeoutMs;
       let deadlineAt = start + limitMs;
       let totalTimer: NodeJS.Timeout | undefined;
+      // alert_only 下一次重报预警的时刻：报过一次就排到 ALERT_REPEAT_MS 之后。
+      // 不能只看 deadlineAt：到点后它不再往后推，定时器会以 0 毫秒无限重排，空转占满一个核还狂发预警。
+      let nextTotalAlertAt = 0;
       const armTotalTimer = () => {
         if (totalTimer !== undefined) clearTimeout(totalTimer);
         totalTimer = setTimeout(
@@ -414,13 +417,14 @@ export function createRunCodeToolDefinition(
                 limitMs,
                 message: `程序执行已到 ${limitMs}ms 总时限（只预警，不中止）`,
               });
+              nextTotalAlertAt = Date.now() + ALERT_REPEAT_MS;
               armTotalTimer();
             } else {
               timedOut = true;
               controller.abort();
             }
           },
-          Math.max(0, deadlineAt - Date.now()),
+          Math.max(0, Math.max(deadlineAt, nextTotalAlertAt) - Date.now()),
         );
       };
       armTotalTimer();

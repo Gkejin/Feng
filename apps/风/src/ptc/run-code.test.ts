@@ -473,6 +473,28 @@ describe('上级接入：到点只预警不擅停', () => {
     expect(text).toContain('跑完了');
   });
 
+  it('alert_only 总时限到点只报一次，过了时限也不 0 毫秒空转狂发，按重报间隔再报', async () => {
+    const alerts: PtcAlert[] = [];
+    const runtime: PtcRuntime = {
+      run: async (req) => {
+        // 跑过时限 1 秒：重报间隔是几分钟，这 1 秒里只该报一次。
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        req.inspect('跑完了');
+        return { ok: true };
+      },
+    };
+    const { run } = makeTool({
+      code: 'const x = 1;',
+      runtime,
+      totalTimeoutMs: 20,
+      watchMode: 'alert_only',
+      onAlert: (alert) => alerts.push(alert),
+    });
+    const result = await run();
+    expect(alerts.filter((alert) => alert.kind === 'total')).toHaveLength(1);
+    expect(result.isError).toBeFalsy();
+  });
+
   it('alert_only 子调用到点上报 onAlert，不掐断工具，工具自然完成后正常返回', async () => {
     const alerts: PtcAlert[] = [];
     const slow = fakeTool(
