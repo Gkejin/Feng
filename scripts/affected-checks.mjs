@@ -12,7 +12,8 @@
  *   node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -537,15 +538,164 @@ function envWithLocalBin() {
   return env;
 }
 
-function run(command, args) {
+/**
+ * 跑一条命令并把退出码交回（失败不退出），供要看结果再决定下一步的检查用。
+ * @param {string} command
+ * @param {readonly string[]} args
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {number}
+ */
+function runStatus(command, args, env) {
   console.log(`$ ${[command, ...args].join(' ')}`);
   const result = spawnSync(command, args, {
     cwd: ROOT,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: envWithLocalBin(),
+    env: env ?? envWithLocalBin(),
   });
-  if (result.status !== 0) process.exit(result.status ?? 1);
+  return result.status ?? 1;
+}
+
+function run(command, args) {
+  const status = runStatus(command, args);
+  if (status !== 0) process.exit(status);
+}
+
+/**
+ * 冒烟端到端的运行环境：没显式设 FENG_E2E_WORKERS 时设成 1 串着跑。
+ * 为什么串行：两个并行进程争一个端到端名额（tests/e2e/helpers/appWindow.ts 里 e2e 名额那一段）时，
+ * 排在后面的那条常跑满超时——2026-12-10 04:46 出测试版 all-plugins-start 跑满 114 秒、04:53 layout
+ * 跑满 100 秒，同一份产物单跑都只要 19 秒。
+ * @param {Record<string, string | undefined>} [base]
+ * @returns {Record<string, string | undefined>}
+ */
+export function smokeRunEnv(base = process.env) {
+  const env = { ...base };
+  if (env['FENG_E2E_WORKERS'] === undefined) env['FENG_E2E_WORKERS'] = '1';
+  return env;
+}
+
+/**
+ * 从 Playwright JSON 报告里取没过的端到端文件（去重、排序）：specs 挂在 suites 树上逐层看 ok。
+ * @param {unknown} report
+ * @returns {string[]}
+ */
+export function failedSpecsFromReport(report) {
+  const failed = new Set();
+  /** @param {any} suite */
+  const walk = (suite) => {
+    if (suite === null || typeof suite !== 'object') return;
+    for (const spec of suite.specs ?? []) {
+      if (spec?.ok === false && typeof spec.file === 'string' && spec.file !== '')
+        failed.add(normalizePath(spec.file));
+    }
+    for (const child of suite.suites ?? []) walk(child);
+  };
+  const suites = /** @type {any} */ (report)?.suites ?? [];
+  for (const suite of suites) walk(suite);
+  return [...failed].sort();
+}
+
+/**
+ * 冒烟组没过时，把没过的文件按文件单独重跑（--workers=1）：重跑过了算过，还不过才判不过。
+ * @param {readonly string[]} failed 第一次跑没过的端到端文件
+ * @param {(spec: string) => number} runOne 注入执行器：单独跑一个文件，交回退出码
+ * @returns {{ passed: boolean; recovered: string[]; stillFailing: string[]; lines: string[] }}
+ */
+export function retryFailedSmoke(failed, runOne) {
+  const recovered = [];
+  const stillFailing = [];
+  const lines = [];
+  for (const spec of failed) {
+    const reason = `${spec} 第一次跑没过（多为并行争名额跑满超时）`;
+    if (runOne(spec) === 0) {
+      recovered.push(spec);
+      lines.push(`${reason}，单独 --workers=1 重跑过了，算过`);
+    } else {
+      stillFailing.push(spec);
+      lines.push(`${reason}，单独 --workers=1 重跑还是没过，判不过`);
+    }
+  }
+  return { passed: stillFailing.length === 0, recovered, stillFailing, lines };
+}
+
+/**
+ * 跑一批端到端文件。正式发布（retryFailed 为假）一次跑完，失败直接判不过；
+ * 测试版（retryFailed 为真）由调用方串行跑，没过的文件按文件单独 --workers=1 重跑一次，重跑过算过。
+ * @param {readonly string[]} specs
+ * @param {{
+ *   retryFailed: boolean;
+ *   run: (args: readonly string[], env: Record<string, string | undefined>) => number;
+ *   env?: Record<string, string | undefined>;
+ *   failedSpecs?: () => string[];
+ * }} options
+ * @returns {{ status: number; recovered: string[]; stillFailing: string[]; lines: string[] }}
+ */
+export function runE2eSpecs(specs, options) {
+  const base = ['test', '--config', 'config/playwright.config.ts'];
+  const env = options.env ?? {};
+  const status = options.run([...base, ...specs], env);
+  if (status === 0 || !options.retryFailed) {
+    return { status, recovered: [], stillFailing: [], lines: [] };
+  }
+  const failed = options.failedSpecs?.() ?? [];
+  if (failed.length === 0) {
+    return {
+      status,
+      recovered: [],
+      stillFailing: [],
+      lines: ['冒烟端到端没过，但报告里找不到没过的文件，不重跑'],
+    };
+  }
+  const retry = retryFailedSmoke(failed, (spec) =>
+    options.run([...base, '--workers=1', spec], env),
+  );
+  return {
+    status: retry.passed ? 0 : 1,
+    recovered: retry.recovered,
+    stillFailing: retry.stillFailing,
+    lines: retry.lines,
+  };
+}
+
+/**
+ * 读 Playwright JSON 报告，取没过的端到端文件；报告没写成或读不懂时给空。
+ * @param {string} file
+ * @returns {string[]}
+ */
+function readFailedSpecs(file) {
+  if (!existsSync(file)) return [];
+  try {
+    return failedSpecsFromReport(JSON.parse(readFileSync(file, 'utf8')));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 测试版冒烟端到端：串行跑，没过的文件按文件单独重跑一次，重跑过算过。
+ * @param {readonly string[]} smoke
+ */
+function runSmoke(smoke) {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-smoke-'));
+  const reportFile = join(dir, 'report.json');
+  const env = { ...smokeRunEnv(envWithLocalBin()), PLAYWRIGHT_JSON_OUTPUT_FILE: reportFile };
+  console.log(
+    `冒烟端到端：串行跑（FENG_E2E_WORKERS=${env['FENG_E2E_WORKERS']}），没过的文件按文件单独重跑一次`,
+  );
+  let result;
+  try {
+    result = runE2eSpecs(smoke, {
+      retryFailed: true,
+      env,
+      run: (args, runEnv) => runStatus('playwright', args, runEnv),
+      failedSpecs: () => readFailedSpecs(reportFile),
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  for (const line of result.lines) console.log(line);
+  if (result.status !== 0) process.exit(result.status);
 }
 
 /**
@@ -576,7 +726,7 @@ function runTestBuildChecks(base) {
     run('node', ['scripts/verify-leak.mjs']);
   }
   if (smoke.length > 0) {
-    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...smoke]);
+    runSmoke(smoke);
   }
 }
 
@@ -640,8 +790,14 @@ function main() {
       '--passWithNoTests',
     ]);
   run('pnpm', ['run', 'build']);
-  if (e2e.specs.length > 0)
-    run('playwright', ['test', '--config', 'config/playwright.config.ts', ...e2e.specs]);
+  if (e2e.specs.length > 0) {
+    // 正式发布那条路不变：一次跑完，失败直接判不过，不重跑。
+    const { status } = runE2eSpecs(e2e.specs, {
+      retryFailed: false,
+      run: (args) => runStatus('playwright', args),
+    });
+    if (status !== 0) process.exit(status);
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

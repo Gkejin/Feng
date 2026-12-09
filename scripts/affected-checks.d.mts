@@ -40,6 +40,30 @@ export function planTestBuildUnitCommand(
   base: string | null,
   unitTargets: readonly string[],
 ): TestBuildUnitCommand;
+export interface SmokeRetryOutcome {
+  passed: boolean;
+  recovered: string[];
+  stillFailing: string[];
+  lines: string[];
+}
+
+export function smokeRunEnv(
+  base?: Record<string, string | undefined>,
+): Record<string, string | undefined>;
+export function failedSpecsFromReport(report: unknown): string[];
+export function retryFailedSmoke(
+  failed: readonly string[],
+  runOne: (spec: string) => number,
+): SmokeRetryOutcome;
+export function runE2eSpecs(
+  specs: readonly string[],
+  options: {
+    retryFailed: boolean;
+    run: (args: readonly string[], env: Record<string, string | undefined>) => number;
+    env?: Record<string, string | undefined>;
+    failedSpecs?: () => string[];
+  },
+): { status: number; recovered: string[]; stillFailing: string[]; lines: string[] };
 export function readDeclarations(root: string): {
   declarations: Map<string, string[] | '全部'>;
   problems: string[];
