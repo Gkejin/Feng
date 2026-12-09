@@ -20,13 +20,21 @@ export const DEFAULT_HEAVY_SILENT_MINUTES = 3;
 
 const GB = 1024 ** 3;
 // 本机 15GB、16 核，八个会话同时开着时空闲常在 2.5GB 上下：内存紧时多放重活会把机器拖死，
-// 宽裕时只放 2 个又白等，所以按申请那一刻的空闲内存分四档。
+// 宽裕时只放 2 个又白等，所以按申请那一刻的空闲内存分档。
+// 空闲不到 1GB 时一个也不放，重活先排队等内存回来（见 acquireHeavySlot）。
+const STARVED_MEMORY_GB = 1 * GB;
 const LOW_MEMORY_GB = 1.5 * GB;
 const MID_MEMORY_GB = 5 * GB;
 const HIGH_MEMORY_GB = 8 * GB;
 
+/** 名额为 0 是在等内存：onWaiting 收到的哨兵值。 */
+export const HEAVY_MEMORY_WAIT = -1;
+/** 等内存时每隔多久经命令输出报一次。 */
+export const HEAVY_MEMORY_WAIT_REPORT_MS = 3 * 60_000;
+
 /** 排队时写进命令输出的一行，免得看着像卡住。 */
 export function formatHeavyWaitMessage(ahead: number): string {
+  if (ahead === HEAVY_MEMORY_WAIT) return '重活在等内存：空闲内存不到 1GB，回来再放行';
   return `等重活名额：前面还有 ${ahead} 个`;
 }
 
@@ -76,6 +84,7 @@ export function heavySlots(
     const value = Number(raw);
     if (Number.isFinite(value) && value >= 1) return Math.floor(value);
   }
+  if (freeBytes < STARVED_MEMORY_GB) return 0;
   if (freeBytes < LOW_MEMORY_GB) return 1;
   if (freeBytes < MID_MEMORY_GB) return 2;
   if (freeBytes < HIGH_MEMORY_GB) return 3;
@@ -192,20 +201,39 @@ export interface AcquireHeavySlotOptions {
   onWaiting?: (ahead: number) => void;
   signal?: AbortSignal;
   pollMs?: number;
+  /** 测试接缝：当前空闲内存；默认 freemem。 */
+  freeBytes?: () => number;
 }
 
-/** 名额满了就排队；每次前面的人数变化时回调一次，命令输出里能看见等待进度。 */
+/** 名额满了就排队；每次前面的人数变化时回调一次，命令输出里能看见等待进度。
+ * slots 为 0 是内存紧、先不放行：每次轮询按当时的空闲内存重算，内存回到 1GB 以上就放行；
+ * 等内存期间每 3 分钟经同一个 onWaiting 报一次「重活在等内存」。设了 PA_HEAVY_SLOTS 时
+ * slots 不会是 0，照设的不变。 */
 export async function acquireHeavySlot(options: AcquireHeavySlotOptions): Promise<HeavySlotLease> {
   const pollMs = options.pollMs ?? 200;
+  const freeBytes = options.freeBytes ?? freemem;
   let lastAhead = -1;
+  let lastMemoryReportAt = 0;
   for (;;) {
     if (options.signal?.aborted) throw new Error('aborted');
-    const lease = await tryAcquireHeavySlot({ slots: options.slots, dir: options.dir });
-    if (lease) return lease;
-    const ahead = await aliveHeavySlotCount(options);
-    if (ahead !== lastAhead) {
-      lastAhead = ahead;
-      options.onWaiting?.(ahead);
+    // 名额为 0 只在内存紧时出现：每一轮都按现在的空闲内存重算，回到 1GB 以上就放行。
+    const slots = options.slots === 0 ? heavySlots(process.env, freeBytes()) : options.slots;
+    if (slots > 0) {
+      const lease = await tryAcquireHeavySlot({ slots, dir: options.dir });
+      if (lease) return lease;
+    }
+    if (slots === 0) {
+      const now = Date.now();
+      if (now - lastMemoryReportAt >= HEAVY_MEMORY_WAIT_REPORT_MS) {
+        lastMemoryReportAt = now;
+        options.onWaiting?.(HEAVY_MEMORY_WAIT);
+      }
+    } else {
+      const ahead = await aliveHeavySlotCount({ slots, dir: options.dir });
+      if (ahead !== lastAhead) {
+        lastAhead = ahead;
+        options.onWaiting?.(ahead);
+      }
     }
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
