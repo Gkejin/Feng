@@ -812,9 +812,6 @@ export function App() {
           securityOff={securityOff}
           onSecurityReenable={reenableSecurity}
           startupProblems={startupProblems}
-          {...(commandTable['memory.open'] === undefined
-            ? {}
-            : { onOpenMemory: () => runtime.runCommand('memory.open') })}
           onOpenDesignPanel={() => openDesignPanel(true)}
           onOpenPluginCenter={openPluginCenter}
           startMenuPresent={portable?.startMenu === 'present'}

@@ -287,7 +287,6 @@ export interface SettingsPageProps {
   readonly onSecurityReenable: () => void;
   /** 启动时从盘上读到的坏值，已经退回上一个能用的值。 */
   readonly startupProblems: readonly SettingProblem[];
-  readonly onOpenMemory?: () => void;
   /** 打开插件中心整页：搜到插件开关、或搬走的设置所在插件关着时用。 */
   readonly onOpenPluginCenter?: () => void;
   /** 打开「边看边改」面板：设置页先收起，面板贴在窗口一侧。 */
