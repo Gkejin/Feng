@@ -258,6 +258,8 @@ export function createDirectBridge({ dataDir }) {
           error: result.error,
           ...(result.returned === true ? { returned: true } : {}),
           ...(result.empty === true ? { empty: true } : {}),
+          // 心跳回执带回上级指令（停命令、停会话）：命令行成员只认回执顶层的 watchCommand，漏了就收不到。
+          ...(result.watchCommand == null ? {} : { watchCommand: result.watchCommand }),
           ...(result.task === undefined ? {} : { task: result.task }),
           ...(result.task === undefined
             ? {}

@@ -364,6 +364,41 @@ function idOfTitle(reply: CenterReply, title: string): string {
   return typeof id === 'string' ? id : '';
 }
 
+describe('心跳回执带回上级指令', () => {
+  it('下了停命令指令后，下一拍心跳的回执顶层带 watchCommand', async () => {
+    const root = tempDataDir();
+    realSettingsDir(root);
+    const bridge = createDirectBridge({ dataDir: root });
+    const reply = await send(bridge, publishCommand('r-wc-publish'));
+    const taskId = (reply.states['task-board/state'].state.center['tasks'] as Center[]).find(
+      (task) => task['title'] === '新活',
+    )?.['id'] as string;
+    await send(bridge, startSelfCommand('r-wc-start', taskId));
+    const center = (requestId: string, action: string, input: Record<string, unknown>) => ({
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action, requestId, actor: scheduler, input: { taskId, ...input } },
+    });
+    const quiet = await send(bridge, center('r-wc-beat-0', 'heartbeat', {}));
+    expect(quiet.states['task-board/state'].state.center['lastResult']).not.toHaveProperty(
+      'watchCommand',
+    );
+    const decided = await send(
+      bridge,
+      center('r-wc-decide', 'watchDecision', { decision: 'stop_command', guidance: '换个做法' }),
+    );
+    expect(decided.states['task-board/state'].state.center['lastResult']).toMatchObject({
+      ok: true,
+    });
+    const beat = await send(bridge, center('r-wc-beat-1', 'heartbeat', {}));
+    expect(beat.states['task-board/state'].state.center['lastResult']).toMatchObject({
+      requestId: 'r-wc-beat-1',
+      ok: true,
+      watchCommand: { seq: 1, action: 'stop_command', guidance: '换个做法' },
+    });
+  });
+});
+
 describe('直写桥关库后：残留异步核真不碰已关的库', () => {
   it('库里有 submitted 且待核的任务时，直写 state/publish 后不会冒出未处理异常、任务还是待核', async () => {
     const root = tempDataDir();
