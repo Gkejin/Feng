@@ -209,7 +209,11 @@ describe('按数据文件夹的单实例锁', () => {
       '  module._compile(code, filename);',
       '};',
       `const { acquireSingleInstance } = require(${JSON.stringify(join(repo, 'apps/base/src/single-instance.ts'))});`,
-      `while (!fs.existsSync(${JSON.stringify(barrier)})) {}`,
+      `const deadline = Date.now() + 10000;`,
+      `while (!fs.existsSync(${JSON.stringify(barrier)})) {`,
+      `  if (Date.now() > deadline) process.exit(1);`,
+      `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);`,
+      `}`,
       `const result = acquireSingleInstance(${JSON.stringify(dataRoot)});`,
       'setTimeout(() => process.stdout.write(result.kind), 300);',
     ].join('\n');
