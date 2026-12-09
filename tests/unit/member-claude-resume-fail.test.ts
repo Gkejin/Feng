@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,17 @@ afterEach(async () => {
   for (const agent of agents.splice(0)) {
     if (agent.exitCode === null) {
       agent.stdin.end();
-      await new Promise<void>((resolve) => agent.once('exit', () => resolve()));
+      const exited = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 3000);
+        agent.once('exit', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      // 3 秒还没退出就按进程树强杀，免得卡住的假成员永远留在后台。
+      if (!exited && agent.pid !== undefined) {
+        spawnSync('taskkill', ['/PID', String(agent.pid), '/T', '/F'], { stdio: 'ignore' });
+      }
     }
   }
   // 测试自己建的临时目录当场永久删。
