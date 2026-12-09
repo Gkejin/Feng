@@ -934,7 +934,7 @@ function writeItText(field, schema) {
   return `${field} 要写成${names.join(' 或 ')}`;
 }
 
-/** 查一个字段的值：类型、枚举、数组元素、对象里的必填和认不得的键，一层层看下去。 */
+/** 查一个字段的值：类型、枚举、数值上下限、字符串长度、数组条数、数组元素、对象里的必填和认不得的键，一层层看下去。 */
 function checkValueText(field, schema, value) {
   const types = schemaTypes(schema);
   if (types.length > 0 && !types.some((type) => typeMatches(type, value))) {
@@ -943,6 +943,36 @@ function checkValueText(field, schema, value) {
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
     const allowed = schema.enum.map((item) => String(item)).join(' / ');
     return `${field} 只能填 ${allowed}，现在给的是${valueText(value)}`;
+  }
+  // 按工具自己声明的范围查：越界当场说清允许的范围，不再悄悄按默认值跑。
+  if (
+    typeof value === 'number' &&
+    (typeof schema.minimum === 'number' || typeof schema.maximum === 'number')
+  ) {
+    const belowMin = typeof schema.minimum === 'number' && value < schema.minimum;
+    const aboveMax = typeof schema.maximum === 'number' && value > schema.maximum;
+    if (belowMin || aboveMax) {
+      const range =
+        typeof schema.minimum === 'number' && typeof schema.maximum === 'number'
+          ? `${schema.minimum} 到 ${schema.maximum} 之间`
+          : typeof schema.minimum === 'number'
+            ? `不小于 ${schema.minimum}`
+            : `不超过 ${schema.maximum}`;
+      return `${field} 要填 ${range}，现在给的是${valueText(value)}`;
+    }
+  }
+  if (typeof value === 'string' && typeof schema.maxLength === 'number') {
+    const length = Array.from(value).length;
+    if (length > schema.maxLength) {
+      return `${field} 最多 ${schema.maxLength} 个字，现在给的是 ${length} 个字`;
+    }
+  }
+  if (
+    Array.isArray(value) &&
+    typeof schema.maxItems === 'number' &&
+    value.length > schema.maxItems
+  ) {
+    return `${field} 最多 ${schema.maxItems} 项，现在给的是 ${value.length} 项`;
   }
   if (Array.isArray(value) && isRecord(schema.items)) {
     for (const [index, item] of value.entries()) {

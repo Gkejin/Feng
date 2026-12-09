@@ -33,6 +33,9 @@ export declare function toolNamesFor(
   options?: { readonly butler?: boolean },
 ): readonly string[];
 
+/** 按工具的 inputSchema 查一次 tools/call 的参数；全都对得上回空串，否则回一句「参数不对：…」的原因。 */
+export declare function checkToolArgs(name: string, args: Record<string, unknown>): string;
+
 export declare function createMcpServer(options?: {
   sendCommand?: (command: Record<string, unknown>) => Promise<unknown>;
   /** 'executor' 只给看任务卡、报卡住、报一声还在做；不给就是主脑（调度）。 */

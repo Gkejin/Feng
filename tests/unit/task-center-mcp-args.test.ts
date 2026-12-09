@@ -1,6 +1,6 @@
 // 覆盖：plugins/dispatch/mcp 的 tools/call 参数校验（按工具 inputSchema 查必填、类型、枚举和放错层的字段）
 import { describe, expect, it } from 'vitest';
-import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
+import { checkToolArgs, createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
 
 type Rpc = Record<string, unknown>;
 
@@ -152,5 +152,30 @@ describe('任务中心工具的参数校验', () => {
     const published = await call(server, 'task_publish', { title: '甲', steps: ['第一步'] });
     expect(published.reply.result?.isError).toBe(false);
     expect(published.value['ok']).toBe(true);
+  });
+
+  it('maxMinutes 传 0 越界：回 ok:false，写清允许 1 到 120，不发命令', async () => {
+    const fake = bridge();
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const { reply, value } = await call(server, 'task_wait', { taskId: 't1', maxMinutes: 0 });
+    expect(reply.result?.isError).toBe(true);
+    expect(String(value['error'])).toContain('maxMinutes');
+    expect(String(value['error'])).toContain('1 到 120');
+    expect(fake.sent).toEqual([]);
+  });
+
+  it('maxMinutes 传 9999 越界：回 ok:false，写清允许 1 到 120，不发命令', async () => {
+    const fake = bridge();
+    const server = await ready({ sendCommand: fake.sendCommand });
+    const { reply, value } = await call(server, 'task_wait', { taskId: 't1', maxMinutes: 9999 });
+    expect(reply.result?.isError).toBe(true);
+    expect(String(value['error'])).toContain('maxMinutes');
+    expect(String(value['error'])).toContain('1 到 120');
+    expect(fake.sent).toEqual([]);
+  });
+
+  it('maxMinutes 边界值 1、120 合法：同一道参数校验放行，不拦不改写', () => {
+    expect(checkToolArgs('task_wait', { taskId: 't1', maxMinutes: 1 })).toBe('');
+    expect(checkToolArgs('task_wait', { taskId: 't1', maxMinutes: 120 })).toBe('');
   });
 });
