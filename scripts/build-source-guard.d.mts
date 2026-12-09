@@ -14,6 +14,7 @@ export interface SourceSnapshot {
 
 export function sourceSnapshot(deps: SourceGuardDeps): SourceSnapshot;
 
+/** tests/、docs/ 和单测文件（*.test.ts、*.test.tsx、*.test.mjs、*.test.js）不算改动。 */
 export function sourceChangesDuring(
   before: SourceSnapshot,
   after: SourceSnapshot,

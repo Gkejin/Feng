@@ -101,6 +101,54 @@ describe('出包途中源码守卫', () => {
     );
   });
 
+  it('出包途中只改了单测文件（apps/ui/src/x.test.ts）不作废', () => {
+    // 2026-12-10 04:18 出包途中前端提交了 no-plugin-panel.test.ts，整包作废：单测不进运行时，不该算。
+    const before = snapshot('h1', '', {});
+    const after = snapshot('h1', ' M apps/ui/src/x.test.ts', {
+      'apps/ui/src/x.test.ts': sha1('新加的用例'),
+    });
+    expect(sourceChangesDuring(before, after, ['apps/ui/src/x.test.ts'])).toEqual([]);
+  });
+
+  it('出包途中新增的未跟踪单测文件不作废（含 .tsx、.mjs、.js 四种后缀）', () => {
+    const paths = [
+      'apps/ui/src/components/status/no-plugin-panel.test.ts',
+      'apps/ui/src/components/status/no-plugin-panel.test.tsx',
+      'plugins/task-board/server/index.test.mjs',
+      'scripts/build-release.test.js',
+    ];
+    const files: Record<string, string> = {};
+    for (const path of paths) files[path] = sha1('新单测');
+    const after = snapshot('h1', paths.map((path) => `?? ${path}`).join('\n'), files);
+    expect(sourceChangesDuring(snapshot('h1', '', {}), after, [])).toEqual([]);
+  });
+
+  it('同一轮里改了 apps/ui/src/x.tsx 照旧作废', () => {
+    const before = snapshot('h1', '', {});
+    const after = snapshot('h1', ' M apps/ui/src/x.test.ts\n M apps/ui/src/x.tsx', {
+      'apps/ui/src/x.test.ts': sha1('新加的用例'),
+      'apps/ui/src/x.tsx': sha1('改了组件'),
+    });
+    expect(sourceChangesDuring(before, after, [])).toEqual(['apps/ui/src/x.tsx']);
+  });
+
+  it('HEAD 前进时提交里只改单测文件不算改动，带上源码文件就只报源码', () => {
+    const before = snapshot('h1', '', {});
+    const after = snapshot('h2', '', {});
+    expect(sourceChangesDuring(before, after, ['apps/ui/src/x.test.ts'])).toEqual([]);
+    expect(
+      sourceChangesDuring(before, after, ['apps/ui/src/x.test.ts', 'apps/ui/src/x.tsx']),
+    ).toEqual(['apps/ui/src/x.tsx']);
+  });
+
+  it('名字里带 test 但不是单测后缀的源码照旧算改动', () => {
+    const before = snapshot('h1', '', {});
+    const after = snapshot('h1', ' M apps/ui/src/testing-helper.ts', {
+      'apps/ui/src/testing-helper.ts': sha1('改了帮手'),
+    });
+    expect(sourceChangesDuring(before, after, [])).toEqual(['apps/ui/src/testing-helper.ts']);
+  });
+
   it('状态行首带空格（ M plugins/a.mjs）也取对路径、内容变了能查出', () => {
     const status = ' M plugins/a.mjs';
     const before = sourceSnapshot({

@@ -9,6 +9,13 @@ import { createHash } from 'node:crypto';
 
 const IGNORED_PREFIXES = ['tests/', 'docs/'];
 
+/**
+ * 单测文件不算源码改动：它们不进运行时（apps/风、apps/知识库 的 .test.ts 打包时排除，
+ * 插件里的单测也不会被加载），2026-12-10 04:18 出包途中前端提交了
+ * apps/ui/src/components/status/no-plugin-panel.test.ts，整包作废，白等一轮。
+ */
+const IGNORED_SUFFIXES = ['.test.ts', '.test.tsx', '.test.mjs', '.test.js'];
+
 /** 状态行（porcelain v1）里取路径；重命名行取箭头后的新路径。 */
 function parseStatus(statusText) {
   const lines = new Map();
@@ -24,7 +31,8 @@ function parseStatus(statusText) {
 
 function isIgnored(path) {
   const normalized = path.replaceAll('\\', '/');
-  return IGNORED_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  if (IGNORED_PREFIXES.some((prefix) => normalized.startsWith(prefix))) return true;
+  return IGNORED_SUFFIXES.some((suffix) => normalized.endsWith(suffix));
 }
 
 function digest(content) {
@@ -52,7 +60,7 @@ export function sourceSnapshot({ git, readFile }) {
 
 /**
  * 出包前后不同的路径：HEAD 前进时把 before..after 之间提交改到的文件（changedBetween）也算上，
- * tests/、docs/ 不算；排好序去重。
+ * tests/、docs/ 和单测文件（*.test.ts、*.test.tsx、*.test.mjs、*.test.js）不算；排好序去重。
  */
 export function sourceChangesDuring(before, after, changedBetween = []) {
   const beforeStatus = parseStatus(before.status);
