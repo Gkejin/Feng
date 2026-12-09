@@ -80,6 +80,15 @@ const RELATED_TESTS_ON_RETURN = RELATED_TESTS.replace(
   '提交前再跑一遍受影响的单测',
   '交回前再跑一遍受影响的单测',
 ).replace('0 个才提交', '0 个才交回');
+/**
+ * 除 Marvis 外的成员：不开浏览器、不点浏览器；浏览器没开就在交回写卡住。
+ * Marvis 的本职就是在真实浏览器（Edge）里打开页面、点击、截图，对它加这句会跟卡里的活打架，
+ * 所以换成 BROWSER_ALLOW_MARVIS 那句（依据：记忆仓库 CLAUDE.md 边界第 9 条、AI应用专属规则 Claude Code「浏览器操作」）。
+ */
+const BROWSER_BAN = '不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。';
+/** Marvis 的浏览器规矩：放行 Edge，不用 Chrome，不碰 Claude 相关网站，要登录/凭据/验证码/扫码/本人确认就停下。 */
+const BROWSER_ALLOW_MARVIS =
+  '可以开 Edge、在 Edge 里打开、点击、读页面和截图；不用 Chrome；不开 Claude 相关网站；遇到要登录、填密码或验证码、扫码、本人身份确认就停下，交回写卡住。';
 /** 所有件都带：临时脚本放系统临时目录交回前删；脚本和测试不放后台跑。 */
 const TEMP_AND_NO_BACKGROUND =
   '自己建的临时脚本和临时文件放系统临时目录，交回前删掉，交回里不留「要不要删」；脚本和测试不放后台跑（不用 nohup、start、末尾 &），不调大 Node 堆上限；一条命令跑超过 8 分钟或卡里停下条件写的时限，停掉它并交回写卡在哪。';
@@ -124,7 +133,7 @@ function needsLocalTestBuildGuidance(card, task) {
  * git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑，
  * 没有 git 进程且锁文件修改时间超过 2 分钟（死掉的 git 留下的死锁）就把锁送回收站再提交，
  * 有 git 进程在跑才照旧每 15 秒重试、最多等 10 分钟、不删锁；
- * 不启动、不操作浏览器；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，
+ * 不启动、不操作浏览器（Marvis 换成「可以开 Edge…」那句）；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，
  * 不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，
  * 不跑整个 tests/unit，不跑全量端到端。
  * 只读件（writeScope 空或 readOnly）不加提交那句，改带只读件规矩和判错前对规格那两句；
@@ -150,7 +159,7 @@ export async function cardWithRules(memberId, card, task) {
     }
     head.push(INTENT_CHECK, center ? RELATED_TESTS_ON_RETURN : RELATED_TESTS);
   }
-  head.push('不启动、不操作浏览器（Chrome、Edge），浏览器没开就在交回写卡住。');
+  head.push(memberId === 'marvis' ? BROWSER_ALLOW_MARVIS : BROWSER_BAN);
   head.push(
     "删文件一律送回收站，不用 rm、del、Remove-Item、rimraf；只有测试代码自己建的临时目录由测试收尾时自己删。送法：PowerShell 先 Add-Type -AssemblyName Microsoft.VisualBasic，再用 [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删文件、DeleteDirectory('<路径>','OnlyErrorDialogs','SendToRecycleBin') 删目录。",
   );

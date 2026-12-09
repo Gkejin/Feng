@@ -50,7 +50,8 @@ describe('派活卡首统一规矩', () => {
     expect(text).toContain('动手前先读 D:/仓库/AGENTS.md，照里面的规矩做');
     expect(text).toContain('交回第一行写「状态：做完」');
     expect(text).toContain('git commit -m "<说明>" -- <文件>');
-    expect(text).toContain('不启动、不操作浏览器');
+    expect(text).toContain('可以开 Edge');
+    expect(text).not.toContain('不启动、不操作浏览器');
     expect(text).toContain('单测只跑改动碰到的文件');
   });
 
