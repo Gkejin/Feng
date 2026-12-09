@@ -56,29 +56,46 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GeminiLink` | 转出 | 18 | 从 ./link |
-| `CopiedKind` | 类型 | 21 | 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 |
-| `ConnectionState` | 接口 | 23 |  |
-| `EXTENSIONS_PAGE` | 常量 | 55 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
-| `folderFailureText(raw)` | 函数 | 91 | 没打开扩展文件夹的那句：原因里已经说了怎么办就不再补，没说就请人再点一次那个按钮。 |
-| `useConnection()` | 函数 | 103 |  |
-| `recheck()` | 函数 | 113 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
-| `copyExtensionsPage()` | 函数 | 138 |  |
-| `copyClientConfig(kind)` | 函数 | 143 | 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 |
-| `openExtensionFolder()` | 函数 | 150 |  |
-| `startConnection(host)` | 函数 | 161 |  |
+| `GeminiLink` | 转出 | 27 | 从 ./link |
+| `CopiedKind` | 类型 | 30 | 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 |
+| `ConnectionState` | 接口 | 32 |  |
+| `EXTENSIONS_PAGE` | 常量 | 65 | Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 |
+| `folderFailureText(raw)` | 函数 | 101 | 没打开扩展文件夹的那句：原因里已经说了怎么办就不再补，没说就请人再点一次那个按钮。 |
+| `useConnection()` | 函数 | 115 |  |
+| `recheck()` | 函数 | 125 | 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 |
+| `copyExtensionsPage()` | 函数 | 150 |  |
+| `copyClientConfig(kind)` | 函数 | 155 | 复制给别的 AI 客户端的配置：json 给 Claude Code、Antigravity 这类，toml 给 Codex。 |
+| `openExtensionFolder()` | 函数 | 162 |  |
+| `setKeepChats(deleteAfterUse)` | 函数 | 180 | 翻「用完删掉 Gemini 里的会话」：先按新值显示并标切换中，等插件回状态帧或失败回执。 |
+| `startConnection(host)` | 函数 | 201 |  |
 
 ### `client/ui/GeminiConnect.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GeminiConnectPanel()` | 函数 | 160 | 设置页里的「Gemini 网页版」：状态一行、装扩展四步、给别的 AI 客户端接上、隐私说明。装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。 |
+| `GeminiPage()` | 函数 | 201 | 左栏「Gemini 网页版」点进来的整页：一句说明、状态一行、「用完删掉会话」开关、装扩展四步、给别的 AI 客户端接上、出错一行、隐私说明。页头「← 回到对话」和页名由外壳的整页外框给。装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。 |
 
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 7 | Gemini 网页版：设置页里的一节，引导装 Chrome 扩展、显示连接状态。 |
+| `default` | 默认导出 | 7 | Gemini 网页版：左栏底部一个入口，打开是一整页：连接状态、装 Chrome 扩展、「用完删掉会话」开关。 |
+
+### `client/ui/keep-chats.ts`
+
+「用完删掉 Gemini 里的会话」开关的状态怎么变：纯函数，界面和单测共用。后台的 keepChats 为 true 是留着会话；开关显示的是「用完删掉」，所以开关值 = !keepChats。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.4「例：Gemini 网页版的页」。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `KeepChatsState` | 接口 | 7 | 「用完删掉 Gemini 里的会话」开关的状态怎么变：纯函数，界面和单测共用。后台的 keepChats 为 true 是留着会话；开关显示的是「用完删掉」，所以开关值 = !keepChats。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.4「例：Gemini 网页版的页」。 |
+| `KEEP_CHATS_EMPTY` | 常量 | 18 |  |
+| `KEEP_CHATS_TIMEOUT_MS` | 常量 | 26 | 等后台回话最多等多久；过了就当没存上，翻回去。 |
+| `keepChatsOfFrame(frame)` | 函数 | 29 | 状态帧里的 keepChats：不是布尔（老后端没带）当 false，也就是默认用完就删。 |
+| `applyStatusFrame(state, frame)` | 函数 | 34 | 收到一帧状态（ok:true）：以它为准；是这次请求的回执就收掉「切换中」。 |
+| `keepChatsFailureText(error)` | 函数 | 50 | 没存上的那句：后台给的原因已经带「没存上」就照写，没带就补上。 |
+| `applyFailure(state, requestId, error)` | 函数 | 57 | 收到这次请求的失败回执（或等超时）：翻回原值，记下原因。 |
+| `startToggle(state, deleteAfterUse, requestId)` | 函数 | 72 | 点了开关：先按新值显示并标「切换中」，记下原值；还没读到值或正在存时不动。 |
+| `keepSwitchView(state)` | 函数 | 87 | 开关怎么画：开没开、能不能点、旁边写什么。 |
 
 ### `client/ui/link.ts`
 

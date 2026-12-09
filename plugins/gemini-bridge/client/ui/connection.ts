@@ -1,7 +1,8 @@
 /**
  * 「Gemini 网页版」的前端状态：只留插件推来的连接状态，界面不轮询。
  * 插件在 gemini-bridge/state 上发 { op:'status', connection, problem, host, connectorLaunch,
- * extensionReady, bootstrapReady, connectorVersion, connectorNotice }，连接或问题变了会主动再发一次。
+ * extensionReady, bootstrapReady, connectorVersion, connectorNotice, keepChats }，连接或问题变了会主动再发一次。
+ * 「用完删掉 Gemini 里的会话」开关存不上时，插件发 { requestId, op:'set-keep-chats', ok:false, error }。
  */
 import {
   createStore,
@@ -13,6 +14,14 @@ import {
   messageOf,
 } from '@host';
 import { jsonConfig, launchOf, tomlConfig, type ConnectorLaunch } from './client-config';
+import {
+  applyFailure,
+  applyStatusFrame,
+  KEEP_CHATS_EMPTY,
+  KEEP_CHATS_TIMEOUT_MS,
+  startToggle,
+  type KeepChatsState,
+} from './keep-chats';
 import { linkOf, type GeminiLink } from './link';
 
 export type { GeminiLink } from './link';
@@ -20,7 +29,7 @@ export type { GeminiLink } from './link';
 /** 哪个复制按钮刚复制好：扩展页地址、JSON 配置、TOML 配置各管各的「已复制」。 */
 export type CopiedKind = '' | 'page' | 'json' | 'toml';
 
-export interface ConnectionState {
+export interface ConnectionState extends KeepChatsState {
   readonly link: GeminiLink;
   /** 谁连着扩展：feng 是风自己，connector 是别的 AI 客户端带起的连接器，空串是不知道。 */
   readonly host: string;
@@ -49,6 +58,7 @@ const EMPTY: ConnectionState = {
   bootstrapReady: null,
   oldConnector: false,
   connectorVersion: '',
+  ...KEEP_CHATS_EMPTY,
 };
 const EVENT = 'gemini-bridge/state';
 /** Chrome 的扩展程序页：网页打不开 chrome:// 地址，只能让人粘贴进地址栏。 */
@@ -99,6 +109,8 @@ const EMPTY_STORE: StoreApi<ConnectionState> = createStore<ConnectionState>(() =
 let storeRef: StoreApi<ConnectionState> | null = null;
 let hostRef: PluginHost | null = null;
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+let keepTimer: ReturnType<typeof setTimeout> | null = null;
+let keepSeq = 0;
 
 export function useConnection(): ConnectionState {
   return useStore(storeRef ?? EMPTY_STORE);
@@ -158,6 +170,34 @@ export async function openExtensionFolder(): Promise<void> {
   }
 }
 
+/** 存不上、等不到回话时把开关翻回去。 */
+function failKeepChats(requestId: string, error: unknown): void {
+  if (storeRef === null) return;
+  storeRef.setState((state) => ({ ...state, ...applyFailure(state, requestId, error) }));
+}
+
+/** 翻「用完删掉 Gemini 里的会话」：先按新值显示并标切换中，等插件回状态帧或失败回执。 */
+export function setKeepChats(deleteAfterUse: boolean): void {
+  if (storeRef === null || hostRef === null) return;
+  keepSeq += 1;
+  const requestId = `keep-chats-${Date.now()}-${keepSeq}`;
+  const before = storeRef.getState();
+  const next = startToggle(before, deleteAfterUse, requestId);
+  if (next === before) return;
+  storeRef.setState((state) => ({ ...state, ...next }));
+  if (keepTimer !== null) clearTimeout(keepTimer);
+  keepTimer = setTimeout(() => {
+    keepTimer = null;
+    failKeepChats(requestId, '没存上：风一直没回话，稍后再点一次');
+  }, KEEP_CHATS_TIMEOUT_MS);
+  hostRef.backend
+    .command({ op: 'set-keep-chats', keepChats: !deleteAfterUse, requestId })
+    .catch((error: unknown) => {
+      hostRef?.log.error('「用完删掉 Gemini 里的会话」没存上', error);
+      failKeepChats(requestId, plainReason(error));
+    });
+}
+
 export function startConnection(host: PluginHost): Disposer {
   storeRef = createStore<ConnectionState>(() => EMPTY);
   hostRef = host;
@@ -165,8 +205,24 @@ export function startConnection(host: PluginHost): Disposer {
     const inner = event['state'];
     const state =
       typeof inner === 'object' && inner !== null ? (inner as Record<string, unknown>) : event;
+    if (asText(state['op']) === 'set-keep-chats' && state['ok'] === false) {
+      if (keepTimer !== null) clearTimeout(keepTimer);
+      keepTimer = null;
+      failKeepChats(asText(state['requestId']), state['error']);
+      return;
+    }
     if (asText(state['op']) !== 'status' || state['ok'] !== true) return;
+    const current = storeRef?.getState();
+    if (
+      current !== undefined &&
+      current.keepPending !== '' &&
+      state['requestId'] === current.keepPending
+    ) {
+      if (keepTimer !== null) clearTimeout(keepTimer);
+      keepTimer = null;
+    }
     patch({
+      ...(current === undefined ? {} : applyStatusFrame(current, state)),
       link: linkOf(asText(state['connection']), asText(state['problem'])),
       host: asText(state['host']),
       launch: launchOf(state['connectorLaunch']),
@@ -186,6 +242,8 @@ export function startConnection(host: PluginHost): Disposer {
     offConnection();
     if (copiedTimer !== null) clearTimeout(copiedTimer);
     copiedTimer = null;
+    if (keepTimer !== null) clearTimeout(keepTimer);
+    keepTimer = null;
     storeRef = null;
     hostRef = null;
   };

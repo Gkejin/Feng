@@ -5,8 +5,10 @@ import {
   copyExtensionsPage,
   openExtensionFolder,
   recheck,
+  setKeepChats,
   useConnection,
 } from './connection';
+import { keepSwitchView } from './keep-chats';
 import { canRecheck, statusText, toneOfState } from './status-text';
 
 /** 安装四步：一步一个动作，第 1、3 步各带一个按钮。 */
@@ -153,15 +155,53 @@ function ClientSetup() {
   );
 }
 
+/** 「用完删掉 Gemini 里的会话」：开关值 = !keepChats；翻动就存，存不上翻回并写原因。 */
+function KeepChatsRow() {
+  const state = useConnection();
+  const view = keepSwitchView(state);
+  const descId = useId();
+  return (
+    <div className="gb-keep" data-testid="gb-keep-chats">
+      <div className="gb-keep-head">
+        <span className="gb-keep-label">用完删掉 Gemini 里的会话</span>
+        {view.hint === '' ? null : <span className="gb-keep-hint">{view.hint}</span>}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={view.checked}
+          aria-label="用完删掉 Gemini 里的会话"
+          aria-describedby={descId}
+          aria-busy={view.busy}
+          className={'settings-switch' + (view.checked ? ' is-on' : '')}
+          disabled={view.disabled}
+          data-testid="gb-keep-switch"
+          onClick={() => setKeepChats(!view.checked)}
+        >
+          <span className="settings-switch-thumb" />
+        </button>
+      </div>
+      <p className="gb-keep-desc" id={descId}>
+        每次问完就把这次在 Gemini 网页版里开的会话删掉，你的 Gemini
+        历史里不留。关掉就留着，方便以后回去看。
+      </p>
+      {state.keepError === '' ? null : (
+        <p className="gb-error" role="alert" data-testid="gb-keep-error">
+          {state.keepError}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
- * 设置页里的「Gemini 网页版」：状态一行、装扩展四步、给别的 AI 客户端接上、隐私说明。
+ * 左栏「Gemini 网页版」点进来的整页：一句说明、状态一行、「用完删掉会话」开关、装扩展四步、
+ * 给别的 AI 客户端接上、出错一行、隐私说明。页头「← 回到对话」和页名由外壳的整页外框给。
  * 装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。
  */
-export function GeminiConnectPanel() {
+export function GeminiPage() {
   const state = useConnection();
   return (
-    <section className="settings-group" data-group="Gemini 网页版" data-testid="gemini-connect">
-      <h2 className="settings-group-title">Gemini 网页版</h2>
+    <section className="gb-page" aria-label="Gemini 网页版" data-testid="gemini-connect">
       <p className="gb-lead">
         装上风自带的 Chrome 扩展，就能用你自己的 Gemini
         网页版账号提问、做深度研究并取回答案，不额外花钱，也不用交密码。
@@ -185,6 +225,7 @@ export function GeminiConnectPanel() {
           </button>
         ) : null}
       </div>
+      <KeepChatsRow />
       {state.link === 'never' ? (
         <>
           <h3 className="gb-subtitle">安装 Chrome 扩展</h3>

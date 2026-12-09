@@ -14,6 +14,10 @@ function state(overrides: Partial<ConnectionState> = {}): ConnectionState {
     bootstrapReady: null,
     oldConnector: false,
     connectorVersion: '',
+    keepChats: false,
+    keepPending: '',
+    keepBefore: null,
+    keepError: '',
     ...overrides,
   };
 }
