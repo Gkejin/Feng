@@ -127,6 +127,7 @@ function fakeBoard({ finished = 3000 } = {}) {
         offset,
         pageSize: limit,
         total: ordered.length,
+        finishedTotal: tasks.length - active.length,
         tasks: ordered.slice(offset, offset + limit).map((task) => ({
           id: task.id,
           parentId: task.parentId,
@@ -247,6 +248,96 @@ describe('任务中心查已结束的件', () => {
     expect(value.status).toBe('accepted');
     // 单件是按编号取的，没有拉全量。
     expect(board.lookups.every((input) => Array.isArray(input.taskIds))).toBe(true);
+  });
+
+  it('老服务端不认按页取和状态筛选：回执没有 finishedTotal 就在本地筛、本地切页', async () => {
+    // 老后台：广播照旧只带未结束的件和 finishedTotal，lookup 却回整份，status / offset / limit 都不认。
+    const tasks = [
+      {
+        id: 't1',
+        parentId: '',
+        title: '甲',
+        status: 'open',
+        order: 1,
+        updatedAt: 10,
+        finishedAt: null,
+        claim: null,
+      },
+      {
+        id: 't2',
+        parentId: '',
+        title: '乙',
+        status: 'accepted',
+        order: 2,
+        updatedAt: 20,
+        finishedAt: 20,
+        claim: null,
+      },
+      {
+        id: 't3',
+        parentId: '',
+        title: '丙',
+        status: 'cancelled',
+        order: 3,
+        updatedAt: 30,
+        finishedAt: 30,
+        claim: null,
+      },
+      {
+        id: 't4',
+        parentId: '',
+        title: '丁',
+        status: 'accepted',
+        order: 4,
+        updatedAt: 40,
+        finishedAt: 40,
+        claim: null,
+      },
+    ];
+    const active = tasks.filter((task) => task.status === 'open');
+    const sendCommand = async (command) => {
+      const payload = command?.payload ?? {};
+      if (payload.op === 'state' || payload.action === 'state') {
+        return stateReply({
+          tasks: active,
+          finishedTotal: 3,
+          events: [],
+          paused: false,
+          lastResult: null,
+          results: {},
+        });
+      }
+      return stateReply({
+        tasks: active,
+        finishedTotal: 3,
+        events: [],
+        paused: false,
+        lastResult: {
+          requestId: payload.requestId,
+          action: 'lookup',
+          ok: true,
+          error: '',
+          total: tasks.length,
+          tasks,
+        },
+        results: {},
+      });
+    };
+    const server = await ready({ sendCommand, pushStream: false });
+    const first = await call(server, 'task_list', { status: 'accepted', limit: 1 });
+    expect(first.isError).toBe(false);
+    // 整份里筛出两件已通过的，按结束时刻新的在前；一件一页。
+    expect(first.value.total).toBe(2);
+    expect(first.value.tasks.map((task) => task.id)).toEqual(['t4']);
+    const second = await call(server, 'task_list', {
+      status: 'accepted',
+      limit: 1,
+      cursor: first.value.nextCursor,
+    });
+    expect(second.value.tasks.map((task) => task.id)).toEqual(['t2']);
+    // 整张板也照旧：未结束的在前，已结束的按结束时刻新的在前。
+    const all = await call(server, 'task_list', { limit: 10 });
+    expect(all.value.tasks.map((task) => task.id)).toEqual(['t1', 't4', 't3', 't2']);
   });
 
   it('按编号查一件不存在的件照旧报没有，不静默当空', async () => {

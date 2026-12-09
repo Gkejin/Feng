@@ -312,12 +312,14 @@ describe('按编号取已结束的件', () => {
     });
     expect(h.states.length).toBe(before + 1);
     const result = lastResultOf(h);
+    // 按编号取时 total 是要了几件，不是整张板的件数；整张板多少件另由 finishedTotal 报。
     expect(result).toMatchObject({
       requestId: 'r-lookup-1',
       action: 'lookup',
       ok: true,
       error: '',
-      total: 4,
+      total: 1,
+      finishedTotal: 2,
     });
     const tasks = result['tasks'] as LookupTask[];
     expect(tasks.map((task) => task.id)).toEqual(['t30']);
@@ -329,11 +331,19 @@ describe('按编号取已结束的件', () => {
     });
   });
 
-  it('不给编号回全部任务，含已结束的', () => {
+  it('不给编号按页回摘要：未结束的在前，已结束的按结束时刻新的在前，只带判断要用的几样', () => {
     const h = lookupHarness();
     h.handler({ op: 'center', action: 'lookup', requestId: 'r-lookup-all' });
-    const tasks = lastResultOf(h)['tasks'] as LookupTask[];
-    expect(tasks.map((task) => task.id)).toEqual(['t1', 't30', 't32', 't33']);
+    const result = lastResultOf(h);
+    const tasks = result['tasks'] as LookupTask[];
+    // t32 并完了、t30 作废的按结束时刻新的在前；t33 还没并回去，算没结束排在后面。
+    expect(tasks.map((task) => task.id)).toEqual(['t1', 't32', 't30', 't33']);
+    expect(result['total']).toBe(4);
+    expect(result['finishedTotal']).toBe(2);
+    // 摘要档不带正文、交回、验收这些大字段，几千件也不会把回包撑大。
+    expect(tasks[0]).not.toHaveProperty('goal');
+    expect(tasks[0]).not.toHaveProperty('submission');
+    expect(tasks[0]).not.toHaveProperty('review');
   });
 
   it('lookup 只回到请求方，不进广播：已经结束的件还是不在状态载荷里', () => {

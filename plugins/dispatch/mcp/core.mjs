@@ -1453,6 +1453,8 @@ export function createMcpServer(options = {}) {
   /**
    * 整张板按页取摘要：广播里只有未结束的件，几千件已结束时回全量会把回包撑过管道上限、命令超时。
    * 连不上、回执丢了、后台不认这条查法都回 null。
+   * 回执里没有 finishedTotal 的是老服务端（不认 offset/limit 和状态筛选，回的是一整份）：
+   * 这时标 paged: false，交给调用方照旧在本地筛、本地切页，新旧两版服务端都能用。
    */
   async function lookedUpPage(input) {
     const { requestId, command } = lookupRequestOf(input);
@@ -1461,7 +1463,11 @@ export function createMcpServer(options = {}) {
       if (!isRecord(result) || result['ok'] !== true) return null;
       const tasks = Array.isArray(result['tasks']) ? result['tasks'] : [];
       const total = Number(result['total']);
-      return { tasks, total: Number.isFinite(total) ? total : tasks.length };
+      // 新服务端回执带 finishedTotal 和这次要的页（pageSize）；老服务端只有 total 和整份 tasks。
+      const paged =
+        Number.isFinite(Number(result['finishedTotal'])) ||
+        Number.isFinite(Number(result['pageSize']));
+      return { tasks, total: paged && Number.isFinite(total) ? total : tasks.length, paged };
     } catch {
       return null;
     }
@@ -1591,19 +1597,23 @@ export function createMcpServer(options = {}) {
           return { value: { error: '没取到已结束的件，稍后重查' }, isError: true };
         }
         const fallback = Array.isArray(center?.tasks) ? center.tasks : [];
-        const matched =
-          looked === null
-            ? fallback.filter(
-                (task) =>
-                  (status === '' || task.status === status) &&
-                  (parentId === '' || task.parentId === parentId) &&
-                  (memberId === '' || task.claim?.memberId === memberId) &&
-                  (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
-              )
-            : [];
-        const page =
-          looked === null ? listingOrderOf(matched).slice(start, start + limit) : looked.tasks;
-        const total = looked === null ? matched.length : looked.total;
+        // 服务端分好页的（回执带 finishedTotal）直接用它那一页；老服务端给的是整份，
+        // 和取不到时一样在本地按状态、上级、执行人、更新时间筛，再按板上先后切页。
+        const serverPaged = looked !== null && looked.paged;
+        const source = looked === null ? fallback : looked.tasks;
+        const matched = serverPaged
+          ? []
+          : source.filter(
+              (task) =>
+                (status === '' || task.status === status) &&
+                (parentId === '' || task.parentId === parentId) &&
+                (memberId === '' || task.claim?.memberId === memberId) &&
+                (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
+            );
+        const page = serverPaged
+          ? looked.tasks
+          : listingOrderOf(matched).slice(start, start + limit);
+        const total = serverPaged ? looked.total : matched.length;
         const nextCursor = start + page.length < total ? String(start + page.length) : '';
         // 摘要档只有判断要用的几样；要正文时按这一页的编号再取一次全字段。
         const full =
