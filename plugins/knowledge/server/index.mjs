@@ -540,11 +540,18 @@ export default function apply(ctx, resources) {
       .filter((项) => !insideAppArchive(String(项.根目录 ?? '')))
       .map((项) => ({ ...项 }));
     const { roots } = await knowledgeScope();
+    // 默认范围里的文档目录（代码结构、机制、测试状态）按它们自己的名字收进索引，不笼统记成
+    // 「资料文件夹」：库里写着的范围是旧的那份时不带新加的文档目录，这里补进来时也要认得出是哪份。
+    const 默认名称 = new Map(
+      默认.索引范围
+        .filter((项) => typeof 项.根目录 === 'string' && 项.根目录 !== '')
+        .map((项) => [resolve(项.根目录), 项.名称]),
+    );
     for (const 根目录 of roots) {
       if (insideAppArchive(根目录)) continue;
       const 绝对 = resolve(根目录);
       if (索引范围.some((项) => within(resolve(String(项.根目录 ?? '')), 绝对))) continue;
-      索引范围.push({ 名称: '资料文件夹', 根目录: 绝对, 遍历: '递归' });
+      索引范围.push({ 名称: 默认名称.get(绝对) ?? '资料文件夹', 根目录: 绝对, 遍历: '递归' });
     }
     建立索引({
       数据库路径: knowledgeIndexFile,

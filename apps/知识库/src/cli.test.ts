@@ -72,7 +72,13 @@ describe('命令行', () => {
       .split(/\r?\n/u)
       .filter((行) => 行.trim() !== '')
       .map((行) => 行.split('\t'));
-    expect(行表.map((列) => 列[0])).toEqual(['记忆仓库', '术语表', '风的代码说明', '风的机制手册']);
+    expect(行表.map((列) => 列[0])).toEqual([
+      '记忆仓库',
+      '术语表',
+      '风的代码说明',
+      '风的机制手册',
+      '风的测试状态',
+    ]);
     const 机制行 = 行表[3] ?? [];
     expect(Number(机制行[1])).toBeGreaterThan(0);
     expect(String(机制行[3])).toContain('/docs/机制');
