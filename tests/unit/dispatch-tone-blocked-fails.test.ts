@@ -20,7 +20,7 @@ const waitPromise = import('../../plugins/dispatch/mcp/wait.mjs');
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const temporaryDirs: string[] = [];
 
-function makeHarness() {
+function makeHarness(extraCtx: Record<string, unknown> = {}) {
   const events: { event: string; payload: any }[] = [];
   const listeners = new Map<string, ((payload: any) => any)[]>();
   const ctx = {
@@ -45,6 +45,7 @@ function makeHarness() {
       fn();
     },
     'settings:service': { all: () => ({ values: {} }) },
+    ...extraCtx,
   };
   return {
     events,
@@ -59,9 +60,9 @@ function makeHarness() {
   };
 }
 
-async function startPlugin() {
+async function startPlugin(extraCtx: Record<string, unknown> = {}) {
   const { default: applyDispatch } = await dispatchPromise;
-  const harness = makeHarness();
+  const harness = makeHarness(extraCtx);
   const scratch = mkdtempSync(
     join(tmpdir(), `pa-${process.env['FENG_TEST_RUN_MARKER'] ?? ''}dispatch-not-sent-`),
   );
@@ -180,6 +181,74 @@ describe('派活没发出去时当场记失败并通知等这件的人', () => {
     expect(notice?.message).toContain('不在岗');
     expect(notice?.message).toContain('装好');
     expect(startedSessions(harness.events)).not.toContain('s-duty');
+  });
+
+  it('派活规则判定排队：活照旧排着，但当场通知带任务编号说清为什么', async () => {
+    const harness = await startPlugin({
+      'dispatch-rules:service': {
+        plan: () => ({
+          memberId: 'feng',
+          model: 'gpt-5',
+          effort: 'high',
+          allowSameVendorSubSessions: false,
+          queued: true,
+          ruleId: 'rule-queue',
+          reasons: ['并发名额满了'],
+        }),
+      },
+    });
+    const taskId = 'rule-queued-1';
+    await harness.command(DISPATCH_COMMAND_EVENT, {
+      op: 'dispatch',
+      taskId,
+      sessionId: 's-rule-queued',
+      title: '整理旧日志',
+      text: '把旧日志归档到一处',
+    });
+
+    const state = latestDispatchState(harness.events);
+    expect(state?.deferredTaskIds).toContain(taskId);
+    expect((state?.dispatchFailures ?? []).some((item: any) => item.taskId === taskId)).toBe(false);
+
+    const notice = notices(harness.events).find((item) => item.kind === 'dispatch_rules_queued');
+    expect(notice?.taskId).toBe(taskId);
+    expect(notice?.message).toContain('并发名额满了');
+    expect(startedSessions(harness.events)).not.toContain('s-rule-queued');
+  });
+
+  it('决策卡格式过关但门未决：活留在阻塞，通知带任务编号', async () => {
+    const harness = await startPlugin();
+    const taskId = 'gate-1';
+    await harness.command(DISPATCH_COMMAND_EVENT, {
+      op: 'dispatch',
+      taskId,
+      sessionId: 's-gate',
+      memberId: 'feng',
+      title: '整理旧日志',
+      text: '把旧日志归档到一处',
+      decision: {
+        decisionId: 'gate-1',
+        options: [
+          {
+            id: 'a',
+            label: '先归档',
+            files: ['日志/旧'],
+            estimateMinutes: 10,
+            reversible: true,
+            confidence: 'certain',
+            recommended: true,
+          },
+        ],
+      },
+    });
+
+    const state = latestDispatchState(harness.events);
+    expect((state?.dispatchFailures ?? []).some((item: any) => item.taskId === taskId)).toBe(false);
+
+    const notice = notices(harness.events).find((item) => item.kind === 'decision_invalid');
+    expect(notice?.taskId).toBe(taskId);
+    expect(notice?.message).toContain('决策门未决');
+    expect(startedSessions(harness.events)).not.toContain('s-gate');
   });
 
   it('等交回的人当场拿到失败原因：task_wait / wait.mjs 不再干等', async () => {
