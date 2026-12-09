@@ -1978,7 +1978,7 @@ describe('命令行挂任务中心', () => {
       },
     );
 
-  it('等模型回话也算动静：请求一发出就报一次带 activity 的心跳，首个事件超时重发时再报一次', async () => {
+  it('等模型回话也算动静：请求一发出就报一次带 activity 的心跳，首个事件超时重发时只报平安不带 activity', async () => {
     const bridge = fakeTaskBridge();
     let calls = 0;
     const streamFn: StreamFn = () => {
@@ -1997,9 +1997,12 @@ describe('命令行挂任务中心', () => {
     const activity = bridge.calls.filter(
       (call) => call.payload.action === 'heartbeat' && call.payload.input.activity === true,
     );
-    // 一次在请求开始（turn_start），一次在看门狗重发同一请求时。
-    expect(activity).toHaveLength(2);
+    // 只在请求开始（turn_start）带 activity；看门狗重发同一请求时只报平安，
+    // 不然同一拍刚报的预警会被任务中心当成有了动静清掉。
+    expect(activity).toHaveLength(1);
     expect(activity[0]?.payload.input.doing).toBe('等模型回话');
+    const beats = bridge.calls.filter((call) => call.payload.action === 'heartbeat');
+    expect(beats.length).toBeGreaterThan(activity.length);
     // 重发那一下记一行日志，且不算出错
     expect(
       lines.some(

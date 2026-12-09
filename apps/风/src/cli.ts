@@ -1588,9 +1588,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       agent.abort();
     },
     onLog: log,
-    // 首个事件超时重发同一请求：上游慢、还在等，也算动静，任务中心不判失联。
+    // 首个事件超时重发同一请求：报一拍平安续上租约，任务中心不判失联；
+    // 不带 activity：同一拍刚报的看门狗预警会被带 activity 的心跳立刻清掉，上级就看不到了。
     onRetry: () => {
-      void sendHeartbeat(true);
+      void sendHeartbeat(false);
     },
     // 挂了任务中心：看门狗只报警不擅停，三种情形都立即上报任务中心。
     ...(args.taskId === undefined
