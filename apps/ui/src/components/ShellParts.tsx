@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ACTIVITY_JUMP } from '../host/contracts/activity';
 import { Icon, type IconName } from '../host/kit/icons';
 import type { RegionId } from '../host/contracts/slots';
@@ -119,6 +119,8 @@ export interface SideShortcut {
   readonly testId: string;
   /** 插件整页的入口：这页报了件数就在行尾标出几件。 */
   readonly pageKey?: string;
+  /** 插件报的「有问题」：有说法时入口右边出一个警示色小点，读屏念「<入口名>，<说法>」。 */
+  readonly alert?: SideAlertSource;
   readonly onOpen: () => void;
 }
 
@@ -133,17 +135,34 @@ export interface SideShortcutGroups {
 
 const NO_SHORTCUTS: SideShortcutGroups = { plugins: [], essentials: [] };
 
-/** 左栏底一个入口按钮：图标、名字，整页入口行尾带件数。 */
+/**
+ * 插件给左栏入口报「有问题」的形状：插件经服务「<插件编号>.side-alert」交出来，
+ * getAlert 回现在的说法（空串是没问题），说法变了经 subscribe 通知。
+ */
+export interface SideAlertSource {
+  readonly getAlert: () => string;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+const NO_ALERT: SideAlertSource = { getAlert: () => '', subscribe: () => () => undefined };
+
+/** 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。 */
 function SideFootButton({ item }: { readonly item: SideShortcut }) {
+  const source = item.alert ?? NO_ALERT;
+  const alert = useSyncExternalStore(source.subscribe, source.getAlert, source.getAlert);
   return (
     <button
       type="button"
       className="side-foot-item"
       data-testid={item.testId}
+      aria-label={alert === '' ? undefined : `${item.label}，${alert}`}
       onClick={item.onOpen}
     >
       <Icon name={item.icon} />
       <span>{item.label}</span>
+      {alert === '' ? null : (
+        <span className="side-foot-alert" aria-hidden="true" data-testid="side-foot-alert" />
+      )}
       {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
     </button>
   );

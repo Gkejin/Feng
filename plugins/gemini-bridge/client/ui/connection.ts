@@ -11,6 +11,7 @@ import {
   type PluginHost,
   type StoreApi,
   controlledFileCommand,
+  serviceRef,
   messageOf,
 } from '@host';
 import { jsonConfig, launchOf, tomlConfig, type ConnectorLaunch } from './client-config';
@@ -23,6 +24,7 @@ import {
   type KeepChatsState,
 } from './keep-chats';
 import { linkOf, type GeminiLink } from './link';
+import { SIDE_ALERT_SERVICE, sideAlertOf, type SideAlertSource } from './side-alert';
 
 export type { GeminiLink } from './link';
 
@@ -236,10 +238,21 @@ export function startConnection(host: PluginHost): Disposer {
   const offConnection = host.connection.on((connected) => {
     if (connected) void recheck();
   });
+  // 左栏入口上的警示小点：连接出问题时外壳在「Gemini 网页版」入口右边点一个点。
+  const store = storeRef;
+  const alertSource: SideAlertSource = {
+    getAlert: () => sideAlertOf(store.getState()),
+    subscribe: (listener) => store.subscribe(listener),
+  };
+  const offAlert = host.services.provide(
+    serviceRef<SideAlertSource>(SIDE_ALERT_SERVICE),
+    alertSource,
+  );
   void recheck();
   return () => {
     offEvent();
     offConnection();
+    offAlert();
     if (copiedTimer !== null) clearTimeout(copiedTimer);
     copiedTimer = null;
     if (keepTimer !== null) clearTimeout(keepTimer);

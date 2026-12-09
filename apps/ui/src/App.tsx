@@ -15,6 +15,7 @@ import {
   Regions,
   StatusBar,
   TitleBar,
+  type SideAlertSource,
   type SideShortcut,
   type SideShortcutGroups,
 } from './components/ShellParts';
@@ -99,6 +100,15 @@ function applyTheme(modeValue: unknown, packageValue: unknown) {
   document.documentElement.dataset['theme'] = appearance.mode;
   document.documentElement.dataset['themePackage'] = appearance.packageId;
   return appearance;
+}
+
+/** 插件交来的「有问题」来源：形状对得上才认，对不上当没报。 */
+function sideAlertOf(value: unknown): SideAlertSource | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const source = value as Partial<SideAlertSource>;
+  return typeof source.getAlert === 'function' && typeof source.subscribe === 'function'
+    ? (source as SideAlertSource)
+    : undefined;
 }
 
 /** 插件中心「去看看」：左栏入口是命令的那几个插件，打开它们的命令。 */
@@ -407,6 +417,7 @@ export function App() {
     const rejected = result.rejected.find((verdict) => !verdict.ok);
     if (rejected !== undefined) throw new Error(rejected.message);
   }, []);
+  const services = useRuntimeState((state) => state.services);
   const sideShortcuts = useMemo<SideShortcutGroups>(() => {
     const entries: SideShortcut[] = [];
     // 记忆管理那条要记忆插件登记了命令才有：插件关着时命令表里没有它，这个入口也一起没有。
@@ -442,7 +453,10 @@ export function App() {
       });
     }
     for (const page of pages) {
+      // 插件可以经服务「<插件编号>.side-alert」报自己有问题（比如 Gemini 连不上），入口右边出警示小点。
+      const alert = sideAlertOf(services[`${page.pluginId}.side-alert`]);
       entries.push({
+        ...(alert === undefined ? {} : { alert }),
         // 页的 key 带着装载次数，重开插件会变；顺序里记插件编号，一个插件多张页才带上页编号。
         id:
           page.meta.id === 'main'
@@ -485,7 +499,16 @@ export function App() {
       pluginOrder: order,
       saveOrder: savePluginOrder,
     };
-  }, [commandTable, pages, runtime, setPageKey, openPluginCenter, pluginOrderKey, savePluginOrder]);
+  }, [
+    commandTable,
+    pages,
+    runtime,
+    setPageKey,
+    openPluginCenter,
+    pluginOrderKey,
+    savePluginOrder,
+    services,
+  ]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {

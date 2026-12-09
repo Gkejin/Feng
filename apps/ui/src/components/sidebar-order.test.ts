@@ -130,4 +130,21 @@ describe('左栏底两组的样子', () => {
     expect(html).not.toContain('side-foot-divider');
     expect(html).toContain('aria-label="必备入口"');
   });
+
+  it('插件报了有问题：入口右边出警示小点，读屏念「Gemini 网页版，连接有问题」；没问题不出', () => {
+    const source = (alert: string) => ({ getAlert: () => alert, subscribe: () => () => undefined });
+    const html = renderToStaticMarkup(
+      createElement(SideFoot, {
+        groups: {
+          plugins: [
+            { ...entry('page:gemini-bridge', 'Gemini 网页版'), alert: source('连接有问题') },
+            { ...entry('page:canvas', '画布'), alert: source('') },
+          ],
+          essentials,
+        },
+      }),
+    );
+    expect(html).toContain('aria-label="Gemini 网页版，连接有问题"');
+    expect(html.match(/class="side-foot-alert"/g)?.length).toBe(1);
+  });
 });
