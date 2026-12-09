@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DISPATCH_INDEX, searchHits } from './SettingsPage';
+import { DISPATCH_INDEX, searchHits, settingsIndex } from './SettingsPage';
+import { pluginSettingPlaceText } from '../../host/plugin-settings';
 import { requestOpenUsage, takeUsageOpen } from '../status/UsageCard';
 
 describe('设置里搜额度', () => {
@@ -28,5 +29,36 @@ describe('点「订阅额度」打开用量浮层', () => {
     requestOpenUsage(1000);
     expect(takeUsageOpen(5000)).toBe(false);
     expect(takeUsageOpen(5001)).toBe(false);
+  });
+});
+
+describe('记忆、资料库的设置搬进各自的页后照样搜得到', () => {
+  const declarations = [
+    { id: 'memory-sync', group: '记忆同步', schema: { properties: { 'memory.syncEnabled': {} } } },
+    { id: 'knowledge', group: '资料库', schema: { properties: { 'knowledge.directory': {} } } },
+    { id: 'notify', group: '通知', schema: { properties: { 'notify.quiet': {} } } },
+  ];
+  const index = settingsIndex(declarations);
+
+  it('搜「记忆同步」：结果归记忆插件，结果行写「在记忆页 › 设置」', () => {
+    const hit = searchHits(index, '记忆同步').find((item) => item.key === 'memory.syncEnabled');
+    expect(hit?.pluginId).toBe('memory');
+    expect(pluginSettingPlaceText(hit?.pluginId ?? '', true)).toBe('在记忆页 › 设置');
+  });
+
+  it('插件关着：结果行指向插件中心', () => {
+    const hit = searchHits(index, '记忆同步').find((item) => item.key === 'memory.syncEnabled');
+    expect(pluginSettingPlaceText(hit?.pluginId ?? '', false)).toBe(
+      '在记忆页（插件没开，去插件中心打开）',
+    );
+  });
+
+  it('资料库组归资料库插件；风本身的组不带插件，照旧在设置页里定位', () => {
+    expect(
+      searchHits(index, '资料库').find((item) => item.key === 'knowledge.directory')?.pluginId,
+    ).toBe('knowledge');
+    expect(
+      searchHits(index, '通知').find((item) => item.key === 'notify.quiet')?.pluginId,
+    ).toBeUndefined();
   });
 });

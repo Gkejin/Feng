@@ -18,7 +18,17 @@ import { requestOpenUsage } from '../status/UsageCard';
 import { UpdateRows } from '../update/UpdateRows';
 import { LoginItemRow } from './LoginItemRow';
 import { SettingsNav } from './SettingsNav';
-import { Slot } from '../../host/react';
+import { Slot, useRuntime } from '../../host/react';
+import {
+  PLUGIN_SETTING_OPEN_COMMANDS,
+  pluginOfSettingGroup,
+  pluginSettingPlaceText,
+  providePluginSettingsForm,
+  requestPluginSetting,
+} from '../../host/plugin-settings';
+
+// 插件页里的「设置」分区（记忆页、资料库）和这页用同一份表单：装载时交给宿主。
+providePluginSettingsForm(SettingsForm);
 import { useFocusFence, useOpenerFocus } from '../preview/overlay';
 import { attachTruncationTitles } from '../../layout';
 import './settings-page.css';
@@ -182,11 +192,44 @@ export const DISPATCH_INDEX = [
   },
 ] as const;
 
-interface IndexItem {
+export interface IndexItem {
   readonly key: string;
   readonly groupName: string;
   readonly name: string;
   readonly aliases: readonly string[];
+  /** 搬进插件自己页里的项：归哪个插件；还在设置页里的没有这一项。 */
+  readonly pluginId?: string;
+}
+
+/**
+ * 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。
+ * 搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。
+ */
+export function settingsIndex(
+  declarations: readonly SettingsDeclarationLike[],
+): readonly IndexItem[] {
+  return [
+    ...DISPATCH_INDEX,
+    ...declarations.flatMap((declaration) =>
+      Object.keys(declaration.schema?.properties ?? {}).map((key) => {
+        const definition = definitionOf(key);
+        const pluginId = pluginOfSettingGroup(declaration.id);
+        return {
+          key,
+          groupName: declaration.group,
+          name: settingTitleOf(key),
+          aliases: definition?.aliases ?? [],
+          ...(pluginId === '' ? {} : { pluginId }),
+        };
+      }),
+    ),
+  ];
+}
+
+/** 设置值里停用的插件编号。 */
+function disabledPlugins(values: Readonly<Record<string, unknown>>): readonly string[] {
+  const list = values['plugins.disabled'];
+  return Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string') : [];
 }
 
 /** 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 */
@@ -232,7 +275,6 @@ export function SettingsPage({
   securityOff,
   onSecurityReenable,
   startupProblems,
-  onOpenMemory,
   onOpenDesignPanel,
   startMenuPresent,
   onToggleShortcut,
@@ -292,23 +334,7 @@ export function SettingsPage({
     };
   }, []);
 
-  const index = useMemo<readonly IndexItem[]>(
-    () => [
-      ...DISPATCH_INDEX,
-      ...declarations.flatMap((declaration) =>
-        Object.keys(declaration.schema?.properties ?? {}).map((key) => {
-          const definition = definitionOf(key);
-          return {
-            key,
-            groupName: declaration.group,
-            name: settingTitleOf(key),
-            aliases: definition?.aliases ?? [],
-          };
-        }),
-      ),
-    ],
-    [declarations],
-  );
+  const index = useMemo(() => settingsIndex(declarations), [declarations]);
 
   /** 滚到那一项并闪一下；moveFocus 为假时只滚不抢焦点（边打字边搜，字不能打进别的框）。 */
   const locate = useCallback((key: string, moveFocus = true) => {
@@ -375,7 +401,10 @@ export function SettingsPage({
     if (termChanged && onlyModified && !hits.some((item) => modified.has(item.key))) {
       setOnlyModified(false);
     }
-    const frame = window.requestAnimationFrame(() => locate(hits[0]!.key, false));
+    // 搬进插件页的项不在这页上：滚到第一个还在这页的；全是搬走的就不滚，看上面那几行。
+    const first = hits.find((item) => item.pluginId === undefined);
+    if (first === undefined) return;
+    const frame = window.requestAnimationFrame(() => locate(first.key, false));
     return () => window.cancelAnimationFrame(frame);
   }, [query, index, locate, onlyModified, modified]);
 
@@ -386,7 +415,29 @@ export function SettingsPage({
     return () => window.cancelAnimationFrame(frame);
   }, [deepLinkId, declarations, locate]);
 
-  const formDeclarations = declarations.filter((declaration) => declaration.id !== 'members');
+  // 成员单独渲染；记忆、资料库这些插件的设置组搬进了插件自己的页（插件中心规格 3.6），这页不再出。
+  const formDeclarations = declarations.filter(
+    (declaration) => declaration.id !== 'members' && pluginOfSettingGroup(declaration.id) === '',
+  );
+  const runtime = useRuntime();
+  const disabled = disabledPlugins(values);
+  const movedHits = searchHits(index, query).filter((item) => item.pluginId !== undefined);
+  /** 点了搬走的那一项：插件开着就收起设置、打开那张页并定位；关着（或打不开）就去插件开关那里。 */
+  const openMoved = (item: IndexItem): void => {
+    const pluginId = item.pluginId ?? '';
+    const command = PLUGIN_SETTING_OPEN_COMMANDS[pluginId];
+    if (!disabled.includes(pluginId) && command !== undefined) {
+      requestPluginSetting(pluginId, item.key);
+      if (runtime.runCommand(command)) {
+        onClose();
+        return;
+      }
+      requestPluginSetting('', '');
+    }
+    // 插件中心整页由 t1887 挂上；挂上之前插件开关还在这页的「插件」那一项。
+    setQuery('');
+    locate('plugins.disabled');
+  };
   const suggestions = PREFERRED_SUGGESTIONS.filter((term) =>
     index.some((item) => item.name === term),
   );
@@ -702,10 +753,11 @@ export function SettingsPage({
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-                  const first = searchHits(index, query)[0];
-                  if (first === undefined) return;
+                  const hits = searchHits(index, query);
+                  const first = hits.find((item) => item.pluginId === undefined);
                   event.preventDefault();
-                  locate(first.key);
+                  if (first !== undefined) locate(first.key);
+                  else if (hits[0] !== undefined) openMoved(hits[0]);
                 }}
               />
               {query !== '' ? (
@@ -838,18 +890,28 @@ export function SettingsPage({
             <p className="settings-loading">设置项加载中…</p>
           ) : (
             <>
-              <DispatchMembers deepLinkId={deepLinkId} onOpenLogin={onOpenLogin} />
-              {onOpenMemory === undefined ? null : (
-                <button
-                  type="button"
-                  className="settings-memory-entry"
-                  data-testid="settings-memory-entry"
-                  onClick={onOpenMemory}
-                >
-                  <span>打开记忆管理</span>
-                  <span>规则、便签和项目资料在这里看和改</span>
-                </button>
+              {movedHits.length === 0 ? null : (
+                <div className="settings-moved-hits" data-testid="settings-moved-hits">
+                  {movedHits.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="settings-memory-entry"
+                      data-testid="settings-moved-hit"
+                      onClick={() => openMoved(item)}
+                    >
+                      <span>{`${item.groupName} › ${item.name}`}</span>
+                      <span>
+                        {pluginSettingPlaceText(
+                          item.pluginId ?? '',
+                          !disabled.includes(item.pluginId ?? ''),
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
+              <DispatchMembers deepLinkId={deepLinkId} onOpenLogin={onOpenLogin} />
               <DispatchRules />
               <ModelServices />
               <button

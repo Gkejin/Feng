@@ -7,7 +7,9 @@ import {
   messageOf,
   patchSettings,
   pickFolder,
+  PluginSettings,
   requestMemoryDraft,
+  usePluginSettingPending,
 } from '@host';
 import { KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
 import { knowledgeFailure, stillShowing } from './knowledge-failure';
@@ -160,7 +162,12 @@ function insideFolder(directory: string, path: string): string {
 /** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
 export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => void } = {}) {
   const [directory, setDirectory] = useState('');
-  const [tab, setTab] = useState<'notes' | 'ask' | 'images'>('notes');
+  const [tab, setTab] = useState<'notes' | 'ask' | 'images' | 'settings'>('notes');
+  // 设置页搜索点了「在资料库 › 设置」：切到设置分区，PluginSettings 滚到那一项。
+  const settingPending = usePluginSettingPending();
+  useEffect(() => {
+    if (settingPending) setTab('settings');
+  }, [settingPending]);
   const [nodes, setNodes] = useState<readonly NoteNode[]>([]);
   const [links, setLinks] = useState<readonly NoteLink[]>([]);
   const [images, setImages] = useState<readonly ImageRow[]>([]);
@@ -414,6 +421,15 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         >
           图片搜索
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'settings'}
+          data-testid="knowledge-settings-tab"
+          onClick={() => setTab('settings')}
+        >
+          设置
+        </button>
       </div>
       {tab === 'notes' ? (
         <>
@@ -559,6 +575,10 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             })}
           </div>
         </>
+      ) : tab === 'settings' ? (
+        <section className="knowledge-settings" aria-label="资料库的设置">
+          <PluginSettings />
+        </section>
       ) : tab === 'ask' ? (
         <KnowledgeAsk
           directory={directory}

@@ -21,6 +21,8 @@ import {
   useService,
   useStore,
   WORKSPACE,
+  PluginSettings,
+  usePluginSettingPending,
 } from '@host';
 import {
   FENG_PROMPT_GROUP,
@@ -362,7 +364,12 @@ export function MemoryPage({
   const look = useMemberLook(workspace);
   const memberName: NameOf = (id) => memberDisplayName(look(id).label, id);
   const groupName: NameOf = (id) => groups.find((group) => group.id === id)?.name ?? '未知小组';
-  const [panel, setPanel] = useState<'check' | 'sync' | null>(null);
+  const [panel, setPanel] = useState<'check' | 'sync' | 'settings' | null>(null);
+  // 设置页搜索点了「在记忆页 › 设置」：打开设置面板，PluginSettings 滚到那一项。
+  const settingPending = usePluginSettingPending();
+  useEffect(() => {
+    if (settingPending) setPanel('settings');
+  }, [settingPending]);
   const [sideOpen, setSideOpen] = useState(false);
   const railRef = useRef<HTMLButtonElement | null>(null);
   const [blocks, setBlocks] = useState<readonly MemoryBlock[]>([]);
@@ -1002,12 +1009,13 @@ export function MemoryPage({
     }
   };
 
-  const togglePanel = (next: 'check' | 'sync'): void => {
+  const togglePanel = (next: 'check' | 'sync' | 'settings'): void => {
     if (panel === next) {
       setPanel(null);
       return;
     }
     setPanel(next);
+    if (next === 'settings') return;
     if (next === 'check') {
       refreshHealth();
       refreshSessions();
@@ -1360,6 +1368,15 @@ export function MemoryPage({
           >
             检查与建议
           </button>
+          <button
+            className="btn"
+            type="button"
+            aria-expanded={panel === 'settings'}
+            data-testid="memory-settings"
+            onClick={() => togglePanel('settings')}
+          >
+            设置
+          </button>
           {/* 风系统提示词的一段有自己的「存好」，页头这个保存只管便签和文件，开着那段时不出 */}
           {fengSection !== null ? null : (
             <button
@@ -1667,6 +1684,11 @@ export function MemoryPage({
             />
           ) : null}
           {panel === 'sync' ? <MemorySyncTools bridge={bridge} state={tools} /> : null}
+          {panel === 'settings' ? (
+            <section className="memory-settings" aria-label="记忆的设置">
+              <PluginSettings />
+            </section>
+          ) : null}
           {fengSection !== null ? (
             <FengPromptPane key={fengSection} section={fengSection} />
           ) : draft === null && document === null ? (
