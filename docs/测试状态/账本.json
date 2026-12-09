@@ -145,10 +145,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m13-health.spec.ts": {
-      "result": "没过",
-      "fingerprint": "71071be00f039bc2",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "c8cd7e99b251610a",
+      "at": "2026-12-09T22:42:54.057Z",
+      "commit": "3376d24817fc"
     },
     "tests/e2e/m13-safe-mode.spec.ts": {
       "result": "过",
