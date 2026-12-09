@@ -498,6 +498,11 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
       window.dispatchEvent(new CustomEvent('feng-open-setting', { detail: { targetId: target } }));
       return true;
     }
+    if (kind === 'usage') {
+      // 用量浮层长在外壳的状态栏上，不归哪个插件：和去设置一样发窗口事件，由外壳接。
+      window.dispatchEvent(new CustomEvent('feng-open-usage'));
+      return true;
+    }
     const handler = navHandlers.get(kind);
     if (handler === undefined) {
       return false;

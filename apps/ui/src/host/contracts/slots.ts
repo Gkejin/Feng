@@ -109,6 +109,8 @@ export interface NavParams {
   readonly message: { readonly sessionId: string; readonly itemId: string };
   /** S34：切到设置页某一项并闪一下。 */
   readonly settings: { readonly targetId: string };
+  /** 打开状态栏「用量」浮层，看各成员占用和几点重置（时间线额度用完那行的「看用量」）。 */
+  readonly usage: Readonly<Record<never, never>>;
 }
 
 export type NavKind = keyof NavParams;

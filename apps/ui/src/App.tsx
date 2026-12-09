@@ -30,6 +30,7 @@ import { DispatchPauseNotice, useDispatchPause } from './components/status/Dispa
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
 import { InNoticeStack, NoticeFrame, NoticeStack } from './components/status/NoticeStack';
+import { requestOpenUsage } from './components/status/UsageCard';
 import { OPEN_FAILED_TEXT, useUndoResultNotice } from './components/status/useUndoResultNotice';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { useRecoveryViews } from './components/recovery/recovery-state';
@@ -578,9 +579,13 @@ export function App() {
       goToSetting(targetId);
     };
     window.addEventListener('feng-open-setting', openSetting);
+    // 插件要打开「用量」浮层（时间线额度用完那行的「看用量」）：记一个待开请求，状态栏的「用量」按钮接走。
+    const openUsage = (): void => requestOpenUsage();
+    window.addEventListener('feng-open-usage', openUsage);
     return () => {
       window.removeEventListener('hashchange', syncHash);
       window.removeEventListener('feng-open-setting', openSetting);
+      window.removeEventListener('feng-open-usage', openUsage);
     };
   }, [goToSetting]);
 

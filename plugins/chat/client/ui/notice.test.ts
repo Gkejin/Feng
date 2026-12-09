@@ -30,7 +30,22 @@ describe('时间线提示行', () => {
   it('成员出错且带了设置位置：给「去设置 > 模型服务」，直达那一节', () => {
     expect(
       noticeAction(item('member_error', { memberId: 'codex', settingTarget: 'models.services' })),
-    ).toEqual({ label: '去设置 > 模型服务', targetId: 'models.services' });
+    ).toEqual({ kind: 'settings', label: '去设置 > 模型服务', targetId: 'models.services' });
+  });
+
+  it('成员出错带额度标记：给「看用量」，不再给去设置', () => {
+    expect(
+      noticeAction(
+        item('member_error', { memberId: 'codex', quota: true, settingTarget: 'models.services' }),
+      ),
+    ).toEqual({ kind: 'usage', label: '看用量' });
+    // 额度标记不是 true 的照旧走设置位置。
+    expect(
+      noticeAction(
+        item('member_error', { memberId: 'codex', quota: false, settingTarget: 'models.services' }),
+      ),
+    ).toEqual({ kind: 'settings', label: '去设置 > 模型服务', targetId: 'models.services' });
+    expect(noticeAction(item('member_error', { memberId: 'codex', quota: 'true' }))).toBeNull();
   });
 
   it('成员出错没带设置位置：只说原因，不给按钮', () => {
@@ -40,10 +55,12 @@ describe('时间线提示行', () => {
 
   it('挡活提示照旧：并发满了去改上限，在休息去改休息时段', () => {
     expect(noticeAction(item('concurrency', { memberId: 'codex' }))).toEqual({
+      kind: 'settings',
       label: '去改同时最多干几件',
       targetId: 'dispatch.codex.limit',
     });
     expect(noticeAction(item('concurrency', { memberId: 'codex', kind: 'rest' }))).toEqual({
+      kind: 'settings',
       label: '去改休息时间',
       targetId: 'dispatch.codex.rest',
     });

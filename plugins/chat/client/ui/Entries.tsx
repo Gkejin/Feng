@@ -140,7 +140,11 @@ function Notice({ item }: { item: TimelineItem }) {
         <button
           type="button"
           className="link-btn"
-          onClick={() => host.navigation.request('settings', { targetId: action.targetId })}
+          onClick={() =>
+            action.kind === 'usage'
+              ? host.navigation.request('usage', {})
+              : host.navigation.request('settings', { targetId: action.targetId })
+          }
         >
           {action.label}
         </button>
