@@ -154,19 +154,15 @@ test('S11：启动读到坏值时两处出横幅，定位后写清读到什么�
     await expect(again.page.getByRole('dialog', { name: '设置' })).toBeVisible();
     const quiet = again.page.locator('[data-settings-key="notify.quietHours"]');
     await quiet.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-    const text = await pageText(quiet);
-    expect(text).toContain('刚才读到的是 25:00');
-    expect(text).toContain('现在用的是');
+    // 那一行等深链落到这一项后才画（下一帧），用会重试的断言等它，不一次读死。
+    await expect(quiet).toContainText('刚才读到的是 25:00');
+    await expect(quiet).toContainText('现在用的是');
   } finally {
     if (first) await first.close();
     if (second) await second.close();
     rmSync(root, { recursive: true, force: true });
   }
 });
-
-async function pageText(locator: { textContent(): Promise<string | null> }): Promise<string> {
-  return (await locator.textContent()) ?? '';
-}
 
 test('截图：S11 坏值、摘要与中文控件', async () => {
   test.skip(!capturing('S11'), '设置 CAPTURE_UI_SHOTS=S11（或「第一期」）才截图');

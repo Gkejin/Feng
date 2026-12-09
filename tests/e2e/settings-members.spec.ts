@@ -93,8 +93,10 @@ test('成员组：配置不在时显示原因，不给默认值', async () => {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.keyboard.press('Control+Comma');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
-    await expect(page.getByText(/读不到成员配置/)).toBeVisible();
-    await expect(page.getByText(/没有默认值/)).toBeVisible();
+    // 文字 063f973 统一改过：说读不到、说清哪几项暂时改不了；不拿默认值顶上，所以没有各成员的上限框。
+    await expect(page.getByText(/没能读到成员设置/)).toBeVisible();
+    await expect(page.getByText(/暂时改不了/)).toBeVisible();
+    await expect(page.locator('input[aria-label$="同时最多干几件"]')).toHaveCount(0);
   } finally {
     if (electronApp) await electronApp.close();
     rmSync(root, { recursive: true, force: true });

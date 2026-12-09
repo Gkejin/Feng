@@ -463,10 +463,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/s34a6-shots.spec.ts": {
-      "result": "没过",
-      "fingerprint": "717c01768e881d1b",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "1b1aaf923127bb45",
+      "at": "2026-12-09T21:11:25.409Z",
+      "commit": "bd7e36d787d1"
     },
     "tests/e2e/s34b2-duty.spec.ts": {
       "result": "没过",
@@ -505,10 +505,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/settings-bad.spec.ts": {
-      "result": "没过",
-      "fingerprint": "cfe8886a4a42be9a",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "1b2e0bf39597f308",
+      "at": "2026-12-09T21:11:25.409Z",
+      "commit": "bd7e36d787d1"
     },
     "tests/e2e/settings-feng-rules.spec.ts": {
       "result": "过",
@@ -517,10 +517,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/settings-members.spec.ts": {
-      "result": "没过",
-      "fingerprint": "2660610861246f21",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "2e570d8087656e88",
+      "at": "2026-12-09T21:11:25.409Z",
+      "commit": "bd7e36d787d1"
     },
     "tests/e2e/settings-restore.spec.ts": {
       "result": "过",
@@ -535,10 +535,10 @@
       "commit": "930aa3978256"
     },
     "tests/e2e/settings.spec.ts": {
-      "result": "没过",
-      "fingerprint": "3301aba24997408f",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "3104ceb7bcbc5c39",
+      "at": "2026-12-09T21:11:25.409Z",
+      "commit": "bd7e36d787d1"
     },
     "tests/e2e/single-instance.spec.ts": {
       "result": "过",

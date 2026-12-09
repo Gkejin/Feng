@@ -287,7 +287,8 @@ test('S34a6 截图：写入失败', async () => {
     rmSync(file);
     await page.getByRole('switch', { name: 'Codex在岗' }).click();
     const codex = page.locator('[data-member="codex"]');
-    await expect(codex).toContainText('没存上：成员配置文件不见了，开关回到了原来的样子。');
+    // 文字 063f973 统一改过：说清怎么了、这次改动没存上、设置已恢复。
+    await expect(codex).toContainText('成员配置文件不见了，这次改动没存上，设置已恢复原样。');
     const failureText = await codex.innerText();
     expect(failureText).not.toMatch(/Error invoking|dispatch:patch|ENOENT|[A-Za-z]:\\/);
     // 红字排在成员说明下面，不夹在块头和说明中间
