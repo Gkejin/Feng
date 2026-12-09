@@ -115,9 +115,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 58 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 59 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 271 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 59 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 60 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 272 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -171,6 +171,17 @@
 | --- | --- | --- | --- |
 | `RemoteSyncPanelProps` | 接口 | 3 |  |
 | `RemoteSyncPanel({…})` | 函数 | 16 | 远程 Git 同步：地址与自动推开关存设置；失败时按六步列出哪一步卡住、怎么修。 |
+
+### `client/ui/search-empty.ts`
+
+记忆页全文搜索的空态和尾行：0 条时说没找到、在哪找的，正好到上限时说只列了前这么多。还没搜过时都不出。写成纯函数，单测直接引。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MAX_SEARCH_RESULTS` | 常量 | 7 | 服务端一次最多回这么多条，照 plugins/memory/server/index.mjs 的 MAX_SEARCH_RESULTS 写，两边要一起改。 |
+| `SEARCH_SCOPE_TEXT` | 常量 | 10 | 搜索范围那行小字：跟服务端跳过的东西对得上（.git、node_modules、超过 2 MB 的文件）。 |
+| `SearchSummary` | 接口 | 12 |  |
+| `searchSummaryOf(searched, count)` | 函数 | 20 | searched 是上一次搜的词，没搜过是 null。 |
 
 ### `client/ui/search-keys.ts`
 

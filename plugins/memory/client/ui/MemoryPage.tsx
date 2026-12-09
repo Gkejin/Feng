@@ -35,6 +35,7 @@ import {
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
+import { SEARCH_SCOPE_TEXT, searchSummaryOf } from './search-empty';
 import { searchAllowed, searchesOnKey } from './search-keys';
 import {
   refreshClients,
@@ -315,6 +316,8 @@ export function MemoryPage({
   const [hits, setHits] = useState<readonly SearchHit[]>([]);
   const [query, setQuery] = useState('');
   const [fullQuery, setFullQuery] = useState('');
+  // 上一次搜的词：没搜过是 null，空态和「只列前 200 条」都只在搜过以后出。
+  const [searchedQuery, setSearchedQuery] = useState<string | null>(null);
   // 正在做的事写成一句（正在保存、正在搜索…），空串就是闲着；状态栏照它说，不一律写「写回」。
   const [busy, setBusy] = useState('');
   // 「回到上一版」先就地确认：现在的内容会被换掉。
@@ -782,6 +785,7 @@ export function MemoryPage({
     try {
       const state = await run({ op: 'searchProjectFiles', query: fullQuery });
       setHits((state.searchResults ?? []).filter(isHit));
+      setSearchedQuery(fullQuery);
     } catch (cause) {
       setError(`没能搜索：${messageOf(cause)}`);
     } finally {
@@ -875,6 +879,7 @@ export function MemoryPage({
           ? draft.label.trim() !== '' || draft.content !== ''
           : draft.content !== currentBlock.content || draft.label !== currentBlock.label);
   const submitBlocked = !dirty || busy !== '';
+  const searchSummary = searchSummaryOf(searchedQuery, hits.length);
 
   // 外面改了规则文件，切回风的窗口（窗口拿回焦点、页面重新看得见）就重读一遍：
   // 左栏的规则、技能、MCP 清单照新的列；开着的那份没改动时换成新内容，正在改、没保存的不动。
@@ -1408,6 +1413,25 @@ export function MemoryPage({
               搜索
             </button>
           </div>
+          {searchSummary.empty === null ? null : (
+            <div className="memory-search-empty" data-testid="memory-search-empty">
+              <p className="memory-empty-line" role="status">
+                {searchSummary.empty}
+              </p>
+              <p className="memory-empty-line">{SEARCH_SCOPE_TEXT}</p>
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  setFullQuery('');
+                  setHits([]);
+                  setSearchedQuery(null);
+                }}
+              >
+                清空
+              </button>
+            </div>
+          )}
           <ul className="memory-search-hits" data-testid="memory-search-hits">
             {hits.map((hit) => (
               <li key={`${hit.path}:${hit.line}`}>
@@ -1441,6 +1465,11 @@ export function MemoryPage({
               </li>
             ))}
           </ul>
+          {searchSummary.capped === null ? null : (
+            <p className="memory-empty-line" data-testid="memory-search-capped">
+              {searchSummary.capped}
+            </p>
+          )}
           <div className="memory-side-title">修改记录</div>
           {changes.length === 0 ? (
             <p className="memory-empty-line">
