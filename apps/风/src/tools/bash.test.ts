@@ -1,10 +1,11 @@
 // 超时护栏：调用方不传 timeout 也按默认 120 秒停；显式传了照旧、上限不变；
 // 超时要连整组子进程一起停，并把「跑了多久 / 缩小范围 / 显式传 timeout」回给模型。
 // 重活还多了两条：全机名额排队、长时间没输出连子进程一起停。
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   type BashOperations,
   createBashToolDefinition,
@@ -126,6 +127,27 @@ describe('默认超时', () => {
   });
 });
 
+/** 记下的孙进程号：afterEach 对还活着的兜底强杀，不留在后台。 */
+const grandchildPids: number[] = [];
+
+afterEach(() => {
+  for (const pid of grandchildPids.splice(0)) {
+    if (!isAlive(pid)) continue;
+    try {
+      if (process.platform === 'win32') {
+        spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+      } else {
+        process.kill(pid, 'SIGKILL');
+      }
+    } catch {
+      // 已经退出了。
+    }
+  }
+});
+
 async function runTimeoutCase(tool: ReturnType<typeof createBashToolDefinition>, callId: string) {
   // Git Bash 的 $! 是 MSYS PID，Node 在 Windows 上查的是原生 PID；并发跑时两边可能指向不同进程。
   // 让 Node 后台子进程自己报 process.pid，断言才和 killProcessTree 用的是同一套 PID。
@@ -150,6 +172,7 @@ async function runTimeoutCase(tool: ReturnType<typeof createBashToolDefinition>,
   expect(grandchild).not.toBeNull();
   const grandchildPid = Number(grandchild?.[1]);
   expect(grandchildPid).toBeGreaterThan(0);
+  grandchildPids.push(grandchildPid);
   return grandchildPid;
 }
 
