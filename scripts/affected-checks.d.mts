@@ -11,6 +11,8 @@ export interface TestBuildCheckPlan {
   tsconfigs: string[];
   unitTargets: string[];
   e2eSpecs: string[];
+  /** 改到泄漏检查装卸的插件后端、插件宿主或检查脚本时为真，测试版出包加跑 verify-leak。 */
+  leakCheck: boolean;
 }
 
 export type TestBuildUnitCommand =
@@ -29,6 +31,7 @@ export function selectPrettierFiles(changed: readonly string[], options?: Select
 export function selectTsconfigs(changed: readonly string[], options?: SelectOptions): string[];
 export function selectUnitTargets(changed: readonly string[], options?: SelectOptions): string[];
 export function selectTestBuildE2e(changed: readonly string[]): string[];
+export function needsLeakCheck(changed: readonly string[]): boolean;
 export function planTestBuildChecks(
   changed: readonly string[],
   options?: SelectOptions,

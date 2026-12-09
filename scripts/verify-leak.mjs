@@ -187,8 +187,9 @@ async function main() {
     ) {
       failures.push(`第 ${i + 1} 轮 ACP 驱动装载期资源计数异常：${JSON.stringify(acpCounts)}`);
     }
-    // render-run：订阅六类事件（成员更新、用量、上下文压缩、成员注意、ACP 状态、渲染命令），
-    // 装卸后句柄回基线。ad190da 删了检查点创建、检查点恢复两条订阅，期望值从八条降到六条。
+    // render-run：订阅七类事件（成员更新、用量、上下文压缩、成员注意、ACP 状态、会话删除、渲染命令），
+    // 装卸后句柄回基线。ad190da 删了检查点创建、检查点恢复两条订阅，期望值从八条降到六条；
+    // dd1416d 加了会话删除那条（删会话时清执行条和计时器），升到七条。
     const render = createUtilityProcessHost({
       pluginId: 'render-run',
       pluginDir: renderDir,
@@ -205,7 +206,7 @@ async function main() {
       renderCounts.port !== 0 ||
       renderCounts.timer !== 0 ||
       renderCounts.file !== 0 ||
-      renderCounts.listener !== 6
+      renderCounts.listener !== 7
     ) {
       failures.push(
         `第 ${i + 1} 轮 render-run 装载期资源计数异常：${JSON.stringify(renderCounts)}`,

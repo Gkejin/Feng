@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   e2eUnitOf,
   needsFullUnit,
+  needsLeakCheck,
   planTestBuildChecks,
   planTestBuildUnitCommand,
   readDeclarations,
@@ -216,6 +217,7 @@ describe('测试版轻量增量检查（--测试版）', () => {
       tsconfigs: [],
       unitTargets: [],
       e2eSpecs: [],
+      leakCheck: false,
     });
 
     const scriptAndTest = planTestBuildChecks(
@@ -228,7 +230,18 @@ describe('测试版轻量增量检查（--测试版）', () => {
       tsconfigs: ['tsconfig.json'],
       unitTargets: ['scripts/affected-checks.mjs', 'tests/unit/affected-checks.test.ts'],
       e2eSpecs: [],
+      leakCheck: false,
     });
+  });
+
+  it('needsLeakCheck：改到泄漏检查装卸的插件后端、插件宿主或检查脚本才跑，别的插件和界面不跑', () => {
+    expect(needsLeakCheck(['plugins/render-run/server/index.mjs'])).toBe(true);
+    expect(needsLeakCheck(['plugins\\acp-driver\\server\\index.mjs'])).toBe(true);
+    expect(needsLeakCheck(['apps/base/src/kernel/host/utility-process-host.ts'])).toBe(true);
+    expect(needsLeakCheck(['scripts/verify-leak.mjs'])).toBe(true);
+    expect(needsLeakCheck(['plugins/render-run/client/ui/Bar.tsx'])).toBe(false);
+    expect(needsLeakCheck(['plugins/gemini-bridge/server/index.mjs'])).toBe(false);
+    expect(needsLeakCheck(['AGENTS.md', 'apps/ui/src/App.tsx'])).toBe(false);
   });
 
   it('planTestBuildUnitCommand：有基线且有代码改动走单次 --changed，纯文档跳过，无基线才回退 related', () => {

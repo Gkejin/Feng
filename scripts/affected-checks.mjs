@@ -371,6 +371,26 @@ export function selectTestBuildE2e(changed) {
   return [...specs].sort();
 }
 
+/** 泄漏检查（scripts/verify-leak.mjs）装卸的三个插件后端、它用的插件宿主进程代码和它自己。 */
+const LEAK_CHECK_PATHS = [
+  /^plugins\/(?:leak-check|acp-driver|render-run)\/server\//u,
+  /^apps\/base\/src\/kernel\/host\//u,
+  /^scripts\/verify-leak\.mjs$/u,
+];
+
+/**
+ * 测试版要不要跑泄漏检查：改到它装卸的插件后端、插件宿主进程或检查脚本本身才跑。
+ * 为什么由程序选：dd1416d 给 render-run 加了一条订阅，提交时没人跑 verify:leak，
+ * 期望的订阅数过期到下一次手动跑才发现。
+ * @param {readonly string[]} changed
+ * @returns {boolean}
+ */
+export function needsLeakCheck(changed) {
+  return changed
+    .map(normalizePath)
+    .some((file) => LEAK_CHECK_PATHS.some((pattern) => pattern.test(file)));
+}
+
 /**
  * 汇总测试版一次增量检查的全部清单（纯函数，便于单测验证）。
  * @param {readonly string[]} changed
@@ -381,6 +401,7 @@ export function selectTestBuildE2e(changed) {
  *   tsconfigs: string[];
  *   unitTargets: string[];
  *   e2eSpecs: string[];
+ *   leakCheck: boolean;
  * }}
  */
 export function planTestBuildChecks(changed, options) {
@@ -390,6 +411,7 @@ export function planTestBuildChecks(changed, options) {
     tsconfigs: selectTsconfigs(changed, options),
     unitTargets: selectUnitTargets(changed, options),
     e2eSpecs: selectTestBuildE2e(changed),
+    leakCheck: needsLeakCheck(changed),
   };
 }
 
@@ -543,9 +565,15 @@ function runTestBuildChecks(base) {
   console.log(
     `端到端：${smoke.length === 0 ? '不用跑' : `冒烟 ${smoke.length} 份：${smoke.join('、')}`}`,
   );
+  console.log(
+    `泄漏检查：${plan.leakCheck ? '跑（改到了它装卸的插件后端、插件宿主或检查脚本）' : '不用跑'}`,
+  );
 
   for (const tsconfig of plan.tsconfigs) {
     run('tsc', ['-p', tsconfig, '--noEmit']);
+  }
+  if (plan.leakCheck) {
+    run('node', ['scripts/verify-leak.mjs']);
   }
   if (smoke.length > 0) {
     run('playwright', ['test', '--config', 'config/playwright.config.ts', ...smoke]);
