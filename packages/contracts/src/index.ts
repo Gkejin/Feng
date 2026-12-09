@@ -656,6 +656,8 @@ export interface PluginManifest {
   readonly title: string;
   /** 设置页插件列表名字下面那句说明：开着能用到什么，30 字以内 */
   readonly summary?: string;
+  /** 插件中心的分类：按它给插件分组；非空字符串才带上，没写或不是字符串当没有。 */
+  readonly category?: string;
   /** 后端入口（相对插件文件夹）。只有界面的插件不写，解析时当空串。 */
   readonly server: string;
   readonly client: string;
@@ -798,6 +800,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     id,
     title,
     summary: rawSummary,
+    category: rawCategory,
     server,
     client: rawClient,
     provides,
@@ -814,6 +817,8 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
   const serverValue = server === undefined || server === '' ? '' : server;
   // 说明没写、写空串、只写空白都当没有；写了别的类型仍不合格。
   const summaryValue = typeof rawSummary === 'string' ? rawSummary.trim() : rawSummary;
+  // 分类没写、写空串、只写空白或不是字符串都当没有，不因此判清单不合格。
+  const categoryValue = typeof rawCategory === 'string' ? rawCategory.trim() : undefined;
   if (
     !isNonEmptyString(id) ||
     !isNonEmptyString(title) ||
@@ -839,6 +844,7 @@ export function parsePluginManifest(value: unknown): PluginManifest | null {
     id,
     title,
     ...(typeof summaryValue === 'string' && summaryValue !== '' ? { summary: summaryValue } : {}),
+    ...(categoryValue !== undefined && categoryValue !== '' ? { category: categoryValue } : {}),
     server: serverValue,
     client: clientValue,
     provides,

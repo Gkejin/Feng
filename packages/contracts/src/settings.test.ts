@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   BACKUP_SCHEDULE_SETTING_KEY,
+  CORE_PLUGIN_IDS,
   DISABLED_PLUGINS_SETTING_KEY,
   PROTECTED_PLUGIN_IDS,
+  SIDEBAR_PLUGIN_ORDER_SETTING_KEY,
   SETTING_DEFINITIONS,
   SETTINGS_VERSION,
   defaultSettingValues,
@@ -69,6 +71,32 @@ describe('设置项 schema', () => {
     expect(validateSettingValue(DISABLED_PLUGINS_SETTING_KEY, [42]).ok).toBe(false);
     for (const id of PROTECTED_PLUGIN_IDS) {
       expect(validateSettingValue(DISABLED_PLUGINS_SETTING_KEY, [id]).ok).toBe(false);
+    }
+  });
+
+  it('侧栏插件顺序默认空数组，存字符串数组能读回', () => {
+    const definition = definitionOf(SIDEBAR_PLUGIN_ORDER_SETTING_KEY);
+
+    expect(SIDEBAR_PLUGIN_ORDER_SETTING_KEY).toBe('sidebar.pluginOrder');
+    expect(definition).toMatchObject({
+      key: SIDEBAR_PLUGIN_ORDER_SETTING_KEY,
+      kind: 'stringArray',
+      defaultValue: [],
+      requiresRestart: false,
+    });
+    expect(defaultSettingValues()[SIDEBAR_PLUGIN_ORDER_SETTING_KEY]).toEqual([]);
+    expect(validateSettingValue(SIDEBAR_PLUGIN_ORDER_SETTING_KEY, []).ok).toBe(true);
+    expect(
+      validateSettingValue(SIDEBAR_PLUGIN_ORDER_SETTING_KEY, ['dispatch-rules', 'task-board']).ok,
+    ).toBe(true);
+    expect(validateSettingValue(SIDEBAR_PLUGIN_ORDER_SETTING_KEY, 'dispatch-rules').ok).toBe(false);
+    expect(validateSettingValue(SIDEBAR_PLUGIN_ORDER_SETTING_KEY, [42]).ok).toBe(false);
+  });
+
+  it('受保护的基础插件全在核心插件名单里', () => {
+    expect(CORE_PLUGIN_IDS.length).toBe(17);
+    for (const id of PROTECTED_PLUGIN_IDS) {
+      expect(CORE_PLUGIN_IDS).toContain(id);
     }
   });
 

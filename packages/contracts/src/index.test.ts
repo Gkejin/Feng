@@ -178,6 +178,27 @@ describe('parsePluginManifest', () => {
     expect(parsePluginManifest({ ...VALID_MANIFEST, summary: 42 })).toBeNull();
   });
 
+  it('读清单里的分类：去掉首尾空白再带出', () => {
+    expect(parsePluginManifest({ ...VALID_MANIFEST, category: '  工具  ' })).toEqual({
+      ...VALID_MANIFEST,
+      category: '工具',
+    });
+  });
+
+  it('没写分类或写了空串、空白：没有这个键', () => {
+    expect(parsePluginManifest(VALID_MANIFEST)).not.toHaveProperty('category');
+    expect(parsePluginManifest({ ...VALID_MANIFEST, category: '' })).not.toHaveProperty('category');
+    expect(parsePluginManifest({ ...VALID_MANIFEST, category: '   ' })).not.toHaveProperty(
+      'category',
+    );
+  });
+
+  it('分类写了别的类型：当没写，不判清单不合格', () => {
+    const parsed = parsePluginManifest({ ...VALID_MANIFEST, category: 42 });
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty('category');
+  });
+
   it('解析声明的只读路径', () => {
     const withPaths = {
       ...VALID_MANIFEST,

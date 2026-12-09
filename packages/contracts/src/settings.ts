@@ -6,6 +6,9 @@ export const SETTINGS_VERSION = 'v1';
 /** 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 */
 export const DISABLED_PLUGINS_SETTING_KEY = 'plugins.disabled';
 
+/** 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 */
+export const SIDEBAR_PLUGIN_ORDER_SETTING_KEY = 'sidebar.pluginOrder';
+
 /** 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 */
 export const BACKUP_SCHEDULE_SETTING_KEY = 'backup.schedule';
 
@@ -22,6 +25,30 @@ export const PROTECTED_PLUGIN_IDS: readonly string[] = Object.freeze([
   'health',
   'settings',
   'ui-frame',
+]);
+
+/**
+ * 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：
+ * 这里管插件中心的名单范围，那边管停用清单里不许写的。
+ */
+export const CORE_PLUGIN_IDS: readonly string[] = Object.freeze([
+  'acp-driver',
+  'approvals',
+  'butler',
+  'dispatch',
+  'dispatch-rules',
+  'groups',
+  'guard',
+  'health',
+  'member-registry',
+  'model-services',
+  'plugin-host',
+  'render-run',
+  'settings',
+  'task-board',
+  'ui-frame',
+  'undo-center',
+  'worktrees',
 ]);
 
 export type SettingSource = 'default' | 'local' | 'session';
@@ -503,6 +530,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     defaultValue: [],
     aliases: ['停用的插件', '禁用插件', '插件停用清单'],
     description: '停用的插件编号清单，改动后立即生效',
+    requiresRestart: false,
+  },
+  {
+    key: SIDEBAR_PLUGIN_ORDER_SETTING_KEY,
+    group: '通用',
+    kind: 'stringArray',
+    defaultValue: [],
+    aliases: ['侧栏插件顺序', '插件侧栏顺序', '插件中心侧栏顺序'],
+    description: '侧栏插件顺序，改动后立即生效',
     requiresRestart: false,
   },
   {
