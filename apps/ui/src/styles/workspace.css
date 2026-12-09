@@ -242,6 +242,98 @@
   list-style: none;
 }
 
+/* 插件组能排顺序：悬停或聚焦时左边出 6 点手柄；整项按住也能拖。 */
+.side-foot-reorder {
+  position: relative;
+}
+
+.side-foot-reorder > li {
+  position: relative;
+  touch-action: none;
+}
+
+.side-foot-handle {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 12px;
+  height: 16px;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle, var(--c-fg-subtle) 1.5px, transparent 1.6px);
+  background-size: 6px 5.33px;
+}
+
+.side-foot-reorder > li:hover > .side-foot-handle,
+.side-foot-reorder > li:focus-within > .side-foot-handle {
+  opacity: 1;
+}
+
+/* 拖起时原位留一个同高的虚线框，内容先藏起来。 */
+.side-foot-reorder > li.is-placeholder {
+  outline: 1px dashed var(--c-line);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.side-foot-reorder > li.is-placeholder > * {
+  visibility: hidden;
+}
+
+/* 落点：两项之间一条 2px 主题色横线。 */
+.side-foot-drop-line {
+  position: absolute;
+  left: var(--space-3);
+  right: var(--space-3);
+  height: 2px;
+  background: var(--c-accent);
+  pointer-events: none;
+}
+
+/* 拖着的那一项跟着指针走，半透明。 */
+.side-foot-ghost {
+  position: fixed;
+  z-index: 60;
+  opacity: 0.6;
+  pointer-events: none;
+  background: var(--c-surface-raised);
+}
+
+.side-foot-reorder.is-dragging,
+.side-foot-reorder.is-dragging * {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.side-foot-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.side-foot-menu-item:disabled {
+  color: var(--c-fg-subtle);
+  cursor: default;
+}
+
+.side-foot-menu-key {
+  color: var(--c-fg-subtle);
+}
+
+/* 读屏播报：看不见，只给读屏念。 */
+.side-foot-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* 插件组和必备组之间：一条 1px 分隔线，只在插件组有东西时出。 */
 .side-foot-divider {
   height: 0;

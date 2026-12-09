@@ -401,6 +401,12 @@ export function App() {
   const pluginOrderKey = readPluginOrder(settings?.values[SIDEBAR_PLUGIN_ORDER_SETTING_KEY]).join(
     '\n',
   );
+  // 插件组排了新顺序就写设置；设置拒收（值不合规）按写不上处理，左栏排回原样并报原因。
+  const savePluginOrder = useCallback(async (next: readonly string[]): Promise<void> => {
+    const result = await window.fengApp.patchSettings({ [SIDEBAR_PLUGIN_ORDER_SETTING_KEY]: next });
+    const rejected = result.rejected.find((verdict) => !verdict.ok);
+    if (rejected !== undefined) throw new Error(rejected.message);
+  }, []);
   const sideShortcuts = useMemo<SideShortcutGroups>(() => {
     const entries: SideShortcut[] = [];
     // 记忆管理那条要记忆插件登记了命令才有：插件关着时命令表里没有它，这个入口也一起没有。
@@ -473,8 +479,13 @@ export function App() {
       },
     ];
     const order = pluginOrderKey === '' ? [] : pluginOrderKey.split('\n');
-    return { plugins: sortPluginEntries(entries, order), essentials };
-  }, [commandTable, pages, runtime, setPageKey, openPluginCenter, pluginOrderKey]);
+    return {
+      plugins: sortPluginEntries(entries, order),
+      essentials,
+      pluginOrder: order,
+      saveOrder: savePluginOrder,
+    };
+  }, [commandTable, pages, runtime, setPageKey, openPluginCenter, pluginOrderKey, savePluginOrder]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {

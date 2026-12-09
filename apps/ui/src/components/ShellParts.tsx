@@ -12,6 +12,7 @@ import {
   useService,
 } from '../host/react';
 import { ActivityInbox } from './inbox/ActivityInbox';
+import { SideFootReorder } from './SideFootReorder';
 import { watchTitleBarColors } from './title-bar-colors';
 import './inbox/activity.css';
 import { UsageStatus, useUsageOpenPending } from './status/UsageCard';
@@ -125,9 +126,28 @@ export interface SideShortcut {
 export interface SideShortcutGroups {
   readonly plugins: readonly SideShortcut[];
   readonly essentials: readonly SideShortcut[];
+  /** 设置里存的插件组顺序（含关着的）；和 saveOrder 一起给了，插件组才能拖、能用菜单和 Alt+↑/↓ 排。 */
+  readonly pluginOrder?: readonly string[];
+  readonly saveOrder?: (next: readonly string[]) => Promise<void>;
 }
 
 const NO_SHORTCUTS: SideShortcutGroups = { plugins: [], essentials: [] };
+
+/** 左栏底一个入口按钮：图标、名字，整页入口行尾带件数。 */
+function SideFootButton({ item }: { readonly item: SideShortcut }) {
+  return (
+    <button
+      type="button"
+      className="side-foot-item"
+      data-testid={item.testId}
+      onClick={item.onOpen}
+    >
+      <Icon name={item.icon} />
+      <span>{item.label}</span>
+      {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
+    </button>
+  );
+}
 
 /** 一组入口：一个 list，每项一个 listitem 里放入口按钮。 */
 function SideFootList({
@@ -141,16 +161,7 @@ function SideFootList({
     <ul className="side-foot-list" role="list" aria-label={label}>
       {items.map((item) => (
         <li key={item.id} role="listitem" data-entry-id={item.id}>
-          <button
-            type="button"
-            className="side-foot-item"
-            data-testid={item.testId}
-            onClick={item.onOpen}
-          >
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-            {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
-          </button>
+          <SideFootButton item={item} />
         </li>
       ))}
     </ul>
@@ -167,7 +178,16 @@ export function SideFoot({ groups }: { readonly groups: SideShortcutGroups }) {
     <nav className="side-foot" aria-label="独立页入口">
       {groups.plugins.length === 0 ? null : (
         <>
-          <SideFootList label="插件入口" items={groups.plugins} />
+          {groups.saveOrder === undefined ? (
+            <SideFootList label="插件入口" items={groups.plugins} />
+          ) : (
+            <SideFootReorder
+              items={groups.plugins}
+              order={groups.pluginOrder ?? []}
+              save={groups.saveOrder}
+              renderItem={(item) => <SideFootButton item={item} />}
+            />
+          )}
           <hr className="side-foot-divider" data-testid="side-foot-divider" />
         </>
       )}

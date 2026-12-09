@@ -70,7 +70,18 @@ export function movePluginEntry(
   if (from === -1) return null;
   const last = shown.length - 1;
   const to = kind === 'up' ? from - 1 : kind === 'down' ? from + 1 : kind === 'top' ? 0 : last;
-  if (to < 0 || to > last || to === from) return null;
+  return moveToIndex(shown, order, id, to);
+}
+
+/** 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 */
+export function moveToIndex(
+  shown: readonly string[],
+  order: readonly string[],
+  id: string,
+  to: number,
+): readonly string[] | null {
+  const from = shown.indexOf(id);
+  if (from === -1 || to < 0 || to > shown.length - 1 || to === from) return null;
   const next = [...shown];
   next.splice(from, 1);
   next.splice(to, 0, id);
