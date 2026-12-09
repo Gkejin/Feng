@@ -1,8 +1,9 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 interface VerifyResult {
   pass: boolean;
@@ -45,6 +46,23 @@ const { bindVerifyExec, commandsIn, runVerify } = (await import(
   moduleUrl
 )) as unknown as AutoVerifyModule;
 
+/** testExec 起的子进程：afterEach 对还活着的兜底强杀，不留在后台。 */
+const spawned: ReturnType<typeof nodeSpawn>[] = [];
+
+afterEach(() => {
+  for (const child of spawned.splice(0)) {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } else {
+      child.kill('SIGKILL');
+    }
+  }
+});
+
 /** 单测自己的受控执行器：只认外部 signal 收进程；timeoutMs 故意不用来杀进程。 */
 function testExec(): ExecCapability {
   return {
@@ -61,6 +79,7 @@ function testExec(): ExecCapability {
           resolve({ code: -1, stdout: '', stderr: String(error), timedOut: false });
           return;
         }
+        spawned.push(child);
         let stdout = '';
         let stderr = '';
         let external = false;
@@ -189,7 +208,7 @@ describe('任务中心：在工作副本里重跑验收命令', () => {
 
   it('只有外部 signal 能终止验收进程', async () => {
     const dir = worktree();
-    const verify = '`node -e "setTimeout(() => {}, 60000)"`';
+    const verify = '`node -e "setTimeout(() => {}, 15000)"`';
     const controller = new AbortController();
     const alerts: TimeoutAlert[] = [];
     const running = runVerify(task(verify, dir), {
