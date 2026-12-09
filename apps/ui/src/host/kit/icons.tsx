@@ -30,6 +30,7 @@ import IconPlayerPause from '@tabler/icons-react/icons/IconPlayerPause';
 import IconPlayerPlay from '@tabler/icons-react/icons/IconPlayerPlay';
 import IconPlayerStop from '@tabler/icons-react/icons/IconPlayerStop';
 import IconPlug from '@tabler/icons-react/icons/IconPlug';
+import IconPuzzle from '@tabler/icons-react/icons/IconPuzzle';
 import IconPlus from '@tabler/icons-react/icons/IconPlus';
 import IconRefresh from '@tabler/icons-react/icons/IconRefresh';
 import IconSearch from '@tabler/icons-react/icons/IconSearch';
@@ -59,6 +60,7 @@ const ICONS = {
   paperclip: IconPaperclip,
   send: IconSend,
   plug: IconPlug,
+  puzzle: IconPuzzle,
   x: IconX,
   plus: IconPlus,
   chevronRight: IconChevronRight,

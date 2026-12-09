@@ -199,6 +199,30 @@ export interface IndexItem {
   readonly aliases: readonly string[];
   /** 搬进插件自己页里的项：归哪个插件；还在设置页里的没有这一项。 */
   readonly pluginId?: string;
+  /** 搬进插件中心的项（插件开关、数据文件夹里的插件）。 */
+  readonly inPluginCenter?: true;
+}
+
+/** 整张搬进插件中心的设置项：设置页不再渲染，搜到时指向插件中心。 */
+const PLUGIN_CENTER_KEYS: readonly string[] = ['plugins.disabled', 'plugins.userApproved'];
+
+/** 声明里去掉搬进插件中心的项；去掉以后空了的组也不留。 */
+function withoutPluginCenterKeys(
+  declarations: readonly SettingsDeclarationLike[],
+): readonly SettingsDeclarationLike[] {
+  return declarations
+    .map((declaration) => ({
+      ...declaration,
+      schema: {
+        ...declaration.schema,
+        properties: Object.fromEntries(
+          Object.entries(declaration.schema.properties ?? {}).filter(
+            ([key]) => !PLUGIN_CENTER_KEYS.includes(key),
+          ),
+        ),
+      },
+    }))
+    .filter((declaration) => Object.keys(declaration.schema.properties ?? {}).length > 0);
 }
 
 /**
@@ -209,7 +233,9 @@ export function settingsIndex(
   declarations: readonly SettingsDeclarationLike[],
 ): readonly IndexItem[] {
   return [
-    ...DISPATCH_INDEX,
+    ...DISPATCH_INDEX.map((item) =>
+      PLUGIN_CENTER_KEYS.includes(item.key) ? { ...item, inPluginCenter: true as const } : item,
+    ),
     ...declarations.flatMap((declaration) =>
       Object.keys(declaration.schema?.properties ?? {}).map((key) => {
         const definition = definitionOf(key);
@@ -220,10 +246,16 @@ export function settingsIndex(
           name: settingTitleOf(key),
           aliases: definition?.aliases ?? [],
           ...(pluginId === '' ? {} : { pluginId }),
+          ...(PLUGIN_CENTER_KEYS.includes(key) ? { inPluginCenter: true as const } : {}),
         };
       }),
     ),
   ];
+}
+
+/** 不在这页上的项：搬进了插件自己的页，或搬进了插件中心。 */
+function isMoved(item: IndexItem): boolean {
+  return item.pluginId !== undefined || item.inPluginCenter === true;
 }
 
 /** 设置值里停用的插件编号。 */
@@ -256,6 +288,8 @@ export interface SettingsPageProps {
   /** 启动时从盘上读到的坏值，已经退回上一个能用的值。 */
   readonly startupProblems: readonly SettingProblem[];
   readonly onOpenMemory?: () => void;
+  /** 打开插件中心整页：搜到插件开关、或搬走的设置所在插件关着时用。 */
+  readonly onOpenPluginCenter?: () => void;
   /** 打开「边看边改」面板：设置页先收起，面板贴在窗口一侧。 */
   readonly onOpenDesignPanel?: () => void;
   readonly startMenuPresent: boolean;
@@ -275,6 +309,7 @@ export function SettingsPage({
   securityOff,
   onSecurityReenable,
   startupProblems,
+  onOpenPluginCenter,
   onOpenDesignPanel,
   startMenuPresent,
   onToggleShortcut,
@@ -293,7 +328,6 @@ export function SettingsPage({
   const [notifyResult, setNotifyResult] = useState('');
   const [notifyToast, setNotifyToast] = useState('');
   const [notifyWarning, setNotifyWarning] = useState('');
-  const [plugins, setPlugins] = useState<readonly { pluginId: string; title: string }[]>([]);
   const [activeMembers, setActiveMembers] = useState<readonly string[]>([]);
   const [aboutPaths, setAboutPaths] = useState<{ program: string; data: string; logs: string }>({
     program: '',
@@ -340,7 +374,12 @@ export function SettingsPage({
   const locate = useCallback((key: string, moveFocus = true) => {
     const root = rootRef.current;
     if (root === null) return;
-    const target = root.querySelector<HTMLElement>('[data-settings-key="' + key + '"]');
+    // 「section:<节名>」按节标题找：没有专门设置键的节（插件带来的那几节）从插件中心「去看看」过来用。
+    const target = key.startsWith('section:')
+      ? (Array.from(root.querySelectorAll<HTMLElement>('.settings-scroll h2')).find(
+          (heading) => heading.textContent?.trim() === key.slice('section:'.length),
+        ) ?? null)
+      : root.querySelector<HTMLElement>('[data-settings-key="' + key + '"]');
     if (target === null) return;
     // 收在「高级」里的项先展开再滚过去。
     const fold = target.closest('details');
@@ -358,7 +397,11 @@ export function SettingsPage({
     }
     // 「去改上限」落点就是数字输入框；主题卡落点是单选按钮，跳过去后都能直接改。
     // 一项里有好几个按钮时，标了 data-deeplink-focus 的那个接焦点（比如关面板回来落在「边看边改」上）。
-    if (moveFocus) {
+    if (moveFocus && key.startsWith('section:')) {
+      // 按节标题找到的：焦点落在标题上（标题本来不接焦点，临时让它接一次）。
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+    } else if (moveFocus) {
       (
         target.querySelector<HTMLElement>('[data-deeplink-focus]') ??
         target.querySelector<HTMLElement>('input, select, button')
@@ -402,7 +445,7 @@ export function SettingsPage({
       setOnlyModified(false);
     }
     // 搬进插件页的项不在这页上：滚到第一个还在这页的；全是搬走的就不滚，看上面那几行。
-    const first = hits.find((item) => item.pluginId === undefined);
+    const first = hits.find((item) => !isMoved(item));
     if (first === undefined) return;
     const frame = window.requestAnimationFrame(() => locate(first.key, false));
     return () => window.cancelAnimationFrame(frame);
@@ -416,14 +459,21 @@ export function SettingsPage({
   }, [deepLinkId, declarations, locate]);
 
   // 成员单独渲染；记忆、资料库这些插件的设置组搬进了插件自己的页（插件中心规格 3.6），这页不再出。
-  const formDeclarations = declarations.filter(
-    (declaration) => declaration.id !== 'members' && pluginOfSettingGroup(declaration.id) === '',
+  // 插件开关和数据文件夹里的插件整张搬进了插件中心（插件中心规格 3.6 最后一行）。
+  const formDeclarations = withoutPluginCenterKeys(
+    declarations.filter(
+      (declaration) => declaration.id !== 'members' && pluginOfSettingGroup(declaration.id) === '',
+    ),
   );
   const runtime = useRuntime();
   const disabled = disabledPlugins(values);
-  const movedHits = searchHits(index, query).filter((item) => item.pluginId !== undefined);
+  const movedHits = searchHits(index, query).filter(isMoved);
   /** 点了搬走的那一项：插件开着就收起设置、打开那张页并定位；关着（或打不开）就去插件开关那里。 */
   const openMoved = (item: IndexItem): void => {
+    if (item.inPluginCenter === true) {
+      onOpenPluginCenter?.();
+      return;
+    }
     const pluginId = item.pluginId ?? '';
     const command = PLUGIN_SETTING_OPEN_COMMANDS[pluginId];
     if (!disabled.includes(pluginId) && command !== undefined) {
@@ -434,9 +484,8 @@ export function SettingsPage({
       }
       requestPluginSetting('', '');
     }
-    // 插件中心整页由 t1887 挂上；挂上之前插件开关还在这页的「插件」那一项。
-    setQuery('');
-    locate('plugins.disabled');
+    // 插件关着（或打不开）：去插件中心把它打开。
+    onOpenPluginCenter?.();
   };
   const suggestions = PREFERRED_SUGGESTIONS.filter((term) =>
     index.some((item) => item.name === term),
@@ -538,17 +587,6 @@ export function SettingsPage({
 
   useEffect(() => {
     let active = true;
-    void fetch('/plugins')
-      .then(
-        (response) =>
-          response.json() as Promise<{ plugins?: readonly { pluginId: string; title: string }[] }>,
-      )
-      .then((view) => {
-        if (active) setPlugins(Array.isArray(view.plugins) ? view.plugins : []);
-      })
-      .catch(() => {
-        // 插件列表暂时读不到就只显示基础插件，不影响设置页其余部分。
-      });
     const sync = (): void => {
       void window.fengApp
         .getWakeLockStatus()
@@ -576,27 +614,6 @@ export function SettingsPage({
       toastTimer.current = null;
     }, 6000);
   }, []);
-
-  const togglePlugin = useCallback(
-    (pluginIds: readonly string[], off: boolean): void => {
-      // 连带的几个一次写进停用清单，不一个个写，免得中途别的改动插进来
-      void window.fengApp
-        .getSettings()
-        .then((view) => {
-          const current = view.values['plugins.disabled'];
-          const ids = Array.isArray(current)
-            ? current.filter((id): id is string => typeof id === 'string')
-            : [];
-          const rest = ids.filter((id) => !pluginIds.includes(id));
-          const next = off ? [...rest, ...pluginIds] : rest;
-          return window.fengApp.patchSettings({ 'plugins.disabled': next });
-        })
-        .catch((error: unknown) => {
-          flash(`没能改插件开关：${messageOf(error)}`);
-        });
-    },
-    [flash],
-  );
 
   const wakeEnabled = values['wakeLock.enabled'] === true;
   const wakeStatus = !wakeEnabled
@@ -712,8 +729,6 @@ export function SettingsPage({
         notifyWarning={notifyWarning}
         onPlaceShortcut={placeShortcut}
         wakeStatus={wakeStatus}
-        plugins={plugins}
-        onTogglePlugin={togglePlugin}
         startMenuPresent={startMenuPresent}
         onToggleShortcut={onToggleShortcut}
       />
@@ -754,7 +769,7 @@ export function SettingsPage({
                 onKeyDown={(event) => {
                   if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                   const hits = searchHits(index, query);
-                  const first = hits.find((item) => item.pluginId === undefined);
+                  const first = hits.find((item) => !isMoved(item));
                   event.preventDefault();
                   if (first !== undefined) locate(first.key);
                   else if (hits[0] !== undefined) openMoved(hits[0]);
@@ -902,10 +917,12 @@ export function SettingsPage({
                     >
                       <span>{`${item.groupName} › ${item.name}`}</span>
                       <span>
-                        {pluginSettingPlaceText(
-                          item.pluginId ?? '',
-                          !disabled.includes(item.pluginId ?? ''),
-                        )}
+                        {item.inPluginCenter === true
+                          ? '在插件中心'
+                          : pluginSettingPlaceText(
+                              item.pluginId ?? '',
+                              !disabled.includes(item.pluginId ?? ''),
+                            )}
                       </span>
                     </button>
                   ))}

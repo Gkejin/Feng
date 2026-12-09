@@ -1,0 +1,121 @@
+/* 插件中心整页：外框沿用插件整页（.plugin-page），页体是一条 760px 的中列，按分类往下排。 */
+.plugin-center-body {
+  overflow-y: auto;
+}
+
+.plugin-center-inner {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+}
+
+.plugin-center .plugin-page-head strong:focus {
+  outline: none;
+}
+
+.plugin-center-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--c-fg-muted);
+}
+
+.plugin-center-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.plugin-center-notice > span {
+  flex: 1;
+}
+
+.plugin-center-search {
+  margin-bottom: var(--space-4);
+}
+
+.plugin-center-search .field-input {
+  width: 100%;
+}
+
+.plugin-center-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--c-fg-muted);
+}
+
+.plugin-center-group {
+  margin-bottom: var(--space-4);
+}
+
+.plugin-center-group-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.plugin-center-group-note {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  font-weight: normal;
+}
+
+.plugin-center-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.plugin-center-row {
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.plugin-center-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) 0;
+}
+
+.plugin-center-line > svg {
+  flex: none;
+  color: var(--c-fg-muted);
+}
+
+.plugin-center-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.plugin-center-name {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.plugin-center-summary {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.plugin-center-old-off {
+  margin: 0 0 var(--space-2) calc(20px + var(--space-3));
+}
+
+.plugin-center-row > .field-error {
+  margin: 0 0 var(--space-2);
+}

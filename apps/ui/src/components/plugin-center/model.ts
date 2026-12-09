@@ -1,0 +1,124 @@
+import { CORE_PLUGIN_IDS, PROTECTED_PLUGIN_IDS } from '@feng/contracts';
+
+/**
+ * 插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。
+ * 规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.2、3.3、3.4。
+ */
+
+export interface CatalogRow {
+  readonly pluginId: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly category?: string;
+  readonly requires: readonly string[];
+}
+
+/** 能开关的分类，从上到下；清单里写的分类名照这几个认。 */
+export const SWITCH_CATEGORIES = ['工作台', '接外部服务', '成员', '维护', '开发用'] as const;
+/** 清单没写分类、或写了不认得的（用户自装的）：有这种插件时才显示。 */
+export const OTHER_CATEGORY = '其他';
+/** 随风一起的基础插件：只读，没有开关。 */
+export const CORE_CATEGORY = '随风一起';
+/** 默认收起的两组。 */
+export const COLLAPSED_CATEGORIES: readonly string[] = ['开发用', CORE_CATEGORY];
+
+/** 主程序不在插件目录里，名字和说明只在这里。 */
+export const CORE_APP_ROW: CatalogRow = {
+  pluginId: 'core',
+  title: '主程序',
+  requires: [],
+  summary: '风本身：窗口、托盘、启动、更新和装插件都靠它。',
+};
+
+export function isCorePlugin(pluginId: string): boolean {
+  return pluginId === 'core' || CORE_PLUGIN_IDS.includes(pluginId);
+}
+
+/** 停用表里写了也不作数的几个：安全模式要保留，旧版关过也照样跑着。 */
+export function isProtectedPlugin(pluginId: string): boolean {
+  return pluginId === 'core' || PROTECTED_PLUGIN_IDS.includes(pluginId);
+}
+
+/** 一个插件归哪一组。 */
+export function categoryOf(row: CatalogRow): string {
+  if (isCorePlugin(row.pluginId)) return CORE_CATEGORY;
+  const named = row.category ?? '';
+  return (SWITCH_CATEGORIES as readonly string[]).includes(named) ? named : OTHER_CATEGORY;
+}
+
+/** 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 */
+export function groupRows(
+  rows: readonly CatalogRow[],
+): readonly { readonly name: string; readonly rows: readonly CatalogRow[] }[] {
+  const order = ['工作台', '接外部服务', '成员', '维护', OTHER_CATEGORY, '开发用', CORE_CATEGORY];
+  return order
+    .map((name) => ({ name, rows: rows.filter((row) => categoryOf(row) === name) }))
+    .filter((group) => group.rows.length > 0);
+}
+
+/** 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 */
+export function filterRows(rows: readonly CatalogRow[], query: string): readonly CatalogRow[] {
+  const term = query.trim().toLowerCase();
+  if (term === '') return rows;
+  return rows.filter((row) =>
+    [row.title, row.summary ?? ''].some((text) => text.toLowerCase().includes(term)),
+  );
+}
+
+/** 目录里的几行加上主程序；目录里没有主程序时补上。 */
+export function withCoreApp(rows: readonly CatalogRow[]): readonly CatalogRow[] {
+  return rows.some((row) => row.pluginId === 'core') ? rows : [...rows, CORE_APP_ROW];
+}
+
+/** 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 */
+export type OpenedPlace =
+  | { readonly kind: 'side'; readonly pluginId: string }
+  | { readonly kind: 'section'; readonly section: string; readonly settingKey: string }
+  | { readonly kind: 'member' };
+
+/** 设置页里单独占一节的插件：节名和定位用的设置键（没有专门的键就按节标题找）。 */
+const SECTION_PLUGINS: Readonly<Record<string, { section: string; settingKey: string }>> = {
+  'magpie-agent': { section: 'Magpie 换模型', settingKey: 'dispatch.feng.magpie' },
+  'session-cleanup': { section: '清理帮手对话', settingKey: 'section:清理帮手对话' },
+};
+
+/** 开了以后在左栏插件组出入口的插件。 */
+const SIDE_PLUGINS: readonly string[] = [
+  'memory',
+  'knowledge',
+  'canvas',
+  'schedule',
+  'gemini-bridge',
+];
+
+export function openedPlace(pluginId: string): OpenedPlace | null {
+  if (SIDE_PLUGINS.includes(pluginId)) return { kind: 'side', pluginId };
+  const section = SECTION_PLUGINS[pluginId];
+  if (section !== undefined) return { kind: 'section', ...section };
+  if (pluginId.startsWith('member-')) return { kind: 'member' };
+  return null;
+}
+
+/** 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 */
+export function openedNoticeText(title: string, place: OpenedPlace | null): string {
+  if (place === null) return '';
+  if (place.kind === 'side') return `已打开「${title}」，入口在左栏插件组最下面`;
+  if (place.kind === 'section') return `已打开「${title}」，设置在设置页「${place.section}」一节`;
+  return `已打开「${title}」，在设置页「成员」里`;
+}
+
+/** 开关写不上时这一行下面那句。 */
+export function switchFailureText(off: boolean, reason: string): string {
+  const trimmed = reason.trim().replace(/[。.！!；;，,\s]+$/u, '');
+  return `${off ? '没关掉' : '没打开'}：${trimmed === '' ? '设置没存上' : trimmed}`;
+}
+
+/** 停用表里改几个：关的放进去，开的拿出来。 */
+export function nextDisabled(
+  disabled: readonly string[],
+  pluginIds: readonly string[],
+  off: boolean,
+): readonly string[] {
+  const rest = disabled.filter((id) => !pluginIds.includes(id));
+  return off ? [...rest, ...pluginIds] : rest;
+}

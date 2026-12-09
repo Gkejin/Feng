@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import {
+  categoryOf,
+  filterRows,
+  groupRows,
+  nextDisabled,
+  openedNoticeText,
+  openedPlace,
+  switchFailureText,
+  withCoreApp,
+  type CatalogRow,
+} from './model';
+
+const row = (pluginId: string, title: string, category?: string, summary?: string): CatalogRow => ({
+  pluginId,
+  title,
+  requires: [],
+  ...(category === undefined ? {} : { category }),
+  ...(summary === undefined ? {} : { summary }),
+});
+
+describe('插件中心分类', () => {
+  it('清单写了分类的照写的归；没写的、写了不认得的归「其他」；基础插件归「随风一起」', () => {
+    expect(categoryOf(row('canvas', '画布', '工作台'))).toBe('工作台');
+    expect(categoryOf(row('member-marvis', 'Marvis 成员', '成员'))).toBe('成员');
+    expect(categoryOf(row('my-own', '自己装的'))).toBe('其他');
+    expect(categoryOf(row('odd', '怪分类', '杂项'))).toBe('其他');
+    expect(categoryOf(row('dispatch', '派活', '工作台'))).toBe('随风一起');
+    expect(categoryOf(row('core', '主程序'))).toBe('随风一起');
+  });
+
+  it('分组照固定顺序，空组不出，「其他」有才出、排在开发用前面', () => {
+    const rows = [
+      row('leak-check', '卸载检查', '开发用'),
+      row('dispatch', '派活'),
+      row('canvas', '画布', '工作台'),
+      row('my-own', '自己装的'),
+      row('gemini-bridge', 'Gemini 网页版', '接外部服务'),
+    ];
+    expect(groupRows(rows).map((group) => group.name)).toEqual([
+      '工作台',
+      '接外部服务',
+      '其他',
+      '开发用',
+      '随风一起',
+    ]);
+    expect(
+      groupRows(rows.filter((item) => item.pluginId !== 'my-own')).map((g) => g.name),
+    ).not.toContain('其他');
+  });
+
+  it('目录里没有主程序时补上一行', () => {
+    expect(withCoreApp([row('canvas', '画布')]).map((item) => item.pluginId)).toEqual([
+      'canvas',
+      'core',
+    ]);
+  });
+});
+
+describe('插件中心搜索', () => {
+  const rows = [
+    row('canvas', '画布', '工作台', '一块能放文字和图片的白板'),
+    row('memory', '记忆管理', '工作台', '管规则和便签'),
+  ];
+
+  it('按名字和一句说明筛，不分大小写，空词不筛', () => {
+    expect(filterRows(rows, '白板').map((item) => item.pluginId)).toEqual(['canvas']);
+    expect(filterRows(rows, '记忆').map((item) => item.pluginId)).toEqual(['memory']);
+    expect(filterRows(rows, '  ')).toHaveLength(2);
+    expect(filterRows(rows, '没有这个')).toEqual([]);
+  });
+});
+
+describe('打开以后那条提示', () => {
+  it('三类各说各的去处', () => {
+    expect(openedNoticeText('画布', openedPlace('canvas'))).toBe(
+      '已打开「画布」，入口在左栏插件组最下面',
+    );
+    expect(openedNoticeText('清理帮手对话', openedPlace('session-cleanup'))).toBe(
+      '已打开「清理帮手对话」，设置在设置页「清理帮手对话」一节',
+    );
+    expect(openedNoticeText('Marvis 成员', openedPlace('member-marvis'))).toBe(
+      '已打开「Marvis 成员」，在设置页「成员」里',
+    );
+  });
+
+  it('开发用和别的没有去处，不出提示', () => {
+    expect(openedPlace('leak-check')).toBeNull();
+    expect(openedNoticeText('卸载检查', openedPlace('leak-check'))).toBe('');
+  });
+});
+
+describe('开关写盘', () => {
+  it('关的放进停用表，开的拿出来，连带的一起', () => {
+    expect(nextDisabled(['a'], ['b', 'c'], true)).toEqual(['a', 'b', 'c']);
+    expect(nextDisabled(['a', 'b', 'c'], ['b', 'c'], false)).toEqual(['a']);
+    expect(nextDisabled(['a'], ['a'], true)).toEqual(['a']);
+  });
+
+  it('写不上那句：开写「没打开」，关写「没关掉」，原因末尾的句号不重复', () => {
+    expect(switchFailureText(false, '设置文件被占用。')).toBe('没打开：设置文件被占用');
+    expect(switchFailureText(true, '')).toBe('没关掉：设置没存上');
+  });
+});

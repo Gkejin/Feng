@@ -8,7 +8,6 @@ import {
   type SettingsRestoreResult,
   type SettingsRestoreTarget,
   type SettingsView,
-  DISABLED_PLUGINS_SETTING_KEY,
   SIDEBAR_PLUGIN_ORDER_SETTING_KEY,
 } from '@feng/contracts';
 import { layoutForWidth, type LayoutMode } from './layout';
@@ -27,6 +26,8 @@ import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
 import { PluginPage } from './components/plugin-page/PluginPage';
+import { PluginCenterPage } from './components/plugin-center/PluginCenterPage';
+import type { OpenedPlace } from './components/plugin-center/model';
 import { openPreviewUrl, startPreview } from './components/preview/store';
 import { currentOpener, handOffFocusReturn, type FocusReturn } from './components/preview/overlay';
 import {
@@ -100,6 +101,13 @@ function applyTheme(modeValue: unknown, packageValue: unknown) {
   return appearance;
 }
 
+/** 插件中心「去看看」：左栏入口是命令的那几个插件，打开它们的命令。 */
+const SIDE_OPEN_COMMANDS: Readonly<Record<string, string>> = {
+  memory: 'memory.open',
+  knowledge: 'knowledge.open',
+  schedule: 'schedule.open',
+};
+
 export function App() {
   const [layout, setLayout] = useState<LayoutMode>(() =>
     layoutForWidth(document.documentElement.clientWidth),
@@ -121,6 +129,8 @@ export function App() {
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 插件中心整页：外壳自己的页，不归哪个插件；开插件页、去设置时收起。
+  const [pluginCenterOpen, setPluginCenterOpen] = useState(false);
   // 插件整页工作区（画布、任务中心这类）开着哪一页：存贡献的 key，空串是都没开。
   // 记在宿主运行时里：插件自己能开自己的页，跳去对话时宿主替它收起。
   const pageKey = useRuntimeState((state) => state.page);
@@ -143,6 +153,38 @@ export function App() {
     window.requestAnimationFrame(() => setDeepLinkId(key));
     setSettingsOpen(true);
   }, []);
+  const openPluginCenter = useCallback((): void => {
+    setSettingsOpen(false);
+    setDeepLinkId(null);
+    setPageKey('');
+    setPluginCenterOpen(true);
+  }, [setPageKey]);
+  // 开了别的整页（画布、任务中心这类）就收起插件中心，回来不再压着。
+  useEffect(() => {
+    if (pageKey !== '') setPluginCenterOpen(false);
+  }, [pageKey]);
+  /** 插件中心「去看看」：左栏那类打开它的页，设置页那类打开设置滚到那一节，成员去「成员」。 */
+  const goFromPluginCenter = useCallback(
+    (place: OpenedPlace): void => {
+      setPluginCenterOpen(false);
+      if (place.kind === 'section') {
+        goToSetting(place.settingKey);
+        return;
+      }
+      if (place.kind === 'member') {
+        goToSetting('section:成员');
+        return;
+      }
+      const command = SIDE_OPEN_COMMANDS[place.pluginId];
+      if (command !== undefined) {
+        runtime.runCommand(command);
+        return;
+      }
+      const page = pages.find((entry) => entry.pluginId === place.pluginId);
+      if (page !== undefined) setPageKey(page.key);
+    },
+    [goToSetting, pages, runtime, setPageKey],
+  );
   const themeRef = useRef<{ mode: unknown; packageId: unknown; overrides?: unknown }>({
     mode: 'system',
     packageId: DEFAULT_THEME_PACKAGE,
@@ -418,10 +460,9 @@ export function App() {
       {
         id: 'plugin-center',
         label: '插件中心',
-        icon: 'plug',
+        icon: 'puzzle',
         testId: 'open-plugin-center',
-        // 插件中心整页由 t1887 挂上；挂上之前先打开设置里的插件开关表。
-        onOpen: () => goToSetting(DISABLED_PLUGINS_SETTING_KEY),
+        onOpen: () => openPluginCenter(),
       },
       {
         id: 'settings',
@@ -433,7 +474,7 @@ export function App() {
     ];
     const order = pluginOrderKey === '' ? [] : pluginOrderKey.split('\n');
     return { plugins: sortPluginEntries(entries, order), essentials };
-  }, [commandTable, pages, runtime, setPageKey, goToSetting, pluginOrderKey]);
+  }, [commandTable, pages, runtime, setPageKey, openPluginCenter, pluginOrderKey]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {
@@ -497,6 +538,12 @@ export function App() {
         },
       })),
       {
+        id: 'shell.openPluginCenter',
+        label: '打开插件中心',
+        keywords: ['插件', '插件开关', '打开插件', '关掉插件', '功能开关'],
+        run: () => openPluginCenter(),
+      },
+      {
         id: 'shell.openSettings',
         label: '打开设置',
         shortcut: 'Ctrl+,',
@@ -510,7 +557,7 @@ export function App() {
         run: () => openDesignPanel(false),
       },
     ];
-  }, [commandTable, runtime, dispatchPause, openDesignPanel, pages, setPageKey]);
+  }, [commandTable, runtime, dispatchPause, openDesignPanel, openPluginCenter, pages, setPageKey]);
 
   // Esc / 点外面关面板时把焦点还回打开前的地方；执行了命令就让命令自己落焦点。
   const closePalette = (restoreFocus: boolean): void => {
@@ -769,6 +816,7 @@ export function App() {
             ? {}
             : { onOpenMemory: () => runtime.runCommand('memory.open') })}
           onOpenDesignPanel={() => openDesignPanel(true)}
+          onOpenPluginCenter={openPluginCenter}
           startMenuPresent={portable?.startMenu === 'present'}
           onToggleShortcut={() =>
             portableAction(portable?.startMenu === 'present' ? 'remove' : 'place')
@@ -788,6 +836,13 @@ export function App() {
         />
       )}
       {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
+      {!pluginCenterOpen || openPage !== null ? null : (
+        <PluginCenterPage
+          values={settings?.values ?? {}}
+          onBack={() => setPluginCenterOpen(false)}
+          onGoTo={goFromPluginCenter}
+        />
+      )}
       <CommandPalette open={paletteOpen} items={paletteItems} onClose={closePalette} />
       <Slot name="app.overlay" />
       {/* 窗口里所有提示条都经门户排进这一个栈，同时出几条时往上依次排开 */}
