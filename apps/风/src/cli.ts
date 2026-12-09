@@ -1562,7 +1562,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     nudges: 0,
     waitRetries: 0,
     total: 0,
-    emptyRetryLimit: 2,
+    // 原样重试 4 次再催：2026-12-10 统计原样重试救回约六成五、催促只救回三成，催促还会留在对话里。
+    emptyRetryLimit: 4,
     nudgeLimit: 2,
     timeoutNudgeLimit: 1,
     totalLimit: 12,
@@ -1981,7 +1982,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
   });
 
-  // 没有正文的空回复、限流报错：先从会话里删掉再原样重来；只有连续两次还是空才催。
+  // 没有正文的空回复、限流报错：先从会话里删掉再原样重来；只有连续四次还是空才催。
   const removeTrailingEmptyReply = () => {
     const all = agent.state.messages;
     const last = all.at(-1);
