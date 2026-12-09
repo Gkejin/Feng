@@ -173,6 +173,60 @@ describe('派活起风成员前先探 Magpie', () => {
     expect(calls).toBe(0);
     expect(harness.starts).toHaveLength(1);
   });
+
+  it('风的设置文件不存在时回空串、没有未处理的拒绝，体检那一项报不探', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const harness = await makeHarness({
+        settingsMissing: true,
+        probe: () => Promise.resolve(false),
+      });
+      const result = await harness.probeButlerModel();
+      expect(result).toEqual({ magpie: false });
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+
+  it('设置文件在时读出地址，体检那一项拿到的地址不是空串', async () => {
+    const harness = await makeHarness({
+      settingsText: SETTINGS_WITH_MAGPIE,
+      probe: () => Promise.resolve(true),
+    });
+    const result = await harness.probeButlerModel();
+    expect(result['magpie']).toBe(true);
+    expect(result['address']).toBe('http://127.0.0.1:3425');
+  });
+
+  it('设置读得慢时两件活一起来：后到的等同一份地址，不读成空串直接起会话', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = () => resolve();
+    });
+    const asked: string[] = [];
+    const harness = await makeHarness({
+      settingsText: SETTINGS_WITH_MAGPIE,
+      readTextGate: gate,
+      probe: (address: string) => {
+        asked.push(address);
+        return Promise.resolve(false);
+      },
+    });
+    // 第一件读到一半（设置还没回来）就派第二件：它不能把地址读成空串、当没接 Magpie 直接起会话。
+    const first = harness.dispatch('feng', 'task-1');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const second = harness.dispatch('feng', 'task-2');
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    release();
+    await Promise.all([first, second]);
+    expect(harness.starts).toHaveLength(0);
+    expect(asked).toEqual(['http://127.0.0.1:3425', 'http://127.0.0.1:3425']);
+  });
 });
 
 type Listener = (payload: Record<string, unknown>) => void | Promise<void>;
@@ -182,6 +236,7 @@ interface Harness {
   readonly prompts: Record<string, unknown>[];
   readonly notices: Record<string, unknown>[];
   dispatch(memberId: string, taskId: string): Promise<void>;
+  probeButlerModel(): Promise<Record<string, unknown>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,17 +251,31 @@ const { default: applyDispatch } = (await import(dispatchUrl)) as {
 /** 派活插件跑起来的桩：带 Magpie 地址的设置文件、能换的探活函数、工作副本的空壳。 */
 async function makeHarness(options: {
   settingsText?: string;
+  settingsMissing?: boolean;
   fengLaunch?: unknown;
   probe?: (address: string) => Promise<boolean>;
+  /** 设置文件读得慢：等它解开才回内容，用来排「读盘还没回来又派一件」。 */
+  readTextGate?: Promise<void>;
 }): Promise<Harness> {
   const listeners = new Map<string, Listener[]>();
   const starts: Record<string, unknown>[] = [];
   const prompts: Record<string, unknown>[] = [];
   const notices: Record<string, unknown>[] = [];
   const settingsText = options.settingsText ?? '';
+  const settingsMissing = options.settingsMissing ?? false;
   const fs = () => ({
     exists: () => false,
-    readText: (path: string) => (String(path).endsWith('设置.json') ? settingsText : ''),
+    readText: (path: string) => {
+      const isSettings = String(path).endsWith('设置.json');
+      if (isSettings && settingsMissing) {
+        return Promise.reject(new Error('ENOENT: 设置.json'));
+      }
+      const text = Promise.resolve(isSettings ? settingsText : '');
+      // 只让读设置这一步慢下来：插件装载时读别的文件照旧立刻回。
+      return isSettings && options.readTextGate !== undefined
+        ? options.readTextGate.then(() => text)
+        : text;
+    },
     writeTextAtomic: () => undefined,
   });
   const ctx: Record<string, unknown> = {
@@ -237,16 +306,23 @@ async function makeHarness(options: {
       ? {}
       : { 'models:feng-launch': { get: () => options.fengLaunch } }),
   };
+  let service: Record<string, unknown> | null = null;
   await applyDispatch(ctx, {
     dataDir: '/data/dispatch',
     pluginDir: '/plugins/dispatch',
     timer: { setInterval: () => ({ dispose: () => undefined }) },
+    provide: (name: string, value: unknown) => {
+      if (name === 'service') service = value as Record<string, unknown>;
+    },
     ...(options.probe === undefined ? {} : { magpieProbe: options.probe }),
   });
   return {
     starts,
     prompts,
     notices,
+    async probeButlerModel(): Promise<Record<string, unknown>> {
+      return await (service?.['probeButlerModel'] as () => Promise<Record<string, unknown>>)();
+    },
     async dispatch(memberId: string, taskId: string): Promise<void> {
       for (const handler of [...(listeners.get('dispatch/command') ?? [])]) {
         await handler({

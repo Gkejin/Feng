@@ -1162,7 +1162,7 @@ export default async function apply(ctx, resources) {
            * 判断「走不走 Magpie」照 members-health.mjs 给风成员判活的那一套：地址、模型选用两边比对。
            */
           async probeButlerModel() {
-            const address = shared.membersHealth.magpieAddressFor(FENG_MEMBER_ID, {
+            const address = await shared.membersHealth.magpieAddressFor(FENG_MEMBER_ID, {
               groupId: BUTLER_GROUP_ID,
             });
             if (address === '') return { magpie: false };

@@ -220,24 +220,30 @@ export function createMembersHealth(shared) {
    * 读不到（风没接 Magpie、插件拿不到文件）给空串，调用方据此不探。
    */
   let magpieAddressAt = -MAGPIE_PROBE_CACHE_MS;
-  let magpieAddressText = '';
-  function magpieAddress() {
+  /** 这一次读盘的结果（Promise）：读盘是异步的，同段窗口里几件活一起来只读一次、都拿同一份。 */
+  let magpieAddressRead = null;
+  async function magpieAddress() {
     const now = Date.now();
-    if (now - magpieAddressAt < MAGPIE_PROBE_CACHE_MS) return magpieAddressText;
+    if (magpieAddressRead !== null && now - magpieAddressAt < MAGPIE_PROBE_CACHE_MS) {
+      return await magpieAddressRead;
+    }
     magpieAddressAt = now;
-    magpieAddressText = '';
+    magpieAddressRead = readMagpieAddress();
+    return await magpieAddressRead;
+  }
+
+  /** 读风设置里的「模型.地址」：文件不在、没接 Magpie、拿不到文件都给空串，不往外抛。 */
+  async function readMagpieAddress() {
     try {
       const fs =
         typeof shared.ctx.fs === 'function'
           ? shared.ctx.fs({ readonlyAllow: [fengHomeDir()] })
           : null;
-      if (fs !== null && typeof fs.readText === 'function') {
-        magpieAddressText = magpieAddressIn(fs.readText(join(fengHomeDir(), '设置.json')));
-      }
+      if (fs === null || typeof fs.readText !== 'function') return '';
+      return magpieAddressIn(await fs.readText(join(fengHomeDir(), '设置.json')));
     } catch {
-      magpieAddressText = '';
+      return '';
     }
-    return magpieAddressText;
   }
 
   /** 地址结尾的斜杠不算区别。 */
@@ -250,11 +256,11 @@ export function createMembersHealth(shared) {
   /**
    * 这个成员的模型是不是走本机 Magpie：只有风这个成员默认走（它的设置里「模型.地址」就是 Magpie），
    * 别的成员各走自己的命令行。风改用自己接入的模型服务时请求不经过 Magpie，不用探。
-   * 返回要探的地址，空串表示不探。
+   * 返回要探的地址，空串表示不探。读设置是异步的，调用方要 await。
    */
-  function magpieAddressFor(memberId, config) {
+  async function magpieAddressFor(memberId, config) {
     if (memberId !== FENG_MEMBER_ID) return '';
-    const address = magpieAddress();
+    const address = await magpieAddress();
     if (address === '') return '';
     const role = config?.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
     const launch = shared.fengModelLaunch(role);

@@ -147,15 +147,18 @@ export function createPlanStart(shared) {
     }
     config['limited'] = false;
     // 走 Magpie 的成员先探一下 Magpie 开没开：连不上就留着排队，不白白起一条会话再烧成卡住。
-    // 先取地址（同步）：不走 Magpie 的成员一个 await 都不多花，派活照旧顺手。
-    const magpieAddress = shared.membersHealth.magpieAddressFor(memberId, config);
+    // 取地址是异步的（读风的设置），所以这一件先同步从待派队列撤下来：等地址这段时间里，
+    // 别的拍子读队列、发状态都不会再把它当排队的件派一遍。真被 Magpie 挡下再放回去。
+    shared.state.deferredDispatches.delete(config.taskId);
+    const magpieAddress = await shared.membersHealth.magpieAddressFor(memberId, config);
     if (magpieAddress !== '' && (await shared.membersHealth.magpieDown(magpieAddress))) {
       config['magpieBlocked'] = true;
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
+      // 放回队列也照发一次状态：刚才撤下来时界面上的排队列表已经少了这一件。
+      shared.stateEmit.emitState();
       shared.membersHealth.scheduleMagpieRetry?.();
       return false;
     }
-    shared.state.deferredDispatches.delete(config.taskId);
     try {
       await startAndPrompt(config, prompt);
     } catch (error) {
