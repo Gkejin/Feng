@@ -193,10 +193,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m6-s18-determinacy.spec.ts": {
-      "result": "没过",
-      "fingerprint": "c2a01eab5a1a9519",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "7053437e9d39d332",
+      "at": "2026-12-09T22:22:31.934Z",
+      "commit": "9065d187ccea"
     },
     "tests/e2e/m6-s19-execution.spec.ts": {
       "result": "过",
