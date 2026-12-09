@@ -527,8 +527,9 @@ export function recordUsage(center, actor, input, now) {
   return done(task, []);
 }
 
+/** 看门狗处置：调度和派活经 MCP 下，界面用户点预警卡上的「继续等/停命令/停会话」也照办。 */
 export function watchDecision(center, actor, input, now) {
-  const denied = checkRole(center, actor, ['scheduler', 'dispatcher']);
+  const denied = checkRole(center, actor, ['scheduler', 'dispatcher', 'user']);
   if (denied !== '') return fail(denied);
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
@@ -564,10 +565,16 @@ export function watchDecision(center, actor, input, now) {
       ...(decision === 'stop_session' ? { requeue: record.requeue === true } : {}),
     };
   }
+  const isUser = str(actor?.role) === 'user';
+  const action = decision === 'stop_command' ? '停命令' : '停会话';
   const text =
     decision === 'continue'
-      ? '看门狗预警后继续做，顺延重复提醒'
-      : `下发${decision === 'stop_command' ? '停命令' : '停会话'}指令（第 ${task.claim.watchCommand.seq} 号）`;
+      ? isUser
+        ? '用户在界面让继续做，顺延重复提醒'
+        : '看门狗预警后继续做，顺延重复提醒'
+      : isUser
+        ? `用户在界面下发${action}指令（第 ${task.claim.watchCommand.seq} 号）`
+        : `下发${action}指令（第 ${task.claim.watchCommand.seq} 号）`;
   task.updatedAt = now;
   return done(task, [event(task.id, actor, 'watch_decision', text, now)]);
 }
