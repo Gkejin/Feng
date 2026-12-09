@@ -304,8 +304,14 @@ function scopeClashOf(view, task) {
   return { taskId: holderId, path: clashPathOf(own?.writeScope, holder?.writeScope) };
 }
 
-/** 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。 */
-function clashPathOf(own, other) {
+/** 测过账本这两份按套件分条写，几件卡同时列它们不会互相盖掉：两边都是账本本身时跳过，和任务中心判撞一个规矩。 */
+const LEDGER_FILES = new Set(['docs/测试状态/账本.json', 'docs/测试状态/测试状态.md']);
+
+/**
+ * 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。
+ * 测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。
+ */
+export function clashPathOf(own, other) {
   const norm = (entry) =>
     String(entry)
       .replaceAll('\\', '/')
@@ -317,10 +323,12 @@ function clashPathOf(own, other) {
   for (const entry of held) {
     const path = norm(entry);
     for (const one of mine) {
+      // 两边写的都是账本那两份本身：不算撞，报出来也不是账本。
+      if (LEDGER_FILES.has(path) && LEDGER_FILES.has(one)) continue;
       if (path === one || path.startsWith(`${one}/`) || one.startsWith(`${path}/`)) return entry;
     }
   }
-  return held[0] ?? '';
+  return held.find((entry) => !LEDGER_FILES.has(norm(entry))) ?? '';
 }
 
 /** 跳过原因后面那截「（撞 tMMM 的 某路径）」：没带细节就空着。 */

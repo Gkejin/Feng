@@ -15,6 +15,13 @@ export function normalizeScopePath(path) {
  */
 const SHARED_SCOPE_DIRS = new Set(['tests', 'tests/unit', 'docs', 'docs/代码结构']);
 
+/**
+ * 测过账本这两份由 scripts/e2e-ledger.mjs 按套件分条写，端到端一次只跑一套：
+ * 几件端到端卡同时列它们也不会互相盖掉，所以两边写的都是账本本身时不算撞。
+ * 一边写的是整个 docs/测试状态 目录（或整个仓库）的照旧算撞；出范围判定不跳，没列却改了账本的照样算超出范围。
+ */
+const LEDGER_FILES = new Set(['docs/测试状态/账本.json', 'docs/测试状态/测试状态.md']);
+
 /** 把一条写范围归成仓库相对路径：绝对路径落在 repoPath 下就削掉前缀，其余照 normalizeScopePath。 */
 function toRepoRelativeScope(entry, root) {
   const path = normalizeScopePath(entry);
@@ -44,7 +51,8 @@ export function scopesOverlap(a, b) {
   if (root !== normalizeScopePath(b.repoPath ?? '')) return false;
   const left = (a.writeScope ?? []).map((entry) => toRepoRelativeScope(entry, root));
   const right = (b.writeScope ?? []).map((entry) => toRepoRelativeScope(entry, root));
-  return left.some((x) => right.some((y) => within(x, y) || within(y, x)));
+  const onlyLedgers = (x, y) => LEDGER_FILES.has(x) && LEDGER_FILES.has(y);
+  return left.some((x) => right.some((y) => !onlyLedgers(x, y) && (within(x, y) || within(y, x))));
 }
 
 /** 改了的文件里，哪些不在写范围内。 */

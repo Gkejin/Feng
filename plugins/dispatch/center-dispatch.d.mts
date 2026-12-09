@@ -17,6 +17,11 @@ export function emptyReturnDecision(
   taskVersion: unknown,
 ): { action: string; reason?: string; version?: number };
 export function classifyFailure(title: unknown, body: unknown): string;
+/**
+ * 两份写范围里撞上的那条路径：取占着那件写的那条原文；测过账本那两份不算撞，跳过，
+ * 和任务中心 scopesOverlap 一个规矩。一条都不撞返回空串。
+ */
+export function clashPathOf(own: unknown, other: unknown): string;
 export function stuckReasonOf(reply: unknown): string;
 export function executorPrompt(card: string, continued?: boolean): string;
 /** 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 */
