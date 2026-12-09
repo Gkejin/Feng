@@ -115,9 +115,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 72 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 73 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 285 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 81 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 82 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 331 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -164,6 +164,15 @@
 | `savedNotice(kind, loadRules)` | 函数 | 103 | 保存后的提示。 |
 | `toggledNotice(next)` | 函数 | 117 | 切「新对话带上通用记忆」之后的提示。 |
 | `noticeLifetimeMs(notice)` | 函数 | 127 | 提示条几秒后自己收；带「打开」按钮的多留一会儿。 |
+| `DiffLine` | 接口 | 136 | 记忆页文件「修改记录」、清空确认和冲突提示的说法与按行对比。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节②。按行对比的算法和 apps/ui 设置页那份 lineDiff 同一个做法；插件引不到外壳的代码，这里留一份。 |
+| `DiffGap` | 接口 | 142 | 折起来的一段没变的行：只写有几行。 |
+| `lineDiff(before, after)` | 函数 | 152 | 逐行比：照原来的顺序列出没变的、少了的、多了的；改了一行算少一行、多一行。 |
+| `collapseDiff(lines, context)` | 函数 | 189 | 没变的行只留改动前后各 context 行，中间折成一段「没变的 N 行」，跟撤回中心一样。 |
+| `needsClearConfirm(before, after)` | 函数 | 217 | 原来有内容、要存成空的，先确认。 |
+| `clearConfirmText(name)` | 函数 | 221 |  |
+| `SAVE_CONFLICT_TEXT` | 常量 | 226 | 保存时发现被别处改过（文件和便签一样）。 |
+| `RESTORE_VERSION_CONFIRM` | 常量 | 229 | 「回到这一版…」的确认。 |
+| `fileVersionSummary(version)` | 函数 | 232 | 修改记录里一版的摘要：几行几字。 |
 
 ### `client/ui/note-delete.ts`
 

@@ -38,6 +38,15 @@ import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
 import {
   CARRY_ASIDE,
   CARRY_TASK_PLACEHOLDER,
+  clearConfirmText,
+  collapseDiff,
+  fileVersionSummary,
+  lineDiff,
+  needsClearConfirm,
+  RESTORE_VERSION_CONFIRM,
+  SAVE_CONFLICT_TEXT,
+  type DiffGap,
+  type DiffLine,
   carryRows,
   carrySummary,
   defaultCarryPick,
@@ -282,6 +291,43 @@ function isHit(value: unknown): value is SearchHit {
  * 纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和
  * Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。
  */
+interface FileVersionView {
+  readonly versionId: string;
+  readonly createdAt: number;
+  readonly lines: number;
+  readonly chars: number;
+  readonly excerpt: string;
+}
+
+/** 按行对比：没变的行只留改动前后各 3 行，中间折起来写几行。 */
+function DiffView({
+  lines,
+  caption,
+}: {
+  readonly lines: readonly DiffLine[];
+  readonly caption: string;
+}) {
+  const shown: (DiffLine | DiffGap)[] = collapseDiff(lines);
+  return (
+    <div className="memory-health" data-testid="memory-diff">
+      <span className="memory-hint">{caption}</span>
+      {shown.length === 0 ? (
+        <span className="memory-hint">两边一样</span>
+      ) : (
+        <pre className="memory-change-line">
+          {shown
+            .map((line) =>
+              line.kind === 'gap'
+                ? `  …没变的 ${line.count} 行…`
+                : `${line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ' '} ${line.text}`,
+            )
+            .join('\n')}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export function MemoryPage({
   bridge,
   target,
@@ -337,6 +383,18 @@ export function MemoryPage({
   const [blockConflict, setBlockConflict] = useState<MemoryBlock | null>(null);
   const [document, setDocument] = useState<DocumentView | null>(null);
   const [documentDraft, setDocumentDraft] = useState('');
+  // 打开的这份文件留下的旧版（新到旧）；「看差别」那一版对现在的按行对比；「回到这一版…」等确认的那一版。
+  const [fileVersions, setFileVersions] = useState<readonly FileVersionView[]>([]);
+  const [versionDiff, setVersionDiff] = useState<{
+    versionId: string;
+    lines: readonly DiffLine[];
+  } | null>(null);
+  const [confirmVersion, setConfirmVersion] = useState('');
+  // 原来有内容、要存成空的：先确认再存。
+  const [confirmClear, setConfirmClear] = useState(false);
+  // 冲突条上「看两边差别」开着没有；点了「换成最新版」后留着的那份没存上的内容（离开这份前一直在）。
+  const [conflictDiff, setConflictDiff] = useState(false);
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const [conflictDocument, setConflictDocument] = useState<DocumentView | null>(null);
   const [hits, setHits] = useState<readonly SearchHit[]>([]);
   const [query, setQuery] = useState('');
@@ -801,8 +859,95 @@ export function MemoryPage({
     }
   };
 
-  const saveDocument = async (): Promise<void> => {
+  const documentPath = document?.path ?? '';
+  // 换了一份文件（或便签）：修改记录重读，没存上的那块和对比都收掉。
+  const refreshFileHistory = useCallback(
+    (path: string): void => {
+      if (path === '') {
+        setFileVersions([]);
+        return;
+      }
+      void run({ op: 'fileHistory', path })
+        .then((state) =>
+          setFileVersions(state.code === undefined ? (state.fileVersions ?? []) : []),
+        )
+        .catch(() => setFileVersions([]));
+    },
+    [run],
+  );
+  useEffect(() => {
+    setVersionDiff(null);
+    setConfirmVersion('');
+    setConfirmClear(false);
+    setConflictDiff(false);
+    setUnsaved(null);
+    refreshFileHistory(documentPath);
+  }, [documentPath, selectedId, refreshFileHistory]);
+
+  const showVersionDiff = async (versionId: string): Promise<void> => {
     if (document === null) return;
+    if (versionDiff?.versionId === versionId) {
+      setVersionDiff(null);
+      return;
+    }
+    setBusy('正在读这一版…');
+    setError('');
+    try {
+      const state = await run({ op: 'fileVersion', path: document.path, versionId });
+      if (state.code !== undefined) {
+        setError(`没能读到这一版：${state.error ?? '没收到原因'}`);
+        return;
+      }
+      setVersionDiff({ versionId, lines: lineDiff(state.versionText ?? '', document.content) });
+    } catch (cause) {
+      setError(`没能读到这一版：${messageOf(cause)}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const restoreVersion = async (versionId: string): Promise<void> => {
+    if (document === null) return;
+    setBusy('正在回到这一版…');
+    setError('');
+    try {
+      const state = await run({
+        op: 'restoreFileVersion',
+        path: document.path,
+        versionId,
+        documentVersion: document.version,
+      });
+      setConfirmVersion('');
+      if (state.code === 'memory-file-version-conflict') {
+        setError(`没能回到这一版：${SAVE_CONFLICT_TEXT}。先看最新的再选`);
+        if (isDocument(state.document)) setConflictDocument(state.document);
+        return;
+      }
+      if (state.code !== undefined) {
+        setError(`没能回到这一版：${state.error ?? '没收到原因'}`);
+        return;
+      }
+      if (isDocument(state.document)) {
+        setDocument(state.document);
+        setDocumentDraft(state.document.content);
+        setVersionDiff(null);
+        setNotice('已回到这一版；回去之前的样子也存了一版');
+        refreshFileHistory(state.document.path);
+      }
+    } catch (cause) {
+      setError(`没能回到这一版：${messageOf(cause)}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const saveDocument = async (confirmedClear = false): Promise<void> => {
+    if (document === null) return;
+    if (!confirmedClear && needsClearConfirm(document.content, documentDraft)) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
     setBusy('正在保存…');
     setError('');
     try {
@@ -834,6 +979,7 @@ export function MemoryPage({
           rules.some((rule) => rule.path === savedPath && rule.isCore === true) ||
           (carryParts !== null && carryParts.rules.path === savedPath);
         setCarryNotice(savedNotice(carried ? 'rules' : 'other', loadRules));
+        refreshFileHistory(savedPath);
       }
     } catch (cause) {
       setError(`没能保存：${messageOf(cause)}`);
@@ -1343,28 +1489,86 @@ export function MemoryPage({
       )}
       {conflictDocument !== null ? (
         <div className="memory-conflict-bar" role="alert" data-testid="memory-conflict">
-          这份文件在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
+          {SAVE_CONFLICT_TEXT}
+          <button
+            className="link-btn"
+            type="button"
+            aria-expanded={conflictDiff}
+            onClick={() => setConflictDiff(!conflictDiff)}
+          >
+            {conflictDiff ? '收起差别' : '看两边差别'}
+          </button>
           <button
             className="link-btn"
             type="button"
             onClick={() => {
+              // 手上没存的留在编辑框下面，带「复制」，离开这份文件前一直在。
+              if (documentDraft !== conflictDocument.content) setUnsaved(documentDraft);
               setDocument(conflictDocument);
               setDocumentDraft(conflictDocument.content);
               setConflictDocument(null);
+              setConflictDiff(false);
             }}
           >
             换成最新版
           </button>
-          <button className="link-btn" type="button" onClick={() => setConflictDocument(null)}>
+          <button
+            className="link-btn"
+            type="button"
+            onClick={() => {
+              setConflictDocument(null);
+              setConflictDiff(false);
+            }}
+          >
             先不换
           </button>
         </div>
       ) : null}
+      {conflictDocument !== null && conflictDiff ? (
+        <DiffView
+          lines={lineDiff(documentDraft, conflictDocument.content)}
+          caption="你的（−）和最新的（+）"
+        />
+      ) : null}
       {blockConflict !== null ? (
         <div className="memory-conflict-bar" role="alert" data-testid="memory-block-conflict">
-          这条便签在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
-          <button className="link-btn" type="button" onClick={() => selectBlock(blockConflict)}>
+          {SAVE_CONFLICT_TEXT}
+          <button
+            className="link-btn"
+            type="button"
+            aria-expanded={conflictDiff}
+            onClick={() => setConflictDiff(!conflictDiff)}
+          >
+            {conflictDiff ? '收起差别' : '看两边差别'}
+          </button>
+          <button
+            className="link-btn"
+            type="button"
+            onClick={() => {
+              const mine = draft?.content ?? '';
+              selectBlock(blockConflict);
+              if (mine !== blockConflict.content) setUnsaved(mine);
+              setConflictDiff(false);
+            }}
+          >
             换成最新版
+          </button>
+        </div>
+      ) : null}
+      {blockConflict !== null && conflictDiff ? (
+        <DiffView
+          lines={lineDiff(draft?.content ?? '', blockConflict.content)}
+          caption="你的（−）和最新的（+）"
+        />
+      ) : null}
+      {confirmClear && document !== null ? (
+        <div className="memory-conflict-bar" role="alert" data-testid="memory-clear-confirm">
+          {clearConfirmText(document.name)}
+          <button className="link-btn" type="button" onClick={() => void saveDocument(true)}>
+            清空并保存
+          </button>
+          <button className="link-btn" type="button" onClick={() => setConfirmClear(false)}>
+            先不清空
           </button>
         </div>
       ) : null}
@@ -1501,6 +1705,32 @@ export function MemoryPage({
                   {busy !== '' ? busy : notice}
                 </span>
               </div>
+              {unsaved === null ? null : (
+                <div className="memory-health" data-testid="memory-unsaved">
+                  <div className="memory-actions">
+                    <strong>你刚才没存上的内容</strong>
+                    <button
+                      className="link-btn"
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(unsaved).then(
+                          () => setNotice('已复制'),
+                          () => setError('没能复制，手动选中下面的字复制'),
+                        );
+                      }}
+                    >
+                      复制
+                    </button>
+                  </div>
+                  <textarea
+                    className="memory-editor-input"
+                    readOnly
+                    aria-label="你刚才没存上的内容"
+                    value={unsaved}
+                    rows={6}
+                  />
+                </div>
+              )}
             </>
           )}
         </main>
@@ -1624,7 +1854,68 @@ export function MemoryPage({
             </p>
           )}
           <div className="memory-side-title">修改记录</div>
-          {changes.length === 0 ? (
+          {document !== null ? (
+            fileVersions.length === 0 ? (
+              <p className="memory-empty-line">这份还没有旧版：经记忆页保存过才会留</p>
+            ) : (
+              <ol className="memory-change-list" data-testid="memory-file-versions">
+                {fileVersions.map((version) => (
+                  <li key={version.versionId} className="memory-change">
+                    <span className="memory-change-head">
+                      <span className="num">{clock(version.createdAt)}</span>
+                      <span>{fileVersionSummary(version)}</span>
+                    </span>
+                    {version.excerpt === '' ? null : (
+                      <code className="memory-change-line">{version.excerpt}</code>
+                    )}
+                    <span className="memory-actions">
+                      <button
+                        className="link-btn"
+                        type="button"
+                        aria-expanded={versionDiff?.versionId === version.versionId}
+                        disabled={busy !== ''}
+                        onClick={() => void showVersionDiff(version.versionId)}
+                      >
+                        {versionDiff?.versionId === version.versionId ? '收起差别' : '看差别'}
+                      </button>
+                      {confirmVersion === version.versionId ? (
+                        <>
+                          <span className="memory-hint">{RESTORE_VERSION_CONFIRM}</span>
+                          <button
+                            className="link-btn"
+                            type="button"
+                            disabled={busy !== ''}
+                            onClick={() => void restoreVersion(version.versionId)}
+                          >
+                            确认回去
+                          </button>
+                          <button
+                            className="link-btn"
+                            type="button"
+                            onClick={() => setConfirmVersion('')}
+                          >
+                            不回了
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          className="link-btn"
+                          type="button"
+                          disabled={busy !== ''}
+                          onClick={() => setConfirmVersion(version.versionId)}
+                        >
+                          回到这一版…
+                        </button>
+                      )}
+                    </span>
+                    {versionDiff?.versionId === version.versionId ? (
+                      <DiffView lines={versionDiff.lines} caption="这一版（−）和现在的（+）" />
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            )
+          ) : changes.length === 0 ? (
             <p className="memory-empty-line">
               {currentBlock === undefined ? '选一条便签看它的修改记录' : '还没有改动'}
             </p>
