@@ -1,5 +1,5 @@
 import { mkdir, open, readFile, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { freemem, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { parseShellCommand, type ShellStatement } from './shell-words.ts';
 
@@ -17,6 +17,13 @@ const SLOT_SUFFIX = '.lock';
 
 export const DEFAULT_HEAVY_SLOTS = 2;
 export const DEFAULT_HEAVY_SILENT_MINUTES = 3;
+
+const GB = 1024 ** 3;
+// 本机 15GB、16 核，八个会话同时开着时空闲常在 2.5GB 上下：内存紧时多放重活会把机器拖死，
+// 宽裕时只放 2 个又白等，所以按申请那一刻的空闲内存分四档。
+const LOW_MEMORY_GB = 1.5 * GB;
+const MID_MEMORY_GB = 5 * GB;
+const HIGH_MEMORY_GB = 8 * GB;
 
 /** 排队时写进命令输出的一行，免得看着像卡住。 */
 export function formatHeavyWaitMessage(ahead: number): string {
@@ -60,11 +67,19 @@ export function isHeavyCommand(command: string): boolean {
   return parse.statements.some((statement) => isHeavyStatement(statement));
 }
 
-export function heavySlots(env: NodeJS.ProcessEnv = process.env): number {
+export function heavySlots(
+  env: NodeJS.ProcessEnv = process.env,
+  freeBytes: number = freemem(),
+): number {
   const raw = env['PA_HEAVY_SLOTS'];
-  if (raw === undefined || raw === '') return DEFAULT_HEAVY_SLOTS;
-  const value = Number(raw);
-  return Number.isFinite(value) && value >= 1 ? Math.floor(value) : DEFAULT_HEAVY_SLOTS;
+  if (raw !== undefined && raw !== '') {
+    const value = Number(raw);
+    if (Number.isFinite(value) && value >= 1) return Math.floor(value);
+  }
+  if (freeBytes < LOW_MEMORY_GB) return 1;
+  if (freeBytes < MID_MEMORY_GB) return 2;
+  if (freeBytes < HIGH_MEMORY_GB) return 3;
+  return 4;
 }
 
 export function heavySilentMinutes(env: NodeJS.ProcessEnv = process.env): number {
