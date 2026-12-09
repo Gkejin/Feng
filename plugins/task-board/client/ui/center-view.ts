@@ -3,6 +3,7 @@
  * 组件只管画；时间都由调用方传进来的 now 算，渲染里不取当前时刻。
  */
 import type { CenterTaskItem } from './session';
+import { watchAlertRowText, watchAlertShown } from './watch-alert';
 
 /** 卡住、排队中先露几件，其余「还有 N 件」原地展开：两组同一个折叠阈值。 */
 export const PREVIEW_COUNT = 5;
@@ -136,6 +137,10 @@ export function runningMeta(task: CenterTaskItem, now: number): MetaLine {
   if (task.claimHung) {
     const gap = spanText(now - (task.claimHeartbeatAt || since)) || '1 分钟';
     return { text: `${gap}联系不上`, warn: true };
+  }
+  // 看门狗报了、本人还没说继续等：不点开也要看得到。
+  if (watchAlertShown(task.watchAlert)) {
+    return { text: watchAlertRowText(task.watchAlert, now), warn: true };
   }
   const { note, fromDoing } = latestNote(task);
   if (task.claimStalled) {

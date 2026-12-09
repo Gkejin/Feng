@@ -214,3 +214,55 @@
   gap: var(--space-2);
   margin: var(--space-2) 0 0;
 }
+
+/* 看门狗预警条：提醒色细描边加浅底，深浅两色同一组令牌；处置按钮沿用 .tc-action。 */
+.tc-watch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-warning);
+  border-radius: var(--radius-md);
+  background: var(--c-warning-soft);
+}
+
+.tc-watch .tc-actions {
+  margin-top: var(--space-1);
+}
+
+.tc-watch .tc-note {
+  margin: 0;
+}
+
+.tc-watch-head {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+.tc-watch-hint {
+  margin: 0;
+}
+
+.tc-watch-more summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.tc-watch-command,
+.tc-watch-tail {
+  display: block;
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  color: var(--c-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tc-watch-tail {
+  max-height: 160px;
+  overflow: auto;
+}

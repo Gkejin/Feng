@@ -4,12 +4,15 @@ import type { CenterEventItem, CenterTaskItem } from './session';
 import { Delivery, HandoffExport } from './CenterDelivery';
 import {
   cancelTask,
+  decideWatch,
   releaseTask,
   reopenTask,
   requeueTask,
   type CenterActionResult,
 } from './center-actions';
 import { changedCountText, doerOf, type SectionKey } from './center-view';
+import { watchAlertShown, type WatchDecision } from './watch-alert';
+import { WatchAlertBar, type WatchPending } from './WatchAlertBar';
 
 /** 点开一件只看最近几条动静，全部记录在存档里。 */
 const RECENT_EVENTS = 5;
@@ -66,6 +69,12 @@ function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKi
   return [];
 }
 
+const WATCH_FAILED: Readonly<Record<WatchDecision, string>> = {
+  continue: '没能让它继续',
+  stop_command: '没能停掉这条命令',
+  stop_session: '没能停下',
+};
+
 const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
   stop: '停下',
   release: '接着做',
@@ -109,9 +118,14 @@ export function CenterDetail({
   const host = useHost();
   const [busy, setBusy] = useState<ActionKind | ''>('');
   const [problem, setProblem] = useState('');
+  const [watchPending, setWatchPending] = useState<WatchPending>('');
+  const [watchProblem, setWatchProblem] = useState('');
+  const [watchDone, setWatchDone] = useState('');
+  // 看门狗报了、本人还没说继续等：预警条露出来，「停下」挪进条里，一屏只有一个停。
+  const alert = section === 'running' && watchAlertShown(task.watchAlert) ? task.watchAlert : null;
   const recent = events.filter((event) => event.taskId === task.id).slice(-RECENT_EVENTS);
   const sessionId = section === 'queued' || section === 'stuck' ? '' : sessionOf(task);
-  const actions = actionsOf(task, section);
+  const actions = actionsOf(task, section).filter((kind) => alert === null || kind !== 'stop');
   const showSummary =
     task.submissionSummary !== '' && (section === 'review' || section === 'finished');
 
@@ -135,9 +149,34 @@ export function CenterDetail({
     if (kind === 'cancel') onCancelled(task);
   }
 
+  async function decide(decision: WatchDecision): Promise<void> {
+    setWatchPending(decision);
+    setWatchProblem('');
+    setWatchDone('');
+    const result = await decideWatch(host, task.id, decision);
+    setWatchPending('');
+    if (!result.ok) {
+      setWatchProblem(`${WATCH_FAILED[decision]}：${result.reason}`);
+      return;
+    }
+    if (decision === 'stop_command') setWatchDone('已让它停掉这条命令');
+  }
+
   return (
     <div className="tc-detail">
       <p className="tc-lead">{leadOf(task, section, rowText, now, nameOf)}</p>
+      {alert !== null && (
+        <WatchAlertBar
+          alert={alert}
+          now={now}
+          pending={watchPending}
+          stopping={stopping}
+          problem={watchProblem}
+          done={watchDone}
+          onDecide={(decision) => void decide(decision)}
+          onStop={() => onStop(task)}
+        />
+      )}
       {showSummary && <p className="tc-summary">{task.submissionSummary}</p>}
       {(actions.length > 0 || sessionId !== '') && (
         <div className="tc-actions">

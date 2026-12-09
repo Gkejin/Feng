@@ -2,6 +2,7 @@
 export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
+  'groups/running-stale-alert': 'groups',
   'approvals/state': 'approvals',
   'approvals/decision': 'approvals',
   'approvals/notice': 'approvals',
@@ -34,6 +35,7 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'groups/state': ['groups'],
   'groups/timeline': ['groups'],
   'groups/preview': ['groups'],
+  'groups/running-stale-alert': ['groups'],
   'avatar/updated': ['groups'],
   'approvals/state': ['approvals'],
   'approvals/decision': ['approvals'],

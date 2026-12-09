@@ -107,7 +107,7 @@ describe('体检命令白名单', () => {
 });
 
 describe('任务中心命令白名单', () => {
-  it('界面只能要快照，任务中心里能发新任务、取消、放回排队、重新打开、翻已结束、开关自动派给成员', () => {
+  it('界面只能要快照，任务中心里能发新任务、取消、放回排队、重新打开、翻已结束、开关自动派给成员、处置看门狗预警', () => {
     expect([...TASK_BOARD_COMMAND_OPS]).toEqual([
       'state',
       'center',
@@ -126,6 +126,7 @@ describe('任务中心命令白名单', () => {
       'reassign',
       'reopen',
       'finishedPage',
+      'watchDecision',
     ]);
     for (const action of ['edit', 'accept', 'reject', 'claim', 'submit', '']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
@@ -178,6 +179,20 @@ describe('任务中心命令白名单', () => {
       page: 1000,
       pageSize: 50,
     });
+
+    expect(
+      taskCenterUserInput('watchDecision', {
+        taskId: ' t-4 ',
+        decision: 'stop_session',
+        requeue: true,
+        extendMs: 600000,
+        guidance: '先别跑了',
+        actor: 'scheduler',
+      }),
+    ).toEqual({ taskId: 't-4', decision: 'stop_session', requeue: true });
+    expect(
+      taskCenterUserInput('watchDecision', { taskId: 't-5', decision: 'kill', requeue: 'yes' }),
+    ).toEqual({ taskId: 't-5' });
 
     expect(taskCenterUserInput('state', { memberId: 'm1' })).toEqual({});
     expect(taskCenterUserInput('pause', { taskId: 't-9' })).toEqual({});

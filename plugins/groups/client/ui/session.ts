@@ -31,6 +31,13 @@ import {
 } from '@host';
 import { applyEvent } from './reducer';
 import { sendFailureText } from './send-failure';
+import {
+  parseStaleAlert,
+  RUNNING_STALE_ALERT_EVENT,
+  withoutStaleAlert,
+  withStaleAlert,
+  type StaleAlerts,
+} from './stale-alert';
 
 export type GroupDialog = 'new' | 'settings' | null;
 
@@ -47,6 +54,9 @@ export interface UiState {
   readonly sessionNotice: string;
   readonly showSessionNotice: (message: string) => void;
   readonly clearSessionNotice: () => void;
+  /** 在回话却几分钟没新事件的对话，按对话编号记；见 stale-alert.ts。 */
+  readonly staleAlerts: StaleAlerts;
+  readonly clearStaleAlert: (sessionId: string) => void;
 }
 
 interface Session {
@@ -199,6 +209,9 @@ export function startGroups(host: PluginHost): Disposer {
     sessionNotice: '',
     showSessionNotice: (sessionNotice) => set({ sessionNotice }),
     clearSessionNotice: () => set({ sessionNotice: '' }),
+    staleAlerts: {},
+    clearStaleAlert: (sessionId) =>
+      set(({ staleAlerts }) => ({ staleAlerts: withoutStaleAlert(staleAlerts, sessionId) })),
   }));
   const command = (payload: Record<string, unknown>): Promise<unknown> =>
     host.backend.command(payload);
@@ -400,6 +413,17 @@ export function startGroups(host: PluginHost): Disposer {
   });
   host.events.on('groups/timeline', (event) => {
     store.setState((data) => applyEvent(data, event));
+    // 这条对话有了新事件：停滞提醒作废。
+    const sessionId = event['sessionId'];
+    if (typeof sessionId === 'string') ui.getState().clearStaleAlert(sessionId);
+  });
+  host.events.on(RUNNING_STALE_ALERT_EVENT, (event) => {
+    const parsed = parseStaleAlert(event);
+    if (parsed === null) return;
+    const [sessionId, alert] = parsed;
+    ui.setState(({ staleAlerts }) => ({
+      staleAlerts: withStaleAlert(staleAlerts, sessionId, alert),
+    }));
   });
   host.connection.on((connected) => {
     if (connected) {

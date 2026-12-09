@@ -56,7 +56,8 @@ export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
 export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deliveryFile'] as const;
 
 /**
- * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照。
+ * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照，
+ * 外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话）。
  * 主进程只转这几个，并且不带身份，身份由后端按 role user 卡。
  */
 export const TASK_CENTER_USER_ACTIONS = [
@@ -68,7 +69,11 @@ export const TASK_CENTER_USER_ACTIONS = [
   'reassign',
   'reopen',
   'finishedPage',
+  'watchDecision',
 ] as const;
+
+/** 看门狗处置只认这三种；顺延时长和留言不从界面收，跟后台默认。 */
+const WATCH_DECISIONS: readonly string[] = ['continue', 'stop_command', 'stop_session'];
 
 export type TaskCenterUserAction = (typeof TASK_CENTER_USER_ACTIONS)[number];
 
@@ -114,6 +119,17 @@ export function taskCenterUserInput(
     case 'reopen': {
       const taskId = pickString('taskId');
       return taskId !== undefined ? { taskId } : {};
+    }
+    case 'watchDecision': {
+      const picked: Record<string, unknown> = {};
+      const taskId = pickString('taskId');
+      const decision = pickString('decision');
+      if (taskId !== undefined) picked['taskId'] = taskId;
+      if (decision !== undefined && WATCH_DECISIONS.includes(decision)) {
+        picked['decision'] = decision;
+      }
+      if (typeof record['requeue'] === 'boolean') picked['requeue'] = record['requeue'];
+      return picked;
     }
     case 'finishedPage': {
       const page = Math.min(pickInt('page', 1), 1000);

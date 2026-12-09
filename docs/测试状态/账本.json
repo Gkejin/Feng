@@ -629,6 +629,12 @@
       "fingerprint": "9e1356a8480620ef",
       "at": "2026-12-08T18:26:57.000Z",
       "commit": "d71bb1c40ee6"
+    },
+    "tests/e2e/watch-alert.spec.ts": {
+      "result": "过",
+      "fingerprint": "ff1a2181d717fc3b",
+      "at": "2026-12-09T23:41:54.813Z",
+      "commit": "9a3cd2efe01a"
     }
   }
 }

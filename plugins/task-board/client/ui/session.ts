@@ -17,6 +17,7 @@ import {
 } from '@host';
 import { pluginEventOwner } from '@feng/contracts';
 import { parseCapacity, type MemberCapacity } from './capacity';
+import { parseWatchAlert, type WatchAlert } from './watch-alert';
 import { runOpenApproval } from './open-approval';
 
 export interface TaskItem {
@@ -152,6 +153,8 @@ export interface CenterTaskItem {
   readonly claimDoingSince: number;
   /** 最后一次报平安的时刻；没报过为 0。 */
   readonly claimHeartbeatAt: number;
+  /** 看门狗预警（命令久没输出、很久没动静）；没有为 null，手搭的件可以不带。 */
+  readonly watchAlert?: WatchAlert | null;
   readonly taskType: string;
   readonly activeMs: number;
   readonly usageInput: number;
@@ -456,6 +459,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     claimDoing: str(claim['doing']),
     claimDoingSince: num(claim['doingSince']),
     claimHeartbeatAt: num(claim['heartbeatAt']),
+    watchAlert: parseWatchAlert(claim),
     taskType: str(record['taskType']),
     activeMs: num(record['activeMs']),
     usageInput: num(usage['input']),

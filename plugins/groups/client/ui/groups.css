@@ -538,3 +538,45 @@
 .btn.group-danger-button:not([aria-disabled='true']):hover {
   border-color: var(--c-danger);
 }
+
+/* 群聊停滞窄条：提醒色细描边加浅底，横向和输入框一样居中；按钮跟输入框旁的小按钮同一档。 */
+.group-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: fit-content;
+  max-width: 100%;
+  margin: var(--space-2) auto;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--c-warning);
+  border-radius: var(--radius-md);
+  background: var(--c-warning-soft);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+}
+
+.group-stale-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.group-stale-stop {
+  flex: none;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  font-size: var(--text-caption);
+  color: var(--c-fg);
+}
+
+.group-stale-stop:hover {
+  background: var(--c-surface-hover);
+}
+
+.group-stale-stop:disabled {
+  cursor: default;
+  opacity: 0.6;
+}

@@ -13,6 +13,8 @@ export const GROUPS_PREVIEW_EVENT = 'groups/preview';
 export const GROUPS_TIMELINE_EVENT = 'groups/timeline';
 /** 一个会话被彻底删除（不是进「最近删除」）：别的插件据此清自己那份文件和登记。 */
 export const GROUPS_SESSION_DELETED_EVENT = 'groups/session-deleted';
+/** 会话在回话却几分钟没有新事件：只提醒、不中止，界面在消息流末尾出窄条。 */
+export const GROUPS_RUNNING_STALE_ALERT_EVENT = 'groups/running-stale-alert';
 export const AVATAR_UPDATED_EVENT = 'avatar/updated';
 export const AVATAR_UPLOAD_CHANNEL = 'avatar:upload';
 export const AVATAR_GET_CHANNEL = 'avatar:get';

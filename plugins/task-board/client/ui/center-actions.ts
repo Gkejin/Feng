@@ -7,6 +7,7 @@
 import { messageOf, type PluginHost } from '@host';
 import { parseCenterTaskList, type CenterTaskItem } from './session';
 import { FINISHED_PAGE } from './center-view';
+import type { WatchDecision } from './watch-alert';
 
 export type CenterActionResult =
   | { readonly ok: true; readonly reply: Readonly<Record<string, unknown>> }
@@ -21,7 +22,8 @@ type CenterAction =
   | 'lookup'
   | 'pause'
   | 'resume'
-  | 'report';
+  | 'report'
+  | 'watchDecision';
 
 const STATE_EVENT = 'task-board/state';
 const WAIT_MS = 15_000;
@@ -102,6 +104,18 @@ export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActi
  */
 export function setAutoDispatch(host: PluginHost, on: boolean): Promise<CenterActionResult> {
   return sendCenterAction(host, on ? 'resume' : 'pause', {});
+}
+
+/**
+ * 看门狗预警的处置：继续等（顺延按后台默认，不传时长）、停掉这条命令、停掉会话。
+ * 外壳只放 taskId、decision、requeue 三样，身份按本人收。
+ */
+export function decideWatch(
+  host: PluginHost,
+  taskId: string,
+  decision: WatchDecision,
+): Promise<CenterActionResult> {
+  return sendCenterAction(host, 'watchDecision', { taskId, decision });
 }
 
 /** 点过停下、停在队里的接着做：清掉停住，照常排队等派。 */

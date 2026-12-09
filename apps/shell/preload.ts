@@ -167,6 +167,7 @@ const HOST_SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
 const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
+  'groups/running-stale-alert': 'groups',
   'approvals/state': 'approvals',
   'approvals/decision': 'approvals',
   'approvals/notice': 'approvals',
