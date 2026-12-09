@@ -1,6 +1,6 @@
 // 覆盖：全部
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,6 +89,48 @@ function waitForExit(
   });
 }
 
+/**
+ * 结束这个临时数据目录里起的基座：它脱离窗口，窗口关了也不退，失败时会一直留在后台。
+ * 只读地址文件里的 pid 字段（文件里有令牌，内容不打印、不写日志）；先结束，5 秒还在就按进程树强杀。
+ */
+function stopBaseIn(dataDir: string): void {
+  let pid: number | null = null;
+  try {
+    const address = JSON.parse(readFileSync(join(dataDir, '运行', '基座地址.json'), 'utf8')) as {
+      pid?: unknown;
+    };
+    if (typeof address.pid === 'number' && Number.isInteger(address.pid) && address.pid > 0) {
+      pid = address.pid;
+    }
+  } catch {
+    return;
+  }
+  if (pid === null) return;
+  const alive = (): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return;
+  }
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline && alive()) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  }
+  if (!alive()) return;
+  try {
+    execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+  } catch {
+    // 刚好退了：不用管。
+  }
+}
+
 function recycleDir(dir: string): void {
   try {
     const escaped = dir.replaceAll("'", "''");
@@ -157,6 +199,7 @@ test('同一数据目录第二次启动退出，只保留并恢复聚焦原窗�
       second.kill();
     }
     await first?.close().catch(() => undefined);
+    stopBaseIn(dataDir);
     recycleDir(dataDir);
   }
 });
@@ -191,6 +234,8 @@ test('不同数据目录各自启动，各保留一个窗口', async () => {
   } finally {
     await first?.close().catch(() => undefined);
     await second?.close().catch(() => undefined);
+    stopBaseIn(firstDir);
+    stopBaseIn(secondDir);
     recycleDir(firstDir);
     recycleDir(secondDir);
   }
