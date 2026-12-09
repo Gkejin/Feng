@@ -6,7 +6,9 @@ import {
   onDispatchNotice,
   onDispatchState,
   REGISTRY_MEMBERS,
+  serviceRef,
   useHost,
+  useService,
 } from '@host';
 import {
   COMMAND_REPLY_TIMEOUT_MS,
@@ -21,7 +23,7 @@ import {
   type ScheduleCommandOp,
 } from './command-result';
 import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
-import { lastRunText } from './last-run';
+import { lastRunTaskId, lastRunText, resultTaskOf } from './last-run';
 import './schedule-center.css';
 
 /** 定时任务中心：到点自动把一件活派给选定的成员。条目由派活后端存，这里只发命令、看状态。 */
@@ -57,6 +59,15 @@ const EXAMPLES: readonly {
     cron: '0 17 * * 5',
   },
 ];
+
+/**
+ * 任务中心的「打开整页并定位到一件」口子：照名字和形状取，不引任务中心的代码；
+ * 任务中心没装时取到 undefined，「看这次结果」不出。
+ */
+const OPEN_TASK = serviceRef<{
+  readonly open: (taskId: string) => boolean;
+  readonly find: (taskIds: readonly string[]) => Promise<readonly string[]>;
+}>('task-board.open-task');
 
 /** 成员名字：名单里查不到（被移走）写「未知成员」，跟界面别处同一个说法，不露内部编号。 */
 function memberName(id: string): string {
@@ -103,6 +114,26 @@ export function ScheduleCenter() {
   const pending = useRef<PendingCommand | null>(null);
   const pendingTimer = useRef<number | null>(null);
   const latestSchedules = useRef<readonly ScheduleView[]>([]);
+  // 上次跑派出去的那几件还在不在任务中心：在的才出「看这次结果」；清单里上次跑的编号变了才再问。
+  const openTask = useService(OPEN_TASK);
+  const [found, setFound] = useState<ReadonlySet<string>>(() => new Set());
+  const lastIds = schedules
+    .map((entry) => lastRunTaskId(entry.id, entry.lastRun))
+    .filter((id) => id !== '')
+    .join('\n');
+  useEffect(() => {
+    if (openTask === undefined || lastIds === '') return undefined;
+    let alive = true;
+    openTask
+      .find(lastIds.split('\n'))
+      .then((ids) => {
+        if (alive) setFound(new Set(ids));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [openTask, lastIds]);
 
   /** 认出这条命令成没成：成了收表单或确认，没成把原因写在表单里或那一条下面。 */
   const settle = useCallback((command: PendingCommand, outcome: CommandOutcome) => {
@@ -359,6 +390,8 @@ export function ScheduleCenter() {
           {schedules.map((entry) => {
             const name = entry.text || '（没写做什么）';
             const when = whenText(entry.cron);
+            const resultId =
+              openTask === undefined ? '' : resultTaskOf(entry.id, entry.lastRun, found);
             return (
               <li key={entry.id} className={entry.paused ? 'is-paused' : undefined}>
                 <div className="schedule-main">
@@ -367,6 +400,25 @@ export function ScheduleCenter() {
                     <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span>
                     {/* 每条标出按哪个时区算的：存的时候记下的那个，老存档没记就是这台电脑的。 */}
                     {`（${entry.timezone || LOCAL_TIMEZONE}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)}`}
+                    {resultId !== '' && (
+                      <>
+                        {' · '}
+                        <button
+                          type="button"
+                          className="link-btn"
+                          aria-label={`看这次结果：${name}`}
+                          onClick={() => {
+                            if (openTask?.open(resultId) === true) return;
+                            setRowProblem({
+                              id: entry.id,
+                              text: '没能打开任务中心，从左栏底的「任务中心」进去找这件',
+                            });
+                          }}
+                        >
+                          看这次结果
+                        </button>
+                      </>
+                    )}
                   </span>
                   {rowProblem?.id === entry.id ? (
                     <p className="field-error" role="alert" data-testid="schedule-row-problem">

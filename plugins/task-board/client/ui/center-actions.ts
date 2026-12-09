@@ -13,7 +13,15 @@ export type CenterActionResult =
   | { readonly ok: false; readonly reason: string };
 
 type CenterAction =
-  'cancel' | 'reassign' | 'reopen' | 'release' | 'finishedPage' | 'pause' | 'resume' | 'report';
+  | 'cancel'
+  | 'reassign'
+  | 'reopen'
+  | 'release'
+  | 'finishedPage'
+  | 'lookup'
+  | 'pause'
+  | 'resume'
+  | 'report';
 
 const STATE_EVENT = 'task-board/state';
 const WAIT_MS = 15_000;
@@ -134,6 +142,18 @@ export async function fetchFinishedPage(host: PluginHost, page: number): Promise
     total: typeof total === 'number' && Number.isFinite(total) ? total : 0,
     tasks: parseCenterTaskList(body['tasks']),
   };
+}
+
+export type LookedUp =
+  | { readonly ok: true; readonly tasks: readonly CenterTaskItem[] }
+  | { readonly ok: false; readonly reason: string };
+
+/** 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 */
+export async function lookupTasks(host: PluginHost, taskIds: readonly string[]): Promise<LookedUp> {
+  if (taskIds.length === 0) return { ok: true, tasks: [] };
+  const result = await sendCenterAction(host, 'lookup', { taskIds: [...taskIds] });
+  if (!result.ok) return result;
+  return { ok: true, tasks: parseCenterTaskList(result.reply['tasks']) };
 }
 
 /** 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 */

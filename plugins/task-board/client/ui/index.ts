@@ -3,6 +3,7 @@ import { DecisionSlot } from './DecisionCard';
 import { OutputsSection } from './OutputsSection';
 import { TaskProgressSlot } from './TaskProgress';
 import { startTaskBoard } from './session';
+import { provideOpenTask } from './open-task';
 import { TaskBoard, useWaitingBadge } from './TaskBoard';
 import './task-board.css';
 import './tc-page.css';
@@ -15,7 +16,15 @@ export default definePlugin({
   id: 'task-board',
   title: '任务中心',
   backend: 'task-board',
-  activate: startTaskBoard,
+  // 装上：接状态、提供审批定位和用量口子，再提供「打开整页并定位到一件」的口子（见 open-task.ts）。
+  activate: (host) => {
+    const stopBoard = startTaskBoard(host);
+    const stopOpenTask = provideOpenTask(host);
+    return () => {
+      stopOpenTask();
+      stopBoard();
+    };
+  },
   contributes: [
     {
       slot: 'app.page',

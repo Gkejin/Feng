@@ -25,16 +25,16 @@
 
 发出的事件（`ctx.emit`）：
 
-- `dispatch/notice`（`server/index.mjs:211`）
-- `task-board/state`（`server/index.mjs:304`）
-- `task-board/log`（`server/index.mjs:328`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:606`）
+- `dispatch/notice`（`server/index.mjs:223`）
+- `task-board/state`（`server/index.mjs:316`）
+- `task-board/log`（`server/index.mjs:343`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:622`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:574`）
-- `usage/updated`（`server/index.mjs:623`）
-- `groups/session-deleted`（`server/index.mjs:652`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:590`）
+- `usage/updated`（`server/index.mjs:639`）
+- `groups/session-deleted`（`server/index.mjs:668`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -286,23 +286,25 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `CenterActionResult` | 类型 | 11 |  |
-| `centerReplyOf(event, requestId)` | 函数 | 30 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
-| `cancelTask(host, taskId)` | 函数 | 77 |  |
-| `requeueTask(host, taskId)` | 函数 | 82 | 卡住的放回排队，不换人。 |
-| `reopenTask(host, taskId)` | 函数 | 87 | 取消的重新打开，回到排队中。 |
-| `setAutoDispatch(host, on)` | 函数 | 95 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
-| `releaseTask(host, taskId)` | 函数 | 100 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
-| `stopTask(host, taskId, sessionId)` | 函数 | 108 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
-| `FinishedPage` | 类型 | 122 |  |
-| `fetchFinishedPage(host, page)` | 函数 | 127 | 已结束的第几页（从 1 数），新的在前。 |
-| `ReportKind` | 类型 | 140 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
-| `REPORT_KINDS` | 常量 | 143 | 三个导出按钮的先后。 |
-| `REPORT_INFO` | 常量 | 146 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
-| `ReportFile` | 类型 | 154 |  |
-| `reportFileOf(kind, report)` | 函数 | 159 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
-| `fetchReport(host, kind)` | 函数 | 178 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
-| `reportProblemText(kind, reason)` | 函数 | 185 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
-| `exportReport(host, kind, save)` | 函数 | 194 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
+| `centerReplyOf(event, requestId)` | 函数 | 38 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
+| `cancelTask(host, taskId)` | 函数 | 85 |  |
+| `requeueTask(host, taskId)` | 函数 | 90 | 卡住的放回排队，不换人。 |
+| `reopenTask(host, taskId)` | 函数 | 95 | 取消的重新打开，回到排队中。 |
+| `setAutoDispatch(host, on)` | 函数 | 103 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
+| `releaseTask(host, taskId)` | 函数 | 108 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
+| `stopTask(host, taskId, sessionId)` | 函数 | 116 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
+| `FinishedPage` | 类型 | 130 |  |
+| `fetchFinishedPage(host, page)` | 函数 | 135 | 已结束的第几页（从 1 数），新的在前。 |
+| `LookedUp` | 类型 | 147 |  |
+| `lookupTasks(host, taskIds)` | 函数 | 152 | 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 |
+| `ReportKind` | 类型 | 160 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
+| `REPORT_KINDS` | 常量 | 163 | 三个导出按钮的先后。 |
+| `REPORT_INFO` | 常量 | 166 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
+| `ReportFile` | 类型 | 174 |  |
+| `reportFileOf(kind, report)` | 函数 | 179 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
+| `fetchReport(host, kind)` | 函数 | 198 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
+| `reportProblemText(kind, reason)` | 函数 | 205 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
+| `exportReport(host, kind, save)` | 函数 | 214 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
 
 ### `client/ui/center-view.ts`
 
@@ -331,13 +333,14 @@
 | `QueueContext` | 接口 | 165 |  |
 | `queueReason(task, context)` | 函数 | 174 | 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 |
 | `appendFinishedPage(shown, page)` | 函数 | 208 | 「再看 20 件」取回的一页接到已显示的后面：取之前刚有一件做完，整串往后挪一格，新一页第一件就是上一页最后一件，同一件只留一份（不然列表 key 重复）。 |
-| `finishedOrder(a, b)` | 函数 | 217 | 已结束的件按结束时刻新的在前。 |
-| `movedLabel(task, to, stopped)` | 函数 | 222 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
-| `StopMark` | 接口 | 232 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
-| `stopStateOf(task, mark, now)` | 函数 | 243 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
-| `SummaryCounts` | 接口 | 257 | 页头那句概况要的几个数。 |
-| `summaryText(counts)` | 函数 | 265 | 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 |
-| `changedCountText(task)` | 函数 | 280 | 待验收行和已完成展开第一句接的那一截：改了几个文件，不点开就看得出。报了改动写「改了 N 个文件」（多也写全数）；一个没改时只读件写「没改文件」，不是只读的写「没报改了什么」，不写「改了 0 个文件」；已取消的不写，回空串。 |
+| `withLocated(tasks, located)` | 函数 | 220 | 叫过来定位的那件已结束的（广播里没有，按编号取回来的）：放在「已结束」最上面；已经在列的不重复，没结束的照旧在自己那组，这里不放。 |
+| `finishedOrder(a, b)` | 函数 | 230 | 已结束的件按结束时刻新的在前。 |
+| `movedLabel(task, to, stopped)` | 函数 | 235 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
+| `StopMark` | 接口 | 245 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
+| `stopStateOf(task, mark, now)` | 函数 | 256 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
+| `SummaryCounts` | 接口 | 270 | 页头那句概况要的几个数。 |
+| `summaryText(counts)` | 函数 | 278 | 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 |
+| `changedCountText(task)` | 函数 | 293 | 待验收行和已完成展开第一句接的那一截：改了几个文件，不点开就看得出。报了改动写「改了 N 个文件」（多也写全数）；一个没改时只读件写「没改文件」，不是只读的写「没报改了什么」，不写「改了 0 个文件」；已取消的不写，回空串。 |
 
 ### `client/ui/CenterDelivery.tsx`
 
@@ -356,7 +359,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `FinishedSection({…})` | 函数 | 35 | 已结束：默认收起；展开先露最近 20 件，「再看 20 件」按页取。新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。审批记录自己从审批服务取：先列 20 张，「再看更早的」每次多 20 张；decided 只用来判断整组出不出。 |
+| `FinishedSection({…})` | 函数 | 37 | 已结束：默认收起；展开先露最近 20 件，「再看 20 件」按页取。新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。审批记录自己从审批服务取：先列 20 张，「再看更早的」每次多 20 张；decided 只用来判断整组出不出。别处叫过来定位的那件已结束的（located）：整组自己展开，那件放在最上面。 |
 
 ### `client/ui/CenterRows.tsx`
 
@@ -440,7 +443,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 14 | 任务中心：一张整页，左栏底和命令面板进，跨所有群列出要你处理的、卡住的、在做的、排队的和做完的。 |
+| `default` | 默认导出 | 15 | 任务中心：一张整页，左栏底和命令面板进，跨所有群列出要你处理的、卡住的、在做的、排队的和做完的。 |
 
 ### `client/ui/new-task.ts`
 
@@ -468,6 +471,17 @@
 | `openApprovalPlan(pending, approvalId)` | 函数 | 29 |  |
 | `OpenDeps` | 接口 | 38 |  |
 | `runOpenApproval(deps, pending, approvalId)` | 函数 | 47 | 口子的实现：有对话号的直接跳，别的开整页交给「等你处理」展开或写「已经处理过了」。 |
+
+### `client/ui/open-task.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `CENTER_TASK_FOCUS` | 常量 | 17 | 任务中心整页接的焦点前缀：后面跟任务编号；群聊状态条和这个口子共用。 |
+| `taskFocusOf(taskId)` | 函数 | 19 |  |
+| `TASK_GONE` | 常量 | 24 | 叫过来的那件按编号也找不到时，整页上写的话。 |
+| `OpenTaskService` | 接口 | 26 |  |
+| `TASK_BOARD_OPEN_TASK` | 常量 | 31 |  |
+| `provideOpenTask(host)` | 函数 | 34 | 装上时提供口子；卸下时撤掉。 |
 
 ### `client/ui/OutputsSection.tsx`
 
@@ -513,25 +527,25 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useWaitingBadge()` | 函数 | 57 | 左栏底「任务中心」入口上的件数：等你处理那组有多少件。 |
-| `TaskBoard()` | 函数 | 93 | 任务中心整页：工具条（概况、新任务、两个开关）下面，等你处理整宽置顶；再往下左列卡住、进行中（按成员成卡）、排队中，右列待验收、已结束、报告，窄了合成一列。展开着的那件换了组时原地标一句、收起后再挪，按钮不会在鼠标底下换成别的件。规格见记忆仓库 项目/风/调研/界面参考/任务中心页/任务中心页.md「规格草稿」。 |
+| `useWaitingBadge()` | 函数 | 58 | 左栏底「任务中心」入口上的件数：等你处理那组有多少件。 |
+| `TaskBoard()` | 函数 | 94 | 任务中心整页：工具条（概况、新任务、两个开关）下面，等你处理整宽置顶；再往下左列卡住、进行中（按成员成卡）、排队中，右列待验收、已结束、报告，窄了合成一列。展开着的那件换了组时原地标一句、收起后再挪，按钮不会在鼠标底下换成别的件。规格见记忆仓库 项目/风/调研/界面参考/任务中心页/任务中心页.md「规格草稿」。 |
 
 ### `client/ui/TaskProgress.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PROGRESS_PREVIEW` | 常量 | 37 | 一条对话里先露几条，其余「还有 N 件」原地展开。 |
-| `sessionTasks(tasks, sessionId)` | 函数 | 40 | 本段对话交代的、要出条的件：已取消的不出，只当分组的上级本身不出。 |
-| `shownTasks(previous, live, events)` | 函数 | 57 | 这一刻要出条的件：载荷里本段对话的件，加上先前出过、现在从载荷里消失但事件里报了通过的（已结束的件不在载荷里；通过的留到切走对话）。事件里报了取消或没报的不留。 |
-| `ProgressText` | 接口 | 78 |  |
-| `rowText(task, now, nameOf)` | 函数 | 89 | 一件一行的字：沿用任务中心的说法，不另造词。 |
-| `groupText(title, tasks)` | 函数 | 143 | 组条那一行：「《上级标题》3 件：1 在做、1 已交回、1 排队中」。 |
-| `ProgressItem` | 接口 | 152 |  |
-| `progressItems(shown, all)` | 函数 | 164 | 按交代先后排成一条条：同一上级下有两件以上的合成组条（排在最早那件的位置），只剩一件的照单件出。组条标题用上级标题，上级不在载荷里时写「一组任务」。 |
-| `focusTargetOf(taskId)` | 函数 | 196 | 点状态条发的焦点：任务中心接「task:」开头的，打开整页、展开那一件。 |
-| `ProgressNews` | 接口 | 297 | 状态条里有件刚变成「已交回」时记一笔：对话插件的时间线读这份，没停在底部就出「有新内容」胶囊。 seq 每有一回交回加一，sessionId 是哪段对话；只经宿主的服务口子给出去，不碰时间线内部。 |
-| `PROGRESS_NEWS` | 常量 | 302 |  |
-| `TaskProgressSlot()` | 函数 | 327 | 挂在时间线末尾（跟「等你定」卡同槽，排在它前面）：先看进度，再看等你定。 |
+| `PROGRESS_PREVIEW` | 常量 | 38 | 一条对话里先露几条，其余「还有 N 件」原地展开。 |
+| `sessionTasks(tasks, sessionId)` | 函数 | 41 | 本段对话交代的、要出条的件：已取消的不出，只当分组的上级本身不出。 |
+| `shownTasks(previous, live, events)` | 函数 | 58 | 这一刻要出条的件：载荷里本段对话的件，加上先前出过、现在从载荷里消失但事件里报了通过的（已结束的件不在载荷里；通过的留到切走对话）。事件里报了取消或没报的不留。 |
+| `ProgressText` | 接口 | 79 |  |
+| `rowText(task, now, nameOf)` | 函数 | 90 | 一件一行的字：沿用任务中心的说法，不另造词。 |
+| `groupText(title, tasks)` | 函数 | 144 | 组条那一行：「《上级标题》3 件：1 在做、1 已交回、1 排队中」。 |
+| `ProgressItem` | 接口 | 153 |  |
+| `progressItems(shown, all)` | 函数 | 165 | 按交代先后排成一条条：同一上级下有两件以上的合成组条（排在最早那件的位置），只剩一件的照单件出。组条标题用上级标题，上级不在载荷里时写「一组任务」。 |
+| `focusTargetOf(taskId)` | 函数 | 197 | 点状态条发的焦点：任务中心接「task:」开头的，打开整页、展开那一件。 |
+| `ProgressNews` | 接口 | 298 | 状态条里有件刚变成「已交回」时记一笔：对话插件的时间线读这份，没停在底部就出「有新内容」胶囊。 seq 每有一回交回加一，sessionId 是哪段对话；只经宿主的服务口子给出去，不碰时间线内部。 |
+| `PROGRESS_NEWS` | 常量 | 303 |  |
+| `TaskProgressSlot()` | 函数 | 328 | 挂在时间线末尾（跟「等你定」卡同槽，排在它前面）：先看进度，再看等你定。 |
 
 ### `client/ui/UndoToast.tsx`
 

@@ -18,6 +18,7 @@ import {
   FINISHED_PAGE,
   finishedOrder,
   isFinishedTask,
+  withLocated,
 } from './center-view';
 import { HISTORY_PAGE, historyMeta, historyPage, historyTitle } from './approval-history';
 
@@ -31,6 +32,7 @@ interface Pages {
  * 已结束：默认收起；展开先露最近 20 件，「再看 20 件」按页取。
  * 新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。
  * 审批记录自己从审批服务取：先列 20 张，「再看更早的」每次多 20 张；decided 只用来判断整组出不出。
+ * 别处叫过来定位的那件已结束的（located）：整组自己展开，那件放在最上面。
  */
 export function FinishedSection({
   center,
@@ -38,6 +40,7 @@ export function FinishedSection({
   kit,
   nameOf,
   onOpenCard,
+  located = null,
 }: {
   readonly center: CenterData;
   readonly decided: readonly ApprovalCard[];
@@ -45,9 +48,18 @@ export function FinishedSection({
   readonly nameOf: (memberId: string) => string;
   /** 审批记录点了回到批它的那段对话。 */
   readonly onOpenCard: (card: ApprovalCard) => void;
+  /** 按编号取回来、要定位的那件；没有是 null。 */
+  readonly located?: CenterTaskItem | null;
 }) {
   const host = useHost();
   const [open, setOpen] = useState(false);
+  // 换了一件要定位的就把整组展开（渲染时就展开，滚过去时那一行已经在了）。
+  const locatedId = located?.id ?? '';
+  const [seenLocated, setSeenLocated] = useState('');
+  if (locatedId !== seenLocated) {
+    setSeenLocated(locatedId);
+    if (locatedId !== '') setOpen(true);
+  }
   const [shown, setShown] = useState(FINISHED_PAGE);
   const [pages, setPages] = useState<Pages | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -102,7 +114,9 @@ export function FinishedSection({
     );
   }
 
-  const tasks = paged ? (pages?.tasks ?? []) : local.slice(0, shown);
+  const loaded = paged ? (pages?.tasks ?? []) : local.slice(0, shown);
+  // 「再看 N 件」按真正翻到的算，定位插在最上面的那件不算。
+  const tasks = withLocated(loaded, located);
   // 定稿：已完成、已取消各带标签和时间（「已完成 · 14:20 · Claude」「已取消 · 昨天 18:05」）。
   const metaOf = (task: CenterTaskItem): string => {
     const at = task.finishedAt > 0 ? dayLabel(task.finishedAt, kit.now) : '';
@@ -146,7 +160,7 @@ export function FinishedSection({
               没能读到已结束的任务：{pages.problem}。收起「已结束」再展开试试
             </p>
           )}
-          {tasks.length < total && (pages !== null || !paged) && (
+          {loaded.length < total && (pages !== null || !paged) && (
             <button
               type="button"
               className="tc-more"
@@ -156,7 +170,7 @@ export function FinishedSection({
             >
               {loadingMore
                 ? '正在读取…'
-                : `再看 ${String(Math.min(FINISHED_PAGE, total - tasks.length))} 件`}
+                : `再看 ${String(Math.min(FINISHED_PAGE, total - loaded.length))} 件`}
             </button>
           )}
           {history.rows.length > 0 && (

@@ -213,6 +213,19 @@ export function appendFinishedPage(
   return [...shown, ...page.filter((task) => !ids.has(task.id))];
 }
 
+/**
+ * 叫过来定位的那件已结束的（广播里没有，按编号取回来的）：放在「已结束」最上面；
+ * 已经在列的不重复，没结束的照旧在自己那组，这里不放。
+ */
+export function withLocated(
+  tasks: readonly CenterTaskItem[],
+  located: CenterTaskItem | null,
+): readonly CenterTaskItem[] {
+  if (located === null || !isFinishedTask(located)) return tasks;
+  if (tasks.some((task) => task.id === located.id)) return tasks;
+  return [located, ...tasks];
+}
+
 /** 已结束的件按结束时刻新的在前。 */
 export function finishedOrder(a: CenterTaskItem, b: CenterTaskItem): number {
   return (b.finishedAt || b.updatedAt) - (a.finishedAt || a.updatedAt);

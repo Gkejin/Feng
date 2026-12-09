@@ -32,10 +32,11 @@ import {
 import { RunningSection } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
-import { reopenTask, stopTask } from './center-actions';
+import { lookupTasks, reopenTask, stopTask } from './center-actions';
 import { blockedText } from './capacity';
 import { cardTarget, toggleOpen } from './approval-target';
 import { APPROVAL_GONE, CENTER_APPROVAL_FOCUS, openApprovalPlan } from './open-approval';
+import { CENTER_TASK_FOCUS, TASK_GONE } from './open-task';
 import {
   doerName,
   isFinishedTask,
@@ -316,20 +317,44 @@ export function TaskBoard() {
     });
   }, [focusCard, focusCardDone, cards, host]);
 
-  // 群聊状态条点过来的「task:编号」：展开那一件并滚到它（整页已由状态条打开）。
-  const [focusTask, focusDone] = useFocusTarget('task:');
+  // 群聊状态条、「task-board.open-task」叫过来的「task:编号」：展开那一件并滚到它（整页已由叫的一方打开）。
+  // 没结束的在各组里；已结束的不在广播里，按编号取回来放进「已结束」最上面，取不到写一句。
+  const [focusTask, focusDone] = useFocusTarget(CENTER_TASK_FOCUS);
+  const [located, setLocated] = useState<CenterTaskItem | null>(null);
+  const locateSeq = useRef(0);
   useEffect(() => {
     if (focusTask === '' || !board.loaded) return;
     focusDone();
     setOpen({ id: focusTask, section: 'hidden', index: 0 });
-    window.requestAnimationFrame(() => {
+    const scroll = (): void => {
       window.requestAnimationFrame(() => {
-        boardRef.current
-          ?.querySelector(`[data-task-id="${focusTask}"]`)
-          ?.scrollIntoView({ block: 'nearest' });
+        window.requestAnimationFrame(() => {
+          boardRef.current
+            ?.querySelector(`[data-task-id="${CSS.escape(focusTask)}"]`)
+            ?.scrollIntoView({ block: 'nearest' });
+        });
       });
+    };
+    locateSeq.current += 1;
+    if (center.tasks.some((task) => task.id === focusTask)) {
+      // 上回定位插进「已结束」最上面的那件不再留着。
+      setLocated(null);
+      scroll();
+      return;
+    }
+    // 叫过来以后又叫了别的，先回来的这份不再用。
+    const seq = locateSeq.current;
+    void lookupTasks(host, [focusTask]).then((result) => {
+      if (seq !== locateSeq.current) return;
+      const task = result.ok ? result.tasks.find((item) => item.id === focusTask) : undefined;
+      if (task === undefined) {
+        setNote(result.ok ? TASK_GONE : `没能找到这件任务：${result.reason}`);
+        return;
+      }
+      setLocated(task);
+      scroll();
     });
-  }, [focusTask, focusDone, board.loaded]);
+  }, [focusTask, focusDone, board.loaded, center.tasks, host]);
 
   function onCreated(id: string, title: string): void {
     setComposing(false);
@@ -537,6 +562,7 @@ export function TaskBoard() {
                   kit={kit}
                   nameOf={nameOf}
                   onOpenCard={jumpCard}
+                  located={located}
                 />
                 <ReportPanel reports={center.reports} />
               </div>

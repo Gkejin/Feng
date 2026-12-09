@@ -31,6 +31,7 @@ import {
   stuckReason,
 } from './center-view';
 import { useTaskBoard, type CenterEventItem, type CenterTaskItem } from './session';
+import { taskFocusOf } from './open-task';
 import './task-progress.css';
 
 /** 一条对话里先露几条，其余「还有 N 件」原地展开。 */
@@ -194,7 +195,7 @@ export function progressItems(
 
 /** 点状态条发的焦点：任务中心接「task:」开头的，打开整页、展开那一件。 */
 export function focusTargetOf(taskId: string): string {
-  return `task:${taskId}`;
+  return taskFocusOf(taskId);
 }
 
 function TaskLine({

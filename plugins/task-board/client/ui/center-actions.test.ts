@@ -8,6 +8,7 @@ import {
   centerReplyOf,
   exportReport,
   fetchReport,
+  lookupTasks,
   releaseTask,
   reportFileOf,
   setAutoDispatch,
@@ -223,5 +224,40 @@ describe('导出报告：点了才要全文', () => {
       filename: '风-今日工作记录.md',
       text: '今天',
     });
+  });
+});
+
+describe('按编号取任务', () => {
+  it('发 center 的 lookup 带编号；回执里的件解析出来', async () => {
+    const { host, command, receive } = fakeCenterHost();
+    const pending = lookupTasks(host, ['t1']);
+    const payload = command.mock.calls[0]?.[0];
+    expect(payload).toMatchObject({ op: 'center', action: 'lookup', input: { taskIds: ['t1'] } });
+    const requestId = payload?.['requestId'];
+    const listener = receive();
+    if (listener === null) throw new Error('还没挂上收状态的监听');
+    listener({
+      type: 'task-board/state',
+      state: {
+        center: {
+          results: {
+            [String(requestId)]: {
+              requestId,
+              action: 'lookup',
+              ok: true,
+              tasks: [{ id: 't1', title: '早上整理待办', status: 'accepted' }],
+            },
+          },
+        },
+      },
+    });
+    const result = await pending;
+    expect(result.ok && result.tasks.map((task) => task.id)).toEqual(['t1']);
+  });
+
+  it('一个编号都没给时不发命令（后端没给编号会回整张板）', async () => {
+    const { host, command } = fakeCenterHost();
+    await expect(lookupTasks(host, [])).resolves.toEqual({ ok: true, tasks: [] });
+    expect(command).not.toHaveBeenCalled();
   });
 });

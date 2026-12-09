@@ -81,6 +81,8 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `lastRunText(lastRun, now)` | 函数 | 18 | 没跑过（或记下的时刻读不出来）写「还没跑过」；跑过写「上次跑 今天 08:00」。 |
+| `lastRunTaskId(entryId, lastRun)` | 函数 | 33 | 上次跑派出去的那件任务的编号：派活时按「sched-条目编号-计划时刻毫秒」起名，lastRun 记的就是那个计划时刻（plugins/schedule/server 的 buildScheduledDispatchPayload 和 markRun）。没跑过或时刻读不出来回空串。 |
+| `resultTaskOf(entryId, lastRun, found)` | 函数 | 39 | 「看这次结果」要打开的那件：任务中心里还有这件才给编号，没跑过、已经清掉的回空串，按钮不出。 |
 
 ### `client/ui/ScheduleCenter.tsx`
 
@@ -88,7 +90,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ScheduleCenter()` | 函数 | 80 |  |
+| `ScheduleCenter()` | 函数 | 91 |  |
 
 ### `client/ui/ScheduleDialog.tsx`
 

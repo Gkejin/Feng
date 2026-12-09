@@ -25,3 +25,22 @@ export function lastRunText(lastRun: string | null, now: number): string {
   }
   return `上次跑 ${nextRunLabel(at, now)}`;
 }
+
+/**
+ * 上次跑派出去的那件任务的编号：派活时按「sched-条目编号-计划时刻毫秒」起名，lastRun 记的就是那个计划时刻
+ * （plugins/schedule/server 的 buildScheduledDispatchPayload 和 markRun）。没跑过或时刻读不出来回空串。
+ */
+export function lastRunTaskId(entryId: string, lastRun: string | null): string {
+  const at = lastRun === null ? Number.NaN : Date.parse(lastRun);
+  return entryId === '' || Number.isNaN(at) ? '' : `sched-${entryId}-${String(at)}`;
+}
+
+/** 「看这次结果」要打开的那件：任务中心里还有这件才给编号，没跑过、已经清掉的回空串，按钮不出。 */
+export function resultTaskOf(
+  entryId: string,
+  lastRun: string | null,
+  found: ReadonlySet<string>,
+): string {
+  const taskId = lastRunTaskId(entryId, lastRun);
+  return taskId !== '' && found.has(taskId) ? taskId : '';
+}
