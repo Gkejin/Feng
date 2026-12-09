@@ -666,11 +666,17 @@ export default function apply(ctx, resources) {
     return Object.keys(sql).length === 0 ? {} : { 筛选: sql };
   }
 
-  /** 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。 */
-  async function indexedPassages(question, limit, filters) {
+  /**
+   * 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。
+   * skipRefresh 为真时跳过建索引：调用方（findPassages）已经带时限地刷新过，
+   * 这里再无条件刷新会把一次搜索建两次索引，间隔为 0 时尤其明显。
+   */
+  async function indexedPassages(question, limit, filters, skipRefresh = false) {
     // 先按需建一次增量索引：新加、改过、删掉的笔记这次搜索就看得到；
     // 等在途的那次最多 10 秒，等不到照读老库，建库继续在后台跑。
-    await withDeadline('刷新索引', refreshKnowledgeIndex(), indexWaitMs());
+    if (skipRefresh !== true) {
+      await withDeadline('刷新索引', refreshKnowledgeIndex(), indexWaitMs());
+    }
     try {
       // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
       await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
@@ -795,7 +801,7 @@ export default function apply(ctx, resources) {
     const literalStart = Date.now();
     const indexedWait = await withDeadline(
       '字面检索',
-      indexedPassages(question, candidateLimit, filters),
+      indexedPassages(question, candidateLimit, filters, true),
       budgetOf(literalWaitMs()),
     );
     timings.literalMs = Date.now() - literalStart;
