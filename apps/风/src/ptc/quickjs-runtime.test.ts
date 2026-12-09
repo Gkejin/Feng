@@ -6,7 +6,7 @@ import type { AnyAgentTool } from '@feng/agent-core';
 import type { ToolDefinition } from '../tools/types.ts';
 import { createQuickJsRuntime } from './quickjs-runtime.ts';
 import { createRunCodeToolDefinition } from './run-code.ts';
-import type { PtcSubcallEvent } from './types.ts';
+import type { PtcAlert, PtcSubcallEvent, PtcWatchMode } from './types.ts';
 
 function fakeTool(name: string, execute: AnyAgentTool['execute']): AnyAgentTool {
   return {
@@ -31,6 +31,8 @@ function makeTool(options: {
   perCallTimeoutMs?: number;
   maxReturnBytes?: number;
   memoryLimitBytes?: number;
+  watchMode?: PtcWatchMode;
+  onAlert?: (alert: PtcAlert) => void;
 }) {
   const tools = options.tools ?? {
     first: fakeTool('first', (_id, args) =>
@@ -49,6 +51,8 @@ function makeTool(options: {
     totalTimeoutMs: options.totalTimeoutMs,
     perCallTimeoutMs: options.perCallTimeoutMs,
     maxReturnBytes: options.maxReturnBytes,
+    watchMode: options.watchMode,
+    onAlert: options.onAlert,
   });
   return {
     definition,
@@ -137,6 +141,30 @@ describe('quickjs 真运行时', () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(100);
     expect(result.isError).toBeFalsy();
     expect(text).toContain('长命令跑完了');
+  });
+
+  it('alert_only 到总时限只预警：不收工、不卡在收尾，等子调用自然跑完照常交回', async () => {
+    const alerts: PtcAlert[] = [];
+    const slow = fakeTool(
+      'slow',
+      () => new Promise((resolve) => setTimeout(() => resolve(toolResult('慢慢跑完了')), 300)),
+    );
+    const { run } = makeTool({
+      code: 'const r = await slow({ value: "x" }); inspect(r.text);',
+      tools: { slow },
+      totalTimeoutMs: 40,
+      perCallTimeoutMs: 5000,
+      watchMode: 'alert_only',
+      onAlert: (alert) => alerts.push(alert),
+    });
+    const started = Date.now();
+    const result = await run();
+    const text = textOf(result);
+
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(alerts.filter((alert) => alert.kind === 'total')).toHaveLength(1);
+    expect(result.isError).toBeFalsy();
+    expect(text).toContain('慢慢跑完了');
   });
 
   it('超过内存上限报错，不把进程拖垮', async () => {

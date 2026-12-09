@@ -59,7 +59,11 @@ export function createQuickJsRuntime(options: QuickJsRuntimeOptions = {}): PtcRu
       const QuickJS = await quickJsModule();
       const runtime = QuickJS.newRuntime();
       const initialDeadline = Date.now() + request.timeoutMs;
-      const currentDeadline = () => request.getDeadlineMs?.() ?? initialDeadline;
+      // alert_only（上级接入）下到时限只预警、不中止：运行时不按时限收工，只认外部中断信号。
+      // 不然到点退出主循环后，收尾要等还没结束的子调用（alert_only 下它们也不会被掐断），会一直卡在收尾。
+      const alertOnly = request.watchMode === 'alert_only';
+      const currentDeadline = () =>
+        alertOnly ? Number.POSITIVE_INFINITY : (request.getDeadlineMs?.() ?? initialDeadline);
       runtime.setMemoryLimit(memoryLimitBytes);
       runtime.setInterruptHandler(() => request.signal.aborted || Date.now() >= currentDeadline());
       const context = runtime.newContext();
@@ -235,6 +239,8 @@ export function createQuickJsRuntime(options: QuickJsRuntimeOptions = {}): PtcRu
               // 并行的长命令可能在等待期间把截止时间往后推；旧定时器到点时先重读，再决定重摆。
               const armDeadlineTimer = () => {
                 const remainingMs = currentDeadline() - Date.now();
+                // 没有时限（alert_only）就不摆定时器：setTimeout 收到无穷大会当成立刻到点，变成空转。
+                if (!Number.isFinite(remainingMs)) return;
                 if (remainingMs <= 0) {
                   reject(deadlineError());
                   return;
