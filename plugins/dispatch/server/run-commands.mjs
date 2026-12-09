@@ -169,29 +169,86 @@ export function createRunCommands(shared) {
     return plan.reasons.join('；');
   }
 
+  /** 任务中心里已经有这件（按编号派的那种）：不再另记一件，免得同一件出现两条记录。 */
+  function boardHasTask(taskId) {
+    const center = shared.centerOf();
+    if (center === null || typeof center['view'] !== 'function') return false;
+    try {
+      const view = center['view']();
+      const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+      return tasks.some((item) => isRecord(item) && str(item['id']) === taskId);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 派活没发出去：当场把这件记成失败并写明原因（任务中心留一件 failed，派活回执和 query_task 都看得到，
+   * 不再是排队），通知带上任务编号，让等这件的 task_wait / wait.mjs 当场醒来拿原因，最后发一次状态。
+   * queued 为 true 的那种（规则判定排队、成员不在岗）只留排队并说清原因，不记失败。
+   */
+  function dispatchNotSent({
+    record,
+    taskId,
+    sessionId,
+    memberId = '',
+    ruleId = '',
+    kind,
+    reason,
+    reasons = [reason],
+    details = [],
+    queued = false,
+  }) {
+    if (!queued) {
+      recordDispatchFailure(shared.state, { taskId, memberId, ruleId, reasons });
+      if (!boardHasTask(taskId)) {
+        shared.emitTaskBoard('queue', {
+          taskId,
+          title: str(record['title'], '未命名任务'),
+          groupId: str(record['groupId'], 'unknown'),
+          groupName: str(record['groupName']),
+          memberIds: memberId === '' ? [] : [memberId],
+          sessionIds: [sessionId],
+          text: str(record['text']),
+          createdAt: Date.now(),
+          status: 'failed',
+          failureReason: reason,
+        });
+      }
+    }
+    shared.notices.emitNotice(kind, reason, details, taskId);
+    shared.stateEmit.emitState();
+    return queued ? {} : { ok: false, error: reason };
+  }
+
   async function dispatchTask(payload) {
     if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     const record = isRecord(payload) ? payload : {};
+    const taskId = str(record['taskId'], `task-${Date.now()}`);
+    const sessionId = str(record['sessionId'], `m9-${taskId}`);
     // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
     const titleProblem = titleProblemOf(record['title']);
     if (titleProblem !== '') {
-      shared.notices.emitNotice('tone_blocked', titleProblem);
-      shared.stateEmit.emitState();
-      return;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: str(record['memberId']),
+        kind: 'tone_blocked',
+        reason: titleProblem,
+      });
     }
-    const taskId = str(record['taskId'], `task-${Date.now()}`);
-    const sessionId = str(record['sessionId'], `m9-${taskId}`);
     // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
     const cardFieldProblem = shared.planStart.centerCardFieldProblemOf({ taskId, sessionId });
     if (cardFieldProblem !== '') {
-      recordDispatchFailure(shared.state, {
+      return dispatchNotSent({
+        record,
         taskId,
+        sessionId,
         memberId: str(record['memberId']),
-        reasons: [cardFieldProblem],
+        kind: 'dispatch_rules_blocked',
+        reason: cardFieldProblem,
       });
-      shared.notices.emitNotice('dispatch_rules_blocked', cardFieldProblem);
-      shared.stateEmit.emitState();
-      return { ok: false, error: cardFieldProblem };
     }
     const text = str(record['text']);
     const rulePlan = planOf(record, text);
@@ -212,23 +269,6 @@ export function createRunCommands(shared) {
       failureReason = `点名成员 ${requestedMemberId} 不能被派活规则改派给 ${ruleMemberId}`;
     }
     if (failureReason !== '') {
-      recordDispatchFailure(shared.state, {
-        taskId,
-        memberId: requestedMemberId,
-        ruleId: rulePlan?.ruleId ?? '',
-        reasons: rulePlan?.reasons ?? [],
-      });
-      shared.emitTaskBoard('queue', {
-        taskId,
-        title: str(record['title'], '未命名任务'),
-        groupId: str(record['groupId'], 'unknown'),
-        memberIds: requestedMemberId === '' ? [] : [requestedMemberId],
-        sessionIds: [sessionId],
-        text,
-        createdAt: Date.now(),
-        status: 'failed',
-        failureReason,
-      });
       // 没派成也在任务中心记一件再作废：看得见「这件派过、没派出去、为什么」。
       const failedMirror = shared.mirror.publishToCenter(
         record,
@@ -244,9 +284,16 @@ export function createRunCommands(shared) {
           fromDispatch: true,
         });
       }
-      shared.notices.emitNotice('dispatch_rules_blocked', failureReason);
-      shared.stateEmit.emitState();
-      return;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: requestedMemberId,
+        ruleId: rulePlan?.ruleId ?? '',
+        kind: 'dispatch_rules_blocked',
+        reason: failureReason,
+        reasons: (rulePlan?.reasons?.length ?? 0) > 0 ? rulePlan.reasons : [failureReason],
+      });
     }
     const plannedMemberId =
       requestedMemberId !== ''
@@ -271,9 +318,14 @@ export function createRunCommands(shared) {
       requestedMemberId === '' && rulePlan !== null && rulePlan.allowSubSessions === true;
     const worktreeCwd = shared.worktrees.worktreeCwdOf(record['worktree']);
     if (!worktreeCwd.ok) {
-      shared.notices.emitNotice('worktree_missing', worktreeCwd.message);
-      shared.stateEmit.emitState();
-      return;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        kind: 'worktree_missing',
+        reason: worktreeCwd.message,
+      });
     }
     const decisionInput = record['decision'];
     const decisionRecord = isRecord(decisionInput) ? decisionInput : null;
@@ -285,20 +337,31 @@ export function createRunCommands(shared) {
     });
     shared.state.toneCheck.lastProblem = tone.problems.join('；');
     if (!tone.ok) {
-      shared.notices.emitNotice(
-        'tone_blocked',
-        `派活被口吻检查挡下：${shared.state.toneCheck.lastProblem}`,
-      );
-      shared.stateEmit.emitState();
-      return;
+      const problem = shared.state.toneCheck.lastProblem;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        ruleId: rulePlan === null ? '' : rulePlan.ruleId,
+        kind: 'tone_blocked',
+        reason: `派活被口吻检查挡下：${problem}`,
+        details: problem === '' ? [] : [problem],
+      });
     }
     if (decisionInput !== undefined) {
       const checked = shared.validateDecision(decisionInput);
       if (!checked.ok) {
         recordDecisionRejection(shared.state, checked.error);
-        shared.notices.emitNotice('decision_invalid', checked.error);
-        shared.stateEmit.emitState();
-        return;
+        return dispatchNotSent({
+          record,
+          taskId,
+          sessionId,
+          memberId: plannedMemberId,
+          ruleId: rulePlan === null ? '' : rulePlan.ruleId,
+          kind: 'decision_invalid',
+          reason: checked.error,
+        });
       }
       shared.state.pendingDispatches.set(taskId, {
         taskId,
@@ -339,14 +402,15 @@ export function createRunCommands(shared) {
       // 中心不让接（依赖没通过、文件撞车这类）：当场回失败带原因，不起成员会话。
       // 记进 dispatchFailures，dispatchOutcome 就会回 failed 带原因，不再是一句 sent。
       const centerReason = str(centerMirrorOfTask['error'], '任务中心不让接这件');
-      recordDispatchFailure(shared.state, {
+      return dispatchNotSent({
+        record,
         taskId,
+        sessionId,
         memberId: plannedMemberId,
         ruleId: rulePlan === null ? '' : rulePlan.ruleId,
-        reasons: [centerReason],
+        kind: 'center_blocked',
+        reason: centerReason,
       });
-      shared.stateEmit.emitState();
-      return { ok: false, error: centerReason };
     }
     if (centerMirrorOfTask !== null) shared.mirror.markCenterDoing(centerMirrorOfTask);
     shared.emitTaskBoard('staticContext', { taskId, sessionId });
@@ -361,9 +425,15 @@ export function createRunCommands(shared) {
         decisionId,
         ...decisionRecord,
       });
-      shared.notices.emitNotice('decision_invalid', `任务 ${taskId} 的决策门未决，任务保持阻塞`);
-      shared.stateEmit.emitState();
-      return;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        kind: 'decision_invalid',
+        reason: `任务 ${taskId} 的决策门未决，任务保持阻塞`,
+        queued: true,
+      });
     }
     const config = {
       taskId,
@@ -401,12 +471,30 @@ export function createRunCommands(shared) {
     }
     if (rulePlan !== null && rulePlan.queued) {
       shared.state.deferredDispatches.set(taskId, { config, prompt });
-      shared.notices.emitNotice(
-        'dispatch_rules_queued',
-        `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
-      );
-      shared.stateEmit.emitState();
-      return;
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        ruleId: rulePlan.ruleId,
+        kind: 'dispatch_rules_queued',
+        reason: `派活规则判定排队，这次先不派：${reasonTextOf(rulePlan)}`,
+        queued: true,
+      });
+    }
+    // 体检判成没装、或不在岗的成员：不起会话，这件照旧排着，但要当场跟派活方说清是谁、为什么、怎么办。
+    if (shared.planStart.dutyOf(record)[plannedMemberId] === false) {
+      shared.state.deferredDispatches.set(taskId, { config, prompt });
+      return dispatchNotSent({
+        record,
+        taskId,
+        sessionId,
+        memberId: plannedMemberId,
+        ruleId: rulePlan === null ? '' : rulePlan.ruleId,
+        kind: 'duty_blocked',
+        reason: `${shared.membersHealth.memberLabel(plannedMemberId)}不在岗（体检说没装或没登录），这件先排着没起会话：把它装好、或用 task_edit 换人派`,
+        queued: true,
+      });
     }
     await shared.planStart.tryDispatch(config, prompt);
     shared.stateEmit.emitState();
