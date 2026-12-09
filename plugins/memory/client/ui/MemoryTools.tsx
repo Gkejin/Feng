@@ -76,11 +76,14 @@ export function MemoryCheckTools({
   bridge,
   state,
   onSuggest,
+  onOpenSetting,
 }: {
   readonly bridge: MemoryBridge;
   readonly state: MemoryUiState;
   /** 把一条建议填进新便签，由记忆页打开编辑，确认后再提交。 */
   readonly onSuggest: (text: string, label: string) => void;
+  /** 打开记忆页右上角「设置」并定位到那一项。 */
+  readonly onOpenSetting?: (key: string) => void;
 }) {
   const workspace = useService(WORKSPACE);
   const sessions = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE, (data) => data.sessions);
@@ -232,7 +235,19 @@ export function MemoryCheckTools({
         {state.magpieOff ? (
           <>
             <strong>Magpie 建议没开</strong>
-            <p>要看 Magpie 里等你确认的记忆，到设置的「记忆」里打开「接入 Magpie 记忆」。</p>
+            <p>
+              要看 Magpie 里等你确认的记忆，在记忆页右上角「设置」里打开「接入 Magpie 记忆」。
+              {onOpenSetting === undefined ? null : (
+                <button
+                  type="button"
+                  className="link-btn"
+                  data-testid="memory-magpie-setting"
+                  onClick={() => onOpenSetting('memory.magpieEnabled')}
+                >
+                  去打开
+                </button>
+              )}
+            </p>
           </>
         ) : state.magpie === null ? (
           <strong>{state.magpieLoading ? '正在读 Magpie 建议…' : '还没读 Magpie 建议'}</strong>

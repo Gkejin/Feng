@@ -370,6 +370,44 @@ export function MemoryPage({
   useEffect(() => {
     if (settingPending) setPanel('settings');
   }, [settingPending]);
+  // 页里提示「去设置里改」的地方：打开设置面板，等表单读好后滚到那一项、焦点落上去。
+  const [settingTarget, setSettingTarget] = useState('');
+  const openSetting = useCallback((key: string): void => {
+    setPanel('settings');
+    setSettingTarget(key);
+  }, []);
+  useEffect(() => {
+    if (panel !== 'settings' || settingTarget === '') return undefined;
+    let frame = 0;
+    let tries = 0;
+    const find = (): void => {
+      const target = window.document.querySelector<HTMLElement>(
+        `[data-testid="plugin-settings-memory"] [data-settings-key="${settingTarget}"]`,
+      );
+      if (target === null) {
+        // 设置表单要先读声明和值，最多等两秒左右。
+        tries += 1;
+        if (tries < 120) frame = window.requestAnimationFrame(find);
+        else setSettingTarget('');
+        return;
+      }
+      const fold = target.closest('details');
+      if (fold !== null) fold.open = true;
+      target.scrollIntoView({ block: 'center' });
+      // 这一项暂时用不了（比如「新对话带上通用记忆」关着时选不了文件）：焦点落在这一项本身，读屏照样念到。
+      const control = target.querySelector<HTMLElement>(
+        'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)',
+      );
+      if (control !== null) control.focus();
+      else {
+        target.tabIndex = -1;
+        target.focus();
+      }
+      setSettingTarget('');
+    };
+    frame = window.requestAnimationFrame(find);
+    return () => window.cancelAnimationFrame(frame);
+  }, [panel, settingTarget]);
   const [sideOpen, setSideOpen] = useState(false);
   const railRef = useRef<HTMLButtonElement | null>(null);
   const [blocks, setBlocks] = useState<readonly MemoryBlock[]>([]);
@@ -1191,7 +1229,17 @@ export function MemoryPage({
           新对话带上通用记忆
         </label>
         {rulesPath === '' ? (
-          <p className="memory-empty-line">还没接上记忆文件夹，到设置「记忆」里选</p>
+          <p className="memory-empty-line">
+            还没接上记忆文件夹，
+            <button
+              type="button"
+              className="link-btn"
+              data-testid="memory-pick-folder-setting"
+              onClick={() => openSetting('memory.rulesPath')}
+            >
+              去右上角「设置」里选
+            </button>
+          </p>
         ) : null}
         {/* 核心记忆挪进「记忆」后仍放这一格、排最前；只写文件名，不挂「记忆」小标题 */}
         {ruleList(
@@ -1677,6 +1725,7 @@ export function MemoryPage({
             <MemoryCheckTools
               bridge={bridge}
               state={tools}
+              onOpenSetting={openSetting}
               onSuggest={(text, label) => {
                 startNewBlock(label, text);
                 setNotice('已把建议填进新便签，确认后点「保存」');
