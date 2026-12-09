@@ -2169,7 +2169,15 @@ export function createMcpServer(options = {}) {
         text = watchAlertLine(watchAlert);
       } else if (eventKind !== '') {
         const note = task.review?.note;
-        text = typeof note === 'string' && note !== '' ? note : statusText(status);
+        // 卡住先看卡住原因：成员额度用完、连不上模型这类真实报错写在 stuckReason 里，主助手要一眼看到。
+        const stuckReason =
+          eventKind === '卡住' && typeof task.stuckReason === 'string' ? task.stuckReason : '';
+        text =
+          stuckReason !== ''
+            ? stuckReason
+            : typeof note === 'string' && note !== ''
+              ? note
+              : statusText(status);
         at = typeof task.updatedAt === 'number' ? task.updatedAt : now;
       } else {
         const failures = Array.isArray(task.failures) ? task.failures : [];

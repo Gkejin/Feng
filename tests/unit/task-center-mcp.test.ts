@@ -1778,6 +1778,46 @@ describe('task_events 挂着等要紧动静', () => {
     });
   });
 
+  it('卡住的事件正文先写卡住原因：额度用完的原始报错主助手一眼看到', async () => {
+    const start = Date.parse('2025-01-01T00:00:00Z');
+    const clk = clock(start);
+    let queries = 0;
+    const frames = [{ push: 'task_changed', payload: { taskId: 't3' } }];
+    let index = 0;
+    const server = await ready({
+      sendCommand: (command: Rpc) => {
+        const payload = (command['payload'] ?? {}) as Rpc;
+        if (payload['op'] !== 'state') return Promise.resolve({ states: {} });
+        queries += 1;
+        const status = queries >= 2 ? 'stuck' : 'claimed';
+        return Promise.resolve(
+          boardOf([
+            {
+              id: 't3',
+              title: '改配置',
+              status,
+              stuckReason: '模型额度用完：429 RESOURCE_EXHAUSTED',
+              updatedAt: start,
+            },
+          ]),
+        );
+      },
+      now: clk.now,
+      sleep: clk.sleep,
+      pushStream: () => ({
+        next: () => Promise.resolve(frames[index++]),
+        close: () => undefined,
+      }),
+    });
+    const reply = await call(server, 'task_events', { timeoutSeconds: 300 });
+    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
+    expect((value['events'] as Rpc[])[0]).toMatchObject({
+      taskId: 't3',
+      kind: '卡住',
+      text: '模型额度用完：429 RESOURCE_EXHAUSTED',
+    });
+  });
+
   it('推来 member_failed 就返回：派活通知换人', async () => {
     const start = Date.parse('2025-01-01T00:00:00Z');
     const clk = clock(start);
