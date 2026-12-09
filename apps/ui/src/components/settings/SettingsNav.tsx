@@ -9,24 +9,27 @@ interface NavItem {
  * 目录只露几个大类（挑刺第二轮第 1 条：18 个分类平铺找不着；业内一级大类多在 3～12 个，
  * 二级在页内分节，见记忆仓库 项目/风/调研/界面设计/设置页怎么分大类.md）。
  * 大类按页面里节的先后把相邻几节归成一组；滚到哪组，那组下面才展开各节。名字由 Antigravity 定。
- * 这里没登记的节（插件加的）归进最后一组。
+ * Gemini 网页版、记忆五组、资料库搬进了各自插件的页，插件开关搬进了插件中心，这里不再列。
  */
 export const SETTINGS_CATEGORIES: readonly {
   readonly name: string;
   readonly sections: readonly string[];
 }[] = [
-  { name: '成员与模型', sections: ['成员', '分工规则', '模型服务', 'Gemini 网页版'] },
-  { name: '记忆与同步', sections: ['记忆', '记忆同步', '远程同步', '技能同步', '对话复查'] },
+  { name: '成员与模型', sections: ['成员', '分工规则', '模型服务'] },
   { name: '界面与通知', sections: ['外观', '阅读', '通知'] },
-  { name: '安全与系统', sections: ['安全', '备份', '通用'] },
-  { name: '日记与资料库', sections: ['任务日记', '资料库'] },
-  { name: '维护与模板', sections: ['体检', '清理帮手对话', '提示词模板'] },
+  { name: '安全与系统', sections: ['安全', '备份', '通用', '任务日记'] },
+  { name: '维护与模板', sections: ['体检', '提示词模板', '恢复全部默认', '关于与更新'] },
 ];
-const LAST_CATEGORY = SETTINGS_CATEGORIES[SETTINGS_CATEGORIES.length - 1]?.name ?? '';
+
+/**
+ * 插件带来的节（Magpie 换模型、清理帮手对话，以及上面没登记的节）归进「插件」，排在目录最后，
+ * 不管它在页面里排在哪；这类插件都关着、页面里没有这些节时，「插件」大类也不出现。
+ */
+export const PLUGIN_CATEGORY = '插件';
 
 function categoryOf(section: string): string {
   return (
-    SETTINGS_CATEGORIES.find((group) => group.sections.includes(section))?.name ?? LAST_CATEGORY
+    SETTINGS_CATEGORIES.find((group) => group.sections.includes(section))?.name ?? PLUGIN_CATEGORY
   );
 }
 
@@ -36,15 +39,24 @@ interface NavGroup {
   readonly indexes: readonly number[];
 }
 
-/** 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。 */
+/**
+ * 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。
+ * 「插件」那几节不论在页面哪里，都收进排在最后的一组。
+ */
 export function groupSections(names: readonly string[]): NavGroup[] {
   const groups: { name: string; indexes: number[] }[] = [];
+  const plugins: number[] = [];
   names.forEach((name, index) => {
     const category = categoryOf(name);
+    if (category === PLUGIN_CATEGORY) {
+      plugins.push(index);
+      return;
+    }
     const last = groups[groups.length - 1];
     if (last?.name === category) last.indexes.push(index);
     else groups.push({ name: category, indexes: [index] });
   });
+  if (plugins.length > 0) groups.push({ name: PLUGIN_CATEGORY, indexes: plugins });
   return groups;
 }
 

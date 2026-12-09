@@ -15,6 +15,16 @@
   line-height: var(--leading-xl);
 }
 
+/* 插件带来的节：标题右边一行小字，跟标题基线对齐。 */
+.settings-plugin-note {
+  margin-left: var(--space-3);
+  color: var(--c-fg-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--leading-sm);
+}
+
 .settings-group-fields {
   display: flex;
   flex-direction: column;

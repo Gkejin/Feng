@@ -16,7 +16,6 @@ import {
   TIER_TITLE,
   type RegistryMember,
 } from './member-registry';
-import { FengMagpie } from './FengMagpie';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
 import { memberRoleText, useMainSession } from './main-session';
@@ -399,7 +398,6 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                           <>
                             <FengMcp highlighted={deepLinkId === 'dispatch.feng.mcp'} />
                             <FengRules highlighted={deepLinkId === 'dispatch.feng.rules'} />
-                            <FengMagpie highlighted={deepLinkId === 'dispatch.feng.magpie'} />
                           </>
                         ) : null}
                       </MemberGroup>

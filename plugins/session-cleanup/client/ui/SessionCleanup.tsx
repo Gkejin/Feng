@@ -64,7 +64,11 @@ export function SessionCleanupPanel() {
   const kept = keptText(groupKept(state.lastKept));
   return (
     <section className="settings-group" data-group="辅助蜂群对话" data-testid="s04-session-cleanup">
-      <h2 className="settings-group-title">清理帮手对话</h2>
+      {/* 这一节是插件带来的：标题右边说清在插件中心可以关掉（目录只取第一段名字）。 */}
+      <h2 className="settings-group-title">
+        <span>清理帮手对话</span>
+        <span className="settings-plugin-note">插件 · 在插件中心可以关掉</span>
+      </h2>
       <p className="s04-note">
         只列派活时风、Antigravity、Marvis 开的对话；你自己跟风聊的、Claude 的对话不列也不碰。
       </p>

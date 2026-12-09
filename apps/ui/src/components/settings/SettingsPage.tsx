@@ -11,6 +11,7 @@ import { fixHintFor, settingTitleOf, type RejectedSetting } from '../SettingsFor
 import { modifiedSettingKeys } from './settings-changes';
 import { SettingsForm, type SettingsDeclarationLike } from '../SettingsForm';
 import { DispatchMembers } from './DispatchMembers';
+import { FengMagpie } from './FengMagpie';
 import { ModelServices } from './ModelServices';
 import { DispatchRules } from './DispatchRules';
 import { ThemeSettings } from './ThemeSettings';
@@ -117,7 +118,7 @@ export const DISPATCH_INDEX = [
   },
   {
     key: 'dispatch.feng.magpie',
-    groupName: '成员',
+    groupName: 'Magpie 换模型',
     name: 'Magpie 换模型',
     aliases: ['用 Magpie 换模型', '接进 Magpie', 'Magpie', 'Magpie 插件', '风的模型', '给风换模型'],
   },
@@ -256,6 +257,11 @@ export function settingsIndex(
 /** 不在这页上的项：搬进了插件自己的页，或搬进了插件中心。 */
 function isMoved(item: IndexItem): boolean {
   return item.pluginId !== undefined || item.inPluginCenter === true;
+}
+
+/** 插件带来的节，标题右边那行小字：让人知道这节跟着插件开关一起出现、消失。 */
+export function PluginSectionNote() {
+  return <span className="settings-plugin-note">插件 · 在插件中心可以关掉</span>;
 }
 
 /** 设置值里停用的插件编号。 */
@@ -966,6 +972,20 @@ export function SettingsPage({
                 {renderSettingsForm(appearanceReadingDeclarations)}
               </div>
               {renderSettingsForm(trailingDeclarations)}
+              {/* 「Magpie 换模型」是可选插件带来的一节：插件中心里关掉它，这一节就不出现；目录里归「插件」。 */}
+              {disabledPlugins(values).includes('magpie-agent') ? null : (
+                <section
+                  className="settings-group"
+                  data-group="Magpie 换模型"
+                  data-testid="settings-magpie-section"
+                >
+                  <h2 className="settings-group-title">
+                    <span>Magpie 换模型</span>
+                    <PluginSectionNote />
+                  </h2>
+                  <FengMagpie highlighted={deepLinkId === 'dispatch.feng.magpie'} />
+                </section>
+              )}
               <Slot name="settings.section" />
               <section className="settings-danger" data-testid="settings-danger-zone">
                 <h2 className="settings-danger-title">恢复全部默认</h2>
