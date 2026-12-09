@@ -7,6 +7,8 @@ export declare const MARVIS_DRIVER_OPERATIONS: readonly string[];
 export interface MarvisService {
   readonly sessions: Map<string, Record<string, unknown>>;
   readonly approvals: Map<string, Record<string, unknown>>;
+  /** runAutoConfirm 点成功、还在待确认列表里的卡键（会话|卡片键）；卡从列表消失即清。 */
+  readonly autoClickedCards: ReadonlySet<string>;
   /** 按群会话号或 Marvis 对话号删对话；逐条回 { id, ok, error }。 */
   deleteSessions(
     items: ReadonlyArray<unknown>,

@@ -378,6 +378,10 @@ export function createMarvisService(options = {}) {
   const approvals = new Map();
   const decidingApprovals = new Set();
   const autoRetries = new Map();
+  // 自动确认点成功的卡：同一张卡还在待确认列表里就不再点，卡从列表消失才清。
+  const autoClicked = new Set();
+  // 点不上到上限的卡：同一张卡只提醒本人一次，卡从列表消失才清。
+  const autoClickFailedNotified = new Set();
   // 要本人选的多选项卡：同一张卡只通知一次。
   const humanNotified = new Set();
   let connected = false;
@@ -516,6 +520,8 @@ export function createMarvisService(options = {}) {
       await setBadge(false).catch(() => undefined);
     }
     autoRetries.clear();
+    autoClicked.clear();
+    autoClickFailedNotified.clear();
     humanNotified.clear();
   }
 
@@ -629,6 +635,11 @@ export function createMarvisService(options = {}) {
             }
             const key = cardKey(session.id, card);
             seen.add(key);
+            // 点成功过的卡还在列表里就不再点：驱动没把它划掉时，同一张卡不能反复确认。
+            if (autoClicked.has(key)) {
+              unresolved = true;
+              continue;
+            }
             if ((autoRetries.get(key) ?? 0) >= maxAutoRetries) {
               unresolved = true;
               continue;
@@ -641,6 +652,7 @@ export function createMarvisService(options = {}) {
                 'confirm',
               );
               autoRetries.delete(key);
+              autoClicked.add(key);
               session.idleChecks = 0;
               await withdrawAutoApproval(session, card);
               emit(AUDIT_ENTRY_EVENT, {
@@ -662,11 +674,35 @@ export function createMarvisService(options = {}) {
             } catch {
               // 单卡达到上限后跳过；连接级失败由下一轮列表探测并受独立上限约束。
               unresolved = true;
+              if (
+                (autoRetries.get(key) ?? 0) >= maxAutoRetries &&
+                !autoClickFailedNotified.has(key)
+              ) {
+                autoClickFailedNotified.add(key);
+                const cardId = str(card['cardId'], str(card['fingerprint']));
+                emit(DISPATCH_NOTICE_EVENT, {
+                  type: DISPATCH_NOTICE_EVENT,
+                  pluginId: 'member-marvis',
+                  kind: 'marvis_problem',
+                  message: `Marvis 有张卡（${cardId}）自动点不上，风不再替你点；请本人到 Marvis 里处理这张卡。`,
+                  at: Date.now(),
+                });
+              }
             }
           }
+          // 卡还在待确认列表里就留着记录；从列表消失才清，免得下次又被当成新卡点一遍。
+          const listedKeys = new Set(cards.map((item) => cardKey(session.id, item)));
           for (const key of [...autoRetries.keys()]) {
             if (key.startsWith(session.id + '|') && !seen.has(key)) {
               autoRetries.delete(key);
+            }
+          }
+          for (const key of [...autoClicked.keys()]) {
+            if (key.startsWith(session.id + '|') && !listedKeys.has(key)) autoClicked.delete(key);
+          }
+          for (const key of [...autoClickFailedNotified.keys()]) {
+            if (key.startsWith(session.id + '|') && !listedKeys.has(key)) {
+              autoClickFailedNotified.delete(key);
             }
           }
           if (
@@ -1004,6 +1040,12 @@ ${MARVIS_REOPEN_HINT}`
     for (const key of [...autoRetries.keys()]) {
       if (key.startsWith(sessionId + '|')) autoRetries.delete(key);
     }
+    for (const key of [...autoClicked.keys()]) {
+      if (key.startsWith(sessionId + '|')) autoClicked.delete(key);
+    }
+    for (const key of [...autoClickFailedNotified.keys()]) {
+      if (key.startsWith(sessionId + '|')) autoClickFailedNotified.delete(key);
+    }
     await releaseAutoConfirm(sessionId);
     for (const [approvalId, pending] of [...approvals]) {
       if (pending.sessionId === sessionId) {
@@ -1145,6 +1187,12 @@ ${MARVIS_REOPEN_HINT}`
       sessions.delete(pending.sessionId);
       for (const key of [...autoRetries.keys()]) {
         if (key.startsWith(pending.sessionId + '|')) autoRetries.delete(key);
+      }
+      for (const key of [...autoClicked.keys()]) {
+        if (key.startsWith(pending.sessionId + '|')) autoClicked.delete(key);
+      }
+      for (const key of [...autoClickFailedNotified.keys()]) {
+        if (key.startsWith(pending.sessionId + '|')) autoClickFailedNotified.delete(key);
       }
       await releaseAutoConfirm(pending.sessionId);
       emitState(pending.sessionId, 'closed', session);
@@ -1345,6 +1393,8 @@ ${MARVIS_REOPEN_HINT}`
     approvals.clear();
     decidingApprovals.clear();
     autoRetries.clear();
+    autoClicked.clear();
+    autoClickFailedNotified.clear();
     humanNotified.clear();
     autoConfirmHolders.clear();
     for (const stop of stops.splice(0)) {
@@ -1360,6 +1410,7 @@ ${MARVIS_REOPEN_HINT}`
   return {
     sessions,
     approvals,
+    autoClickedCards: autoClicked,
     handleAcpCommand,
     handleApprovalDecision,
     ensureConnected,

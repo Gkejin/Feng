@@ -274,6 +274,46 @@ describe('member-marvis 自动确认（fake driver 与离线 DOM）', () => {
     }
   });
 
+  it('同一张卡还在待确认列表里就只点一次，卡从列表消失后才清记录', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [card('repeat')]);
+      // 点成功但不把卡标成已答：假驱动每轮都把同一张卡列出来。
+      const click = vi
+        .spyOn(driver, 'clickCard')
+        .mockResolvedValue({ ok: true, choice: 'confirm' } as any);
+      for (let i = 0; i < 3; i += 1) await service.runAutoConfirm();
+      expect(click).toHaveBeenCalledTimes(1);
+      const audits = events.filter((item) => item.event === 'audit/entry');
+      expect(audits).toHaveLength(1);
+      expect([...service.autoClickedCards]).toEqual(['mine|confirm|0|repeat']);
+      // 卡从列表消失后，这条「已点」记录才清掉。
+      driver.conversations.get(conversationId).cards = [];
+      await service.runAutoConfirm();
+      expect([...service.autoClickedCards]).toEqual([]);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('点不上到上限只提醒一次，之后不再点这张卡', async () => {
+    const { driver, service, events } = await harness();
+    try {
+      await runningSession(driver, service, [card('stuck2')]);
+      const click = vi.spyOn(driver, 'clickCard').mockRejectedValue(new Error('offline failure'));
+      for (let i = 0; i < 4; i += 1) await service.runAutoConfirm();
+      expect(click).toHaveBeenCalledTimes(2);
+      const notices = events.filter(
+        (item) =>
+          item.event === 'dispatch/notice' && String(item.payload.message).includes('自动点不上'),
+      );
+      expect(notices).toHaveLength(1);
+      expect(String(notices[0]?.payload.message)).toContain('本人到 Marvis');
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it('连接失败达到上限后停止自动确认', async () => {
     const { driver, service, events } = await harness();
     try {
