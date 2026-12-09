@@ -25,11 +25,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `canvas/state`（`server/index.mjs:35`）
+- `plugin/log`（`server/index.mjs:38`）
+- `canvas/state`（`server/index.mjs:43`）
 
 订阅的事件（`ctx.on`）：
 
-- `canvas/command`（`server/index.mjs:253`）
+- `canvas/command`（`server/index.mjs:300`）
 
 ## 文件
 
@@ -50,13 +51,14 @@
 | `StoredEdge` | 接口 | 52 |  |
 | `StoredCanvas` | 接口 | 58 |  |
 | `Reply` | 类型 | 63 |  |
-| `errorText(code)` | 函数 | 79 | 后端回的错误码换成一句人话；不认识的原样带上，方便对日志。 |
-| `replyOf(event, requestId)` | 函数 | 99 | 从 canvas/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
-| `summariesOf(value)` | 函数 | 108 |  |
-| `cropOf(value)` | 函数 | 117 | 裁剪框四个数都得在 0~1 里、宽高大于 0、不出原图；不合格当没裁。 |
-| `assetPathOf(value)` | 函数 | 133 | 素材路径只认「素材/」下的相对路径，带 .. 或绝对路径的不要。 |
-| `canvasOf(value)` | 函数 | 141 | 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、图片路径不对的都丢掉。 |
-| `ask(host, op, fields)` | 函数 | 192 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
+| `CONFLICT_TEXT` | 常量 | 81 | 存盘撞上别处先存过时的那句话：已经换成最新的，刚才没存上的几步丢了。 |
+| `errorText(code)` | 函数 | 84 | 后端回的错误码换成一句人话；不认识的原样带上，方便对日志。 |
+| `replyOf(event, requestId)` | 函数 | 104 | 从 canvas/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
+| `summariesOf(value)` | 函数 | 116 |  |
+| `cropOf(value)` | 函数 | 125 | 裁剪框四个数都得在 0~1 里、宽高大于 0、不出原图；不合格当没裁。 |
+| `assetPathOf(value)` | 函数 | 141 | 素材路径只认「素材/」下的相对路径，带 .. 或绝对路径的不要。 |
+| `canvasOf(value)` | 函数 | 149 | 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、图片路径不对的都丢掉。 |
+| `ask(host, op, fields)` | 函数 | 200 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
 
 ### `client/ui/assets.ts`
 
@@ -72,7 +74,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CanvasPage()` | 函数 | 161 |  |
+| `CanvasPage()` | 函数 | 163 |  |
 
 ### `client/ui/crop.ts`
 
@@ -145,6 +147,15 @@
 | `base64Of(file)` | 函数 | 54 |  |
 | `isEditable(target)` | 函数 | 65 | 焦点在输入框、文字块里时粘贴的文字归它，画布不抢；剪贴板里是图片时画布照接（文字框放不了图）。 |
 
+### `client/ui/save-version.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `versionOf(value)` | 函数 | 12 | updatedAt 换成毫秒数，和后端比对时的算法一致；数字、ISO 时间都认，认不出给 null。 |
+| `replyVersionOf(fields)` | 函数 | 22 | 回执里 canvas.updatedAt 那一段（存盘成功时后端回整份新画布）；没有给 null。 |
+| `listedVersionOf(list, name)` | 函数 | 28 | 画布清单里这张画布的 updatedAt；清单里没有给 null。 |
+| `saveFieldsOf(name, canvas, base)` | 函数 | 34 | 存盘命令的参数：基线已知才带 baseUpdatedAt，不知道就照旧整份存。 |
+
 ### `client/ui/switch-lock.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -165,7 +176,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 74 |  |
+| `default(ctx, resources)` | 函数 | 82 |  |
 
 ### `server/store.mjs`
 
@@ -183,4 +194,6 @@
 | `listCanvases(fs, root)` | 函数 | 185 |  |
 | `loadCanvas(fs, root, name)` | 函数 | 210 |  |
 | `saveCanvas(fs, root, name, canvas)` | 函数 | 220 |  |
-| `createCanvas(fs, root, name)` | 函数 | 251 |  |
+| `createCanvas(fs, root, name)` | 函数 | 249 |  |
+| `ASSET_GC_OLDER_THAN_MS` | 常量 | 280 | 素材默认保留一小时：刚导入的先留着，撤销删除时原件还在。 |
+| `gcAssets(fs, paths, keepSet, {…})` | 函数 | 291 | 清掉画布「素材/」里没被任何节点引用、最后改动早于阈值的图片：经 fs.trash 送回收站，用户能还原。 keepSet 是节点 data.src 的相对路径（「素材/…」）；子目录一起看，目录本身不删。单张失败跳过并交给可选 log 留痕，原件保留；返回送走的是哪些相对路径。 |

@@ -65,6 +65,8 @@ export type Reply =
   | {
       readonly ok: false;
       readonly error: string;
+      /** 存盘时别处先存过（后端回 conflict）：fields 里带着磁盘上最新的画布。 */
+      readonly conflict?: { readonly fields: Record<string, unknown> };
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -74,6 +76,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
+
+/** 存盘撞上别处先存过时的那句话：已经换成最新的，刚才没存上的几步丢了。 */
+export const CONFLICT_TEXT = '这张画布刚在别处改过，已换成最新的，刚才这几步没存上';
 
 /** 后端回的错误码换成一句人话；不认识的原样带上，方便对日志。 */
 export function errorText(code: string): string {
@@ -101,6 +106,9 @@ export function replyOf(event: unknown, requestId: string): Reply | null {
   const state = isRecord(event['state']) ? event['state'] : event;
   if (state['requestId'] !== requestId) return null;
   if (state['ok'] === true) return { ok: true, fields: state };
+  if (state['conflict'] === true) {
+    return { ok: false, error: CONFLICT_TEXT, conflict: { fields: state } };
+  }
   const error = typeof state['error'] === 'string' ? state['error'] : '';
   return { ok: false, error: errorText(error) };
 }

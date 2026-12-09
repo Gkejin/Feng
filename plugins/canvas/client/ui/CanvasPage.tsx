@@ -33,12 +33,14 @@ import {
   ask,
   assetPathOf,
   canvasOf,
+  CONFLICT_TEXT,
   summariesOf,
   type CanvasSummary,
   type StoredCanvas,
   type StoredNode,
 } from './api';
 import { CanvasScopeContext, readAsset } from './assets';
+import { listedVersionOf, replyVersionOf, saveFieldsOf } from './save-version';
 import { ExportDialog, type ExportOutcome } from './ExportDialog';
 import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
 import {
@@ -345,7 +347,15 @@ function Board({
   const [loadError, setLoadError] = useState('');
   const [loaded, setLoaded] = useState(false);
   const [save, setSave] = useState<SaveState>({ kind: 'saved' });
+  // 工具条下面那一行提示：放图、导出的结果、存盘撞上别处改过；warn 是有几张没成或没存上。
+  const [note, setNote] = useState<ExportOutcome | null>(null);
   const stage = useRef<HTMLDivElement>(null);
+  // 读到或存好这张画布时它的 updatedAt：存盘带上，别处先存过后端回冲突，不悄悄盖掉。不知道时是 null，照旧整份存。
+  const base = useRef<number | null>(null);
+  // 正在存的那一次：下一次等它存完、拿到新基线再发，免得自己连着两次存撞成冲突。
+  const inflight = useRef<Promise<void>>(Promise.resolve());
+  // 换成最新画布那一下不算用户改动，不排保存。
+  const skipSave = useRef(false);
   // 最近一次没存的内容；切走、关页时靠它补存。
   const pending = useRef<StoredCanvas | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -355,15 +365,37 @@ function Board({
     savedRef.current = onSaved;
   }, [onSaved]);
 
+  /**
+   * 读磁盘上最新的这张画布和它的版本：先查清单拿 updatedAt 再读内容。
+   * 两步之间别处又存过，基线只会比内容旧，下次存盘回冲突再换一次，不会悄悄盖掉别处的改动。
+   */
+  const readLatest = useCallback(async (): Promise<
+    { ok: true; canvas: StoredCanvas; version: number | null } | { ok: false; error: string }
+  > => {
+    const listed = await ask(host, 'canvas.list');
+    const version = listed.ok
+      ? listedVersionOf(summariesOf(listed.fields['canvases']), name)
+      : null;
+    const reply = await ask(host, 'canvas.load', { name });
+    if (!reply.ok) return { ok: false, error: reply.error };
+    return {
+      ok: true,
+      canvas: canvasOf(reply.fields['canvas']),
+      version: replyVersionOf(reply.fields) ?? version,
+    };
+  }, [host, name]);
+
   useEffect(() => {
     let alive = true;
-    void ask(host, 'canvas.load', { name }).then((reply) => {
+    base.current = null;
+    void readLatest().then((latest) => {
       if (!alive) return;
-      if (!reply.ok) {
-        setLoadError(reply.error);
+      if (!latest.ok) {
+        setLoadError(latest.error);
         return;
       }
-      const canvas = canvasOf(reply.fields['canvas']);
+      const { canvas } = latest;
+      base.current = latest.version;
       setNodes(toFlowNodes(canvas));
       setEdges(canvas.edges.map((edge) => ({ ...edge })));
       setLoaded(true);
@@ -375,23 +407,49 @@ function Board({
     return () => {
       alive = false;
     };
-  }, [host, name, setNodes, setEdges, flow]);
+  }, [readLatest, setNodes, setEdges, flow]);
 
-  const flush = useCallback(async (): Promise<void> => {
-    const canvas = pending.current;
-    if (canvas === null) return;
-    pending.current = null;
-    setSave({ kind: 'saving' });
-    const reply = await ask(host, 'canvas.save', { name, canvas });
-    if (reply.ok) {
+  /** 存盘撞上别处先存过：丢掉没存上的几步，换成磁盘上最新的，提示条说一句。 */
+  const takeLatest = useCallback(
+    async (fallback: Record<string, unknown>): Promise<void> => {
+      pending.current = null;
+      if (timer.current !== null) clearTimeout(timer.current);
+      const latest = await readLatest();
+      const canvas = latest.ok ? latest.canvas : canvasOf(fallback['canvas']);
+      base.current = latest.ok ? latest.version : null;
+      skipSave.current = true;
+      setNodes(toFlowNodes(canvas));
+      setEdges(canvas.edges.map((edge) => ({ ...edge })));
       setSave({ kind: 'saved' });
+      setNote({ text: CONFLICT_TEXT, tone: 'warn' });
       savedRef.current();
-    } else {
-      // 没存上的留着，下一次改动或切走时再试。
-      pending.current = pending.current ?? canvas;
-      setSave({ kind: 'failed', error: reply.error });
-    }
-  }, [host, name]);
+    },
+    [readLatest, setNodes, setEdges],
+  );
+
+  const flush = useCallback((): Promise<void> => {
+    const run = async (): Promise<void> => {
+      const canvas = pending.current;
+      if (canvas === null) return;
+      pending.current = null;
+      setSave({ kind: 'saving' });
+      const reply = await ask(host, 'canvas.save', saveFieldsOf(name, canvas, base.current));
+      if (reply.ok) {
+        base.current = replyVersionOf(reply.fields) ?? base.current;
+        setSave({ kind: 'saved' });
+        savedRef.current();
+      } else if (reply.conflict !== undefined) {
+        await takeLatest(reply.conflict.fields);
+      } else {
+        // 没存上的留着，下一次改动或切走时再试。
+        pending.current = pending.current ?? canvas;
+        setSave({ kind: 'failed', error: reply.error });
+      }
+    };
+    const next = inflight.current.then(run);
+    inflight.current = next;
+    return next;
+  }, [host, name, takeLatest]);
 
   // 加载完以后每次改动都排一次保存；连续改只存最后一次。
   const firstRender = useRef(true);
@@ -399,6 +457,10 @@ function Board({
     if (!loaded) return;
     if (firstRender.current) {
       firstRender.current = false;
+      return;
+    }
+    if (skipSave.current) {
+      skipSave.current = false;
       return;
     }
     pending.current = toStored(nodes, edges);
@@ -435,8 +497,6 @@ function Board({
   useEffect(() => {
     onImportingChange(importing);
   }, [importing, onImportingChange]);
-  // 工具条下面那一行提示：放图、导出的结果；warn 是有几张没成。
-  const [note, setNote] = useState<ExportOutcome | null>(null);
   const setImportNote = useCallback(
     (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
     [],
