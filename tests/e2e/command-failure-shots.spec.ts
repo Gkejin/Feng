@@ -48,13 +48,13 @@ async function arrange(
     await expect(page.locator('.app-command-banner')).toBeVisible();
   } else if (state === '没有插件面板') {
     // 正式启动、插件都正常但没有面板插件：错误卡和「插件面板」标题都不显示。
-    await expect(page.getByText('没有已加载的插件面板')).toHaveCount(0);
+    await expect(page.locator('[data-kind="no-plugin-panel"]')).toHaveCount(0);
     await expect(page.locator('.col-left').getByText('插件面板', { exact: true })).toHaveCount(0);
   } else if (state === '插件没开') {
     await page.evaluate(() =>
       window.fengApp.patchSettings({ 'plugins.disabled': ['sample-panel'] }),
     );
-    await expect(page.getByText('没有已加载的插件面板')).toBeVisible();
+    await expect(page.locator('[data-kind="no-plugin-panel"]')).toBeVisible();
   } else {
     await sendStorageFault(electronApp);
     await expect(page.getByText(/移动硬盘断开了：先停下了写入/)).toBeVisible();

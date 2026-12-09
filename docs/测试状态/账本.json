@@ -44,15 +44,15 @@
     },
     "tests/e2e/command-failure-shots.spec.ts": {
       "result": "过",
-      "fingerprint": "fde1413251b705e3",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "7b1a808b5f9006b0",
+      "at": "2026-12-09T20:11:43.014Z",
+      "commit": "930aa3978256"
     },
     "tests/e2e/command-failure.spec.ts": {
-      "result": "没过",
-      "fingerprint": "9bffe0271aaec2a5",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "5a4116651c4f0b45",
+      "at": "2026-12-09T20:11:43.014Z",
+      "commit": "930aa3978256"
     },
     "tests/e2e/dark-palette-shot.spec.ts": {
       "result": "过",
@@ -530,9 +530,9 @@
     },
     "tests/e2e/settings-skeleton.spec.ts": {
       "result": "过",
-      "fingerprint": "6bbfe0ab127b6526",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "f06e8e89b597fbed",
+      "at": "2026-12-09T20:11:43.014Z",
+      "commit": "930aa3978256"
     },
     "tests/e2e/settings.spec.ts": {
       "result": "没过",
@@ -620,9 +620,9 @@
     },
     "tests/e2e/wake.spec.ts": {
       "result": "过",
-      "fingerprint": "38e7d5a9bd75ce3d",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "0d2a1e0ba8529d35",
+      "at": "2026-12-09T20:11:43.014Z",
+      "commit": "930aa3978256"
     },
     "tests/e2e/worktree-undo-center.spec.ts": {
       "result": "过",

@@ -15,6 +15,20 @@ import { REAL_DISPATCH_CONFIG } from './helpers/realFiles.mjs';
 
 const CONNECTED = '.statusbar[data-connection="已连接"]';
 
+/**
+ * 记忆的几项搬进了记忆页右上角「设置」（a360984）：总设置页搜得到，结果行写「在记忆页 › 设置」，
+ * 点了打开记忆页设置面板并定位到那一项。回那一项的外框。
+ */
+async function openMemorySetting(page: Page, query: string, key: string) {
+  await page.getByTestId('settings-search').fill(query);
+  const hit = page.getByTestId('settings-moved-hit').filter({ hasText: query }).first();
+  await expect(hit).toContainText('在记忆页 › 设置');
+  await hit.click();
+  const field = page.locator(`[data-testid="plugin-settings-memory"] [data-settings-key="${key}"]`);
+  await expect(field).toBeVisible();
+  return field;
+}
+
 async function openSettingsAndWait(page: Page): Promise<void> {
   await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
@@ -138,11 +152,11 @@ test('截图：S09r4 浅色 1280/1024、无结果、聚焦、开关打开', asyn
     await page.getByTestId('settings-search').focus();
     await expect(page.getByTestId('settings-search')).toBeFocused();
     await page.screenshot({ path: join(directory, '设置页-浅色-搜索框聚焦.png') });
-    const sw = page.locator('[data-settings-key="memory.shareAcrossGroups"] [role="switch"]');
-    await sw.scrollIntoViewIfNeeded();
+    const share = await openMemorySetting(page, '跨群共享记忆', 'memory.shareAcrossGroups');
+    const sw = share.locator('[role="switch"]');
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
-    await page.screenshot({ path: join(directory, '设置页-浅色-开关打开.png') });
+    await page.screenshot({ path: join(directory, '记忆页设置-浅色-开关打开.png') });
   } finally {
     await electronApp.close();
   }
@@ -178,17 +192,18 @@ test('截图：S09r5 全套', async () => {
     await page.screenshot({ path: join(directory, '设置页-浅色-定时休息打开.png') });
 
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-    const load = page.locator('[data-settings-key="memory.loadRules"] [role="switch"]');
-    await load.scrollIntoViewIfNeeded();
+    const loadField = await openMemorySetting(page, '新对话带上通用记忆', 'memory.loadRules');
+    const load = loadField.locator('[role="switch"]');
     await expect(load).toHaveAttribute('aria-checked', 'false');
-    await page.screenshot({ path: join(directory, '设置页-浅色-加载记忆规则关.png') });
+    await page.screenshot({ path: join(directory, '记忆页设置-浅色-加载记忆规则关.png') });
     await load.click();
     await expect(load).toHaveAttribute('aria-checked', 'true');
-    await expect(page.locator('[data-settings-key="memory.rulesPath"]')).not.toHaveClass(
-      /settings-field-disabled/,
-    );
-    await page.screenshot({ path: join(directory, '设置页-浅色-加载记忆规则开.png') });
+    await expect(
+      page.locator('[data-testid="plugin-settings-memory"] [data-settings-key="memory.rulesPath"]'),
+    ).not.toHaveClass(/settings-field-disabled/);
+    await page.screenshot({ path: join(directory, '记忆页设置-浅色-加载记忆规则开.png') });
 
+    await openSettingsAndWait(page);
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
     await page.getByTestId('settings-search').fill('不存在的设置xyz');
     await expect(page.getByTestId('settings-no-result')).toBeVisible();
@@ -242,17 +257,18 @@ test('截图：S09r6 全套', async () => {
     await page.screenshot({ path: join(directory, '设置页-浅色-定时休息打开.png') });
 
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-    const load = page.locator('[data-settings-key="memory.loadRules"] [role="switch"]');
-    await load.scrollIntoViewIfNeeded();
+    const loadField = await openMemorySetting(page, '新对话带上通用记忆', 'memory.loadRules');
+    const load = loadField.locator('[role="switch"]');
     await expect(load).toHaveAttribute('aria-checked', 'false');
-    await page.screenshot({ path: join(directory, '设置页-浅色-加载记忆规则关.png') });
+    await page.screenshot({ path: join(directory, '记忆页设置-浅色-加载记忆规则关.png') });
     await load.click();
     await expect(load).toHaveAttribute('aria-checked', 'true');
-    await expect(page.locator('[data-settings-key="memory.rulesPath"]')).not.toHaveClass(
-      /settings-field-disabled/,
-    );
-    await page.screenshot({ path: join(directory, '设置页-浅色-加载记忆规则开.png') });
+    await expect(
+      page.locator('[data-testid="plugin-settings-memory"] [data-settings-key="memory.rulesPath"]'),
+    ).not.toHaveClass(/settings-field-disabled/);
+    await page.screenshot({ path: join(directory, '记忆页设置-浅色-加载记忆规则开.png') });
 
+    await openSettingsAndWait(page);
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
     await page.getByTestId('settings-search').fill('不存在的设置xyz');
     await expect(page.getByTestId('settings-no-result')).toBeVisible();

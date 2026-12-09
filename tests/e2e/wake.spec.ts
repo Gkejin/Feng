@@ -62,6 +62,13 @@ async function reportLoggedOut(electronApp: ElectronApp): Promise<void> {
   await pinHealthReport(electronApp, { checkedAt: Date.now(), rows });
 }
 
+/** 左栏底「插件中心」入口打开整页插件中心，等清单读好。 */
+async function openPluginCenter(page: Page): Promise<void> {
+  await page.getByTestId('open-plugin-center').click();
+  await expect(page.getByTestId('plugin-center-page')).toBeVisible();
+  await expect(page.locator('.plugin-center-row').first()).toBeVisible();
+}
+
 async function open(page: Page): Promise<void> {
   await expect(page.locator(CONNECTED)).toBeVisible();
   await page.keyboard.press('Control+Comma');
@@ -69,7 +76,7 @@ async function open(page: Page): Promise<void> {
   await expect(page.locator('[data-settings-key="wakeLock.enabled"]')).toBeVisible();
 }
 
-test('S14：唤醒锁状态跟成员活动与开关走，插件清单和入口开关在设置页', async () => {
+test('S14：唤醒锁状态跟成员活动与开关走，入口开关在设置页、插件开关在插件中心', async () => {
   const { root, config } = tempDispatchConfig();
   let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
   try {
@@ -80,20 +87,6 @@ test('S14：唤醒锁状态跟成员活动与开关走，插件清单和入口�
     });
     electronApp = launched.electronApp;
     const page = launched.page;
-    // 测试环境默认只装五个固定项；拦这一条只读请求造个「装进来的插件」，
-    // 用来验别的开关能点。不写任何真配置文件，落盘仍在临时数据目录里。
-    await page.route(
-      (url) => url.pathname === '/plugins',
-      async (route) => {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ plugins: [{ pluginId: 'sample-panel', title: '示例面板' }] }),
-        });
-      },
-    );
-    // 插件清单在 renderer 一加载就去取；拦到之后重载一次，保证这次清单带上假插件。
-    await page.reload();
     await open(page);
     const sw = page.locator('[data-settings-key="wakeLock.enabled"] [role="switch"]');
     await expect(sw).toHaveAttribute('aria-checked', 'true');
@@ -120,39 +113,36 @@ test('S14：唤醒锁状态跟成员活动与开关走，插件清单和入口�
     await sw.click();
     await expect(sw).toHaveAttribute('aria-checked', 'true');
 
-    await expect(page.locator('.settings-plugin-list')).toBeVisible();
-    // 标题按规格叫「插件」，旧多行框的标题和说明都不再露出来。
-    await expect(
-      page.locator(
-        '[data-settings-key="plugins.disabled"] > .settings-field-text > .settings-field-label',
-      ),
-    ).toHaveText('插件');
-    await expect(page.getByText('停用的插件编号清单，改动后立即生效')).toHaveCount(0);
-    await expect(page.getByText('这个关了应用就用不了')).toHaveCount(5);
+    // 插件开关表搬进了插件中心（b1c2f42）：设置页里不再有。
+    await expect(page.locator('[data-settings-key="plugins.disabled"]')).toHaveCount(0);
+    await expect(page.locator('.settings-plugin-list')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '设置' })).toHaveCount(0);
+    await openPluginCenter(page);
 
-    // 五个固定插件：禁用样式 + 点了也切不动。
+    // 随风一起的基础插件：列出来、没有开关，组名旁写明关不了。
+    const core = page.getByTestId('plugin-center-group-随风一起');
+    await expect(core).toContainText('关不了，随风一起运行');
+    await expect(core.getByTestId('plugin-center-row-core')).toHaveCount(1);
+    await expect(core.locator('[role="switch"]')).toHaveCount(0);
+    // 基础插件在哪都没有开关：清单里有没有列出来随这次装了哪些，开关一律没有。
     for (const pluginId of ['core', 'butler', 'health', 'settings', 'ui-frame']) {
-      const fixedSwitch = page.locator('#plugin-' + pluginId);
-      await expect(fixedSwitch).toBeDisabled();
-      await expect(fixedSwitch).toHaveAttribute('aria-disabled', 'true');
-      const before = await fixedSwitch.getAttribute('aria-checked');
-      await fixedSwitch.evaluate((el) => (el as HTMLButtonElement).click());
-      await expect(fixedSwitch).toHaveAttribute('aria-checked', before ?? 'true');
+      await expect(page.getByTestId('plugin-center-switch-' + pluginId)).toHaveCount(0);
     }
 
     // 装进来的插件照常列出、开关能用。
-    const otherRow = page.locator('.settings-plugin-row').filter({
-      has: page.locator('.settings-field-label', { hasText: '示例面板' }),
-    });
-    await expect(otherRow).toHaveCount(1);
-    const otherSwitch = otherRow.locator('[role="switch"]');
+    await page.getByTestId('plugin-center-search').fill('示例面板');
+    const otherSwitch = page.getByTestId('plugin-center-switch-sample-panel');
     await expect(otherSwitch).toBeEnabled();
     await expect(otherSwitch).toHaveAttribute('aria-checked', 'true');
+    await expect(otherSwitch).toHaveAccessibleName(/^关掉示例面板/);
     await otherSwitch.click();
     await expect(otherSwitch).toHaveAttribute('aria-checked', 'false');
     await otherSwitch.click();
     await expect(otherSwitch).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('plugin-page-back').click();
 
+    await open(page);
     await expect(page.getByTestId('settings-shortcut')).toHaveAttribute('role', 'switch');
     // 登录入口在成员块里（S34a2b）：体检说哪个成员没登录，那一块就有一个点得到的「去登录 某某」
     await reportLoggedOut(launched.electronApp);
@@ -198,21 +188,25 @@ test('S14：字号 150/200 时状态栏收起次要项', async () => {
   }
 });
 
-test('S14：插件清单名字和说明横排，占满开关左边的宽度', async () => {
+test('S14：插件中心每行名字和说明横排，占满开关左边的宽度', async () => {
   const { root, config } = tempDispatchConfig();
   let electronApp: Awaited<ReturnType<typeof launchApp>>['electronApp'] | undefined;
   try {
     const launched = await launchApp({ env: { FENG_DISPATCH_CONFIG: config } });
     electronApp = launched.electronApp;
-    await open(launched.page);
     const page = launched.page;
-    await expect(page.locator('.settings-plugin-list')).toBeVisible();
-    const firstRow = page.locator('.settings-plugin-row').first();
+    await expect(page.locator(CONNECTED)).toBeVisible();
+    await openPluginCenter(page);
+    // 有开关的第一行：名字那栏和开关并排。
+    const firstRow = page
+      .locator('.plugin-center-row')
+      .filter({ has: page.locator('[role="switch"]') })
+      .first();
     const check = async (): Promise<void> => {
-      const nameBox = await firstRow.locator('.settings-field-text').boundingBox();
-      const labelBox = await firstRow.locator('.settings-field-label').boundingBox();
+      const nameBox = await firstRow.locator('.plugin-center-text').boundingBox();
+      const labelBox = await firstRow.locator('.plugin-center-name').boundingBox();
       const fontSize = await firstRow
-        .locator('.settings-field-label')
+        .locator('.plugin-center-name')
         .evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
       expect(nameBox).not.toBeNull();
       expect(labelBox).not.toBeNull();
@@ -269,12 +263,6 @@ test('截图：S14 通用组浅深两色 1280/1024', async () => {
         action: async () => {
           if ((await wakeSwitch.getAttribute('aria-checked')) === 'true') await wakeSwitch.click();
           await showWakeLock();
-        },
-      },
-      {
-        name: '插件清单',
-        action: async () => {
-          await page.locator('.settings-plugin-list').scrollIntoViewIfNeeded();
         },
       },
       {
