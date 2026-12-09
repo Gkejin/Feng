@@ -17,7 +17,11 @@
   const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
   // 谷歌搜索 AI 模式：/aimode 会 301 到这里，带上 udm=50 才是 AI 模式页。
   const AI_MODE_NEW = 'https://www.google.com/search?udm=50';
-  const JOB_HASH = '#feng-job';
+  // 开题目页时在地址里写一次性串：#feng-job=<36 进制开页时间>-<32 位随机串>。
+  // page-visible.js 只认这个格式、且只认开页后十分钟内的串，用户在历史、补全、书签里翻出来的旧地址不生效。
+  const JOB_HASH = '#feng-job=';
+  // 串的时效，和 page-visible.js 的 TOKEN_TTL_MS 对上。
+  const JOB_TOKEN_TTL_MS = 10 * 60 * 1000;
   const CONTENT_READY_TIMEOUT_MS = 60000;
   // 回答交回后页面删会话最多等这么久，到点不管删没删完都关标签页。
   // 页面删会话最坏要连着发两条请求、各 15 秒（共 30 秒），等 30 秒会和它撞上，留到 45 秒。
@@ -100,6 +104,79 @@
       });
     } catch (e) {
       /* 读不回来就只认这次运行里开的页 */
+    }
+  }
+
+  /** 开页时现生成的一次性串：token -> tabId。页面脚本认它，关页时删掉，旧串不再发。 */
+  const jobTokens = new Map();
+  const JOB_TOKENS_KEY = 'jobTokens';
+
+  function randomHex32() {
+    const bytes = new Uint8Array(16);
+    const webCrypto =
+      typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function'
+        ? crypto
+        : null;
+    if (webCrypto) webCrypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      const hex = bytes[i].toString(16);
+      out += hex.length === 1 ? '0' + hex : hex;
+    }
+    return out;
+  }
+
+  /** 每件题一个串：<36 进制开页时间>-<32 位随机串>，和 page-visible.js 认的格式对上。 */
+  function makeJobToken() {
+    return Date.now().toString(36) + '-' + randomHex32();
+  }
+
+  /** 把发出去的串写进 storage.session：后台被回收重启还认得出哪些是自己发的。 */
+  function saveJobTokens() {
+    try {
+      const session = chrome.storage && chrome.storage.session;
+      if (!session || !session.set) return;
+      session.set({ [JOB_TOKENS_KEY]: Array.from(jobTokens.keys()) });
+    } catch (e) {
+      /* 存不下就算了，至少这次运行里还认得 */
+    }
+  }
+
+  function addJobToken(token, tabId) {
+    jobTokens.set(token, tabId);
+    saveJobTokens();
+  }
+
+  /** 这页关了：它那个串作废（一次性串只用一次）。 */
+  function forgetJobTokensOfTab(tabId) {
+    let changed = false;
+    for (const entry of Array.from(jobTokens.entries())) {
+      if (entry[1] !== tabId) continue;
+      jobTokens.delete(entry[0]);
+      changed = true;
+    }
+    if (changed) saveJobTokens();
+  }
+
+  /** 后台被回收重启后读回自己发过的串：只并进来，不覆盖这次运行里已经记下的。 */
+  function loadJobTokens() {
+    try {
+      const session = chrome.storage && chrome.storage.session;
+      if (!session || !session.get) return;
+      session.get(JOB_TOKENS_KEY, function (saved) {
+        const list = saved && saved[JOB_TOKENS_KEY];
+        if (!Array.isArray(list)) return;
+        for (const token of list) {
+          if (typeof token !== 'string' || jobTokens.has(token)) continue;
+          // 过期的串（页面脚本也不认了）不再记着，免得越攒越多。
+          const issuedAt = parseInt(token.split('-')[0], 36);
+          if (!isFinite(issuedAt) || Date.now() - issuedAt > JOB_TOKEN_TTL_MS) continue;
+          jobTokens.set(token, null);
+        }
+      });
+    } catch (e) {
+      /* 读不回来就只认这次运行里发的串 */
     }
   }
 
@@ -193,6 +270,7 @@
     if (id !== undefined && id !== null) postTrace(id, '关页', '');
     if (tabId === null || tabId === undefined) return;
     forgetOwnTab(tabId);
+    forgetJobTokensOfTab(tabId);
     try {
       chrome.tabs.remove(tabId);
     } catch (e) {
@@ -272,15 +350,18 @@
 
   /** 每件题开一个新标签页（后台，不抢焦点），就绪后把这件交过去，一件一页。 */
   function dispatchAsk(job) {
-    // 带 #feng-job：页面脚本 page-visible.js 只认这个标记，让后台题目页当自己可见，用户自己开的页不受影响。
-    const url = (job.site === 'search' ? AI_MODE_NEW : GEMINI_NEW_CHAT) + JOB_HASH;
+    // 带一次性串：page-visible.js 只认 #feng-job=<开页时间>-<随机串> 这个格式、且只认刚开出来的页，
+    // 用户自己开的页（历史、补全、书签里带过 feng-job 的旧地址）不受影响。
+    const token = makeJobToken();
+    const url = (job.site === 'search' ? AI_MODE_NEW : GEMINI_NEW_CHAT) + JOB_HASH + token;
     chrome.tabs.create({ url: url, active: false }, function (tab) {
       if (chrome.runtime.lastError || !tab || !tab.id) {
         postError(job.id, 'no-page:create-failed');
         return;
       }
-      // 先记下这页是本扩展开的：关浏览器时只认这些编号。
+      // 先记下这页是本扩展开的：关浏览器时只认这些编号。串一并记下，关页时作废。
       addOwnTab(tab.id);
+      addJobToken(token, tab.id);
       const cur = asks.get(String(job.id));
       if (!cur) {
         closeTab(tab.id, job.id);
@@ -369,6 +450,7 @@
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
     forgetOwnTab(tabId);
+    forgetJobTokensOfTab(tabId);
     for (const [id, ask] of asks) {
       if (ask.tabId !== tabId) continue;
       if (ask.cleaning) {
@@ -532,6 +614,7 @@
     asks.clear();
     for (const tabId of tabIds) {
       forgetOwnTab(tabId);
+      forgetJobTokensOfTab(tabId);
       try {
         chrome.tabs.remove(tabId);
       } catch (e) {
@@ -690,7 +773,8 @@
   } else {
     setStatus('unpaired', '没找到 src/bootstrap.js 里的配对信息');
   }
-  // 后台被回收重启时先把上次记下的自己开的页读回来，再连连接器。
+  // 后台被回收重启时先把上次记下的自己开的页和发出去的串读回来，再连连接器。
   loadOwnTabs();
+  loadJobTokens();
   startBridge();
 })();

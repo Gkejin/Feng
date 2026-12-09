@@ -1,7 +1,7 @@
 /*
  * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器（只关本扩展自己开的页）、
  * 自己开的页记进 storage.session（后台被回收重启后还认得）、换新代码垫的页算自己开的、
- * 用完删会话的收尾（每种结局都报 cleanup-done）、题目页带 #feng-job、断线丢题。
+ * 用完删会话的收尾（每种结局都报 cleanup-done）、题目页带一次性串、断线丢题。
  * chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
  */
 import { readFileSync } from 'node:fs';
@@ -130,6 +130,9 @@ function loadWorker(opts = {}) {
     /** storage.session 里记下的自己开的页：后台重启后靠它认回。 */
     ownTabsInStorage: () =>
       Array.isArray(sessionStore.ownTabIds) ? [...sessionStore.ownTabIds] : [],
+    /** storage.session 里记下的题目页一次性串：关页时作废。 */
+    jobTokensInStorage: () =>
+      Array.isArray(sessionStore.jobTokens) ? [...sessionStore.jobTokens] : [],
     setWindows(next) {
       windows = next;
     },
@@ -203,16 +206,40 @@ describe('Gemini service worker：题目页和用完删会话', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('题目页地址带 #feng-job（页面脚本只认它），Gemini 和谷歌搜索都带', async () => {
+  it('题目页地址带一次性串（页面脚本只认这个格式），每件题一个新串、带开页时间', async () => {
     const h = await ready({ build: '1.0.0.9' });
     h.fromBridge({ type: 'ask', id: 'g-1', prompt: '问一句' });
     h.fromBridge({ type: 'ask', id: 's-1', prompt: '搜一句', site: 'search' });
     await settle();
-    expect(h.created.map((c) => c.url)).toEqual([
-      'https://gemini.google.com/app#feng-job',
-      'https://www.google.com/search?udm=50#feng-job',
-    ]);
+    const urls = h.created.map((c) => c.url);
+    expect(urls).toHaveLength(2);
+    expect(urls[0].startsWith('https://gemini.google.com/app#feng-job=')).toBe(true);
+    expect(urls[1].startsWith('https://www.google.com/search?udm=50#feng-job=')).toBe(true);
+    const tokenOf = (url) => {
+      const matched = /#feng-job=([0-9a-z]+-[0-9a-f]{32})$/.exec(url);
+      expect(matched).not.toBeNull();
+      return matched[1];
+    };
+    const tokens = urls.map(tokenOf);
+    // 一次性：两件题不是同一个串。
+    expect(tokens[0]).not.toBe(tokens[1]);
+    for (const token of tokens) {
+      // 串头是开页时间，页面脚本按它判时效（十分钟内才认）。
+      const issuedAt = parseInt(token.split('-')[0], 36);
+      expect(Math.abs(Date.now() - issuedAt)).toBeLessThan(60 * 1000);
+    }
     expect(h.created.every((c) => c.active === false)).toBe(true);
+    // 发出去的串记在后台（storage.session）：页面脚本认的是后台现发的串。
+    expect(h.jobTokensInStorage().slice().sort()).toEqual(tokens.slice().sort());
+  });
+
+  it('题目页关了：那个一次性串作废，不留在后台', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'g-1', prompt: '问一句' });
+    await settle();
+    expect(h.jobTokensInStorage()).toHaveLength(1);
+    h.tabClosed(42);
+    expect(h.jobTokensInStorage()).toEqual([]);
   });
 
   it('要删会话：回答先交回，标签页留着等页面删完；页面报删完再关页，结果转给连接器', async () => {

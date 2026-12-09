@@ -1,6 +1,7 @@
 /*
  * 风 · Gemini 助手两个小页面脚本的单测：
- * page-visible.js —— 只在风的题目页（#feng-job）里让页面当自己可见、隐藏时动画和空闲回调用定时器顶上；
+ * page-visible.js —— 只在风开的题目页（#feng-job=<开页时间>-<一次性串>，十分钟内有效）里让页面当自己可见、
+ * 隐藏时动画和空闲回调用定时器顶上；只生效一次，转回可见或页面卸载时把兜底定时器清掉；
  * reload.js —— 换新代码页：每个版本只重载一次，只剩它一页时先垫空白页。
  */
 import { readFileSync } from 'node:fs';
@@ -10,8 +11,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const VISIBLE_CODE = readFileSync(new URL('./page-visible.js', import.meta.url), 'utf8');
 const RELOAD_CODE = readFileSync(new URL('./reload.js', import.meta.url), 'utf8');
 
-/** 假页面：document 真隐藏；原生 requestAnimationFrame / requestIdleCallback 只记调用、不执行。 */
-function loadVisible(hash) {
+// 一个固定的「现在」：时效按它算，别跟着真实时间漂。
+const NOW = 1765000000000;
+const TOKEN_HEX = 'a'.repeat(32);
+
+/** 后台开页时写进地址的一次性串：<36 进制开页时间>-<32 位十六进制随机串>。 */
+function jobHash(issuedAt) {
+  return '#feng-job=' + issuedAt.toString(36) + '-' + TOKEN_HEX;
+}
+
+/**
+ * 假页面：document 真隐藏；原生 requestAnimationFrame / requestIdleCallback 只记调用、不执行。
+ * run() 在同一个页面上再跑一遍脚本，用来模拟扩展重载后脚本再注入一次。
+ */
+function makePage(hash, opts = {}) {
   class Document {}
   Object.defineProperty(Document.prototype, 'hidden', {
     configurable: true,
@@ -29,7 +42,7 @@ function loadVisible(hash) {
     return false;
   };
   const document = new Document();
-  document.reallyHidden = true;
+  document.reallyHidden = opts.reallyHidden ?? true;
   const attrs = {};
   document.documentElement = {
     setAttribute: (k, v) => {
@@ -39,7 +52,13 @@ function loadVisible(hash) {
   };
   const captured = [];
   document.addEventListener = (type, fn, capture) => captured.push({ type, fn, capture });
+  const windowListeners = [];
   const native = { raf: [], idle: [] };
+  // 每次 setTimeout 要等多少毫秒：看兜底多久轮一次。
+  const delays = [];
+  // 回调里抛的错只该进 console.error，不该变成页面级错误。
+  const errors = [];
+  const clock = { now: opts.now ?? NOW };
   const window = {
     requestAnimationFrame: (cb) => {
       native.raf.push(cb);
@@ -51,6 +70,7 @@ function loadVisible(hash) {
       return 9;
     },
     cancelIdleCallback: () => undefined,
+    addEventListener: (type, fn) => windowListeners.push({ type, fn }),
   };
   const context = {
     Document,
@@ -61,30 +81,66 @@ function loadVisible(hash) {
     Object,
     String,
     Math,
-    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    Date: { now: () => clock.now },
+    setTimeout: (fn, ms) => {
+      delays.push(ms);
+      return globalThis.setTimeout(fn, ms);
+    },
     clearTimeout: (id) => globalThis.clearTimeout(id),
-    performance: { now: () => 1000 },
+    performance: { now: () => clock.now },
+    console: { error: (...args) => errors.push(args) },
   };
-  runInNewContext(VISIBLE_CODE, context);
-  return { document, window, native, attrs, captured };
+  const run = () => runInNewContext(VISIBLE_CODE, context);
+  run();
+  return {
+    document,
+    window,
+    native,
+    attrs,
+    captured,
+    windowListeners,
+    delays,
+    errors,
+    clock,
+    run,
+  };
 }
 
 describe('page-visible.js：题目页当作可见', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('不是风的题目页（地址不带 #feng-job）：什么都不改', () => {
-    const p = loadVisible('');
+  it('不是风的题目页（地址不带串）：什么都不改', () => {
+    const p = makePage('');
     expect(p.document.visibilityState).toBe('hidden');
     expect(p.document.hidden).toBe(true);
     expect(p.document.hasFocus()).toBe(false);
     expect(p.attrs['data-feng-visible']).toBeUndefined();
-    p.window.requestAnimationFrame(() => undefined);
+    expect(p.window.requestAnimationFrame(() => undefined)).toBe(7);
     expect(p.native.raf).toHaveLength(1);
   });
 
-  it('题目页：读到的一直是可见、有焦点，留下生效记号，拦住「切到后台」的通知', () => {
-    const p = loadVisible('#feng-job');
+  it('只有旧的 #feng-job、没有一次性串：不生效', () => {
+    const p = makePage('#feng-job');
+    expect(p.document.visibilityState).toBe('hidden');
+    expect(p.document.hidden).toBe(true);
+    expect(p.attrs['data-feng-visible']).toBeUndefined();
+    expect(p.window.requestAnimationFrame(() => undefined)).toBe(7);
+    expect(p.native.raf).toHaveLength(1);
+  });
+
+  it('串过时了（历史、补全、书签里翻出来的旧地址）：不生效', () => {
+    const p = makePage(jobHash(NOW - 11 * 60 * 1000), { now: NOW });
+    expect(p.document.visibilityState).toBe('hidden');
+    expect(p.document.hidden).toBe(true);
+    expect(p.document.hasFocus()).toBe(false);
+    expect(p.attrs['data-feng-visible']).toBeUndefined();
+    expect(p.window.requestAnimationFrame(() => undefined)).toBe(7);
+    expect(p.native.raf).toHaveLength(1);
+  });
+
+  it('刚开的题目页：读到的一直是可见、有焦点，留下生效记号，拦住「切到后台」的通知', () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
     expect(p.document.visibilityState).toBe('visible');
     expect(p.document.hidden).toBe(false);
     expect(p.document.hasFocus()).toBe(true);
@@ -96,18 +152,30 @@ describe('page-visible.js：题目页当作可见', () => {
     expect(event.stopImmediatePropagation).toHaveBeenCalled();
   });
 
-  it('真隐藏时动画回调和空闲回调改用定时器跑，取消也管用；真可见时交回浏览器自己的', async () => {
-    const p = loadVisible('#feng-job');
+  it('扩展重载后脚本再跑一遍：只生效一次，兜底仍然管用', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
+    p.run();
+    expect(p.attrs['data-feng-visible']).toBe('1');
+    // 只装一次：监听没有重复挂上。
+    expect(p.captured.filter((c) => c.type === 'visibilitychange')).toHaveLength(1);
+    expect(p.windowListeners).toHaveLength(1);
+    const frames = [];
+    const id = p.window.requestAnimationFrame((t) => frames.push(t));
+    expect(id).toBeLessThan(0);
+    expect(p.native.raf).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(frames).toEqual([NOW]);
+  });
+
+  it('真隐藏时动画回调改用定时器跑，取消也管用；真可见时交回浏览器自己的', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
     const frames = [];
     const id = p.window.requestAnimationFrame((t) => frames.push(t));
     expect(id).toBeLessThan(0);
     const cancelled = p.window.requestAnimationFrame(() => frames.push('不该跑'));
     p.window.cancelAnimationFrame(cancelled);
-    const idle = [];
-    p.window.requestIdleCallback((deadline) => idle.push(deadline.didTimeout));
     await vi.advanceTimersByTimeAsync(20);
-    expect(frames).toEqual([1000]);
-    expect(idle).toEqual([false]);
+    expect(frames).toEqual([NOW]);
     expect(p.native.raf).toHaveLength(0);
 
     p.document.reallyHidden = false;
@@ -115,6 +183,60 @@ describe('page-visible.js：题目页当作可见', () => {
     expect(p.window.requestIdleCallback(() => undefined)).toBe(9);
     expect(p.native.raf).toHaveLength(1);
     expect(p.native.idle).toHaveLength(1);
+  });
+
+  it('空闲回调不再 1 毫秒一轮：余量按真跑掉的时间报，用完报 0', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
+    const seen = [];
+    p.window.requestIdleCallback((deadline) => {
+      seen.push({ didTimeout: deadline.didTimeout, left: deadline.timeRemaining() });
+      p.clock.now += 30;
+      seen.push({ left: deadline.timeRemaining() });
+      p.clock.now += 30;
+      seen.push({ left: deadline.timeRemaining() });
+    });
+    expect(p.delays).toEqual([50]);
+    await vi.advanceTimersByTimeAsync(40);
+    expect(seen).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(seen).toEqual([{ didTimeout: false, left: 50 }, { left: 20 }, { left: 0 }]);
+  });
+
+  it('回调报错只进 console.error，不重抛成页面级错误', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
+    p.window.requestAnimationFrame(() => {
+      throw new Error('帧里报错');
+    });
+    p.window.requestIdleCallback(() => {
+      throw new Error('空闲里报错');
+    });
+    await vi.advanceTimersByTimeAsync(80);
+    expect(p.errors.map((e) => e[1].message)).toEqual(['帧里报错', '空闲里报错']);
+  });
+
+  it('转回可见：清掉还在排队的兜底定时器', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
+    const frames = [];
+    p.window.requestAnimationFrame(() => frames.push('不该跑'));
+    const idle = [];
+    p.window.requestIdleCallback(() => idle.push('不该跑'));
+    p.document.reallyHidden = false;
+    const guard = p.captured.find((c) => c.type === 'visibilitychange');
+    guard.fn({ stopImmediatePropagation: vi.fn() });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames).toEqual([]);
+    expect(idle).toEqual([]);
+    expect(p.window.requestAnimationFrame(() => undefined)).toBe(7);
+  });
+
+  it('页面卸载（pagehide）：清掉还在排队的兜底定时器', async () => {
+    const p = makePage(jobHash(NOW), { now: NOW });
+    const frames = [];
+    p.window.requestAnimationFrame(() => frames.push('不该跑'));
+    const hide = p.windowListeners.find((l) => l.type === 'pagehide');
+    hide.fn();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(frames).toEqual([]);
   });
 });
 
