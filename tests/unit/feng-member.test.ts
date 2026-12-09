@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 interface FengLaunch {
   command: string;
@@ -64,6 +64,19 @@ afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/**
+ * 群消息的派活是火后不管（`void tryDispatch`）：命令一回来不代表会话已经起了。
+ * 按会话编号找这一件的 start 事件，等它到了再断言，不靠固定等待。
+ */
+function startEventOf(harness: { events: HarnessEvent[] }, sessionId: string) {
+  return harness.events.find(
+    (item) =>
+      item.event === 'acp/command' &&
+      item.payload['op'] === 'start' &&
+      item.payload['sessionId'] === sessionId,
+  );
+}
 
 function makeHarness(extra: Record<string, unknown> = {}) {
   const listeners = new Map<string, HarnessHandler[]>();
@@ -263,16 +276,16 @@ describe('风成员启动参数', () => {
       text: '@风 风起不来了，帮我看看',
       members: [{ id: 'feng', name: '风' }],
     });
-    expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toMatchObject({
-      FENG_MODEL_ID: 'butler-model',
-    });
-    const start = harness.events.find(
-      (item) => item.event === 'acp/command' && item.payload['op'] === 'start',
-    );
-    const servers = start?.payload['mcpServers'] as { env: Record<string, string> }[];
-    expect(servers[0]?.env).toMatchObject({
-      FENG_BUTLER_TOOLS: '1',
-      FENG_CONVERSATION_ID: 'c-butler',
+    await vi.waitFor(() => {
+      const start = startEventOf(harness, 'c-butler-feng');
+      const servers = start?.payload['mcpServers'] as { env: Record<string, string> }[] | undefined;
+      expect(servers?.[0]?.env).toMatchObject({
+        FENG_BUTLER_TOOLS: '1',
+        FENG_CONVERSATION_ID: 'c-butler',
+      });
+      expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toMatchObject({
+        FENG_MODEL_ID: 'butler-model',
+      });
     });
 
     delete launches['butler'];
@@ -283,8 +296,11 @@ describe('风成员启动参数', () => {
       text: '@风 再看看',
       members: [{ id: 'feng', name: '风' }],
     });
-    expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toMatchObject({
-      FENG_MODEL_ID: 'feng-model',
+    await vi.waitFor(() => {
+      expect(startEventOf(harness, 'c-butler-2-feng')).toBeDefined();
+      expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toMatchObject({
+        FENG_MODEL_ID: 'feng-model',
+      });
     });
   });
 
@@ -313,11 +329,12 @@ describe('风成员启动参数', () => {
       text: '@风 查个资料',
       members: [{ id: 'feng', name: '风' }],
     });
-    expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toBeUndefined();
-    const start = harness.events.find(
-      (item) => item.event === 'acp/command' && item.payload['op'] === 'start',
-    );
-    const servers = start?.payload['mcpServers'] as { env: Record<string, string> }[];
-    expect(servers[0]?.env['FENG_BUTLER_TOOLS']).toBeUndefined();
+    await vi.waitFor(() => {
+      const start = startEventOf(harness, 'c-work-feng');
+      expect(start).toBeDefined();
+      const servers = start?.payload['mcpServers'] as { env: Record<string, string> }[] | undefined;
+      expect(servers?.[0]?.env['FENG_BUTLER_TOOLS']).toBeUndefined();
+      expect((sharedRegistry.resolveLaunch('feng') as FengLaunch).env).toBeUndefined();
+    });
   });
 });
