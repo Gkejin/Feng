@@ -25,10 +25,10 @@
       "commit": "06411d6f392d"
     },
     "tests/e2e/chat-default-target.spec.ts": {
-      "result": "没过",
-      "fingerprint": "97af7ede317ca3dd",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "681834d11c049f51",
+      "at": "2026-12-09T22:19:53.507Z",
+      "commit": "170d444f7f94"
     },
     "tests/e2e/chat-entries.spec.ts": {
       "result": "过",
