@@ -46,3 +46,10 @@ export function checkpointStateLabel(
   if (expired) return '已过撤回期限';
   return '可回到这个点 · 需审批';
 }
+
+/** 等待批准那一行和「已发出」提示条上的按钮：直达那张审批卡。 */
+export const GO_APPROVE = '去批准';
+
+/** 点「去批准」时任务中心没装或没开着。 */
+export const GO_APPROVE_FAILED =
+  '没能打开审批卡：任务中心插件关着。到设置「插件」里打开它后再试，或在顶栏「待批准」里找这张卡';

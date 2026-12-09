@@ -9,16 +9,13 @@ import {
   type WorktreeUndoPreview,
 } from '@feng/contracts';
 import {
-  APPROVALS,
   createStore,
-  EMPTY_APPROVALS_STORE,
   EMPTY_WORKSPACE_STORE,
   groupsCommand,
   memberDisplayName,
   memoryCommand,
   messageOf,
   onPluginEvent,
-  pendingCards,
   serviceRef,
   useFocusTarget,
   useMemberLook,
@@ -39,15 +36,19 @@ import { DETAIL_LOADING, detailFromState, type DetailView } from './line-diff';
 import { msUntilNextDeadline } from './undo-clock';
 import {
   CHECKPOINT_SENT_NOTICE,
+  GO_APPROVE,
+  GO_APPROVE_FAILED,
   UNDO_AWAITING,
   UNDO_SENT_NOTICE,
   checkpointStateLabel,
   undoStateLabel,
 } from './undo-copy';
 import { matchesFilters, NOT_IN_RECENT, undoFocusPlan } from './undo-focus';
+import { closeUndoCenter } from './UndoCenterDialog';
 import {
   finishedKind,
   isAwaitingApproval,
+  pendingUndoApproval,
   releaseKind,
   withoutSent,
   withSent,
@@ -59,6 +60,13 @@ import './undo-center.css';
 interface CenterTitles {
   readonly center: { readonly tasks: readonly { readonly id: string; readonly title: string }[] };
 }
+/**
+ * 任务中心对外的口子（t1694）：按审批卡编号定位那张卡，没对话号的在任务中心「等你处理」里就地展开。
+ * 只照名字和形状取，不引任务中心的代码；任务中心没装时取到 undefined。
+ */
+const OPEN_APPROVAL = serviceRef<{ readonly open: (approvalId: string) => boolean }>(
+  'task-board.open-approval',
+);
 const TASK_BOARD = serviceRef<{ readonly store: StoreApi<CenterTitles> }>('task-board.usage');
 const EMPTY_TASK_BOARD = createStore<CenterTitles>(() => ({ center: { tasks: [] } }));
 
@@ -189,18 +197,40 @@ function UndoDiff({
   );
 }
 
+/** 等待批准那一行后面的「去批准」：状态里还没带上审批卡编号时不出。 */
+function GoApprove({
+  approvalId,
+  onOpen,
+  testId,
+}: {
+  readonly approvalId: string;
+  readonly onOpen: (approvalId: string) => void;
+  readonly testId: string;
+}) {
+  if (approvalId === '') return null;
+  return (
+    <>
+      {' '}
+      <button
+        className="link-btn"
+        type="button"
+        data-testid={testId}
+        onClick={() => onOpen(approvalId)}
+      >
+        {GO_APPROVE}
+      </button>
+    </>
+  );
+}
+
 export function UndoCenter() {
   const workspace = useService(WORKSPACE);
   const data = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE);
   const look = useMemberLook(workspace);
   const taskBoard = useService(TASK_BOARD);
   const centerTasks = useStore(taskBoard?.store ?? EMPTY_TASK_BOARD, (board) => board.center.tasks);
-  // 撤回发出后到有结果之前算「等待批准」：以审批队列里还没定的卡为准，卡进队列前的那一小段界面自己记着。
-  const approvals = useService(APPROVALS);
-  const approvalCards = pendingCards(useStore(approvals?.store ?? EMPTY_APPROVALS_STORE));
+  const openApproval = useService(OPEN_APPROVAL);
   const [sentUndo, setSentUndo] = useState<ReadonlySet<string>>(() => new Set());
-  const awaiting = (kind: UndoKind, id: string): boolean =>
-    isAwaitingApproval(sentUndo, approvalCards, kind, id);
   const [memory, setMemory] = useState<readonly MemoryUndoItem[]>([]);
   const [worktreeRows, setWorktreeRows] = useState<readonly WorktreeRecord[]>([]);
   const [worktreeUndo, setWorktreeUndo] = useState<readonly WorktreeUndoItem[]>([]);
@@ -212,6 +242,17 @@ export function UndoCenter() {
   );
   // 恢复点也一页只推 200 个：总数比已翻出来的多，列表底写「还有 N 个更早的恢复点」。
   const [checkpointTotal, setCheckpointTotal] = useState(0);
+  // 撤回发出后到有结果之前算「等待批准」：以状态里的 pendingApprovalId 为准，带上编号前那一小段界面自己记着。
+  const pendingItem = (kind: UndoKind, id: string) =>
+    kind === 'write'
+      ? worktreeUndo.find((item) => item.id === id)
+      : worktreeCheckpoints.find((item) => item.id === id);
+  const awaiting = (kind: UndoKind, id: string): boolean =>
+    isAwaitingApproval(sentUndo, pendingItem(kind, id), kind, id);
+  const approvalOf = (kind: UndoKind, id: string): string =>
+    pendingUndoApproval(pendingItem(kind, id));
+  // 「已发出」提示条对的是哪一条：状态带上审批卡编号后，提示条上出「去批准」。
+  const [sentTarget, setSentTarget] = useState<{ kind: UndoKind; id: string } | null>(null);
   const [loadingOlderCheckpoints, setLoadingOlderCheckpoints] = useState(false);
   const [undoPreview, setUndoPreview] = useState<WorktreeUndoPreview | null>(null);
   // 「预览回到这里」同一时间只开一条：记着开的是哪条，回包的预览编号对上才在那条下面展开。
@@ -349,6 +390,17 @@ export function UndoCenter() {
     }
   };
 
+  /** 「去批准」：叫任务中心定位那张审批卡，打开了就收起撤回中心，让人看得到卡。 */
+  const goApprove = (approvalId: string): void => {
+    const opened = openApproval?.open(approvalId) === true;
+    if (opened) closeUndoCenter();
+    else setError(GO_APPROVE_FAILED);
+  };
+  const sentApproval =
+    sentTarget !== null && (notice === UNDO_SENT_NOTICE || notice === CHECKPOINT_SENT_NOTICE)
+      ? approvalOf(sentTarget.kind, sentTarget.id)
+      : '';
+
   const undoWorktree = async (item: WorktreeUndoItem): Promise<void> => {
     setBusy(item.id);
     setError('');
@@ -358,6 +410,7 @@ export function UndoCenter() {
       await worktreesCommand({ op: 'undoWrite', id: item.id });
       setConfirming('');
       setNotice(UNDO_SENT_NOTICE);
+      setSentTarget({ kind: 'write', id: item.id });
       await refresh();
     } catch (failure: unknown) {
       setSentUndo((sent) => withoutSent(sent, 'write', item.id));
@@ -456,6 +509,9 @@ export function UndoCenter() {
         expectedCurrentTree: preview.expectedCurrentTree,
       });
       setNotice(preview.requiresApproval ? CHECKPOINT_SENT_NOTICE : '已发出，马上回到这个恢复点');
+      setSentTarget(
+        preview.requiresApproval ? { kind: 'checkpoint', id: preview.checkpointId } : null,
+      );
       closePreview();
       await refresh();
     } catch (failure: unknown) {
@@ -583,6 +639,19 @@ export function UndoCenter() {
       {notice !== '' ? (
         <p className="undo-notice" role="status">
           {notice}
+          {sentApproval === '' ? null : (
+            <>
+              {' '}
+              <button
+                className="link-btn"
+                type="button"
+                data-testid="undo-notice-go-approve"
+                onClick={() => goApprove(sentApproval)}
+              >
+                {GO_APPROVE}
+              </button>
+            </>
+          )}
         </p>
       ) : null}
       <div className="undo-filters" aria-label="筛选工作副本改动和恢复点">
@@ -705,6 +774,11 @@ export function UndoCenter() {
                 {waiting ? (
                   <span className="undo-awaiting" data-testid="worktree-undo-awaiting">
                     {UNDO_AWAITING}
+                    <GoApprove
+                      approvalId={approvalOf('write', item.id)}
+                      onOpen={goApprove}
+                      testId="worktree-undo-go-approve"
+                    />
                   </span>
                 ) : (
                   <span className={canUndo ? 'undo-risk' : 'undo-muted'}>
@@ -822,6 +896,11 @@ export function UndoCenter() {
                             data-testid="worktree-checkpoint-awaiting"
                           >
                             {UNDO_AWAITING}
+                            <GoApprove
+                              approvalId={approvalOf('checkpoint', item.id)}
+                              onOpen={goApprove}
+                              testId="worktree-checkpoint-go-approve"
+                            />
                           </span>
                         ) : (
                           <span className={canUndo ? 'undo-risk' : 'undo-muted'}>

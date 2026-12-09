@@ -8,36 +8,36 @@ import {
   withSent,
 } from './undo-pending';
 
-const card = (approvalId: string, status = 'pending') => ({ approvalId, status });
-
 describe('撤回发出后到有结果之前算「等待批准」', () => {
-  it('审批队列里有这条撤回还没定的卡，就算在等，并能拿到卡的编号', () => {
-    const cards = [card('wt-undo-u1-abc'), card('wt-checkpoint-c1-xyz')];
-    expect(pendingUndoApproval(cards, 'write', 'u1')).toBe('wt-undo-u1-abc');
-    expect(pendingUndoApproval(cards, 'checkpoint', 'c1')).toBe('wt-checkpoint-c1-xyz');
-    expect(isAwaitingApproval(new Set(), cards, 'write', 'u1')).toBe(true);
+  it('状态里带 pendingApprovalId 就算在等，「去批准」用这个编号', () => {
+    const item = { pendingApprovalId: 'wt-undo-u1-abc' };
+    expect(pendingUndoApproval(item)).toBe('wt-undo-u1-abc');
+    expect(isAwaitingApproval(new Set(), item, 'write', 'u1')).toBe(true);
   });
 
-  it('编号只是前缀相近的别条、已经定了的卡都不算', () => {
-    const cards = [card('wt-undo-u10-abc'), card('wt-undo-u1-old', 'rejected')];
-    expect(pendingUndoApproval(cards, 'write', 'u1')).toBe('');
-    expect(isAwaitingApproval(new Set(), cards, 'write', 'u1')).toBe(false);
-    expect(pendingUndoApproval(cards, 'checkpoint', 'u10')).toBe('');
+  it('没带编号、带空串或找不到这一条，就不在等，也不出「去批准」', () => {
+    expect(pendingUndoApproval({})).toBe('');
+    expect(pendingUndoApproval({ pendingApprovalId: ' ' })).toBe('');
+    expect(pendingUndoApproval(undefined)).toBe('');
+    expect(isAwaitingApproval(new Set(), {}, 'write', 'u1')).toBe(false);
   });
 
-  it('刚点了确认、卡还没进队列时也算在等；同一个编号的恢复点不受牵连', () => {
+  it('刚点了确认、状态还没带上编号时也算在等，但没有编号不能去批准；同一个编号的恢复点不受牵连', () => {
     const sent = withSent(new Set(), 'write', 'u1');
-    expect(isAwaitingApproval(sent, [], 'write', 'u1')).toBe(true);
-    expect(isAwaitingApproval(sent, [], 'checkpoint', 'u1')).toBe(false);
-    expect(isAwaitingApproval(withoutSent(sent, 'write', 'u1'), [], 'write', 'u1')).toBe(false);
+    expect(isAwaitingApproval(sent, {}, 'write', 'u1')).toBe(true);
+    expect(pendingUndoApproval({})).toBe('');
+    expect(isAwaitingApproval(sent, {}, 'checkpoint', 'u1')).toBe(false);
+    expect(isAwaitingApproval(withoutSent(sent, 'write', 'u1'), {}, 'write', 'u1')).toBe(false);
   });
 
-  it('这一类撤回回了结果就放开界面记的；队列里还没定的卡照旧算在等', () => {
+  it('这一类撤回回了结果就放开界面记的；状态里还带编号的照旧算在等', () => {
     const sent = withSent(withSent(new Set(), 'write', 'u1'), 'checkpoint', 'c1');
     const released = releaseKind(sent, 'write');
-    expect(isAwaitingApproval(released, [], 'write', 'u1')).toBe(false);
-    expect(isAwaitingApproval(released, [], 'checkpoint', 'c1')).toBe(true);
-    expect(isAwaitingApproval(released, [card('wt-undo-u1-a')], 'write', 'u1')).toBe(true);
+    expect(isAwaitingApproval(released, {}, 'write', 'u1')).toBe(false);
+    expect(isAwaitingApproval(released, {}, 'checkpoint', 'c1')).toBe(true);
+    expect(isAwaitingApproval(released, { pendingApprovalId: 'wt-undo-u1-a' }, 'write', 'u1')).toBe(
+      true,
+    );
   });
 
   it('只有撤回和回到恢复点的结果才算这两类有结果', () => {
