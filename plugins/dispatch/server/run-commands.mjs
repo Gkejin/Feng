@@ -224,20 +224,16 @@ export function createRunCommands(shared) {
   async function dispatchTask(payload) {
     if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     const record = isRecord(payload) ? payload : {};
-    const taskId = str(record['taskId'], `task-${Date.now()}`);
-    const sessionId = str(record['sessionId'], `m9-${taskId}`);
     // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
+    // 当场退回给调用方报错，不入队、不记任务中心、不起会话：标题都看不出要做什么，记一件失败的活没意义。
     const titleProblem = titleProblemOf(record['title']);
     if (titleProblem !== '') {
-      return dispatchNotSent({
-        record,
-        taskId,
-        sessionId,
-        memberId: str(record['memberId']),
-        kind: 'tone_blocked',
-        reason: titleProblem,
-      });
+      shared.notices.emitNotice('tone_blocked', titleProblem);
+      shared.stateEmit.emitState();
+      return;
     }
+    const taskId = str(record['taskId'], `task-${Date.now()}`);
+    const sessionId = str(record['sessionId'], `m9-${taskId}`);
     // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
     const cardFieldProblem = shared.planStart.centerCardFieldProblemOf({ taskId, sessionId });
     if (cardFieldProblem !== '') {
