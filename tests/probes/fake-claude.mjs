@@ -1,4 +1,4 @@
-/* global process, fetch */
+/* global process, fetch, setTimeout */
 /**
  * 测试用的假 claude：只学官方 claude 无界面模式（-p，一行一个 JSON）的收发，不连任何模型。
  * 每轮按用户那句话做事：
@@ -84,6 +84,8 @@ async function handle(line) {
       parent_tool_use_id: null,
       message: { content: [{ type: 'text', text: '开始跑了' }], usage },
     });
+    // 兜底：最多 60 秒自己退出，免得没人收拾时永远留在后台。
+    setTimeout(() => process.exit(0), 60_000).unref?.();
     return;
   }
   if (said.includes('出错')) {
