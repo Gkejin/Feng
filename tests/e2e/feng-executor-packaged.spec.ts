@@ -81,6 +81,10 @@ test('打出来的包里风执行器能起：家在数据文件夹、补了默�
     ]);
   } finally {
     child.stdin.end();
+    // 关了标准输入 2 秒还没退，就强杀，不留后台代理
+    const killer = setTimeout(() => child.kill(), 2_000);
+    child.once('exit', () => clearTimeout(killer));
+    if (child.exitCode !== null) clearTimeout(killer);
   }
   expect(answers.find((item) => item.id === 1)?.result, stderr).toMatchObject({
     protocolVersion: 1,
