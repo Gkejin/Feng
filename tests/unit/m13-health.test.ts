@@ -394,6 +394,15 @@ describe('M13 体检插件', () => {
         },
       }),
     });
+    // 这次体检要查的成员名册：只报还在用的成员，停用的 Qoder、CodeBuddy、DSH 不在名册里。
+    plugin.listeners.get('member-registry/state')?.({
+      type: 'member-registry/state',
+      pluginId: 'member-registry',
+      members: [
+        { id: 'claude', label: 'Claude Code' },
+        { id: 'codex', label: 'Codex' },
+      ],
+    });
     const service = plugin.provided.get(HEALTH_SERVICE_NAME);
     if (service === undefined) {
       throw new Error(`没登记 ${HEALTH_SERVICE_NAME} 服务`);

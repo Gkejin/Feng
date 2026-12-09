@@ -10,6 +10,7 @@ import {
   HEALTH_PROGRESS_EVENT,
   HEALTH_REPORT_EVENT,
   HEALTH_SERVICE_NAME,
+  memberCommandsOf,
   RUN_HEALTH_CHECK_OP,
   runHealthCheck,
 } from '../check.mjs';
@@ -64,8 +65,17 @@ function controlledHealthFs(ctx) {
   return readonlyAllow.length === 0 ? ctx.fs() : ctx.fs({ readonlyAllow });
 }
 
+/**
+ * 预热要探的命令：这次体检要查的成员（成员名册里的）在体检表里的命令，外加 Git。
+ * Git 不是成员、表里没有，单独补上；成员命令按名册取，名册里没有的成员
+ * （Qoder、CodeBuddy、DSH 已从名册拿掉）照旧不找，名册里加新成员不会再漏。
+ */
+export function prewarmCommands(members = []) {
+  return [...memberCommandsOf(members), 'git'];
+}
+
 /** 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 */
-async function prewarmInstallDirectories(fs, env) {
+export async function prewarmInstallDirectories(fs, env, members = []) {
   const cache = new Map();
   const fileCache = new Map();
   if (fs === null || typeof fs.list !== 'function') {
@@ -104,8 +114,8 @@ async function prewarmInstallDirectories(fs, env) {
     }),
   );
   if (typeof fs.exists === 'function') {
-    // 只为还在用的成员命令和 Git 预热；Qoder、CodeBuddy、DSH 已停用，不再找。
-    const commands = ['claude', 'codex', 'git'];
+    // 预热命令按这次体检要查的成员取（见 prewarmCommands），不写死成员；名册加成员不会再漏。
+    const commands = prewarmCommands(members);
     const extensions = [''];
     for (const ext of (env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';')) {
       const value = ext.trim();
@@ -321,7 +331,11 @@ export default function apply(ctx, resources) {
     async runHealthCheck(overrides = {}) {
       const readEnvironment = overrides.readEnvironment ?? readEnvironmentFromProcess;
       const env = await readEnvironment();
-      const { cache: listCache, fileCache } = await prewarmInstallDirectories(controlledFs, env);
+      const { cache: listCache, fileCache } = await prewarmInstallDirectories(
+        controlledFs,
+        env,
+        members,
+      );
       const dependencies = {
         ...createHealthDependencies({
           fs: controlledFs,

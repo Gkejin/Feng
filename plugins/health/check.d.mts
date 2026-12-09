@@ -140,6 +140,10 @@ export const LEVEL_REQUIRED: 'required';
 export const LEVEL_SUGGESTED: 'suggested';
 export const LEVEL_OPTIONAL: 'optional';
 export const VERSION_TIMEOUT_MS: number;
+/** 成员体检表里全部成员的命令，去重后按表里的先后排列；要「这次要查的成员」的命令用 memberCommandsOf。 */
+export const MEMBER_COMMANDS: readonly string[];
+/** 取一批成员在体检表里的查询命令，去重后按传入先后排列；体检表没收录的成员跳过。 */
+export function memberCommandsOf(members: readonly { readonly id: string }[]): string[];
 export const STATUS_OK: '正常';
 export const STATUS_PROBLEM: '有问题';
 export const STATUS_UNKNOWN: '查不了';

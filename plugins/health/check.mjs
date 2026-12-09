@@ -119,6 +119,33 @@ const HEALTH_TARGETS = {
   },
 };
 
+/**
+ * 取一批成员在体检表里的查询命令，去重后按传入先后排列；体检表没收录的成员跳过。
+ * 预热等只探「这次要查的成员」命令的场合用它，不取整张表，名册里没有的成员不探。
+ */
+export function memberCommandsOf(members) {
+  const commands = [];
+  const add = (command) => {
+    if (typeof command === 'string' && command !== '' && !commands.includes(command)) {
+      commands.push(command);
+    }
+  };
+  for (const member of members) {
+    const id = typeof member === 'string' ? member : member?.id;
+    const target = typeof id === 'string' ? HEALTH_TARGETS[id] : undefined;
+    if (target !== undefined) {
+      add(target.command);
+    }
+  }
+  return commands;
+}
+
+/**
+ * 成员体检表里全部成员的命令清单，去重后按表里的先后排列；不另写一份。
+ * 要「这次要查的成员」的命令用 memberCommandsOf，不从这里取。
+ */
+export const MEMBER_COMMANDS = memberCommandsOf(Object.keys(HEALTH_TARGETS));
+
 /** 规格：必需只有应用本体和数据目录；成员（Marvis 也是）和 Git 建议；管家的模型可选。 */
 const LEVEL_BY_ID = new Map([
   ['app', LEVEL_REQUIRED],
