@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { currentKeyPlatform, shortcutLabel } from './shortcut-label';
 
 const COMPOSER_SELECTOR = '.aui-composer-input';
 
@@ -42,7 +43,7 @@ export function useQuickAskShortcut(): { notice: string; dismiss: () => void } {
 
   const notice =
     blocked !== null && !dismissed
-      ? `快捷键 ${blocked.replace(/\+/g, ' + ')} 被别的软件占用了，暂时不能用它唤出风`
+      ? `快捷键 ${shortcutLabel(blocked, currentKeyPlatform())} 被别的软件占用了，暂时不能用它唤出风`
       : '';
   return { notice, dismiss: () => setDismissed(true) };
 }

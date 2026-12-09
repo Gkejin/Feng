@@ -195,6 +195,13 @@ describe('随手问快捷键', () => {
     expect(currentView().notice).toContain('被别的软件占用');
   });
 
+  it('Electron 写法 CommandOrControl 在 Windows 上念成 Ctrl，不露原样', async () => {
+    mount(fakeApp({ accelerator: 'CommandOrControl+Shift+Space', ok: false }));
+    await settle();
+    expect(currentView().notice).toContain('Ctrl + Shift + Space');
+    expect(currentView().notice).not.toContain('CommandOrControl');
+  });
+
   it('外壳推来注册成功的结果后提示变空', async () => {
     const fake = fakeApp({ accelerator: 'Ctrl+Shift+Space', ok: false });
     mount(fake);
