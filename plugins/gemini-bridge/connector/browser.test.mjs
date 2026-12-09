@@ -30,11 +30,22 @@ function temp() {
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const RELOAD_PAGE = 'chrome-extension://dkfjckffdmlmjhciddfibbopjpnllnmd/src/reload.html';
 
+/** Date.now() 的毫秒换成 Windows 文件时间（1601 年起的 100 纳秒数）的十进制串，和真机 PowerShell 报的一样。 */
+function fileTime(ms = Date.now()) {
+  return String(BigInt(Math.floor(ms)) * 10000n + 116444736000000000n);
+}
+
+/** 这次起的进程的创建时间：比真起的那一刻晚一分钟，免得比时刻时卡在毫秒边界上。 */
+function freshCreated() {
+  return fileTime(Date.now() + 60_000);
+}
+
 /**
- * 假的外部命令：processes 是现在有哪些 chrome.exe（[{ pid, main, created, name }]），
+ * 假的外部命令：processes 是现在有哪些 chrome.exe（[{ pid, main, created, name, other }]），
  * 起 Chrome 时按 afterLaunch 换成新的一批；calls 记下每次调用。
+ * other = 别的 Windows 账户开的；options.failPidQuery = 按进程号查的那条 PowerShell 查不出来。
  */
-function fakeRun(initial, afterLaunch = []) {
+function fakeRun(initial, afterLaunch = [], options = {}) {
   const state = { processes: initial, calls: [] };
   const run = async (file, args) => {
     const script = String(args[args.length - 1] ?? '');
@@ -44,17 +55,25 @@ function fakeRun(initial, afterLaunch = []) {
       return { ok: true, stdout: '' };
     }
     if (script.includes('WScript.Shell')) {
-      state.processes = afterLaunch;
+      state.processes = afterLaunch.map((p) => ({ ...p, created: p.created ?? freshCreated() }));
       return { ok: true, stdout: '' };
     }
     if (script.includes("Name='chrome.exe'")) {
       const lines = state.processes.map(
-        (p) => p.pid + '\t1\t' + (p.main ? '1' : '0') + '\t' + (p.created ?? '133000000000000000'),
+        (p) =>
+          p.pid +
+          '\t1\t' +
+          (p.main ? '1' : '0') +
+          '\t' +
+          (p.created ?? '133000000000000000') +
+          '\t' +
+          (p.other ? '0' : '1'),
       );
       return { ok: true, stdout: lines.join('\r\n') };
     }
     const byPid = /ProcessId=(\d+)/.exec(script);
     if (byPid) {
+      if (options.failPidQuery) return { ok: false, stdout: '' };
       const hit = state.processes.find((p) => String(p.pid) === byPid[1]);
       return {
         ok: true,
@@ -73,7 +92,8 @@ function controller(dir, run, extra = {}) {
     stateDir: dir,
     platform: 'win32',
     env: { GEMINI_CHROME_PATH: CHROME },
-    exists: (path) => path === CHROME,
+    // 标记文件走真磁盘，Chrome 路径按假的装法；exists 是注入进去的那份，单测能整体换掉。
+    exists: (path) => path === CHROME || existsSync(path),
     run,
     wait: async () => undefined,
     ...extra,
@@ -132,11 +152,13 @@ describe('后台开 Chrome：开和关', () => {
   });
 
   it('没在跑：后台起一个，起始页只认本扩展的页，记下主进程号和创建时间', async () => {
+    const rendererCreated = freshCreated();
+    const mainCreated = freshCreated();
     const fake = fakeRun(
       [],
       [
-        { pid: 21, main: false, created: '133111' },
-        { pid: 20, main: true, created: '133222' },
+        { pid: 21, main: false, created: rendererCreated },
+        { pid: 20, main: true, created: mainCreated },
       ],
     );
     const dir = temp();
@@ -145,8 +167,10 @@ describe('后台开 Chrome：开和关', () => {
     const launch = fake.state.calls.find((c) => c.script.includes('WScript.Shell'));
     expect(launch.script).toContain(RELOAD_PAGE);
     const mark = JSON.parse(readFileSync(join(dir, BROWSER_MARK_FILE), 'utf8'));
-    expect(mark).toMatchObject({ pid: 20, created: '133222' });
+    expect(mark).toMatchObject({ pid: 20, created: mainCreated });
     expect(browser.markedSync()).toBe(true);
+    // 写标记走临时文件，收尾不留 .tmp。
+    expect(existsSync(join(dir, BROWSER_MARK_FILE) + '.tmp')).toBe(false);
 
     // 起始页不是本扩展的页（比如别处传进来的网址）：不带。
     const other = fakeRun([], [{ pid: 30, main: true }]);
@@ -192,5 +216,118 @@ describe('后台开 Chrome：开和关', () => {
     const kill = stuck.state.calls.find((c) => c.file === 'taskkill.exe');
     expect(kill.args).toEqual(['/PID', '51', '/T']);
     expect(existsSync(join(dir, BROWSER_MARK_FILE))).toBe(false);
+  });
+});
+
+describe('后台开 Chrome：不认错用户的 Chrome', () => {
+  it('起的那一刻用户正好也开了 Chrome：只认这次新起来的主进程，不记用户的', async () => {
+    // 起之前列表是空的（用户的 Chrome 还没出来），起完先看到用户那个（创建时间早于这次起），再看到风的。
+    const fake = fakeRun(
+      [],
+      [
+        { pid: 11, main: true, created: fileTime(Date.now() - 3_600_000) },
+        { pid: 20, main: true, created: freshCreated() },
+      ],
+    );
+    const dir = temp();
+    expect(await controller(dir, fake.run).ensureOpen()).toEqual({ launched: true });
+    expect(JSON.parse(readFileSync(join(dir, BROWSER_MARK_FILE), 'utf8')).pid).toBe(20);
+
+    // 起完只出来用户那个：一个标记都不写（宁可不关，不误关）。
+    const onlyUser = fakeRun([], [{ pid: 12, main: true, created: fileTime(Date.now() - 60_000) }]);
+    const other = temp();
+    expect(await controller(other, onlyUser.run).ensureOpen()).toEqual({ launched: true });
+    expect(existsSync(join(other, BROWSER_MARK_FILE))).toBe(false);
+  });
+
+  it('起完没找到这次新起的主进程：不写标记', async () => {
+    const fake = fakeRun([], []);
+    const dir = temp();
+    const browser = controller(dir, fake.run);
+    expect(await browser.ensureOpen()).toEqual({ launched: true });
+    expect(existsSync(join(dir, BROWSER_MARK_FILE))).toBe(false);
+    expect(browser.markedSync()).toBe(false);
+  });
+
+  it('别的 Windows 账户开着 Chrome：不算已有，照常起；也不把那个进程记成风起的', async () => {
+    const fake = fakeRun(
+      [{ pid: 11, main: true, other: true }],
+      [
+        { pid: 11, main: true, other: true, created: freshCreated() },
+        { pid: 20, main: true, created: freshCreated() },
+      ],
+    );
+    const dir = temp();
+    expect(await controller(dir, fake.run).ensureOpen()).toEqual({ launched: true });
+    expect(fake.state.calls.some((c) => c.script.includes('WScript.Shell'))).toBe(true);
+    expect(JSON.parse(readFileSync(join(dir, BROWSER_MARK_FILE), 'utf8')).pid).toBe(20);
+  });
+
+  it('创建时间缺了：认不准就不当风起的，不写标记、也不结束进程', async () => {
+    const fake = fakeRun([], [{ pid: 20, main: true, created: '' }]);
+    const dir = temp();
+    expect(await controller(dir, fake.run).ensureOpen()).toEqual({ launched: true });
+    expect(existsSync(join(dir, BROWSER_MARK_FILE))).toBe(false);
+
+    // 老标记里没创建时间：不算风起的，但也不拿它去结束进程。
+    writeFileSync(join(dir, BROWSER_MARK_FILE), JSON.stringify({ pid: 20, created: '' }));
+    const alive = fakeRun([{ pid: 20, main: true, created: '' }]);
+    const browser = controller(dir, alive.run);
+    expect(await browser.isOurs()).toBe(false);
+    // isOurs 顺手把认不准的标记删了：重新放一份，确认关的时候也不拿它去结束进程。
+    writeFileSync(join(dir, BROWSER_MARK_FILE), JSON.stringify({ pid: 20, created: '' }));
+    expect(await browser.ensureClosed()).toBe(true);
+    expect(alive.state.calls.some((c) => c.file === 'taskkill.exe')).toBe(false);
+  });
+
+  it('查不准进程还活没活着：不结束进程，标记留着下次再关', async () => {
+    const dir = temp();
+    const created = fileTime();
+    writeFileSync(join(dir, BROWSER_MARK_FILE), JSON.stringify({ pid: 51, created }));
+    const fake = fakeRun([{ pid: 51, main: true, created }], [], { failPidQuery: true });
+    const browser = controller(dir, fake.run);
+    expect(await browser.isOurs()).toBe(true); // 查不出来按还活着算，别把标记删了
+    expect(await browser.ensureClosed()).toBe(false);
+    expect(fake.state.calls.some((c) => c.file === 'taskkill.exe')).toBe(false);
+    expect(existsSync(join(dir, BROWSER_MARK_FILE))).toBe(true);
+  });
+
+  it('标记文件坏了（写到一半之类）：不抛，当没有标记', async () => {
+    const dir = temp();
+    writeFileSync(join(dir, BROWSER_MARK_FILE), '{"pid":40,');
+    const browser = controller(dir, fakeRun([]).run);
+    expect(browser.markedSync()).toBe(false);
+    expect(await browser.isOurs()).toBe(false);
+    expect(await browser.ensureClosed()).toBe(true);
+  });
+
+  it('标记在不在用注入的 exists 判断，不绕过假文件系统去查真磁盘', async () => {
+    const dir = temp();
+    writeFileSync(join(dir, BROWSER_MARK_FILE), JSON.stringify({ pid: 60, created: fileTime() }));
+    const browser = controller(dir, fakeRun([{ pid: 60, main: true, created: fileTime() }]).run, {
+      exists: (path) => path === CHROME,
+    });
+    expect(browser.markedSync()).toBe(false);
+    expect(await browser.isOurs()).toBe(false);
+  });
+
+  it('写标记先写临时文件再改名：改名没成旧标记原样还在，不留半截', async () => {
+    const dir = temp();
+    const oldMark = JSON.stringify({ pid: 30, created: fileTime() });
+    writeFileSync(join(dir, BROWSER_MARK_FILE), oldMark);
+    const renames = [];
+    const browser = controller(dir, fakeRun([], [{ pid: 20, main: true }]).run, {
+      rename: (from, to) => {
+        renames.push([from, to]);
+        throw new Error('改名没成');
+      },
+    });
+    expect(await browser.ensureOpen()).toEqual({ launched: true });
+    expect(renames).toEqual([
+      [join(dir, BROWSER_MARK_FILE) + '.tmp', join(dir, BROWSER_MARK_FILE)],
+    ]);
+    expect(readFileSync(join(dir, BROWSER_MARK_FILE), 'utf8')).toBe(oldMark);
+    expect(existsSync(join(dir, BROWSER_MARK_FILE) + '.tmp')).toBe(false);
+    expect(browser.markedSync()).toBe(true);
   });
 });
