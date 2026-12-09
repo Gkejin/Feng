@@ -115,9 +115,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 49 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 50 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 262 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 58 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 59 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 271 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -150,6 +150,20 @@
 | `MemoryMagpieCandidate` | 类型 | 8 |  |
 | `MemoryClientStatus` | 类型 | 9 |  |
 | `MemoryRemoteSyncResult` | 类型 | 10 |  |
+
+### `client/ui/note-delete.ts`
+
+记忆页「删除便签」的说法：按钮字、删后提示、冲突和失败时的话。写成纯函数，单测直接引。删了不弹确认框，删后提示条带「撤回」；撤回走撤回中心「记忆」段同一条路（memory 的 undo 命令）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `deleteButtonText(dirty)` | 函数 | 7 | 有没保存的改动时把后果写在按钮上，点之前就看得到。 |
+| `deletedNoticeText(label)` | 函数 | 12 | 删掉以后提示条那句。 |
+| `DELETE_CONFLICT_TEXT` | 常量 | 18 | 删的时候版本对不上：别处刚改过。 |
+| `deleteFailedText(reason)` | 函数 | 21 | 别的原因没删成。 |
+| `restoreFailedText(label, reason)` | 函数 | 27 | 撤回删除时没成。 |
+| `DeletedNote` | 接口 | 33 | 删掉以后记下的那条：撤回要带删除后的版本号。 |
+| `deletedNoteOf(state, blockId, label)` | 函数 | 44 | 从删除命令的回执里认出删掉的那条：版本号先看 block，没有再看 change。 |
 
 ### `client/ui/RemoteSync.tsx`
 

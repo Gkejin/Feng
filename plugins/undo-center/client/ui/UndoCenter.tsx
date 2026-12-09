@@ -942,7 +942,13 @@ export function UndoCenter() {
               <span>
                 {actorText(item.actor)} · {time(item.createdAt)}
               </span>
-              <p>{item.afterText === '' ? '（改成了空白）' : item.afterText.slice(0, 120)}</p>
+              <p>
+                {item.deleted === true
+                  ? `删掉了便签《${item.label}》`
+                  : item.afterText === ''
+                    ? '（改成了空白）'
+                    : item.afterText.slice(0, 120)}
+              </p>
             </div>
             {confirming === `memory:${item.blockId}` ? (
               <div className="undo-actions">

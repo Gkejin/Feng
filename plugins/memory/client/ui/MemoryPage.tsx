@@ -44,6 +44,15 @@ import {
   useMemory,
   type MemoryBridge,
 } from './session';
+import {
+  deleteButtonText,
+  deletedNoteOf,
+  deletedNoticeText,
+  deleteFailedText,
+  DELETE_CONFLICT_TEXT,
+  restoreFailedText,
+  type DeletedNote,
+} from './note-delete';
 import './memory-page.css';
 
 export { lineRange, memoryHash, parseMemoryHash } from './memory-hash';
@@ -311,6 +320,8 @@ export function MemoryPage({
   // 「回到上一版」先就地确认：现在的内容会被换掉。
   const [confirmUndo, setConfirmUndo] = useState(false);
   const [error, setError] = useState('');
+  // 刚删掉的那条便签：提示条带「撤回」，撤回要带删后的版本号。
+  const [deletedNote, setDeletedNote] = useState<DeletedNote | null>(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const pending = useRef(new Map<string, (state: MemoryState) => void>());
@@ -652,6 +663,79 @@ export function MemoryPage({
       }
     } catch (cause) {
       setError(`没能回到上一版：${messageOf(cause)}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  /** 删除便签：不弹确认框，删后提示条带「撤回」；没保存的改动一起丢掉（按钮上已写明）。 */
+  const deleteBlock = async (): Promise<void> => {
+    if (currentBlock === undefined) return;
+    const target = currentBlock;
+    setBusy('正在删除便签…');
+    setError('');
+    setDeletedNote(null);
+    try {
+      const state = await run({
+        op: 'deleteNote',
+        blockId: target.id,
+        expectedVersion: target.version,
+        actor: PAGE_ACTOR,
+      });
+      if (state.code === 'memory-version-conflict') {
+        setError(DELETE_CONFLICT_TEXT);
+      } else if (state.code !== undefined) {
+        setError(deleteFailedText(state.error ?? ''));
+      } else {
+        setBlocks(state.blocks);
+        setChanges([]);
+        setCapacity(null);
+        setBlockConflict(null);
+        setSelectedId('');
+        setDraft(null);
+        setNotice('');
+        setDeletedNote(deletedNoteOf(state, target.id, target.label));
+      }
+    } catch (cause) {
+      setError(deleteFailedText(messageOf(cause)));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  /** 提示条上的「撤回」：跟撤回中心「记忆」段同一条路，用 memory 的 undo 把整条便签找回来。 */
+  const restoreDeleted = async (): Promise<void> => {
+    if (deletedNote === null) return;
+    const target = deletedNote;
+    setBusy('正在找回便签…');
+    setError('');
+    try {
+      const state = await run({
+        op: 'undo',
+        blockId: target.blockId,
+        expectedVersion: target.version,
+        actor: PAGE_ACTOR,
+      });
+      if (state.code !== undefined) {
+        setError(restoreFailedText(target.label, state.error ?? ''));
+        return;
+      }
+      setDeletedNote(null);
+      setBlocks(state.blocks);
+      if (isBlock(state.block)) {
+        setSelectedId(state.block.id);
+        setDraft({
+          label: state.block.label,
+          content: state.block.content,
+          expectedVersion: state.block.version,
+        });
+        setChanges(state.changes);
+        setCapacity(state.capacity ?? null);
+        navigate({ kind: 'block', value: state.block.id });
+      }
+      setNotice('已找回便签');
+    } catch (cause) {
+      setError(restoreFailedText(target.label, messageOf(cause)));
     } finally {
       setBusy('');
     }
@@ -1081,6 +1165,23 @@ export function MemoryPage({
               保存
             </button>
           )}
+          {document === null &&
+          fengSection === null &&
+          currentBlock !== undefined &&
+          !isNewBlock ? (
+            <button
+              className="btn"
+              type="button"
+              aria-disabled={busy !== ''}
+              onClick={() => {
+                if (busy !== '') return;
+                void deleteBlock();
+              }}
+              data-testid="memory-delete-note"
+            >
+              {deleteButtonText(dirty)}
+            </button>
+          ) : null}
         </div>
       </header>
       {conflictDocument !== null ? (
@@ -1107,6 +1208,25 @@ export function MemoryPage({
           这条便签在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
           <button className="link-btn" type="button" onClick={() => selectBlock(blockConflict)}>
             换成最新版
+          </button>
+        </div>
+      ) : null}
+      {deletedNote !== null ? (
+        <div className="memory-conflict-bar" role="status" data-testid="memory-deleted-note">
+          {deletedNoticeText(deletedNote.label)}
+          <button
+            className="link-btn"
+            type="button"
+            aria-disabled={busy !== ''}
+            onClick={() => {
+              if (busy !== '') return;
+              void restoreDeleted();
+            }}
+          >
+            撤回
+          </button>
+          <button className="link-btn" type="button" onClick={() => setDeletedNote(null)}>
+            关上
           </button>
         </div>
       ) : null}
