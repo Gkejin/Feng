@@ -8,9 +8,18 @@ import {
   type SettingsRestoreResult,
   type SettingsRestoreTarget,
   type SettingsView,
+  DISABLED_PLUGINS_SETTING_KEY,
+  SIDEBAR_PLUGIN_ORDER_SETTING_KEY,
 } from '@feng/contracts';
 import { layoutForWidth, type LayoutMode } from './layout';
-import { Regions, StatusBar, TitleBar, type SideShortcut } from './components/ShellParts';
+import {
+  Regions,
+  StatusBar,
+  TitleBar,
+  type SideShortcut,
+  type SideShortcutGroups,
+} from './components/ShellParts';
+import { readPluginOrder, sortPluginEntries } from './components/sidebar-order';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { settingTitleOf } from './components/SettingsForm';
 import { modifiedSettingKeys } from './components/settings/settings-changes';
@@ -344,12 +353,17 @@ export function App() {
     };
   }, [receive, applyAppearance]);
 
-  // 左栏底四个入口：做的事和命令面板里打开这几张页的命令一样。
-  // 记忆管理那条要记忆插件登记了命令才有：插件关着时命令表里没有它，这个入口也一起没有。
-  const sideShortcuts = useMemo<readonly SideShortcut[]>(() => {
-    const shortcuts: SideShortcut[] = [];
+  // 左栏底入口分两组（插件中心规格 3.1）：上面插件组是开着的插件带来的入口，按 sidebar.pluginOrder 排；
+  // 下面必备组钉在最下，依次是任务中心、插件中心、设置。做的事和命令面板里打开这几张页的命令一样。
+  // 每次读设置都是新数组：拼成一串比内容，顺序没变就不重排。
+  const pluginOrderKey = readPluginOrder(settings?.values[SIDEBAR_PLUGIN_ORDER_SETTING_KEY]).join(
+    '\n',
+  );
+  const sideShortcuts = useMemo<SideShortcutGroups>(() => {
+    const entries: SideShortcut[] = [];
+    // 记忆管理那条要记忆插件登记了命令才有：插件关着时命令表里没有它，这个入口也一起没有。
     if (commandTable['memory.open'] !== undefined) {
-      shortcuts.push({
+      entries.push({
         id: 'memory',
         label: '记忆管理',
         icon: 'brain',
@@ -359,7 +373,7 @@ export function App() {
     }
     // 定时任务那条要定时插件登记了 schedule.open 才有：插件关着时命令表里没有它，入口也一起没有。
     if (commandTable['schedule.open'] !== undefined) {
-      shortcuts.push({
+      entries.push({
         id: 'schedule',
         label: '定时任务',
         icon: 'clock',
@@ -367,23 +381,25 @@ export function App() {
         onOpen: () => runtime.runCommand('schedule.open'),
       });
     }
-    shortcuts.push(
-      ...Object.values(commandTable).flatMap((command) => {
-        const side = command.sideShortcut;
-        return side === undefined
-          ? []
-          : [
-              {
-                id: command.id,
-                label: side.sideLabel ?? command.label,
-                icon: side.icon,
-                testId: side.testId,
-                onOpen: () => runtime.runCommand(command.id),
-              },
-            ];
-      }),
-      ...pages.map((page) => ({
-        id: `page:${page.key}`,
+    for (const command of Object.values(commandTable)) {
+      const side = command.sideShortcut;
+      if (side === undefined) continue;
+      entries.push({
+        // 顺序里记插件编号（命令编号点号前那段），换了命令名也认得。
+        id: command.id.split('.')[0] ?? command.id,
+        label: side.sideLabel ?? command.label,
+        icon: side.icon,
+        testId: side.testId,
+        onOpen: () => runtime.runCommand(command.id),
+      });
+    }
+    for (const page of pages) {
+      entries.push({
+        // 页的 key 带着装载次数，重开插件会变；顺序里记插件编号，一个插件多张页才带上页编号。
+        id:
+          page.meta.id === 'main'
+            ? `page:${page.pluginId}`
+            : `page:${page.pluginId}:${page.meta.id}`,
         label: page.meta.label,
         icon: page.meta.icon,
         testId: `open-page-${page.pluginId}-${page.meta.id}`,
@@ -394,7 +410,19 @@ export function App() {
           setDeepLinkId(null);
           setPageKey(page.key);
         },
-      })),
+      });
+    }
+    const taskBoard = entries.find((entry) => entry.id === 'page:task-board');
+    const essentials: SideShortcut[] = [
+      ...(taskBoard === undefined ? [] : [taskBoard]),
+      {
+        id: 'plugin-center',
+        label: '插件中心',
+        icon: 'plug',
+        testId: 'open-plugin-center',
+        // 插件中心整页由 t1887 挂上；挂上之前先打开设置里的插件开关表。
+        onOpen: () => goToSetting(DISABLED_PLUGINS_SETTING_KEY),
+      },
       {
         id: 'settings',
         label: '设置',
@@ -402,9 +430,10 @@ export function App() {
         testId: 'open-settings-page',
         onOpen: () => setSettingsOpen(true),
       },
-    );
-    return shortcuts;
-  }, [commandTable, pages, runtime, setPageKey]);
+    ];
+    const order = pluginOrderKey === '' ? [] : pluginOrderKey.split('\n');
+    return { plugins: sortPluginEntries(entries, order), essentials };
+  }, [commandTable, pages, runtime, setPageKey, goToSetting, pluginOrderKey]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
   const openDesignPanel = useCallback((fromSettings: boolean): void => {

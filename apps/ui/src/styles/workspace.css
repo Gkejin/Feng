@@ -235,7 +235,23 @@
   border-top: 1px solid var(--c-line-subtle);
 }
 
+.side-foot-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 插件组和必备组之间：一条 1px 分隔线，只在插件组有东西时出。 */
+.side-foot-divider {
+  height: 0;
+  margin: var(--space-1) var(--space-3);
+  border: 0;
+  border-top: 1px solid var(--c-line-subtle);
+}
+
 .side-foot-item {
+  width: 100%;
   display: flex;
   align-items: center;
   gap: var(--space-2);

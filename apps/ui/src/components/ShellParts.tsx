@@ -121,6 +121,61 @@ export interface SideShortcut {
   readonly onOpen: () => void;
 }
 
+/** 左栏底入口的两组：上面插件组（按用户排的顺序），下面必备组（任务中心、插件中心、设置，钉在最下）。 */
+export interface SideShortcutGroups {
+  readonly plugins: readonly SideShortcut[];
+  readonly essentials: readonly SideShortcut[];
+}
+
+const NO_SHORTCUTS: SideShortcutGroups = { plugins: [], essentials: [] };
+
+/** 一组入口：一个 list，每项一个 listitem 里放入口按钮。 */
+function SideFootList({
+  label,
+  items,
+}: {
+  readonly label: string;
+  readonly items: readonly SideShortcut[];
+}) {
+  return (
+    <ul className="side-foot-list" role="list" aria-label={label}>
+      {items.map((item) => (
+        <li key={item.id} role="listitem" data-entry-id={item.id}>
+          <button
+            type="button"
+            className="side-foot-item"
+            data-testid={item.testId}
+            onClick={item.onOpen}
+          >
+            <Icon name={item.icon} />
+            <span>{item.label}</span>
+            {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * 左栏底入口：插件组在上，一个都没有时整组和分隔线都不出；必备组钉在最下。
+ * 两组外观一样，只靠中间一条 1px 分隔线分开。
+ */
+export function SideFoot({ groups }: { readonly groups: SideShortcutGroups }) {
+  if (groups.plugins.length === 0 && groups.essentials.length === 0) return null;
+  return (
+    <nav className="side-foot" aria-label="独立页入口">
+      {groups.plugins.length === 0 ? null : (
+        <>
+          <SideFootList label="插件入口" items={groups.plugins} />
+          <hr className="side-foot-divider" data-testid="side-foot-divider" />
+        </>
+      )}
+      <SideFootList label="必备入口" items={groups.essentials} />
+    </nav>
+  );
+}
+
 /** 左栏底入口行尾的件数：为零不出；数字不念，读屏念插件给的那句。 */
 function SideFootCount({ pageKey }: { readonly pageKey: string }) {
   return (
@@ -143,7 +198,7 @@ function SideFootCount({ pageKey }: { readonly pageKey: string }) {
  * 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。
  * 开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。
  */
-export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly SideShortcut[] }) {
+export function Regions({ shortcuts = NO_SHORTCUTS }: { readonly shortcuts?: SideShortcutGroups }) {
   const runtime = useRuntime();
   const left = useRegion('left').meta;
   const center = useRegion('center').meta;
@@ -188,23 +243,7 @@ export function Regions({ shortcuts = [] }: { readonly shortcuts?: readonly Side
           <Slot name="region.left" />
           {view !== null && view.kind === 'safe' && <SafeModeLeftNav view={view} />}
         </div>
-        {shortcuts.length === 0 ? null : (
-          <nav className="side-foot" aria-label="独立页入口">
-            {shortcuts.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="side-foot-item"
-                data-testid={item.testId}
-                onClick={item.onOpen}
-              >
-                <Icon name={item.icon} />
-                <span>{item.label}</span>
-                {item.pageKey === undefined ? null : <SideFootCount pageKey={item.pageKey} />}
-              </button>
-            ))}
-          </nav>
-        )}
+        <SideFoot groups={shortcuts} />
       </aside>
       <section className="col-center sheet" aria-label={center.name}>
         <Slot name="region.center" />
