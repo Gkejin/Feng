@@ -11,6 +11,8 @@ import {
   createBashToolDefinition,
   createLocalShellOperations,
   DEFAULT_TIMEOUT_SECONDS,
+  SYSTEM_RESOURCE_FAILURE_TEXT,
+  systemResourceFailure,
 } from './bash.ts';
 import { formatSize, SHELL_MAX_BYTES, SHELL_MAX_LINES } from './truncate.ts';
 import { MAX_TIMEOUT_MS } from '../ptc/types.ts';
@@ -568,5 +570,77 @@ describe('上级接入：预警不擅杀、叫停带指导', () => {
       .then(() => undefined)
       .catch((e: unknown) => e as Error);
     expect(error?.message).toContain('禁止原样重跑同一命令');
+  });
+});
+
+describe('本机系统资源故障', () => {
+  it('起不了新进程的退出码、ENOMEM 认作系统故障，普通退出码 1 不算', () => {
+    expect(systemResourceFailure({ exitCode: -1073741502 })).toContain('起不了新进程');
+    expect(systemResourceFailure({ exitCode: 3221225794 })).toContain('起不了新进程');
+    expect(systemResourceFailure({ exitCode: -1073741523 })).toContain('内存不足');
+    expect(
+      systemResourceFailure({
+        error: Object.assign(new Error('spawn ENOMEM'), { code: 'ENOMEM' }),
+      }),
+    ).toContain('ENOMEM');
+    expect(systemResourceFailure({ exitCode: 1, output: 'FAIL  1 个测试没过' })).toBeUndefined();
+    expect(systemResourceFailure({ exitCode: 0, output: 'Reached heap limit' })).toBeUndefined();
+    expect(systemResourceFailure({ exitCode: 134, output: 'Reached heap limit' })).toContain(
+      '内存用完',
+    );
+  });
+
+  it('退出码 -1073741502：报错开头写明不是代码问题，并报一条 system 预警', async () => {
+    const alerts: { kind: string; tailOutput: string }[] = [];
+    const exec: BashOperations['exec'] = (_command, _cwd, options) => {
+      options.onData(Buffer.from('一些输出\n'));
+      return Promise.resolve({ exitCode: -1073741502 });
+    };
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      onCommandAlert: (alert) => alerts.push(alert),
+    });
+    const result = await tool.execute(
+      'sys-exit',
+      { command: 'npx vitest run' },
+      undefined,
+      undefined,
+    );
+    const part = result.content[0];
+    const text = part?.type === 'text' ? part.text : '';
+    expect(result.isError).toBe(true);
+    expect(text.startsWith(SYSTEM_RESOURCE_FAILURE_TEXT)).toBe(true);
+    expect(text).toContain('Command exited with code -1073741502');
+    expect(alerts.map((alert) => alert.kind)).toEqual(['system']);
+    expect(alerts[0]?.tailOutput).toContain('不是代码或测试的错');
+  });
+
+  it('起进程报 ENOMEM：抛出的错误开头写明不是代码问题，并报 system 预警', async () => {
+    const alerts: string[] = [];
+    const exec: BashOperations['exec'] = () =>
+      Promise.reject(Object.assign(new Error('spawn ENOMEM'), { code: 'ENOMEM' }));
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      onCommandAlert: (alert) => alerts.push(alert.kind),
+    });
+    await expect(
+      tool.execute('sys-spawn', { command: 'echo hi' }, undefined, undefined),
+    ).rejects.toThrow(SYSTEM_RESOURCE_FAILURE_TEXT);
+    expect(alerts).toEqual(['system']);
+  });
+
+  it('普通退出码 1 照旧，不报 system 预警', async () => {
+    const alerts: string[] = [];
+    const exec: BashOperations['exec'] = () => Promise.resolve({ exitCode: 1 });
+    const tool = createBashToolDefinition(cwd, {
+      operations: { exec },
+      onCommandAlert: (alert) => alerts.push(alert.kind),
+    });
+    const result = await tool.execute('plain-exit', { command: 'false' }, undefined, undefined);
+    const part = result.content[0];
+    const text = part?.type === 'text' ? part.text : '';
+    expect(result.isError).toBe(true);
+    expect(text).not.toContain(SYSTEM_RESOURCE_FAILURE_TEXT);
+    expect(alerts).toEqual([]);
   });
 });

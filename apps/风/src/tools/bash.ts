@@ -51,6 +51,10 @@ export const DEFAULT_TIMEOUT_SECONDS = 120;
 /** 一条命令在 ptc 子调用里的最长时限（分钟），说明文案跟着这个常量走。 */
 const MAX_COMMAND_MINUTES = PTC_MAX_TIMEOUT_MS / 60_000;
 
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function resolveTimeoutMs(timeout: number | undefined): number | undefined {
   if (timeout === undefined) return undefined;
   if (!Number.isFinite(timeout) || timeout <= 0) {
@@ -303,8 +307,56 @@ function resolveSpawnContext(
 }
 
 /** 看门狗到点时上报的预警；只报不杀，交给上级决定。 */
+/** 命令因本机系统资源故障结束时，给模型的报错开头。 */
+export const SYSTEM_RESOURCE_FAILURE_TEXT =
+  '这是本机系统资源故障（起不了新进程或内存不够），不是代码或测试的错，不要为它改代码，先停手等资源恢复';
+
+/** Windows 上起不了新进程（DLL 初始化失败）和提交内存不足的退出码，有符号、无符号两种写法都认。 */
+const SYSTEM_FAILURE_EXIT_CODES: ReadonlyMap<number, string> = new Map([
+  [-1073741502, 'DLL 初始化失败，系统起不了新进程'],
+  [3221225794, 'DLL 初始化失败，系统起不了新进程'],
+  [-1073741523, '提交内存不足'],
+  [3221225773, '提交内存不足'],
+]);
+
+/** 起进程时报的系统资源错误码。 */
+const SYSTEM_FAILURE_ERROR_CODES: ReadonlyMap<string, string> = new Map([
+  ['ENOMEM', '内存不够，起不了新进程'],
+  ['EAGAIN', '系统暂时起不了新进程'],
+  ['EMFILE', '打开的文件句柄用完了'],
+]);
+
+/**
+ * 判断一条命令是不是因为本机系统资源故障才失败的；是就返回原因，不是返回 undefined。
+ * 只认退出码、起进程的错误码和 Node 堆内存用完这几种确定的情形；普通的非 0 退出码不算。
+ */
+export function systemResourceFailure(input: {
+  readonly exitCode?: number | null;
+  readonly error?: unknown;
+  readonly output?: string;
+}): string | undefined {
+  if (input.exitCode !== undefined && input.exitCode !== null) {
+    const byExit = SYSTEM_FAILURE_EXIT_CODES.get(input.exitCode);
+    if (byExit !== undefined) return `${byExit}（退出码 ${input.exitCode}）`;
+  }
+  const error = input.error;
+  if (typeof error === 'object' && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') {
+      const byCode = SYSTEM_FAILURE_ERROR_CODES.get(code);
+      if (byCode !== undefined) return `${byCode}（${code}）`;
+    }
+  }
+  const failed = input.exitCode !== 0 || input.error !== undefined;
+  if (failed && input.output?.includes('Reached heap limit') === true) {
+    return 'Node 进程内存用完（Reached heap limit）';
+  }
+  return undefined;
+}
+
 export interface CommandAlert {
-  kind: 'silent' | 'timeout';
+  /** silent：长时间没输出；timeout：到了时限；system：本机系统资源故障导致命令失败。 */
+  kind: 'silent' | 'timeout' | 'system';
   command: string;
   /** 从命令开始到报警经过的毫秒。 */
   elapsedMs: number;
@@ -547,15 +599,16 @@ export function createShellToolDefinition(
         return lines.slice(-20).join('\n');
       };
       // 预警上报只负责转达，外部回调抛错也不能影响正在跑的命令。
-      const fireAlert = (kind: CommandAlert['kind']) => {
+      const fireAlert = (kind: CommandAlert['kind'], note?: string) => {
         const handler = onCommandAlert;
         if (!handler) return;
         try {
+          const tail = tailOfOutput();
           handler({
             kind,
             command: spawnContext.command,
             elapsedMs: Math.round(performance.now() - startedAt),
-            tailOutput: tailOfOutput(),
+            tailOutput: note === undefined ? tail : `${note}${tail ? `\n${tail}` : ''}`,
             pid: currentPid,
           });
         } catch {
@@ -675,6 +728,17 @@ export function createShellToolDefinition(
               cause: err,
             });
           }
+          const systemCause = systemResourceFailure({ error: err, output: text });
+          if (systemCause !== undefined) {
+            fireAlert('system', `${SYSTEM_RESOURCE_FAILURE_TEXT}：${systemCause}`);
+            throw new Error(
+              appendStatus(
+                `${SYSTEM_RESOURCE_FAILURE_TEXT}：${systemCause}`,
+                appendStatus(text, errorMessageOf(err)),
+              ),
+              { cause: err },
+            );
+          }
           throw err;
         }
 
@@ -695,11 +759,19 @@ export function createShellToolDefinition(
           wall_time_seconds: wallTimeSeconds,
         };
         if (exitCode !== 0) {
+          const systemCause = systemResourceFailure({ exitCode, output: outputText });
+          if (systemCause !== undefined) {
+            fireAlert('system', `${SYSTEM_RESOURCE_FAILURE_TEXT}：${systemCause}`);
+          }
+          const failedText = appendStatus(outputText, `Command exited with code ${exitCode}`);
           return {
             content: [
               {
                 type: 'text',
-                text: appendStatus(outputText, `Command exited with code ${exitCode}`),
+                text:
+                  systemCause === undefined
+                    ? failedText
+                    : appendStatus(`${SYSTEM_RESOURCE_FAILURE_TEXT}：${systemCause}`, failedText),
               },
             ],
             details,
