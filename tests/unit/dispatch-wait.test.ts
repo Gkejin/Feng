@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TASK_MCP_PROTOCOL } from '@feng/contracts';
 
 type Rpc = Record<string, unknown>;
@@ -87,6 +87,23 @@ async function startFakePipe(replyFor: (command: Rpc) => Rpc) {
   };
 }
 
+/** runCli 起的子进程：afterEach 对还活着的兜底强杀，不留在后台。 */
+const cliChildren: ChildProcess[] = [];
+
+afterEach(() => {
+  for (const child of cliChildren.splice(0)) {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) continue;
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+    } else {
+      child.kill('SIGKILL');
+    }
+  }
+});
+
 function runCli(pipePath: string, taskId: string) {
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
     const child = spawn(
@@ -94,6 +111,7 @@ function runCli(pipePath: string, taskId: string) {
       [script, taskId, '--every-sec', '0.1', '--timeout-min', '0.02'],
       { cwd: repoRoot, env: { ...process.env, FENG_MCP_PIPE: pipePath } },
     );
+    cliChildren.push(child);
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk: string) => (stdout += chunk));
