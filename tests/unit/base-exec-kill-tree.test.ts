@@ -50,6 +50,17 @@ describe('exec.run 结束整棵进程树', () => {
 
   afterEach(async () => {
     // 断言失败时也可能留下活着的孙进程，收尾兜底，别把孤儿留在用户机器上。
+    // 直接从 pid 文件读进程号，哪怕断言在登记 strayPids 之前就失败。
+    if (tempDir !== undefined) {
+      for (const file of ['parent.pid', 'child.pid']) {
+        try {
+          const pid = Number((await readFile(join(tempDir, file), 'utf8')).trim());
+          if (pid > 0) strayPids.push(pid);
+        } catch {
+          // 文件没写出来，说明进程没起。
+        }
+      }
+    }
     for (const pid of strayPids) {
       if (isAlive(pid)) {
         try {
@@ -86,7 +97,7 @@ describe('exec.run 结束整棵进程树', () => {
     // detached 让孙进程另起一个控制台：Windows 上只 kill 直接子进程时它不会跟着退，
     // 这样才能验出「连进程树一起结束」和「只 kill 直接子进程」的差别；15 秒自退是兜底。
     const childScript = `require('node:fs').writeFileSync(${JSON.stringify(childPidFile)},String(process.pid));setInterval(()=>{},1000);setTimeout(()=>process.exit(0),15000)`;
-    const parentScript = `const fs=require('node:fs');const cp=require('node:child_process');fs.writeFileSync(${JSON.stringify(parentPidFile)},String(process.pid));cp.spawn(process.execPath,['--eval',${JSON.stringify(childScript)}],{stdio:'ignore',detached:true});setInterval(()=>{},1000);`;
+    const parentScript = `const fs=require('node:fs');const cp=require('node:child_process');fs.writeFileSync(${JSON.stringify(parentPidFile)},String(process.pid));cp.spawn(process.execPath,['--eval',${JSON.stringify(childScript)}],{stdio:'ignore',detached:true});setInterval(()=>{},1000);setTimeout(()=>process.exit(0),15000);`;
 
     const result = await resources.exec.run(process.execPath, ['--eval', parentScript], {
       timeoutMs: 500,
