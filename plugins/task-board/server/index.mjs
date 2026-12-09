@@ -85,6 +85,64 @@ function finishedTasksOf(view) {
     .sort((a, b) => finishedAtOf(b) - finishedAtOf(a) || num(b?.['order']) - num(a?.['order']));
 }
 
+/** 列整张板时一件只带这几样：摘要档够用，回包大小不随件数涨。 */
+function listedBriefOf(task) {
+  return {
+    id: str(task?.id),
+    parentId: str(task?.parentId),
+    title: str(task?.title),
+    taskType: str(task?.taskType),
+    status: str(task?.status),
+    statusLabel: str(task?.statusLabel),
+    version: num(task?.version),
+    blocked: task?.blocked === true,
+    claim: isRecord(task?.claim) ? { memberId: str(task.claim.memberId) } : null,
+    updatedAt: num(task?.updatedAt),
+    finishedAt: typeof task?.finishedAt === 'number' ? task.finishedAt : null,
+    container: task?.container === true,
+  };
+}
+
+/** 整张板的先后：未结束的按板上顺序在前，已结束的按结束时刻新的在前，和 MCP 切页同口径。 */
+function orderBoardTasks(tasks) {
+  const finished = (task) => task?.status === 'accepted' || task?.status === 'cancelled';
+  return tasks
+    .map((task, index) => ({ task, index, ended: finished(task) }))
+    .sort((a, b) => {
+      if (a.ended !== b.ended) return a.ended ? 1 : -1;
+      if (!a.ended) return a.index - b.index;
+      const byTime = finishedAtOf(b.task) - finishedAtOf(a.task);
+      return byTime !== 0 ? byTime : num(b.task?.order) - num(a.task?.order);
+    })
+    .map((entry) => entry.task);
+}
+
+/** 整张板按页取：先按状态、上级、执行人、更新时间筛，再照板上先后切一页摘要。 */
+function listedPageOf(all, input) {
+  const status = str(input['status']);
+  const parentId = str(input['parentId']);
+  const memberId = str(input['memberId']);
+  const updatedAfter = num(input['updatedAfter']);
+  const offset = Math.max(0, Math.floor(num(input['offset'])));
+  const asked = Math.floor(num(input['limit'], 50));
+  const limit = asked < 1 ? 50 : asked > 200 ? 200 : asked;
+  const matched = all.filter(
+    (task) =>
+      (status === '' || task.status === status) &&
+      (parentId === '' || task.parentId === parentId) &&
+      (memberId === '' || str(task?.claim?.memberId) === memberId) &&
+      (updatedAfter === 0 || num(task?.updatedAt) > updatedAfter),
+  );
+  const ordered = orderBoardTasks(matched);
+  return {
+    offset,
+    pageSize: limit,
+    page: Math.floor(offset / limit) + 1,
+    total: ordered.length,
+    tasks: ordered.slice(offset, offset + limit).map(listedBriefOf),
+  };
+}
+
 /** 页号从 1 起：给 0、负数、小数、给不成数的，都按第 1 页。 */
 function pageNumberOf(value) {
   const page = Math.floor(num(value, 1));
@@ -534,9 +592,11 @@ export default async function apply(ctx, resources) {
         action,
         ok: true,
         error: '',
-        total: all.length,
-        // 给了编号只回这几件的全量字段；没给就回全部任务（含已结束的）。
-        tasks: wanted === null ? all : all.filter((task) => wanted.includes(task.id)),
+        // 给了编号只回这几件的全量字段；没给就按页回摘要——几千件已结束时回全量会把回包撑爆。
+        ...(wanted === null
+          ? listedPageOf(all, input)
+          : { total: wanted.length, tasks: all.filter((task) => wanted.includes(task.id)) }),
+        finishedTotal: finishedTasksOf(view).length,
       };
       rememberReceipt(lastResult);
       return;

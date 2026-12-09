@@ -8,9 +8,6 @@ import {
   activeOnlyCenter,
   activeOnlyPayload,
   describeWait,
-  lookedUpTasks,
-  lookupCommandOf,
-  lookUpTask,
   openPipePushStream,
   pollTask,
   statusText,
@@ -1357,6 +1354,22 @@ async function boardOutcome(reply, taskId, lookUp = null) {
   };
 }
 
+/**
+ * lookup 命令的请求编号自己排：取一件、一批已结束的件，或按页取整张板的摘要。
+ * 广播里只有未结束的件，这几样都得单独问任务中心一次，回执按 requestId 认。
+ */
+function lookupRequestOf(input) {
+  const requestId = `mcp-lookup-${randomUUID()}`;
+  return {
+    requestId,
+    command: {
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'center', action: 'lookup', input, requestId },
+    },
+  };
+}
+
 /** 发群消息只报送到没有，不回整份插件快照。 */
 function groupOutcome(reply) {
   return { ok: reply !== null && reply !== undefined };
@@ -1417,14 +1430,38 @@ export function createMcpServer(options = {}) {
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
 
-  /** 单独取一件的全量字段：已结束的件不在广播里。 */
-  const lookUpOne = (taskId) => lookUpTask(sendCommand, taskId);
-
-  /** 发一次 lookup 取全量（不传编号就是全部，含已结束）：连不上、回执丢了都回 null。 */
-  async function lookedUpAll(taskIds) {
-    const { requestId, command } = lookupCommandOf(taskIds);
+  /** 按编号一次取几件的全量字段：已结束的件不在广播里，查过去的活、detail=full 补正文都走这条。 */
+  async function lookUpMany(taskIds) {
+    if (taskIds.length === 0) return new Map();
+    const { requestId, command } = lookupRequestOf({ taskIds });
     try {
-      return lookedUpTasks(await sendCommand(command), requestId);
+      const { result } = centerResultOf(await sendCommand(command), requestId);
+      const tasks = Array.isArray(result?.tasks) ? result.tasks : [];
+      return new Map(
+        tasks
+          .filter((item) => isRecord(item) && typeof item.id === 'string')
+          .map((item) => [item.id, item]),
+      );
+    } catch {
+      return new Map();
+    }
+  }
+
+  /** 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 */
+  const lookUpOne = async (taskId) => (await lookUpMany([taskId])).get(taskId) ?? null;
+
+  /**
+   * 整张板按页取摘要：广播里只有未结束的件，几千件已结束时回全量会把回包撑过管道上限、命令超时。
+   * 连不上、回执丢了、后台不认这条查法都回 null。
+   */
+  async function lookedUpPage(input) {
+    const { requestId, command } = lookupRequestOf(input);
+    try {
+      const { result } = centerResultOf(await sendCommand(command), requestId);
+      if (!isRecord(result) || result['ok'] !== true) return null;
+      const tasks = Array.isArray(result['tasks']) ? result['tasks'] : [];
+      const total = Number(result['total']);
+      return { tasks, total: Number.isFinite(total) ? total : tasks.length };
     } catch {
       return null;
     }
@@ -1535,32 +1572,56 @@ export function createMcpServer(options = {}) {
         const limit = positiveNumber(args['limit'], 50);
         const cursor = typeof args['cursor'] === 'string' ? Number(args['cursor']) : 0;
         const start = Number.isFinite(cursor) && cursor > 0 ? Math.floor(cursor) : 0;
-        // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，单独取一次全量。
+        // 广播里只有未结束的件：不带状态看整张板、或专看已结束的状态，按页向任务中心现取摘要。
         // 风没开时直写和离线回的本就是全量，不用再取。
         const wantsAll = status === '' || FINISHED_STATUSES.includes(status);
         const needsLookup = wantsAll && activeOnlyCenter(center);
-        const looked = needsLookup ? await lookedUpAll() : null;
-        // 已结束的件只在全量里：取不到就报错，不能把只有未结束件的快照当成 0 条。
+        const looked = needsLookup
+          ? await lookedUpPage({
+              ...(status === '' ? {} : { status }),
+              ...(parentId === '' ? {} : { parentId }),
+              ...(memberId === '' ? {} : { memberId }),
+              ...(updatedAfter === 0 ? {} : { updatedAfter }),
+              offset: start,
+              limit,
+            })
+          : null;
+        // 已结束的件只在任务中心那份里：取不到就报错，不能把只有未结束件的快照当成 0 条。
         if (needsLookup && looked === null && FINISHED_STATUSES.includes(status)) {
           return { value: { error: '没取到已结束的件，稍后重查' }, isError: true };
         }
-        const tasks = looked ?? (Array.isArray(center?.tasks) ? center.tasks : []);
-        const matched = tasks.filter(
-          (task) =>
-            (status === '' || task.status === status) &&
-            (parentId === '' || task.parentId === parentId) &&
-            (memberId === '' || task.claim?.memberId === memberId) &&
-            (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
-        );
-        const page = listingOrderOf(matched).slice(start, start + limit);
-        const nextCursor = start + page.length < matched.length ? String(start + page.length) : '';
+        const fallback = Array.isArray(center?.tasks) ? center.tasks : [];
+        const matched =
+          looked === null
+            ? fallback.filter(
+                (task) =>
+                  (status === '' || task.status === status) &&
+                  (parentId === '' || task.parentId === parentId) &&
+                  (memberId === '' || task.claim?.memberId === memberId) &&
+                  (updatedAfter === 0 || Number(task.updatedAt) > updatedAfter),
+              )
+            : [];
+        const page =
+          looked === null ? listingOrderOf(matched).slice(start, start + limit) : looked.tasks;
+        const total = looked === null ? matched.length : looked.total;
+        const nextCursor = start + page.length < total ? String(start + page.length) : '';
+        // 摘要档只有判断要用的几样；要正文时按这一页的编号再取一次全字段。
+        const full =
+          detail === 'full' && page.length > 0
+            ? await lookUpMany(page.map((task) => task.id).filter((id) => typeof id === 'string'))
+            : new Map();
         return {
           value: {
             paused: center?.paused === true,
             commander: duty.commander,
             commanderNote: duty.note,
-            tasks: page.map((task) => (detail === 'full' ? summarize(task) : summarizeBrief(task))),
-            total: matched.length,
+            tasks: page.map((task) =>
+              detail === 'full' ? summarize(full.get(task.id) ?? task) : summarizeBrief(task),
+            ),
+            total,
+            ...(looked === null && needsLookup
+              ? { note: '已结束的件这次没取到，只列了未结束的；稍后重查' }
+              : {}),
             ...(nextCursor === '' ? { hasMore: false } : { nextCursor, hasMore: true }),
             // 风没开时读的是库里的存档，另报还有几条记下了、等风打开补写
             ...(center?.offline === true
