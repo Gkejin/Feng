@@ -54,6 +54,12 @@ import {
   withSent,
   type UndoKind,
 } from './undo-pending';
+import {
+  isMemoryFileItem,
+  MEMORY_FILE_CONFIRM,
+  memoryItemLine,
+  restoreFilePayload,
+} from './memory-files';
 import './undo-center.css';
 
 /** 任务中心那份账里没结束的件带标题：撤回中心只借它把任务编号换成标题，查不到就不露编号。 */
@@ -74,6 +80,47 @@ const EMPTY_TASK_BOARD = createStore<CenterTitles>(() => ({ center: { tasks: [] 
 /** 定位到的那一条闪一下多久，跟设置搜索命中闪一下同长。 */
 const FLASH_MS = 1500;
 const SELF_ACTORS = new Set(['memory-page', 'undo-center']);
+
+const MEMORY_REPLY_MS = 15_000;
+let memoryRequestSeq = 0;
+
+/** 发一条记忆命令，等同一个 requestId 的状态回包；超时算没成。 */
+function askMemory(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  memoryRequestSeq += 1;
+  const requestId = `undo-center-file-${Date.now().toString(36)}-${memoryRequestSeq}`;
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      off();
+      reject(new Error('记忆插件没有回话'));
+    }, MEMORY_REPLY_MS);
+    const off = onPluginEvent((event) => {
+      const parsed = parseMemoryStateEvent(event);
+      if (parsed?.state.requestId !== requestId) return;
+      window.clearTimeout(timer);
+      off();
+      resolve(parsed.state);
+    });
+    memoryCommand({ ...payload, requestId }).catch((failure: unknown) => {
+      window.clearTimeout(timer);
+      off();
+      reject(failure instanceof Error ? failure : new Error(String(failure)));
+    });
+  });
+}
+
+function documentVersionOf(state: Record<string, unknown>): string {
+  const document = state['document'];
+  if (typeof document !== 'object' || document === null) return '';
+  const version = (document as Record<string, unknown>)['version'];
+  return typeof version === 'string' ? version : '';
+}
+
+function failureOf(state: Record<string, unknown>): string | null {
+  if (state['code'] === undefined) return null;
+  return typeof state['error'] === 'string' && state['error'] !== ''
+    ? state['error']
+    : '没收到原因';
+}
 
 /** 工作副本后端回的报错按是哪一步说清：别的插件的操作出错也会传到这里，统一写「没能…」。 */
 const OP_FAILED: Readonly<Partial<Record<string, string>>> = {
@@ -400,6 +447,45 @@ export function UndoCenter() {
     sentTarget !== null && (notice === UNDO_SENT_NOTICE || notice === CHECKPOINT_SENT_NOTICE)
       ? approvalOf(sentTarget.kind, sentTarget.id)
       : '';
+
+  /** 记忆文件回到上一版：先读现在这份的版本号，再让记忆插件把最近存的那一版写回去。 */
+  const restoreMemoryFile = async (item: MemoryUndoItem): Promise<void> => {
+    setBusy(item.blockId);
+    setError('');
+    setNotice('');
+    const name = item.label;
+    try {
+      // 通用记忆、规则走 readRule，项目资料走 readProjectFile：先按规则读，读不了再按项目文件读。
+      let current = await askMemory({ op: 'readRule', path: item.path ?? '' });
+      if (failureOf(current) !== null) {
+        current = await askMemory({ op: 'readProjectFile', path: item.path ?? '' });
+      }
+      const readProblem = failureOf(current);
+      if (readProblem !== null) {
+        setError(`没能把「${name}」换回上一版：读不到现在这份（${readProblem}）。点「刷新」再试`);
+        return;
+      }
+      const state = await askMemory(
+        restoreFilePayload(item, documentVersionOf(current), `undo-center-${Date.now()}`),
+      );
+      const problem = failureOf(state);
+      if (problem !== null) {
+        setError(
+          state['code'] === 'memory-file-version-conflict'
+            ? `没能把「${name}」换回上一版：它刚被别处改过。点「刷新」看最新的再试`
+            : `没能把「${name}」换回上一版：${problem}。点「刷新」再试`,
+        );
+        return;
+      }
+      setConfirming('');
+      setNotice(`已把「${name}」换回上一版；换之前的样子也存了一版，在这里还能再换回来`);
+      await refresh();
+    } catch (failure: unknown) {
+      setError(`没能把「${name}」换回上一版：${messageOf(failure)}。点「刷新」再试`);
+    } finally {
+      setBusy('');
+    }
+  };
 
   const undoWorktree = async (item: WorktreeUndoItem): Promise<void> => {
     setBusy(item.id);
@@ -1021,23 +1107,21 @@ export function UndoCenter() {
               <span>
                 {actorText(item.actor)} · {time(item.createdAt)}
               </span>
-              <p>
-                {item.deleted === true
-                  ? `删掉了便签《${item.label}》`
-                  : item.afterText === ''
-                    ? '（改成了空白）'
-                    : item.afterText.slice(0, 120)}
-              </p>
+              <p>{memoryItemLine(item)}</p>
             </div>
             {confirming === `memory:${item.blockId}` ? (
               <div className="undo-actions">
-                <span className="undo-muted">现在的内容会换成上一版</span>
+                <span className="undo-muted">
+                  {isMemoryFileItem(item) ? MEMORY_FILE_CONFIRM : '现在的内容会换成上一版'}
+                </span>
                 <button
                   className="ctl"
                   type="button"
                   aria-label={`确认把「${item.label}」改回上一版`}
                   disabled={busy !== ''}
-                  onClick={() => void undoMemory(item)}
+                  onClick={() =>
+                    void (isMemoryFileItem(item) ? restoreMemoryFile(item) : undoMemory(item))
+                  }
                 >
                   {busy === item.blockId ? '正在撤回…' : '确认改回'}
                 </button>

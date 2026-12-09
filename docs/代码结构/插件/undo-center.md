@@ -70,6 +70,15 @@
 | `DetailView` | 类型 | 237 | 展开区现在是什么样：在读、读不到（写服务端回的那句人话；命令本身没发出去时 retry 为 true，给「再读一次」）、读到了（按行对比，改之前没有这个文件另说一句）。 |
 | `detailFromState(openId, state)` | 函数 | 246 | 工作副本推来一份状态，对正展开的那条有什么用：没展开、不是 undoDetail 的回包、回的是别的记录，都回 null 不动；报错照写服务端那句人话（服务端回的就是给人看的话，不另加前缀）；回了全文就算按行对比、折好没变的行。 |
 
+### `client/ui/memory-files.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `isMemoryFileItem(item)` | 函数 | 9 | 记忆页保存文件前留下的旧版：撤回中心「记忆」一节也列，找回走记忆插件自己的 restoreFileVersion，不走工作副本审批。 |
+| `memoryItemLine(item)` | 函数 | 14 | 一条记忆撤回记录正文那行：文件写路径和开头片段，便签照旧。 |
+| `restoreFilePayload(item, documentVersion, requestId)` | 函数 | 24 | 写回旧版的命令：带上现在这份的版本号，别处刚改过就回冲突，不悄悄盖掉。 |
+| `MEMORY_FILE_CONFIRM` | 常量 | 39 | 确认那一句：文件写回前现状也会先存一版，回去以后还能再换回来。 |
+
 ### `client/ui/undo-clock.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -122,9 +131,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `moreUndoText(total, shown)` | 函数 | 109 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
-| `mergeUndoPage(shown, page, offset)` | 函数 | 118 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
-| `UndoCenter()` | 函数 | 226 |  |
+| `moreUndoText(total, shown)` | 函数 | 156 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
+| `mergeUndoPage(shown, page, offset)` | 函数 | 165 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
+| `UndoCenter()` | 函数 | 273 |  |
 
 ### `client/ui/UndoCenterDialog.tsx`
 
