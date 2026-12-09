@@ -33,8 +33,13 @@ export function isIntentOnlyReply(body: string): boolean {
   return !RESULT_MARKERS.test(trimmed);
 }
 
-/** 「状态：没做完」开头：全角、半角冒号都认。 */
-const UNFINISHED_HEAD = /^\s*状态\s*[：:]\s*没做完/;
+/**
+ * 「状态：没做完」这类未完成状态开头：全角、半角冒号都认，行首可带空白、全角空格、#、*，
+ * 「状态」后可跟 * 再接冒号；没做完、未完成、查到一半、做到一半、进行中、部分完成、还在查、还在做
+ * 都算没做完开头。行首写法与 repeat-guard.ts 的 extractStatusLine 对齐。
+ */
+const UNFINISHED_HEAD =
+  /^[\s\u3000#*]*状态\**[：:]\s*(?:没做完|未完成|查到一半|做到一半|进行中|部分完成|还在查|还在做)/;
 
 /** 续做词：正文出现这些说明还打算接着做，没有真收尾。 */
 const CONTINUATION_MARKERS = /(?:继续|接着|下一步|还没|尚未|待读)/;

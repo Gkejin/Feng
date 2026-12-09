@@ -44,6 +44,19 @@ describe('isUnfinishedReport', () => {
     expect(isUnfinishedReport('状态：没做完：缺权限')).toBe(false);
   });
 
+  it('「状态：查到一半」带续做词算没做完', () => {
+    expect(isUnfinishedReport('状态：查到一半。继续读 Marvis 等回答，判完成段后再收尾')).toBe(true);
+  });
+
+  it('行首带 ** 的「状态：做到一半」带续做词算没做完', () => {
+    expect(isUnfinishedReport('**状态**：做到一半，下一步继续调工具')).toBe(true);
+  });
+
+  it('「状态：查到一半」但真卡住（浏览器没开）不催', () => {
+    // 与上一条同带续做词、同是查到一半，只因卡住词命中就不催，证明卡住词优先。
+    expect(isUnfinishedReport('状态：查到一半，浏览器没开，继续等')).toBe(false);
+  });
+
   it('已做完的交回不算', () => {
     expect(isUnfinishedReport('状态：做完')).toBe(false);
   });
