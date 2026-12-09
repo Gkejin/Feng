@@ -40,6 +40,7 @@ import {
   resetConsecutive,
   type TurnCounters,
 } from './retry.ts';
+import { decideSettle } from './empty-giveup.ts';
 import {
   compactionThreshold,
   createCompactor,
@@ -1698,6 +1699,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let stoppedByCompaction = false;
   /** 空闲超时催促的次数用满、整件停下：也是程序自己判出来的中断，同样放回队里重派。 */
   let stoppedByIdleTimeout = false;
+  /** 空回复重试和催促都用满才停：也是程序自己判出来的中断，收尾放回队里重派，原因写明哪个模型连着回空。 */
+  let stoppedByEmptyReply = false;
+  /** 空回复催满时最后一条空回的模型名（AssistantMessage.responseModel），写进放回原因。 */
+  let emptyReplyModel = '';
   // 模型额度用完、连不上模型、限流等满次数：收尾时把类别和原始报错写进卡住原因，不报「交回没写状态行」。
   let modelGiveUp:
     { kind: 'quota-exhausted' | 'unreachable' | 'rate-limited'; error: string } | undefined;
@@ -1997,6 +2002,26 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
   };
 
+  /** 空回复重试和催促都用满才停：记下「是因为空回催满才停」和最后一条空回的模型名，收尾照中断放回队里。 */
+  const stopByEmptyReplyGiveUp = (message: AgentMessage | undefined, reason: string): void => {
+    stoppedByEmptyReply = true;
+    const responseModel =
+      (message as { responseModel?: string } | undefined)?.responseModel ??
+      (message as { model?: string } | undefined)?.model ??
+      '未知模型';
+    emptyReplyModel = responseModel;
+    log(
+      JSON.stringify({
+        type: 'empty_reply_limit',
+        reason,
+        停因: '空回复催满，收尾放回队里重派',
+        responseModel,
+        consecutive: counters.consecutive,
+        total: counters.total,
+      }),
+    );
+  };
+
   const promptAgent = async (text?: string): Promise<void> => {
     // 这件已经不归本会话：催促、重试、压缩后续跑都不再发模型请求。
     if (taskNoLongerOurs !== '') return;
@@ -2181,7 +2206,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
 
   /**
    * 收尾：回复里有「状态：做完／已完成／完成」就交回（改动清单按工作目录是共享主仓还是独立工作副本采集）；
-   * 被关掉、请求超上限、上下文压不动这些程序自己判出来的中断照旧放回队里（重派有意义）；
+   * 被关掉、请求超上限、上下文压不动、空闲超时满次数、空回复催满这些程序自己判出来的中断照旧放回队里（重派有意义）；
    * 其余「没做完／未完成」、没写状态行的都标卡住，等主助手看过会话再决定，不再马上放回队里。
    */
   const settleTask = async (): Promise<void> => {
@@ -2204,29 +2229,37 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const statusLine = extractStatusLine(reply);
     const firstLine = lines.map((line) => line.trim()).find((line) => line !== '') ?? '';
     const finished = /^状态\**[：:]\s*(?:做完|已完成|完成)/u.test(statusLine);
-    // 程序自己判出来的中断：照旧放回队里，原因仍写回复第一行；空闲超时满次数整件停下也归这里。
-    const interrupted =
-      stoppedByBudget || stoppedByCompaction || stoppedByIdleTimeout || stoppedBySuperior;
+    // 交回、卡住、放回重派怎么选：判定抽成纯函数（见 empty-giveup.ts），空回复催满也归程序判出的中断放回重派。
+    const decision = decideSettle({
+      finished,
+      statusLine,
+      firstLine,
+      unfinishedReason:
+        /^状态\**[：:]\s*(?:没做完|未完成)[：:]\s*(.+)$/u.exec(statusLine)?.[1]?.trim() ?? null,
+      replyPreview: reply.slice(0, 200),
+      stoppedByBudget,
+      stoppedByCompaction,
+      stoppedByIdleTimeout,
+      stoppedBySuperior,
+      stoppedByEmptyReply,
+      emptyReplyModel,
+      idleTimeoutReason: IDLE_TIMEOUT_REQUEUE_REASON,
+      superiorStopReason,
+      modelGiveUpText:
+        modelGiveUp === undefined ? null : modelGiveUpReason(modelGiveUp.kind, modelGiveUp.error),
+    });
     let action: 'submit' | 'requeue' | 'stuck';
     let input: Record<string, unknown>;
-    if (interrupted) {
+    if (decision.action === 'requeue') {
       action = 'requeue';
-      input = {
-        reason: stoppedBySuperior
-          ? superiorStopReason
-          : stoppedByIdleTimeout && !stoppedByBudget && !stoppedByCompaction
-            ? IDLE_TIMEOUT_REQUEUE_REASON
-            : firstLine === ''
-              ? '没写状态'
-              : firstLine,
-      };
-    } else if (finished) {
+      input = { reason: decision.reason };
+    } else if (decision.action === 'submit') {
       action = 'submit';
       // 改了哪些文件、交在哪个提交上：独立工作副本按 git 读，共享主仓只报本会话写文件类工具写过的。
       // 交回正文里明写的提交号一并交上：只交状态行时任务中心看不到它，会按「做完却没写提交号」退回。
       const namedCommits = commitsNamedIn(reply);
       input = {
-        summary: statusLine,
+        summary: decision.summary,
         ...(await collectChangesOf(gitRun, {
           cwd,
           baseCommit: taskBaseCommit,
@@ -2238,17 +2271,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       };
     } else {
       action = 'stuck';
-      const withReason = /^状态\**[：:]\s*(?:没做完|未完成)[：:]\s*(.+)$/u.exec(statusLine);
-      input = {
-        reason:
-          modelGiveUp !== undefined
-            ? modelGiveUpReason(modelGiveUp.kind, modelGiveUp.error)
-            : withReason
-              ? (withReason[1] ?? '').trim()
-              : statusLine !== ''
-                ? statusLine
-                : `交回没写状态行，请主助手看会话记录：${reply.slice(0, 200)}`,
-      };
+      input = { reason: decision.reason };
     }
     // 交回命令发出去到回话之间算「正在交回」：这期间收到关停不再重复发命令。
     taskSettling = true;
@@ -2623,14 +2646,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
             }),
           );
         } else if (action.reason === 'total-limit') {
-          log(
-            JSON.stringify({
-              type: 'empty_reply_limit',
-              reason: '空回复太多，达到整次运行重试上限',
-              consecutive: counters.consecutive,
-              total: counters.total,
-            }),
-          );
+          // 空回复重试和催促都用满：程序自己判出来的中断，收尾照中断放回队里重派，原因写明哪个模型连着回空。
+          stopByEmptyReplyGiveUp(last, '空回复太多，达到整次运行重试上限');
         } else if (action.reason === 'nudge-limit' && classifyTurn(last) === 'aborted') {
           // 空闲超时催促的次数用满：这一件整件停下，但仍是程序自己判出来的中断，收尾按中断放回队里。
           stoppedByIdleTimeout = true;
@@ -2641,6 +2658,9 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
               message: `${IDLE_TIMEOUT_REQUEUE_REASON}：空闲超时催促满次数，这一件整件停下，放回队里重派`,
             }),
           );
+        } else if (action.reason === 'nudge-limit' && classifyTurn(last) === 'empty-reply') {
+          // 空回复催满次数：同样按程序判出的中断收尾放回队里重派，不记「交回没写状态行」。
+          stopByEmptyReplyGiveUp(last, '空回复催促满次数');
         }
         failed = true;
         break;
