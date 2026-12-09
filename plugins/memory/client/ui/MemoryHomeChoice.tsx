@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { chooseMemoryHome, getMemoryHomeState, messageOf, useHostConnected } from '@host';
+import { HOME_UNKNOWN_TEXT, homeCreateFailedText, settleMemoryHome } from './memory-home-choice';
 
 const SEEN_KEY = 'feng.memoryHomeCardSeen';
 
@@ -19,34 +20,45 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
 
+  // 查不到记忆文件夹的状态（后台刚连上、记忆插件还没好）：不算失败，给「再试一次」。
+  const [unknown, setUnknown] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const check = useCallback(async (): Promise<void> => {
+    setChecking(true);
+    setUnknown(false);
+    setProblem('');
+    const outcome = await settleMemoryHome({
+      getState: getMemoryHomeState,
+      createBlank: () => chooseMemoryHome('blank'),
+      wait: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+      alive: () => alive.current,
+      reasonOf: messageOf,
+    });
+    if (!alive.current || outcome === null) return;
+    setChecking(false);
+    if (outcome.kind === 'created') setDir(outcome.dir);
+    else if (outcome.kind === 'unknown') setUnknown(true);
+    else if (outcome.kind === 'create-failed') setProblem(homeCreateFailedText(outcome.reason));
+  }, []);
+
   useEffect(() => {
     if (!connected || window.localStorage.getItem(SEEN_KEY) === '1') return;
-    let alive = true;
-    void (async () => {
-      try {
-        const state = await getMemoryHomeState();
-        if (!alive || !state.needsChoice) return;
-        const result = await chooseMemoryHome('blank');
-        if (!alive) return;
-        if (result.ok) setDir(result.dir ?? state.dir);
-        else
-          setProblem(
-            `没能建好记忆文件夹：${result.reason ?? '没收到原因'}。到设置的「记忆」里再选一次`,
-          );
-      } catch (error: unknown) {
-        if (alive)
-          setProblem(`没能建好记忆文件夹：${messageOf(error)}。到设置的「记忆」里再选一次`);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [connected]);
+    void check();
+  }, [connected, check]);
 
   function close(): void {
     window.localStorage.setItem(SEEN_KEY, '1');
     setDir('');
     setProblem('');
+    setUnknown(false);
   }
 
   async function pickExisting(): Promise<void> {
@@ -64,6 +76,34 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
     }
   }
 
+  if (unknown) {
+    return (
+      <section
+        className="memory-home-card"
+        data-testid="memory-home-choice"
+        aria-label="记忆存放位置"
+      >
+        <p className="memory-home-text" role="status" data-testid="memory-home-unknown">
+          {HOME_UNKNOWN_TEXT}
+        </p>
+        <div className="memory-home-actions">
+          <button
+            className="btn"
+            type="button"
+            data-testid="memory-home-retry"
+            disabled={checking}
+            onClick={() => void check()}
+          >
+            {checking ? '正在查…' : '再试一次'}
+          </button>
+          <button className="btn btn-primary" type="button" onClick={() => setUnknown(false)}>
+            知道了
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   if (dir === '' && problem === '') return null;
 
   return (
@@ -78,7 +118,7 @@ export function MemoryHomeChoiceDialog({ connected }: { readonly connected: bool
           <span className="memory-home-dir" title={dir}>
             「{shortName(dir)}」
           </span>
-          文件夹里，以前用过别的记忆文件夹也能换过来，以后在设置的「记忆」里随时能换。
+          文件夹里，以前用过别的记忆文件夹也能换过来，以后在记忆页右上角「设置」里随时能换。
         </p>
       ) : null}
       {problem !== '' ? (
