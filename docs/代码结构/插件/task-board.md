@@ -28,13 +28,13 @@
 - `dispatch/notice`（`server/index.mjs:223`）
 - `task-board/state`（`server/index.mjs:316`）
 - `task-board/log`（`server/index.mjs:343`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:622`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:624`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:590`）
-- `usage/updated`（`server/index.mjs:639`）
-- `groups/session-deleted`（`server/index.mjs:668`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:592`）
+- `usage/updated`（`server/index.mjs:641`）
+- `groups/session-deleted`（`server/index.mjs:670`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 

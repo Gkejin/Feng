@@ -54,8 +54,8 @@
 | `LEVEL_OPTIONAL` | 常量 | 27 |  |
 | `findExecutable({…})` | 函数 | 251 | 按 PATH 和 PATHEXT 自己拼路径找可执行文件，不运行 where。 |
 | `parseRegQueryInstallPath(stdout)` | 函数 | 264 | 从 `reg query ... /v InstallPath` 的输出里取安装路径，读不到返回 null。 |
-| `dataDirFailureSummary(error)` | 函数 | 499 | 文件系统错误只翻译成后果；原始 message 留给 checks[].detail 的原始输出。 |
-| `runHealthCheck(dependencies)` | 函数 | 718 | 跑一遍体检。成员列表由调用方从成员注册表读来，体检只认收录了官方查询办法的成员，注册表里没有的不查；Git 不是成员，但工作副本靠它，单独查一项。 |
+| `dataDirFailureSummary(error)` | 函数 | 500 | 文件系统错误只翻译成后果；原始 message 留给 checks[].detail 的原始输出。 |
+| `runHealthCheck(dependencies)` | 函数 | 719 | 跑一遍体检。成员列表由调用方从成员注册表读来，体检只认收录了官方查询办法的成员，注册表里没有的不查；Git 不是成员，但工作副本靠它，单独查一项。 |
 
 ### `client/index.mjs`
 

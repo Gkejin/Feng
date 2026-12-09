@@ -25,20 +25,21 @@
 
 发出的事件（`ctx.emit`）：
 
-- `render-run/state`（`server/index.mjs:111`）
-- `acp/command`（`server/index.mjs:138`）
-- `groups/command`（`server/index.mjs:195`）
-- `dispatch/command`（`server/index.mjs:225`）
+- `render-run/state`（`server/index.mjs:138`）
+- `acp/command`（`server/index.mjs:165`）
+- `groups/command`（`server/index.mjs:239`）
+- `dispatch/command`（`server/index.mjs:270`）
 
 订阅的事件（`ctx.on`）：
 
-- `event`（`server/index.mjs:173`）
-- `member/update`（`server/index.mjs:334`）
-- `usage/updated`（`server/index.mjs:359`）
-- `context/compacted`（`server/index.mjs:376`）
-- `member/attention`（`server/index.mjs:391`）
-- `acp/state`（`server/index.mjs:404`）：驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
-- `render-run/command`（`server/index.mjs:425`）
+- `event`（`server/index.mjs:202`）
+- `member/update`（`server/index.mjs:380`）
+- `usage/updated`（`server/index.mjs:406`）
+- `context/compacted`（`server/index.mjs:424`）
+- `member/attention`（`server/index.mjs:440`）
+- `acp/state`（`server/index.mjs:454`）：驱动把轮次、对话放在事件的 state 里；以前读顶层，两项永远是 0 和空
+- `groups/session-deleted`（`server/index.mjs:467`）：群里彻底删会话：快照、等回帧的定时器和这个会话的编号一起清掉。
+- `render-run/command`（`server/index.mjs:484`）
 
 ## 文件
 
@@ -147,7 +148,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 67 |  |
+| `default(ctx, resources)` | 函数 | 75 |  |
 
 ### `state.mjs`
 
@@ -156,12 +157,14 @@
 | `UPDATE_KINDS` | 常量 | 10 |  |
 | `DETERMINACY_LEVELS` | 常量 | 20 |  |
 | `RESTORE_MODES` | 常量 | 22 |  |
-| `createRunState()` | 函数 | 29 | 执行条数据：新建一份空运行状态。 |
-| `extractCitations(text, options)` | 函数 | 40 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
-| `projectUpdate(state, update, options)` | 函数 | 102 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
-| `groupedBars(state)` | 函数 | 215 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
-| `setDeterminacy(state, level, summary)` | 函数 | 224 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
-| `clearDeterminacy(state)` | 函数 | 239 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
-| `editResend(state, stepId, newText)` | 函数 | 246 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
-| `recordStep(state, step)` | 函数 | 261 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
-| `rerunStep(state, stepId, patch, executor)` | 函数 | 277 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |
+| `BAR_LIMIT` | 常量 | 25 | 单会话执行条上限：超了丢最旧的，前面留一条收起说明。 |
+| `createRunState()` | 函数 | 52 | 执行条数据：新建一份空运行状态。 |
+| `extractCitations(text, options)` | 函数 | 63 | M19：只认 `[记忆:块编号]`、可选 `#L行` / `#L起-止`；坏标号原样留在正文里。 |
+| `projectUpdate(state, update, options)` | 函数 | 125 | 七类事件到执行条数据的整理。每类产出一条形状稳定的 bar： { kind, title, body, raw, collapsed, determinacy }。 |
+| `capBars(bars)` | 函数 | 249 | 条数封顶：留最新 BAR_LIMIT 条，更旧的丢掉，最前留一条收起说明。已有说明条时把它的旧计数并进来，重复调用不会累积出多条说明。 |
+| `groupedBars(state)` | 函数 | 278 | 七类整理后每类都能在状态里找到对应 bar（验收用）。 |
+| `setDeterminacy(state, level, summary)` | 函数 | 287 | 三档确定性标记 + 摘要口径：「拿不准」只说事实，不写界面上没有的确认动作。 |
+| `clearDeterminacy(state)` | 函数 | 302 | 等批准、等回答、停下了：这一轮还没有交回结果，标记清掉，不把「在等」说成「拿不准」。 |
+| `editResend(state, stepId, newText)` | 函数 | 309 | 编辑重发：记录一条“改后重发”，把原文与改文都留在步骤里。 |
+| `recordStep(state, step)` | 函数 | 324 | 记录一个执行步骤（含失败步），供按步重跑定位。 |
+| `rerunStep(state, stepId, patch, executor)` | 函数 | 340 | 按步重跑：只对目标步调用一次注入的 executor（假成员），不动整轮。返回调用次数，测试断言失败步改参数后只多一次该步调用。 |

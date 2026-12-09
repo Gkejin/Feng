@@ -26,16 +26,16 @@
 发出的事件（`ctx.emit`）：
 
 - `event`（`driver.mjs:503`）
-- `acp/read-only`（`driver.mjs:1342`）
-- `acp/pause`（`driver.mjs:1473`）
+- `acp/read-only`（`driver.mjs:1354`）
+- `acp/pause`（`driver.mjs:1485`）
 - `acp/traffic`（`server/index.mjs:57`）
 - `acp-driver/traffic`（`server/index.mjs:70`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2385`）
-- `groups/session-deleted`（`driver.mjs:2387`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2390`）
+- `approvals/decision`（`driver.mjs:2424`）
+- `groups/session-deleted`（`driver.mjs:2426`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2429`）
 
 ## 文件
 

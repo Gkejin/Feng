@@ -26,29 +26,29 @@
 发出的事件（`ctx.emit`）：
 
 - `groups/state`（`server/index.mjs:256`）
-- `groups/timeline`（`server/index.mjs:270`）
-- `acp/command`（`server/index.mjs:284`）
-- `dispatch/command`（`server/index.mjs:412`）
-- `groups/preview`（`server/index.mjs:587`）
-- `groups/session-deleted`（`server/index.mjs:652`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:722`）
-- `avatar/updated`（`server/index.mjs:1113`）
-- `member-registry/command`（`server/index.mjs:1369`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/timeline`（`server/index.mjs:281`）
+- `acp/command`（`server/index.mjs:295`）
+- `dispatch/command`（`server/index.mjs:423`）
+- `groups/preview`（`server/index.mjs:598`）
+- `groups/session-deleted`（`server/index.mjs:663`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+- `groups/running-stale-alert`（`server/index.mjs:733`）
+- `avatar/updated`（`server/index.mjs:1124`）
+- `member-registry/command`（`server/index.mjs:1380`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`server/index.mjs:388`）
-- `groups/command`（`server/index.mjs:738`）
-- `member/update`（`server/index.mjs:1139`）
-- `approvals/decision`（`server/index.mjs:1167`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1197`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1221`）
-- `member/attention`（`server/index.mjs:1242`）
-- `usage/updated`（`server/index.mjs:1313`）
-- `session/env`（`server/index.mjs:1330`）
-- `context/compacted`（`server/index.mjs:1336`）
-- `render-run/state`（`server/index.mjs:1348`）
-- `member-registry/state`（`server/index.mjs:1363`）
+- `dispatch/state`（`server/index.mjs:399`）
+- `groups/command`（`server/index.mjs:749`）
+- `member/update`（`server/index.mjs:1150`）
+- `approvals/decision`（`server/index.mjs:1178`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1208`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1232`）
+- `member/attention`（`server/index.mjs:1253`）
+- `usage/updated`（`server/index.mjs:1324`）
+- `session/env`（`server/index.mjs:1341`）
+- `context/compacted`（`server/index.mjs:1347`）
+- `render-run/state`（`server/index.mjs:1359`）
+- `member-registry/state`（`server/index.mjs:1374`）
 
 ## 文件
 
@@ -329,6 +329,6 @@ M18 组播点名解析（纯函数）。
 | `applyMemberUpdate(state, input, now)` | 函数 | 204 | 归并一条 member/update，返回新建或改动的条目；不该进时间线的返回 null。群会话编号取 conversationId，没有时退回 ACP 会话号（不经群聊发起的老路子）。 |
 | `finishMemberTurn(state, input)` | 函数 | 286 | 成员这一轮完成或停下：它在这个会话里还在长的条目定稿，并从「在回话」里拿掉。 |
 | `recipientsFor(state, input)` | 函数 | 354 | 收件人：点名 → 调用方给的 → 分工规则的默认成员（在岗）→ 上一个回话的 → 群里第一个成员。 |
-| `sendMessage(state, input, now)` | 函数 | 435 | 用户在输入框发一句话：没有会话就按这句话新开一个；记下用户这条，算出发给谁。返回 null 表示没有可发的正文或没有收件人，调用方据此提示，不发命令。 |
-| `approvalItem(state, approvalId)` | 函数 | 502 | 审批卡对应的那次工具调用：拒绝时把理由发回给提这件事的成员要用。 |
-| `appendMemberError(state, input)` | 函数 | 514 | 成员这一轮出错：在时间线里留一行说清原因和下一步，收件箱另由服务照旧记。 model 类的错多带 settingTarget，界面据此给「去设置 > 模型服务」的按钮。 |
+| `sendMessage(state, input, now)` | 函数 | 446 | 用户在输入框发一句话：没有会话就按这句话新开一个；记下用户这条，算出发给谁。返回 null 表示没有可发的正文或没有收件人，调用方据此提示，不发命令。 |
+| `approvalItem(state, approvalId)` | 函数 | 513 | 审批卡对应的那次工具调用：拒绝时把理由发回给提这件事的成员要用。 |
+| `appendMemberError(state, input)` | 函数 | 525 | 成员这一轮出错：在时间线里留一行说清原因和下一步，收件箱另由服务照旧记。 model 类的错多带 settingTarget，界面据此给「去设置 > 模型服务」的按钮。 |

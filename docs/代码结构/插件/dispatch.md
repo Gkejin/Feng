@@ -25,7 +25,7 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:933`）
+- `acp/state`（`center-wiring.mjs:948`）
 - `task-board/command`（`server/index.mjs:546`）
 - `acp/command`（`server/index.mjs:550`）
 - `plugin/log`（`server/index.mjs:598`）
@@ -66,14 +66,15 @@
 | `executorPrompt(card, continued)` | 函数 | 81 | 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。 continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。 |
 | `draftPrompt(card)` | 函数 | 102 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
 | `integratePrompt(card, drafts)` | 函数 | 116 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
-| `returnPrompt(reason, card)` | 函数 | 136 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
-| `COMMIT_HOOK_FILES` | 常量 | 331 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
-| `touchesHookFile(task)` | 函数 | 343 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
-| `pick(task, runningModes)` | 函数 | 366 |  |
-| `waitMsSinceQueued(task, now)` | 函数 | 384 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
-| `isSafeTask(task)` | 函数 | 394 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
-| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 406 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
-| `createCenterDispatcher(deps)` | 函数 | 430 |  |
+| `mergeConflictReturnReason(conflictFiles)` | 函数 | 136 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
+| `returnPrompt(reason, card)` | 函数 | 144 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
+| `COMMIT_HOOK_FILES` | 常量 | 341 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 353 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
+| `pick(task, runningModes)` | 函数 | 376 |  |
+| `waitMsSinceQueued(task, now)` | 函数 | 394 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
+| `isSafeTask(task)` | 函数 | 404 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
+| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 416 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
+| `createCenterDispatcher(deps)` | 函数 | 440 |  |
 
 ### `center-wiring.mjs`
 
@@ -167,9 +168,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `BUTLER_TOOL_NAMES` | 常量 | 82 |  |
 | `TOOL_NAMES` | 常量 | 103 | 不给角色时（主助手）列出的全部工具。 |
 | `TOOLS` | 常量 | 154 |  |
-| `checkToolArgs(name, args)` | 函数 | 977 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1013 |  |
-| `createMcpServer(options)` | 函数 | 1346 |  |
+| `checkToolArgs(name, args)` | 函数 | 1007 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1043 |  |
+| `createMcpServer(options)` | 函数 | 1376 |  |
 
 ### `mcp/direct.mjs`
 

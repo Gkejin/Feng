@@ -649,6 +649,13 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `AuditRowView` | 接口 | 115 |  |
 | `queryAudit(port, token, taskId)` | 函数 | 125 |  |
 
+### `src/shell-log.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `SHELL_LOG_PREFIX` | 常量 | 10 | 窗口壳日志文件名前缀，实际写成 窗口壳-<日期>.log。 |
+| `createShellLog(logsDir, now, maxBytes, keep)` | 函数 | 56 | 窗口壳日志写出口，签名和 PortableUpdateDeps.log 一致。目录不存在自动建；盘满、只读、没权限时只丢这一份，不把调用方带崩。 |
+
 ### `src/start-menu.ts`
 
 开始菜单入口：免安装版没有安装程序替它建，Windows 通知又认「开始菜单里带 AppUserModelID 的快捷方式」，所以只在用户点「放一个」时建一个，AUMID 用固定串：用 exe 路径的话，换了盘符系统就当成另一个应用。换了盘符或挪了文件夹，自己建的那个跟着改指向；不是自己建的不碰。
