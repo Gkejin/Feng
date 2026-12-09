@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -33,13 +34,95 @@ const L = PORTABLE_LAYOUT;
 // spawn 带起一个站在自己文件夹里的 cmd 子进程，等测试写「让风退出.txt」再退，模拟风留下的脚本；子进程号写进「子进程.txt」。
 // 脚本的输出另开管道：起它的那条 execFile 管道不能被它占着，否则测试要等脚本自己退才拿得到启动器的退出码。
 // 每次被起都在「启动记录.txt」记一行「起:参数」，没带参数也有一行；测试看哪一版被起了、带了什么参数。
-const FAKE_APP = `using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Threading;
+const FAKE_APP = `using System; using System.Diagnostics; using System.IO; using System.Reflection; using System.Runtime.InteropServices; using System.Security.Principal; using System.Threading;
 static class FakeFeng {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+  struct TRUSTEE {
+    public IntPtr pMultipleTrustee;
+    public int MultipleTrusteeOperation;
+    public int TrusteeForm;
+    public int TrusteeType;
+    public IntPtr ptstrName;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+  struct EXPLICIT_ACCESS {
+    public uint grfAccessPermissions;
+    public uint grfAccessMode;
+    public uint grfInheritance;
+    public TRUSTEE trustee;
+  }
+  [DllImport("advapi32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+  static extern bool ConvertStringSidToSid(string s, out IntPtr sid);
+  [DllImport("advapi32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+  static extern int SetEntriesInAcl(int n, EXPLICIT_ACCESS[] entries, IntPtr oldAcl, out IntPtr acl);
+  [DllImport("advapi32.dll", SetLastError = true)]
+  static extern uint SetSecurityInfo(IntPtr h, int type, int info, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll")]
+  static extern IntPtr LocalFree(IntPtr h);
+
+  static void RefuseTerminate(string dir) {
+    IntPtr everyone;
+    ConvertStringSidToSid("S-1-1-0", out everyone);
+    EXPLICIT_ACCESS[] list = new EXPLICIT_ACCESS[2];
+    list[0].grfAccessPermissions = 0x0001;
+    list[0].grfAccessMode = 3;
+    list[0].trustee.TrusteeForm = 0;
+    list[0].trustee.TrusteeType = 2;
+    list[0].trustee.ptstrName = everyone;
+    list[1].grfAccessPermissions = 0x0410;
+    list[1].grfAccessMode = 1;
+    list[1].trustee.TrusteeForm = 0;
+    list[1].trustee.TrusteeType = 2;
+    list[1].trustee.ptstrName = everyone;
+    IntPtr acl;
+    int rc = SetEntriesInAcl(2, list, IntPtr.Zero, out acl);
+    if (rc != 0) {
+      File.WriteAllText(Path.Combine(dir, "锁结果.txt"), "acl:" + rc);
+      return;
+    }
+    uint rcSet = SetSecurityInfo(GetCurrentProcess(), 6, 0x4, IntPtr.Zero, IntPtr.Zero, acl, IntPtr.Zero);
+    LocalFree(acl);
+    File.WriteAllText(Path.Combine(dir, "锁结果.txt"), rcSet == 0 ? "ok" : "set:" + rcSet);
+  }
+
+  // 硬上限：同名进程（假风都叫「风」）已经有这么多就不再起，防谁失手无限起假风把内存吃光（2026-12-09 撞过一次）。
+  // 按现存进程数算，不用具名信号量：被强杀的进程不会还信号量的数，会越用越少。
+  const int MaxAlive = 40;
+
   static int Main(string[] args) {
+    try {
+      if (Process.GetProcessesByName(Process.GetCurrentProcess().ProcessName).Length > MaxAlive) return 0;
+      return Run(args);
+    } catch (Exception) {
+      // 出错只回非零码，不抛未处理异常，免得每次都触发系统错误报告。
+      return 9;
+    }
+  }
+
+  // 记一行启动记录：别的假风同时在写会撞上占用，重试几次，还不行就不记了，不崩。
+  static void Note(string dir, string line) {
+    for (int i = 0; i < 10; i++) {
+      try { File.AppendAllText(Path.Combine(dir, "启动记录.txt"), line); return; }
+      catch (IOException) { Thread.Sleep(30); }
+    }
+  }
+
+  static int Run(string[] args) {
     string dir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
     string modeFile = Path.Combine(dir, "mode.txt");
     string mode = File.Exists(modeFile) ? File.ReadAllText(modeFile).Trim() : "ok";
-    File.AppendAllText(Path.Combine(dir, "启动记录.txt"), "起:" + string.Join(" ", args) + "\\n");
+    Note(dir, "起:" + string.Join(" ", args) + "\\n");
+    if (Array.IndexOf(args, "--停留") >= 0) { Thread.Sleep(10000); return 0; }
+    if (Array.IndexOf(args, "--锁定") >= 0) {
+      string target = args.Length > 1 ? args[1] : dir;
+      File.WriteAllText(Path.Combine(target, "锁住的进程.txt"), Process.GetCurrentProcess().Id.ToString());
+      RefuseTerminate(target);
+      string unlock = Path.Combine(target, "让风解锁.txt");
+      for (int i = 0; i < 600 && !File.Exists(unlock); i++) Thread.Sleep(100);
+      return 0;
+    }
     if (mode == "crash") return 3;
     if (mode == "hang") { Thread.Sleep(60000); return 0; }
     if (mode == "spawn") {
@@ -49,6 +132,16 @@ static class FakeFeng {
       Process child = Process.Start(info);
       File.WriteAllText(Path.Combine(dir, "子进程.txt"), child.Id.ToString());
       // 风要活到启动器把「程序」里自己这一棵树记下来（记完才写「开始换版本」），测试放行才退；最多等 20 秒。
+      string go = Path.Combine(dir, "让风退出.txt");
+      for (int i = 0; i < 200 && !File.Exists(go); i++) Thread.Sleep(100);
+      return 0;
+    }
+    if (mode == "spawnLocked") {
+      string helper = args.Length > 0 ? args[0] : Assembly.GetExecutingAssembly().Location;
+      ProcessStartInfo info = new ProcessStartInfo(helper, "--锁定 " + dir);
+      info.WorkingDirectory = dir; info.UseShellExecute = false; info.CreateNoWindow = true;
+      info.RedirectStandardOutput = true; info.RedirectStandardError = true;
+      Process child = Process.Start(info);
       string go = Path.Combine(dir, "让风退出.txt");
       for (int i = 0; i < 200 && !File.Exists(go); i++) Thread.Sleep(100);
       return 0;
@@ -65,6 +158,8 @@ let launcherExe = '';
 let fakeExe = '';
 const roots: string[] = [];
 const running: number[] = [];
+// 测试里自己起的「不断补残留」进程：收尾最先结束它，再清别的，免得一边清一边补。
+const respawners: number[] = [];
 
 function makeRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'pa-unit-launcher-'));
@@ -257,6 +352,18 @@ describe.skipIf(csc === null)('便携版启动器', () => {
   }, 60_000);
 
   afterEach(async () => {
+    for (const pid of respawners.splice(0)) await killTree(pid);
+    // 拒绝被结束的假进程（--锁定）只认「让风解锁.txt」：每个临时目录底下的文件夹都放一份，它看到就自己退。
+    for (const root of roots) {
+      for (const entry of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
+        if (!entry.isDirectory()) continue;
+        try {
+          writeFileSync(join(root, entry.name, '让风解锁.txt'), 'ok');
+        } catch {
+          // 收尾尽力而为
+        }
+      }
+    }
     for (const pid of running.splice(0)) await killTree(pid);
     for (const root of roots) await killUnder(root);
     await new Promise((resolve) => setTimeout(resolve, 600));
@@ -434,6 +541,67 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(logSince(logFrom)).toContain('的工作目录就在「程序」里，先结束它');
     await waitFor(() => !alive(pid));
   });
+
+  it('风树里的残留进程一直清不掉：5 秒到期直接 notSwapped，不再白等 30 秒挪文件夹', async () => {
+    const root = makeRoot();
+    const current = program(root, L.programDir, '1.0.0', 'spawn');
+    const old = spawn(join(current, L.mainExe), [], { detached: true, stdio: 'ignore' });
+    if (old.pid !== undefined) running.push(old.pid);
+    await waitFor(() => existsSync(join(current, '子进程.txt')));
+    const baitPid = Number(readFileSync(join(current, '子进程.txt'), 'utf8').trim());
+    if (baitPid > 0) running.push(baitPid);
+    // 启动器开始清残留后，这个外面的进程不断在「程序」里起新的停留进程，模拟一直清不掉的残留。
+    const respawn = [
+      "const { spawn } = require('node:child_process');",
+      "const fs = require('node:fs');",
+      `const exe = ${JSON.stringify(join(current, L.mainExe))};`,
+      `const cwd = ${JSON.stringify(current)};`,
+      `const start = ${JSON.stringify(join(current, '开始残留.txt'))};`,
+      // 有上限：总共最多起 60 个、每 150 毫秒一个，起完或 15 秒到了自己退；假风自己也有同时最多 40 个的上限。
+      'let made = 0;',
+      'const one = () => {',
+      '  if (made >= 60) process.exit(0);',
+      '  made += 1;',
+      "  try { spawn(exe, ['--停留'], { cwd, detached: true, stdio: 'ignore' }).unref(); } catch {}",
+      '};',
+      'setTimeout(() => process.exit(0), 15000);',
+      'const timer = setInterval(() => {',
+      '  if (!fs.existsSync(start)) return;',
+      '  clearInterval(timer);',
+      '  for (let i = 0; i < 5; i++) one();',
+      '  setInterval(one, 150);',
+      '}, 50);',
+    ].join('\n');
+    const respawner = spawn(process.execPath, ['-e', respawn], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    if (respawner.pid !== undefined) respawners.push(respawner.pid);
+    stage(root, '2.0.0', 'ok');
+    const logFrom = logSize();
+    const started = Date.now();
+    const launched = runLauncher(root, [L.finishArg], {
+      FENG_LAUNCHER_WAIT_SECONDS: '20',
+      FENG_LAUNCHER_MOVE_SECONDS: '1',
+    });
+    await waitFor(() => logSince(logFrom).includes(basename(root) + '] 开始换版本'), 15_000);
+    writeFileSync(join(current, '让风退出.txt'), 'ok');
+    // 看到启动器开始结束第一个残留，再让外面的进程补新的；这样不会挡到前面等旧版退。
+    await waitFor(() => logSince(logFrom).includes('pid ' + baitPid + ' '), 15_000);
+    // 没换成会照旧起旧版：让它按普通的样子起。还按 spawn 起的话，它带的 ping 会继承启动器的输出管道活 60 秒，
+    // 测试要一直等到 ping 退了才拿得到启动器的退出码。
+    writeFileSync(join(current, 'mode.txt'), 'ok');
+    writeFileSync(join(current, '开始残留.txt'), 'ok');
+    expect(await launched).toBe(0);
+    // 到 5 秒还有残留就直接算占用，不再进 Move 白等 30 秒。
+    expect(Date.now() - started).toBeLessThan(15_000);
+    const log = logSince(logFrom);
+    expect(log).toContain('风自己的残留进程占着');
+    expect(log).not.toContain('换文件夹没成');
+    expect(versionIn(current)).toBe('1.0.0');
+    expect(existsSync(join(root, L.stagedDir))).toBe(true);
+    expect(resultIn(current).kind).toBe('notSwapped');
+  }, 60_000);
 
   it('外部程序占着「程序」：不杀、不换、日志点名，照旧起旧版', async () => {
     const root = makeRoot();

@@ -466,7 +466,7 @@ internal static class Launcher
         catch (Exception) { return false; }
     }
 
-    // 换版前把风自己留下的进程清掉，最多等 5 秒让它们退干净；清不掉的也接着换，日志里已经写着是谁占着。
+    // 换版前把风自己留下的进程清掉，最多等 5 秒让它们退干净；到点还在就当占用，把名字 pid 交回去，这次不换。
     // 占着「程序」的要不是风树里的（用户自己开着的程序），一个都不动，把「名字 pid」交回去：这次不换。
     private static string ClearStragglersIn(string dir)
     {
@@ -498,7 +498,18 @@ internal static class Launcher
                 return blocker;
             }
             if (ours.Count == 0) return null;
-            if (DateTime.UtcNow >= deadline) return null;
+            if (DateTime.UtcNow >= deadline)
+            {
+                StringBuilder names = new StringBuilder();
+                foreach (Process process in ours)
+                {
+                    if (names.Length > 0) names.Append('、');
+                    names.Append(process.ProcessName).Append(' ').Append(process.Id);
+                }
+                string blocker = "「程序」被风自己的残留进程占着：" + names;
+                Log(blocker);
+                return blocker;
+            }
             Thread.Sleep(300);
         }
     }
