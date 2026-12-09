@@ -29,7 +29,8 @@ import { dispatchPaletteItems } from './components/status/dispatch-commands';
 import { DispatchPauseNotice, useDispatchPause } from './components/status/DispatchPause';
 import { RecoveryBanner } from './components/recovery/RecoveryBanner';
 import { NoticeBar } from './components/status/NoticeBar';
-import { InNoticeStack, NoticeStack } from './components/status/NoticeStack';
+import { InNoticeStack, NoticeFrame, NoticeStack } from './components/status/NoticeStack';
+import { OPEN_FAILED_TEXT, useUndoResultNotice } from './components/status/useUndoResultNotice';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { useRecoveryViews } from './components/recovery/recovery-state';
 import {
@@ -106,6 +107,7 @@ export function App() {
   const [driveNoticeSeen, setDriveNoticeSeen] = useState('');
   const userPluginNotice = useNewUserPluginNotice();
   const shortcutNotice = useQuickAskShortcut();
+  const undoNotice = useUndoResultNotice();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -639,6 +641,29 @@ export function App() {
           role="status"
           onClose={shortcutNotice.dismiss}
         />
+      )}
+      {undoNotice.view !== null && (
+        // 撤回结果：撤回中心关着时才出；「看撤回中心」带上那一条的编号，打开后摆到眼前。
+        <NoticeFrame
+          className={[
+            'app-notice',
+            'app-undo-notice',
+            undoNotice.view.tone === 'danger' ? 'is-danger' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          role={undoNotice.view.role}
+        >
+          <span className="app-notice-text">{undoNotice.view.text}</span>
+          {undoNotice.view.text === OPEN_FAILED_TEXT ? null : (
+            <button type="button" className="link-btn" onClick={() => undoNotice.openCenter()}>
+              看撤回中心
+            </button>
+          )}
+          <button type="button" className="link-btn app-notice-close" onClick={undoNotice.dismiss}>
+            关上
+          </button>
+        </NoticeFrame>
       )}
       <Regions shortcuts={sideShortcuts} />
       {settingsError !== '' && (
