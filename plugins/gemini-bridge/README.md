@@ -17,15 +17,23 @@
 | 深度研究先审方案再开跑 | `extension/src/content.js`、`extension/src/service-worker.js`、`connector/bridge.mjs`：送入题目后 Gemini 先给拟定方案（卡片上带「修改方案」「开始研究」两个按钮），内容脚本把方案正文回传，这件停在 `awaiting_plan`、标签页留着不关；调用方看完方案再定：要改就带意见发回同一个会话，Gemini 出新方案再回传一次（可以来回改多次）；认可就点「开始研究」，等最终报告写完落盘到「我的/Gemini」。等审核期间不按交题超时算（留两小时），改方案最多等 10 分钟出新方案。用户 2026-12-06 实测拍板：方案必须先给人看，不能替人点开始研究。 |
 | 经 MCP 审方案 | `connector/mcp.mjs`、`connector/client.mjs`：深度研究出拟定方案后，`gemini_wait` 返回 `status: 'awaiting_plan'` 和方案正文；调用方看完方案调 `gemini_plan_action`（参数 id、action、feedback）定去向——action 为 revise 并带 feedback 就交给扩展改方案，新方案再回传、仍停在 awaiting_plan（可来回改多次）；为 start 就点「开始研究」，返回 status 为 running，再调 `gemini_wait` 等最终报告。门面和另三个工具同一套：占住端口走本机 `bridge.planAction`，端口被占就发 `op: 'plan'` 请对端代办；编号不在等审核、action 不是这两个值都在结果里回 `status: 'failed'` 和原因。为什么做：方案必须由调用方（人或模型）看过再拍板，MCP 侧得有对应的入口，不能只拿得到方案却没法回话。 |
 | Chrome 扩展本体 | `extension/`：manifest v3，只在 gemini.google.com 和 google.com 搜索页注入内容脚本，service-worker 按引导文件连回本机连接器，内容脚本在页面上填提示词、点发送、把方案和回答、引用链接送回来；方案阶段不关标签页，收到 plan-action 再交给页面办。 |
+| 后台开关浏览器（程序强制） | `connector/browser.mjs`、`connector/bridge.mjs`：题来了扩展没连上，就从命令行在后台起 Chrome——窗口最小化、不抢焦点（WScript.Shell 样式 7），带后台不限速的三个启动开关；有题在排、在跑、在等审方案都不关；最后一件交回后空闲 15 秒，先让扩展确认里面没有用户自己的页，再关掉风自己起的那个 Chrome（标记文件记主进程号和创建时间，进程号被重用也认得出），用户自己开的 Chrome 一个页都不碰。只有写配对的连接器才开（扩展只连它，临时端口和单测拉起的进程开了也白开）；`--no-auto-browser` 或 `GEMINI_AUTO_BROWSER=0` 关掉这项；只认 Windows。为什么：用户 2026-12-09 要求无感在后台跑、不跳到前台，收回报告就关浏览器省内存，并且要由程序做到，不靠人记。 |
+| 用完删会话 | `extension/src/content.js`、`connector/config.mjs`、`server/index.mjs`：默认每题取回答案后当即删掉 Gemini 里那条会话。不点界面：在页面里直接发 Gemini 网页自己删对话的那条请求（本站 batchexecute，RPC 编号 GzXR5e 是「删除对话」这个操作的名字，所有账号一样；参数是 c_ 开头的会话号，令牌、build 标签、会话标识从当前页面现读，只在本页用、不进流水、不发给连接器；出处见开源项目 HanaokaYuzu/Gemini-API 的 delete_chat）。接口回话认得出删成、被拒、看不懂三种，删不成写进流水。设置文件 `.连接器/设置.json` 的 keepChats 为真就留着（环境变量 GEMINI_KEEP_CHATS 优先），连接器每题现读；谷歌搜索 AI 模式没有会话可删。为什么：用户 2026-12-09 要求用完不留在自己的 Gemini 记录里、默认删、能改成留着，且不用界面操作。 |
+| 端口自动选 | `connector/client.mjs`、`connector/config.mjs`、`server/index.mjs`：没指定端口时用记下的端口（没记过是 18765）；被别的程序占着就往后找 20 个空端口占住、记进 `.连接器/端口`，配对文件写新端口，扩展照它连，别的连接器和风的后台照记录找过来。占端口的先问一句 status，认出是连接器才代问。显式给了端口（`--port`、`PORT`）就不换，直接说清被别的程序占着。为什么：每台电脑占用的端口不一样，要换了电脑、换了账号都能用。 |
+| 扩展换新代码 | `connector/config.mjs`、`connector/bridge.mjs`、`extension/src/reload.html`、`extension/src/reload.js`：Chrome 对解包扩展的后台脚本有缓存，扩展文件换了也照跑旧代码（2026-12-09 实测）。同步扩展时清单版本按代码指纹改成 1.0.0.N、写代码版本文件 `src/build.js`（单测文件不进扩展、不算指纹），后台脚本握手报出来；对不上时没题在跑就让扩展重载；从没确认过新代码生效的，下次后台开浏览器先打开换新代码页让扩展重载，每个版本只重载一次，只剩这一页时先垫空白页免得 Chrome 退出。 |
+| 后台题目页照常跑 | `extension/src/page-visible.js`、`extension/src/content.js`：隐藏的页面里浏览器不跑动画和空闲回调，Gemini 的发送会卡住。只在风开的题目页（地址带 `#feng-job`）里让页面当自己可见、有焦点，隐藏时动画和空闲回调改用定时器顶上；用户自己开的 Gemini 页面原样不动。发送后几秒没发出去、题还在输入框里，就回车和点击交替再试，一共三次；发不出去时把页面上的提示框文字记进流水（不记回答正文，带邮箱、写着账号的不记）。 |
+| 题号不串、断线不留孤儿页、调用方走了就退出 | `connector/bridge.mjs`、`extension/src/service-worker.js`、`connector/index.mjs`：题号带本次连接器的随机前缀，重启后旧标签页报回的旧题号对不上新题；扩展和连接器断线时丢掉手上的题并关掉它们的标签页；调用方关掉输入流，连接器自己退出、不留进程占着端口。 |
 
 ## 结构
 
 - `client/index.mjs`：iframe 入口留空，真正的界面是进程内界面插件，在 `client/ui/`。
 - `client/ui/`：`index.ts` 挂到设置页，`GeminiConnect.tsx` 是那一节，`connection.ts` 管状态、复制地址、开文件夹、重新检查，`link.ts` 把连接情况归成六种状态。
-- `connector/`：能单独跑的连接器。`index.mjs` 起 stdio 服务，`mcp.mjs` 定义四个工具，`client.mjs` 是门面（占端口或代问），`bridge.mjs` 是本机桥接（WebSocket、排队、限流、落盘、深度研究的方案审核与 `planAction`），`config.mjs` 管配置、口令、扩展目录和回答落盘。
+- `connector/`：能单独跑的连接器。`index.mjs` 起 stdio 服务，`mcp.mjs` 定义四个工具，`client.mjs` 是门面（占端口、换端口或代问），`bridge.mjs` 是本机桥接（WebSocket、排队、限流、落盘、深度研究的方案审核与 `planAction`、后台开关浏览器、让扩展换新代码），`browser.mjs` 在后台开关 Chrome，`config.mjs` 管配置、口令、端口记录、扩展目录和版本、用完删会话的设置、回答落盘。
+- `extension/src/`：`service-worker.js` 连连接器、开题目页、收尾关页和关浏览器；`content.js` 在 Gemini 页面上交题、取回答、删会话；`page-visible.js` 让后台题目页照常跑；`reload.html`、`reload.js` 是换新代码页。
 - `server/index.mjs`：风里的后端，问连接器状态、核版本、上报扩展目录和准备情况、提供启动配置。
 - `extension/`：风自带的 Chrome 扩展源码；上游说明见该目录里的 README，保持原样。
 
 ## 计划开发
 
-- 暂无：深度研究的两段交互（回传方案、审方案、点开始研究）和四个 MCP 工具都已接上，设置页的引导和状态显示也齐了；新能力跟着扩展和连接器一起加。
+- 插件自己的设置页：风改成插件中心以后，Gemini 开启后出现在侧栏，点它进自己的页面，连接状态、装扩展步骤和「用完删掉 Gemini 里的会话」开关（后端命令 `set-keep-chats`、状态字段 keepChats 已备好）都搬过去，总设置页不再放这一节。等插件中心的参考包定稿后做。
+- 删不成的会话记下编号，下次打开 Gemini 页时补删，保证不留在用户的记录里。

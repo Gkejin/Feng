@@ -6,7 +6,12 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
-import { CONNECTOR_VERSION, extensionHomeDir, tokenPath } from '../connector/config.mjs';
+import {
+  CONNECTOR_VERSION,
+  extensionHomeDir,
+  pluginSettingsPath,
+  tokenPath,
+} from '../connector/config.mjs';
 
 const bridgeUrl = new URL('./index.mjs', import.meta.url).href;
 // 插件目录只用来拼连接器入口，不落真实磁盘。
@@ -456,5 +461,71 @@ describe('Gemini 网页版插件后端：扩展目录与引导文件位置', () 
     const mod = await import(bridgeUrl);
     expect(mod.connectorEntryOf(pluginDir)).toBe(connectorEntry);
     expect(mod.connectorEntryOf('')).toMatch(/connector[\\/]index\.mjs$/);
+  });
+});
+
+/** 等某个 requestId 的回执（任何 op）。 */
+async function receiptOf(harness, requestId) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() <= deadline) {
+    const found = harness.states
+      .map((state) => state.payload?.state)
+      .filter(
+        (state) => typeof state === 'object' && state !== null && state.requestId === requestId,
+      );
+    if (found.length > 0) return found[found.length - 1];
+    await sleep(10);
+  }
+  throw new Error('没收到回执：' + requestId);
+}
+
+describe('Gemini 网页版插件后端：用完删会话的开关', () => {
+  it('默认开着（用完当即删）：状态里 keepChats 为 false', async () => {
+    const { harness } = await applyPlugin();
+    expect((await sendStatus(harness, 'req-keep-default')).keepChats).toBe(false);
+  });
+
+  it('改成留着：写进连接器每题现读的设置文件，回新状态；改回去写回 false', async () => {
+    const { harness, disk } = await applyPlugin();
+    harness.send('gemini-bridge/command', {
+      op: 'set-keep-chats',
+      requestId: 'req-keep-on',
+      keepChats: true,
+    });
+    expect(await receiptOf(harness, 'req-keep-on')).toMatchObject({
+      op: 'status',
+      ok: true,
+      keepChats: true,
+    });
+    expect(JSON.parse(disk.files.get(pluginSettingsPath(saveDir)))).toEqual({ keepChats: true });
+
+    harness.send('gemini-bridge/command', {
+      op: 'set-keep-chats',
+      requestId: 'req-keep-off',
+      keepChats: false,
+    });
+    expect(await receiptOf(harness, 'req-keep-off')).toMatchObject({ keepChats: false });
+    expect(JSON.parse(disk.files.get(pluginSettingsPath(saveDir)))).toEqual({ keepChats: false });
+  });
+
+  it('设置文件写不进去：回 ok:false 和原因，开关照旧', async () => {
+    const disk = createMemoryFs();
+    const write = disk.writeText.bind(disk);
+    disk.writeText = async (path, text) => {
+      if (path === pluginSettingsPath(saveDir)) throw new Error('只读');
+      return write(path, text);
+    };
+    const { harness } = await applyPlugin({ disk });
+    harness.send('gemini-bridge/command', {
+      op: 'set-keep-chats',
+      requestId: 'req-keep-fail',
+      keepChats: true,
+    });
+    expect(await receiptOf(harness, 'req-keep-fail')).toMatchObject({
+      op: 'set-keep-chats',
+      ok: false,
+      error: expect.stringContaining('开关没存上'),
+    });
+    expect((await sendStatus(harness, 'req-keep-after')).keepChats).toBe(false);
   });
 });

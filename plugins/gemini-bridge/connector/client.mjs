@@ -3,12 +3,21 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createBridge } from './bridge.mjs';
-import { DEFAULT_SITE, NOT_CONNECTED_ERROR } from './config.mjs';
+import {
+  DEFAULT_PORT,
+  DEFAULT_SITE,
+  NOT_CONNECTED_ERROR,
+  PORT_FALLBACK_SPAN,
+  loadRecordedPort,
+  saveRecordedPort,
+} from './config.mjs';
 import { TOOLS } from './mcp.mjs';
 
-/** bridge.mjs 占端口失败时抛的原文。 */
+/** 老版 bridge.mjs 占端口失败时抛的原文（新版带 EADDRINUSE 代号）。 */
 const BUSY_MESSAGE = '已有一个 Gemini 连接器在跑';
 const CLIENT_PATH = '/gemini-client';
+// 探一下端口上是不是认这份口令的 Gemini 连接器：问一句 status，这么久不回就当是别的程序。
+const PROBE_TIMEOUT_MS = 2000;
 const CLOSED_ERROR = '连接器已关闭';
 const REQUEST_TIMEOUT_MS = 30 * 1000;
 // 一次 wait 最多等 9 分钟（低于客户端每次工具调用的上限），到点没好就回 running 让调用方再调。
@@ -78,6 +87,74 @@ export function createGateway(options) {
   let opening = null;
   let seq = 0;
   let disposed = false;
+  // 代问连的端口：占端口的那个连接器在哪个端口，就连哪个（默认端口被占时它可能换过）。
+  let relayPort = options.port;
+  // 端口被别的程序占着、又没有连接器可代问时的原因；有值就直接回它，不再说成「扩展没连上」。
+  let portTaken = '';
+
+  /** 端口记录放哪：和连接器的口令、配对同一处（没给 stateDir 时连接器用 saveDir，这里跟着走）。 */
+  function stateDirOf() {
+    if (typeof options.stateDir === 'string' && options.stateDir !== '') return options.stateDir;
+    if (typeof options.saveDir === 'string' && options.saveDir !== '') return options.saveDir;
+    return '';
+  }
+
+  function recordedPort() {
+    const dir = stateDirOf();
+    return dir === '' ? undefined : loadRecordedPort(dir);
+  }
+
+  function recordPort(port) {
+    const dir = stateDirOf();
+    if (dir === '') return;
+    try {
+      saveRecordedPort(dir, port);
+    } catch {
+      /* 记不下来：这次照样能用，只是别的连接器下回还得自己找 */
+    }
+  }
+
+  /** 端口上是不是认这份口令的 Gemini 连接器：连 /gemini-client 问一句 status，回了才算。 */
+  function probeConnector(port) {
+    return new Promise((resolveProbe) => {
+      let done = false;
+      let ws = null;
+      let timer;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        globalThis.clearTimeout(timer);
+        try {
+          ws?.close();
+        } catch {
+          /* 已经断了 */
+        }
+        resolveProbe(ok);
+      };
+      timer = globalThis.setTimeout(() => finish(false), PROBE_TIMEOUT_MS);
+      try {
+        ws = new WebSocket(
+          'ws://127.0.0.1:' + port + CLIENT_PATH + '?token=' + encodeURIComponent(options.token),
+        );
+      } catch {
+        finish(false);
+        return;
+      }
+      ws.on('error', () => finish(false));
+      ws.on('close', () => finish(false));
+      ws.once('open', () => {
+        try {
+          ws.send(JSON.stringify({ id: 'probe', op: 'status' }));
+        } catch {
+          finish(false);
+        }
+      });
+      ws.on('message', (data) => {
+        const frame = parseFrame(data);
+        if (frame !== null && frame['id'] === 'probe') finish(true);
+      });
+    });
+  }
 
   function settlePending(error) {
     for (const id of Array.from(pending.keys())) {
@@ -101,11 +178,7 @@ export function createGateway(options) {
   function openRelay() {
     return new Promise((resolveOpen, rejectOpen) => {
       const url =
-        'ws://127.0.0.1:' +
-        options.port +
-        CLIENT_PATH +
-        '?token=' +
-        encodeURIComponent(options.token);
+        'ws://127.0.0.1:' + relayPort + CLIENT_PATH + '?token=' + encodeURIComponent(options.token);
       const ws = new WebSocket(url);
       socket = ws;
       let opened = false;
@@ -147,6 +220,7 @@ export function createGateway(options) {
 
   async function request(op, args, timeoutMs = REQUEST_TIMEOUT_MS) {
     let ws;
+    if (portTaken !== '') return { ok: false, error: portTaken };
     try {
       ws = await ensureRelay();
     } catch {
@@ -172,16 +246,68 @@ export function createGateway(options) {
     });
   }
 
-  async function takeLocal() {
-    if (local !== null) return local;
+  /**
+   * 试着占这个端口：'bound' 占住了；'relay' 端口上是认这份口令的连接器，走代问；
+   * 'foreign' 被别的程序占着。
+   */
+  async function bindOrProbe(port, writePairing) {
     try {
-      local = await createBridge(options);
+      local = await createBridge({ ...options, port, writePairing });
+      portTaken = '';
+      dropRelay();
+      return 'bound';
     } catch (error) {
       if (!isPortBusy(error)) throw error;
+    }
+    if (relayPort === port && socket !== null && socket.readyState === 1) return 'relay';
+    if (await probeConnector(port)) {
+      if (relayPort !== port) {
+        dropRelay();
+        relayPort = port;
+      }
+      portTaken = '';
+      return 'relay';
+    }
+    return 'foreign';
+  }
+
+  /**
+   * 占端口：显式给了端口就只用它；没给就用记下的端口（没记过是 18765）。
+   * 被别的程序占着就往后找空端口占住并记下来，扩展照新写的配对文件、别的连接器照记录找过来，
+   * 每台电脑不用手动设端口（用户 2026-12-09：希望每个用户都能正常使用）。
+   */
+  async function takeLocal() {
+    if (local !== null) return local;
+    const recorded = recordedPort();
+    const fixed = options.portFixed === true;
+    const home = recorded ?? DEFAULT_PORT;
+    const start = fixed ? options.port : (recorded ?? options.port);
+    const first = await bindOrProbe(start, start === home);
+    if (first === 'bound') return local;
+    if (first === 'relay') return null;
+    if (fixed) {
+      portTaken =
+        '端口 ' +
+        start +
+        ' 被别的程序占着（不是 Gemini 连接器），连接器起不来：关掉占端口的程序，或换个 --port / PORT';
       return null;
     }
-    dropRelay();
-    return local;
+    const last = Math.min(start + PORT_FALLBACK_SPAN, 65535);
+    for (let port = start + 1; port <= last; port += 1) {
+      const next = await bindOrProbe(port, true);
+      if (next === 'bound') {
+        recordPort(port);
+        return local;
+      }
+      if (next === 'relay') return null;
+    }
+    portTaken =
+      '端口 ' +
+      start +
+      ' 到 ' +
+      last +
+      ' 都被别的程序占着，Gemini 连接器起不来：关掉一些占端口的程序再试';
+    return null;
   }
 
   async function ask(prompt, deepResearch = false, site = DEFAULT_SITE) {

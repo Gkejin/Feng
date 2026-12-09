@@ -41,9 +41,11 @@ export default defineConfig({
       'plugins/**/*.test.ts',
       // MCP 那几个桥是 .mjs（生产直接跑源码），单测也照原样写 .test.mjs。
       'plugins/**/*.test.mjs',
-      // Gemini 扩展的页面脚本单测是浏览器脚本、假 DOM 自己写在测试里，单独点名收这两份，不放宽到整个插件目录。
+      // Gemini 扩展的浏览器脚本单测：假 DOM、假 chrome 接口自己写在测试里，单独点名收这几份，不放宽到整个插件目录。
       'plugins/gemini-bridge/extension/src/content.test.js',
       'plugins/gemini-bridge/extension/src/ai-mode-content.test.js',
+      'plugins/gemini-bridge/extension/src/service-worker.test.js',
+      'plugins/gemini-bridge/extension/src/page-scripts.test.js',
       'tests/unit/**/*.test.ts',
     ],
     // 全局收尾：跑完对比 %TEMP% 下 pa- 目录，多出来的判失败（tests/unit/global-setup.ts）。

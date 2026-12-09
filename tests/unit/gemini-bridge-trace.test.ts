@@ -19,6 +19,8 @@ interface BridgeOptions {
   readonly token: string;
   readonly writePairing?: boolean;
   readonly logDir?: string | false;
+  /** 题号前缀：默认每次启动随机，单测给空串让题号就是 1、2。 */
+  readonly session?: string;
 }
 
 interface BridgeHandle {
@@ -102,7 +104,7 @@ function connect(url: string): Promise<WebSocket> {
 
 async function nextFrame(ws: WebSocket, timeoutMs = 5000): Promise<Record<string, unknown>> {
   const box = boxes.get(ws);
-  if (box === undefined) throw new Error('连接没有收件箱');
+  if (box === undefined) throw new Error('连接没有待读消息的队列');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const frame = box.frames.shift();
@@ -155,6 +157,8 @@ async function makeBridge(): Promise<{
     port,
     // 临时端口上跑，显式打开写配对：生产默认只给占住 18765 的那个连接器写。
     writePairing: true,
+    // 题号不带随机前缀，断言里直接写 1、2。
+    session: '',
     extensionDir: join(root, 'extension'),
     saveDir: join(root, '我的', 'Gemini'),
     token,

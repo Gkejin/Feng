@@ -459,7 +459,10 @@ describe('Gemini 扩展：深度研究点开始研究确认（功能代码）', 
   it('找不到「开始研究」按钮时等满 120 秒后照常等回答，不报错', async () => {
     useTimers();
     const h = loadContent();
-    h.send.onClick = () => undefined; // 不出现开始研究按钮
+    // 题发出去了（真页面发出后会清空输入框，不再重发），但不出现开始研究按钮。
+    h.send.onClick = () => {
+      h.editor.textContent = '';
+    };
     globalThis.setTimeout(() => h.addResponse('迟到结果'), 122_000);
 
     h.fire({ type: 'ask', id: '2', prompt: '研究一下', deepResearch: true });
@@ -653,5 +656,32 @@ describe('Gemini 扩展：深度研究两段交互（功能代码）', () => {
     expect(answers[0]!.text).toBe('最终研究报告正文');
     expect(held.start.clicks).toBe(1);
     expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+  });
+
+  it('审方案等了 70 分钟（超过研究时限 60 分钟）：研究时限从点「开始研究」起重新算，50 分钟后的报告照样收回', async () => {
+    useTimers();
+    const h = loadContent();
+    let card: PlanCard | null = null;
+    h.send.onClick = () => {
+      card = h.addPlanCard('第一版方案：先查资料');
+    };
+    h.fire({ type: 'ask', id: 'plan-long', prompt: '研究一下', deepResearch: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.posted.filter((m) => m.type === 'plan').length).toBe(1);
+
+    // 调用方（人）过了 70 分钟才审完：这段不算研究时间，不报超时。
+    await vi.advanceTimersByTimeAsync(70 * 60_000);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+
+    const held = card as unknown as PlanCard;
+    held.start.onClick = () => {
+      globalThis.setTimeout(() => h.addResponse('迟到的研究报告'), 50 * 60_000);
+    };
+    h.fire({ type: 'plan-action', id: 'plan-long', action: 'start' });
+    await vi.advanceTimersByTimeAsync(50 * 60_000 + 70_000);
+    expect(h.posted.some((m) => m.type === 'error')).toBe(false);
+    const answers = h.posted.filter((m) => m.type === 'answer');
+    expect(answers.length).toBe(1);
+    expect(answers[0]!.text).toBe('迟到的研究报告');
   });
 });

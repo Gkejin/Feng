@@ -1,0 +1,314 @@
+/*
+ * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器、用完删会话的收尾、
+ * 题目页带 #feng-job、断线丢题。chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
+ */
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const CODE = readFileSync(new URL('./service-worker.js', import.meta.url), 'utf8');
+const EXT_ID = 'dkfjckffdmlmjhciddfibbopjpnllnmd';
+
+function loadWorker(opts = {}) {
+  const listeners = {};
+  const on = (name) => (fn) => {
+    (listeners[name] ||= []).push(fn);
+  };
+  const imported = [];
+  const created = [];
+  const delivered = [];
+  const removedTabs = [];
+  const removedWindows = [];
+  let reloads = 0;
+  let windows = opts.windows ?? [{ id: 1, tabs: [{ id: 5, url: 'chrome://newtab/' }] }];
+  const sockets = [];
+
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      sockets.push(this);
+    }
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  FakeWebSocket.OPEN = 1;
+  FakeWebSocket.CONNECTING = 0;
+
+  const self = {};
+  const bootstrapText =
+    "self.FENG_BRIDGE = { url: 'ws://127.0.0.1:32275/gemini-bridge', token: 'T' };";
+  let nextTabId = 42;
+  const context = {
+    self,
+    Date,
+    Promise,
+    JSON,
+    Math,
+    Error,
+    encodeURIComponent,
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (id) => globalThis.clearTimeout(id),
+    setInterval: (fn, ms) => globalThis.setInterval(fn, ms),
+    clearInterval: (id) => globalThis.clearInterval(id),
+    importScripts: (path) => {
+      imported.push(path);
+      if (String(path).includes('bootstrap')) {
+        self.FENG_BRIDGE = { url: 'ws://127.0.0.1:32275/gemini-bridge', token: 'T' };
+      }
+      if (String(path).includes('build') && opts.build !== undefined) self.FENG_BUILD = opts.build;
+    },
+    fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve(bootstrapText) }),
+    WebSocket: FakeWebSocket,
+    chrome: {
+      runtime: {
+        id: EXT_ID,
+        lastError: undefined,
+        getURL: (p) => 'chrome-extension://' + EXT_ID + '/' + p,
+        getManifest: () => ({ version: '1.0.0.9' }),
+        onMessage: { addListener: on('message') },
+        onInstalled: { addListener: on('installed') },
+        onStartup: { addListener: on('startup') },
+        sendMessage: () => undefined,
+        reload: () => {
+          reloads += 1;
+        },
+      },
+      storage: { local: { set: () => undefined, get: (keys, cb) => cb && cb({}) } },
+      alarms: { create: () => undefined, onAlarm: { addListener: on('alarm') } },
+      windows: {
+        getAll: (info, cb) => cb(windows),
+        remove: (id) => {
+          removedWindows.push(id);
+        },
+      },
+      tabs: {
+        create: (info, cb) => {
+          created.push(info);
+          cb({ id: nextTabId++ });
+        },
+        get: (id, cb) => cb({ id, status: 'complete' }),
+        sendMessage: (id, msg, cb) => {
+          delivered.push({ tabId: id, msg });
+          if (cb) cb({ ok: true });
+        },
+        remove: (id) => {
+          removedTabs.push(id);
+        },
+        onRemoved: { addListener: on('removed') },
+        onUpdated: { addListener: on('updated') },
+      },
+    },
+  };
+  runInNewContext(CODE, context);
+
+  const socket = () => sockets[sockets.length - 1];
+  return {
+    imported,
+    created,
+    delivered,
+    removedTabs,
+    removedWindows,
+    reloads: () => reloads,
+    setWindows(next) {
+      windows = next;
+    },
+    /** 连接打开：后台脚本发握手。 */
+    open() {
+      const ws = socket();
+      ws.readyState = 1;
+      ws.onopen?.();
+    },
+    toBridge: () => socket().sent,
+    fromBridge(msg) {
+      socket().onmessage?.({ data: JSON.stringify(msg) });
+    },
+    fromPage(msg, tabId = 42) {
+      for (const fn of listeners.message ?? []) fn(msg, { tab: { id: tabId } }, () => undefined);
+    },
+    dropConnection() {
+      const ws = socket();
+      ws.readyState = 3;
+      ws.onclose?.();
+    },
+  };
+}
+
+async function settle(ms = 50) {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  await vi.advanceTimersByTimeAsync(ms);
+}
+
+async function ready(opts) {
+  const h = loadWorker(opts);
+  await settle();
+  h.open();
+  await settle();
+  return h;
+}
+
+describe('Gemini service worker：代码版本和换新代码', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('从扩展根目录载入代码版本文件，握手时报出来', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    expect(h.imported).toContain('/src/build.js');
+    expect(h.toBridge().find((m) => m.type === 'hello')).toMatchObject({
+      type: 'hello',
+      extensionId: EXT_ID,
+      version: '1.0.0.9',
+      build: '1.0.0.9',
+    });
+  });
+
+  it('连接器说有新代码：手上没题就重载；有题在跑不打断', async () => {
+    const idle = await ready({ build: '1.0.0.8' });
+    idle.fromBridge({ type: 'reload', version: '1.0.0.9' });
+    expect(idle.reloads()).toBe(1);
+
+    const busy = await ready({ build: '1.0.0.8' });
+    busy.fromBridge({ type: 'ask', id: 'a-1', prompt: '问一句' });
+    await settle();
+    busy.fromBridge({ type: 'reload', version: '1.0.0.9' });
+    expect(busy.reloads()).toBe(0);
+  });
+});
+
+describe('Gemini service worker：题目页和用完删会话', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('题目页地址带 #feng-job（页面脚本只认它），Gemini 和谷歌搜索都带', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'g-1', prompt: '问一句' });
+    h.fromBridge({ type: 'ask', id: 's-1', prompt: '搜一句', site: 'search' });
+    await settle();
+    expect(h.created.map((c) => c.url)).toEqual([
+      'https://gemini.google.com/app#feng-job',
+      'https://www.google.com/search?udm=50#feng-job',
+    ]);
+    expect(h.created.every((c) => c.active === false)).toBe(true);
+  });
+
+  it('要删会话：回答先交回，标签页留着等页面删完；页面报删完再关页，结果转给连接器', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'd-1', prompt: '问一句', deleteChat: true });
+    await settle();
+    expect(h.delivered.find((d) => d.msg.type === 'ask').msg).toMatchObject({
+      id: 'd-1',
+      deleteChat: true,
+    });
+
+    h.fromPage({ type: 'answer', id: 'd-1', text: '答', links: [] });
+    expect(h.toBridge().some((m) => m.type === 'answer' && m.id === 'd-1')).toBe(true);
+    expect(h.removedTabs).toEqual([]);
+
+    h.fromPage({ type: 'cleanup-done', id: 'd-1', ok: true, step: 'done' });
+    expect(h.toBridge().find((m) => m.type === 'cleanup-done')).toEqual({
+      type: 'cleanup-done',
+      id: 'd-1',
+      ok: true,
+      step: 'done',
+    });
+    expect(h.removedTabs).toEqual([42]);
+  });
+
+  it('页面一直不报删完：最多等 30 秒，到点照样关页', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'd-2', prompt: '问一句', deleteChat: true });
+    await settle();
+    h.fromPage({ type: 'answer', id: 'd-2', text: '答', links: [] });
+    await settle(29_000);
+    expect(h.removedTabs).toEqual([]);
+    await settle(1_500);
+    expect(h.removedTabs).toEqual([42]);
+  });
+
+  it('不删会话的（设置成留着、或谷歌搜索）：回答交回当场关页', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'k-1', prompt: '问一句', deleteChat: false });
+    await settle();
+    h.fromPage({ type: 'answer', id: 'k-1', text: '答', links: [] });
+    expect(h.removedTabs).toEqual([42]);
+
+    h.fromBridge({ type: 'ask', id: 's-2', prompt: '搜一句', site: 'search', deleteChat: true });
+    await settle();
+    expect(h.delivered.find((d) => d.msg.id === 's-2').msg.deleteChat).toBe(false);
+  });
+
+  it('连接断了：手上的题全部丢掉、关掉它们的标签页，不留孤儿页', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'o-1', prompt: '问一句' });
+    await settle();
+    h.dropConnection();
+    expect(h.removedTabs).toEqual([42]);
+  });
+});
+
+describe('Gemini service worker：用完关浏览器', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('有题在跑：回 busy，不关', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'b-1', prompt: '问一句' });
+    await settle();
+    h.fromBridge({ type: 'close-browser', id: 'close-1' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-1',
+      closed: false,
+      reason: 'busy',
+    });
+    expect(h.removedWindows).toEqual([]);
+  });
+
+  it('浏览器里有用户自己的页：回 user-tabs，一个窗口都不关', async () => {
+    const h = await ready({
+      build: '1.0.0.9',
+      windows: [
+        {
+          id: 1,
+          tabs: [
+            { id: 5, url: 'chrome://newtab/' },
+            { id: 6, url: 'https://example.com/' },
+          ],
+        },
+      ],
+    });
+    h.fromBridge({ type: 'close-browser', id: 'close-2' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      closed: false,
+      reason: 'user-tabs',
+      userTabs: 1,
+    });
+    expect(h.removedWindows).toEqual([]);
+  });
+
+  it('只剩空白页和本扩展自己的页：先回已关，再关掉所有窗口', async () => {
+    const h = await ready({
+      build: '1.0.0.9',
+      windows: [
+        { id: 1, tabs: [{ id: 5, url: 'chrome://newtab/' }] },
+        {
+          id: 2,
+          tabs: [
+            { id: 7, url: 'chrome-extension://' + EXT_ID + '/src/reload.html' },
+            { id: 8, url: 'about:blank' },
+          ],
+        },
+      ],
+    });
+    h.fromBridge({ type: 'close-browser', id: 'close-3' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-3',
+      closed: true,
+    });
+    expect(h.removedWindows).toEqual([1, 2]);
+  });
+});

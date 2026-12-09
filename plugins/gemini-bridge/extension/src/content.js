@@ -126,6 +126,11 @@
   const DEEP_SETTLE_MS = 60 * 1000;
   // 两段交互：改方案后等 Gemini 出新方案最多 10 分钟，到点报超时。
   const PLAN_REVISE_WAIT_MS = 10 * 60 * 1000;
+  // 方案回传后等调用方审核：等的是人，和连接器那头等方案的时限一样两小时（connector/bridge.mjs）；
+  // 审核和写报告各算各的时限，审了一个多小时再点开始，报告照样有完整的写作时间。
+  const PLAN_REVIEW_WAIT_MS = 2 * 60 * 60 * 1000;
+  // 等写完时每隔这么久记一条页面现状进流水：卡住时看得出是没出字、停止键一直在还是没见完成标记。
+  const WAIT_BEAT_MS = 20 * 1000;
   // 回答已经开写、方案卡片还没渲染出来时，再多给卡片 5 秒，别直接跳过审核。
   const PLAN_CARD_GRACE_MS = 5 * 1000;
   // 深度研究在「+」→「更多工具」子菜单里，每展开一步最多等 5 秒。
@@ -705,6 +710,35 @@
     return !!findVisible(SELECTORS.stopButton);
   }
 
+  // 发送最多点几次、每次点完等多久看有没有发出去。
+  const SEND_ATTEMPTS = 3;
+  const SEND_CHECK_MS = 4000;
+
+  /** 输入框里还剩几个字：发出去后 Gemini 会清空输入框。 */
+  function editorTextLength(editor) {
+    if (!editor) return 0;
+    return norm(editor.innerText || editor.textContent || '').length;
+  }
+
+  /** 页面脚本 page-visible.js 生效了没有（它在根元素上留 data-feng-visible 记号），只进流水。 */
+  function visiblePatchState() {
+    try {
+      return document.documentElement &&
+        document.documentElement.getAttribute('data-feng-visible') === '1'
+        ? '在'
+        : '无';
+    } catch (e) {
+      return '无';
+    }
+  }
+
+  /** 发送键的样子，只进流水：无 / 灰（不可点）/ 可点。 */
+  function sendButtonState() {
+    const btn = findVisible(SELECTORS.sendButton);
+    if (!btn) return '无';
+    return btn.disabled || btn.getAttribute('aria-disabled') === 'true' ? '灰' : '可点';
+  }
+
   /** 点发送按钮；找不到可用按钮就往编辑器派发 Enter（Gemini 也认）。 */
   function sendPrompt(editor) {
     const sendBtn = findVisible(SELECTORS.sendButton);
@@ -712,17 +746,45 @@
       dispatchRealClick(sendBtn);
       return;
     }
-    editor.focus();
-    editor.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        code: 'Enter',
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    pressEnter(editor);
+  }
+
+  /** 往编辑器派发一次回车（按下、按住、抬起），Gemini 把它当发送。 */
+  function pressEnter(editor) {
+    try {
+      editor.focus();
+    } catch (e) {}
+    const init = {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true,
+    };
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      try {
+        editor.dispatchEvent(new KeyboardEvent(type, init));
+      } catch (e) {}
+    }
+  }
+
+  // 页面上的提示框、报错条：发不出去时把它们的文字记进流水，看是不是被弹窗、限流或报错挡住了。
+  // 只取这几类小提示，不碰回答正文；带邮箱、写着账号的不记。
+  const NOTICE_SEL =
+    '[role="alert"], [role="alertdialog"], [role="dialog"], mat-snack-bar-container, .mat-mdc-snack-bar-container, simple-snack-bar';
+  const NOTICE_PRIVATE_RE = /@|账号|帐号|account/i;
+
+  function pageNotices() {
+    const out = [];
+    for (const el of document.querySelectorAll(NOTICE_SEL)) {
+      if (!isVisible(el)) continue;
+      const text = norm(el.innerText || el.textContent || '').slice(0, 60);
+      if (text === '' || NOTICE_PRIVATE_RE.test(text) || out.indexOf(text) !== -1) continue;
+      out.push(text);
+      if (out.length >= 3) break;
+    }
+    return out.length === 0 ? ' 页面提示=无' : ' 页面提示=' + out.join(' | ');
   }
 
   function answerText(container) {
@@ -821,6 +883,147 @@
     return null;
   }
 
+  // ---- 用完删会话 ----
+  // 默认用完当即删掉这一轮开出的会话，不留在 Gemini 的记录里；插件设置里能改成留着（连接器每题带 deleteChat）。
+  // 不点界面：网页自己删对话时发的就是这条请求（同站 batchexecute 接口，RPC 编号 GzXR5e，参数是 c_ 开头的会话号），
+  // 这里在页面里直接发，不展开侧栏、不点菜单。请求要的三个值（at 令牌、build 标签、会话标识）页面源码里本来就有，
+  // 只在本页用，不进流水、不发给连接器。
+  // 接口出处：开源项目 HanaokaYuzu/Gemini-API 的 chat_mixin.py（delete_chat），2026-12-09 经 DeepWiki 核对。
+  const DELETE_CHAT_RPC = 'GzXR5e';
+  // 网页删完紧跟着发的一条（刷新这条会话的后台任务），照着一起发；它失败不影响删除结果。
+  const CHAT_TASKS_RPC = 'qWymEb';
+  const DELETE_TIMEOUT_MS = 15000;
+
+  /** 地址是 /app/<会话号>（多账号时前面带 /u/<序号>）：这一轮真开出了会话，才有东西可删。 */
+  function conversationPath() {
+    const m = /^((?:\/u\/\d+)?)\/app\/([0-9a-z_-]{6,})/i.exec(location.pathname || '');
+    return m ? { prefix: m[1], id: m[2] } : null;
+  }
+
+  /** 从页面源码里取一个值（形如 "SNlM0e":"…"），取不到回空串。 */
+  function pageValue(key) {
+    const re = new RegExp('"' + key + '"\\s*:\\s*"([^"]*)"');
+    for (const script of document.querySelectorAll('script')) {
+      const m = re.exec(script.textContent || '');
+      if (m) return m[1];
+    }
+    return '';
+  }
+
+  /**
+   * 看 batchexecute 的回话：这条 RPC 回了字符串结果算成（'ok'），回 null 带错误码算被拒（'error'），
+   * 回话里压根没有这条算看不懂（'unknown'）。
+   */
+  function rpcVerdict(text, rpcid) {
+    const m = new RegExp('\\["wrb\\.fr","' + rpcid + '",(null|")').exec(String(text || ''));
+    if (!m) return 'unknown';
+    return m[1] === '"' ? 'ok' : 'error';
+  }
+
+  /** 在本页发一条 batchexecute，回 { ok, status, text }；超时或网络错抛出。 */
+  async function batchExecute(rpcid, payload, at, path) {
+    const params = new URLSearchParams();
+    params.set('rpcids', rpcid);
+    params.set('source-path', location.pathname || '/app');
+    const bl = pageValue('cfb2h');
+    if (bl !== '') params.set('bl', bl);
+    const sid = pageValue('FdrFJe');
+    if (sid !== '') params.set('f.sid', sid);
+    const lang = document.documentElement && document.documentElement.lang;
+    params.set('hl', lang || 'zh-CN');
+    params.set('_reqid', String(100000 + Math.floor(Math.random() * 800000)));
+    params.set('rt', 'c');
+    const body = new URLSearchParams();
+    body.set('f.req', JSON.stringify([[[rpcid, JSON.stringify(payload), null, 'generic']]]));
+    body.set('at', at);
+    const origin = location.origin || 'https://gemini.google.com';
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(function () {
+          controller.abort();
+        }, DELETE_TIMEOUT_MS)
+      : null;
+    try {
+      const res = await fetch(
+        origin + path.prefix + '/_/BardChatUi/data/batchexecute?' + params.toString(),
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'X-Same-Domain': '1',
+          },
+          body: body.toString(),
+          signal: controller ? controller.signal : undefined,
+        },
+      );
+      const text = await res.text();
+      return { ok: res.ok, status: res.status, text: text };
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * 删掉这一轮开出的会话：回答已经交回之后才删，删不成只记流水，不影响已经取回的回答。
+   * 回 { ok, step }，step 是停在哪一步。
+   */
+  async function deleteConversation(id) {
+    const path = conversationPath();
+    if (!path) {
+      trace(id, '删会话', '没开出会话，不用删');
+      return { ok: true, step: 'none' };
+    }
+    const at = pageValue('SNlM0e');
+    if (at === '') {
+      trace(id, '删会话', '页面里没取到删除要用的令牌，没删');
+      return { ok: false, step: 'no-token' };
+    }
+    const cid = 'c_' + path.id;
+    let res;
+    try {
+      res = await batchExecute(DELETE_CHAT_RPC, [cid], at, path);
+    } catch (e) {
+      trace(id, '删会话', '请求没发成（' + ((e && e.name) || '出错') + '），没删');
+      return { ok: false, step: 'request' };
+    }
+    if (!res.ok) {
+      trace(id, '删会话', '接口回 ' + res.status + '，没删');
+      return { ok: false, step: 'http-' + res.status };
+    }
+    const verdict = rpcVerdict(res.text, DELETE_CHAT_RPC);
+    if (verdict !== 'ok') {
+      trace(
+        id,
+        '删会话',
+        verdict === 'error' ? '接口说删不了，没删' : '接口回话看不懂，不确定删没删',
+      );
+      return { ok: false, step: verdict === 'error' ? 'rejected' : 'unknown' };
+    }
+    try {
+      await batchExecute(CHAT_TASKS_RPC, [cid, [1, null, 0, 1]], at, path);
+    } catch (e) {
+      /* 跟着发的那条失败不影响删除 */
+    }
+    trace(id, '删会话', '已删除');
+    return { ok: true, step: 'done' };
+  }
+
+  /**
+   * 收尾：要删会话就先说一声（扩展等删完再关标签页），删完报 cleanup-done。
+   * 回答、报错都走这里，进了会话的都删。
+   */
+  async function cleanupAfter(id, job) {
+    if (!job || job.deleteChat !== true) return;
+    let outcome = { ok: false, step: 'error' };
+    try {
+      outcome = await deleteConversation(id);
+    } catch (e) {
+      trace(id, '删会话', '出错：' + ((e && e.message) || e));
+    }
+    post({ type: 'cleanup-done', id: id, ok: outcome.ok, step: outcome.step });
+  }
+
   /** 等方案这一段的失败原因：限流、页面真走了还是到点。 */
   function planFailReason() {
     if (findRateLimit()) return 'rate-limited';
@@ -831,13 +1034,14 @@
    * 方案审核：把 Gemini 拟定的方案回传，等调用方点「开始研究」或「修改方案」。
    * 改方案时把意见填进同一个会话再发，等新方案回传；可以来回改多次。
    */
-  async function reviewPlan(id, card, deadline) {
+  async function reviewPlan(id, card) {
     let current = card;
     let plan = planTextOf(current);
     for (;;) {
       progress(id, '等调用方审核方案');
       post({ type: 'plan', id: id, plan: plan });
-      const action = await waitPlanAction(deadline);
+      // 每回出方案都重新起算审核时限，不吃写报告的时间。
+      const action = await waitPlanAction(Date.now() + PLAN_REVIEW_WAIT_MS);
       if (!action) return { ok: false, reason: planFailReason() };
       if (action.action === 'start') {
         progress(id, '点开始研究');
@@ -857,7 +1061,7 @@
           sendPrompt(editor);
         }
       }
-      const next = await waitNewPlan(plan, deadline);
+      const next = await waitNewPlan(plan, Date.now() + PLAN_REVISE_WAIT_MS);
       if (next === null) return { ok: false, reason: planFailReason() };
       plan = next;
       current = findPlanCard() || current;
@@ -868,7 +1072,8 @@
     const id = job.id;
     const prompt = typeof job.prompt === 'string' ? job.prompt : '';
     const deep = job.deepResearch === true;
-    const deadline = Date.now() + (deep ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS);
+    // 写回答的时限；深度研究审完方案点了开始，从那一刻重新起算（审核时间不算在里面）。
+    let deadline = Date.now() + (deep ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS);
 
     progress(id, '等输入框出现');
     let editor = null;
@@ -942,6 +1147,38 @@
         document.querySelectorAll(userSel).length > userBefore
       );
     };
+    // 题发出去了：回答开写，或深度研究已经出了方案卡片 / 开始研究按钮。
+    const promptSent = function () {
+      return answerStarted() || (deep && (!!findPlanCard() || !!findStartResearch()));
+    };
+
+    // 后台标签页里第一下「发送」有时不生效（2026-12-09 实测题一直停在输入框里）：
+    // 几秒内没发出去、输入框里还留着题，就再点一次，一共最多点三次；题已经不在输入框里就不再点。
+    for (let attempt = 2; attempt <= SEND_ATTEMPTS; attempt++) {
+      const checkUntil = Date.now() + SEND_CHECK_MS;
+      while (Date.now() < checkUntil && !promptSent()) await sleep(200);
+      if (promptSent()) break;
+      editor = findEditor() || editor;
+      const left = editorTextLength(editor);
+      if (left === 0) break;
+      // 点击和回车交替着来：哪一种在后台页里先生效就用哪一种。
+      const byEnter = attempt % 2 === 0;
+      trace(
+        id,
+        '重发',
+        '第 ' +
+          attempt +
+          ' 次（' +
+          (byEnter ? '回车' : '点发送键') +
+          '） 输入框还剩=' +
+          left +
+          ' 发送键=' +
+          sendButtonState() +
+          pageNotices(),
+      );
+      if (byEnter) pressEnter(editor);
+      else sendPrompt(editor);
+    }
 
     // 深度研究是两段交互：Gemini 先给拟定方案，回传给调用方审核，
     // 收到 plan-action 的 start 才点「开始研究」等最终报告；revise 就把意见发回同一会话等新方案。
@@ -973,11 +1210,12 @@
         await sleep(200);
       }
       if (card) {
-        const outcome = await reviewPlan(id, card, deadline);
+        const outcome = await reviewPlan(id, card);
         if (!outcome.ok) {
           fail(id, outcome.reason);
           return;
         }
+        deadline = Date.now() + DEEP_TIMEOUT_MS;
       } else if (legacyStart) {
         progress(id, '点开始研究');
         dispatchRealClick(legacyStart);
@@ -994,7 +1232,23 @@
       if (answerStarted()) break;
       await sleep(200);
     }
-    trace(id, '开写', '正文长度=' + latestAnswerLength());
+    trace(
+      id,
+      '开写',
+      '正文长度=' +
+        latestAnswerLength() +
+        ' 页面=' +
+        document.visibilityState +
+        ' 已开始=' +
+        (answerStarted() ? '是' : '否（等满 15 秒）') +
+        ' 输入框还剩=' +
+        editorTextLength(findEditor() || editor) +
+        ' 发送键=' +
+        sendButtonState() +
+        ' 可见补丁=' +
+        visiblePatchState() +
+        (answerStarted() ? '' : pageNotices()),
+    );
 
     progress(id, '等回答写完');
     let lastText = '';
@@ -1008,6 +1262,7 @@
     // 这一轮第一次见到完成标记：只报第一次。
     let sawCompleteMark = false;
     let container = null;
+    let lastBeat = Date.now();
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
         fail(id, 'page-changed');
@@ -1045,6 +1300,25 @@
       if (marked && !sawCompleteMark) {
         sawCompleteMark = true;
         trace(id, '见完成标记', '正文长度=' + text.length);
+      }
+      if (Date.now() - lastBeat >= WAIT_BEAT_MS) {
+        lastBeat = Date.now();
+        trace(
+          id,
+          '还在等',
+          '页面=' +
+            document.visibilityState +
+            ' 回答块=' +
+            list.length +
+            ' 正文=' +
+            text.length +
+            ' 停止键=' +
+            (stopping ? '在' : '无') +
+            ' 新回答=' +
+            (fresh ? '是' : '否') +
+            ' 静止秒=' +
+            Math.round(stableFor / 1000),
+        );
       }
       let finished = false;
       if (fresh && lastText && !stopping) {
@@ -1131,8 +1405,16 @@
     currentId = msg.id;
     pendingPlanAction = null;
     if (typeof sendResponse === 'function') sendResponse({ ok: true });
-    handleAsk(msg).catch(function () {
-      fail(msg.id, 'page-changed');
-    });
+    handleAsk(msg)
+      .catch(function () {
+        fail(msg.id, 'page-changed');
+      })
+      .then(function () {
+        // 回答或报错都已交回：按设置删掉这一轮开出的会话，删完扩展才关标签页。
+        return cleanupAfter(msg.id, msg);
+      })
+      .catch(function () {
+        post({ type: 'cleanup-done', id: msg.id, ok: false, step: 'error' });
+      });
   });
 })();

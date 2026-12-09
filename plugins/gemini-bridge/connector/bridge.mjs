@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, sep } from 'node:path';
@@ -17,12 +17,17 @@ import {
   dataFolderFromEnv,
   findDataFolder,
   isSite,
+  loadKeepChats,
   loadPairedExtension,
+  loadRunningBuild,
+  reloadPageUrl,
   saveAnswer,
   savePairedExtension,
+  saveRunningBuild,
   syncExtension,
   writeBootstrap,
 } from './config.mjs';
+import { createBrowserController } from './browser.mjs';
 
 const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
 const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
@@ -38,6 +43,21 @@ const WAIT_MAX_MS = 9 * 60 * 1000;
 const WAIT_DEFAULT_MS = 5 * 60 * 1000;
 // 深度研究回传拟定方案后等调用方审核：等的是人，不按交题超时算。
 const PLAN_REVIEW_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+// 后台开浏览器（browser.mjs）：题来了扩展没连上就开，冷启动加扩展连上一般十几秒，最多等这么久。
+const BROWSER_CONNECT_WAIT_MS = 90 * 1000;
+// 最后一件交回、也没有排队和等审方案的题，再等这么久就关掉风自己起的 Chrome（用户 2026-12-09：
+// 收回报告之后就关掉浏览器，别占内存）；留这一小会儿只为接住紧跟着的下一题，不用关了又开。
+const BROWSER_IDLE_CLOSE_MS = 15 * 1000;
+// 让扩展关浏览器后它不回话（老版本扩展不认这条）就别再等，后面的题照常派。
+const BROWSER_CLOSE_REPLY_MS = 10 * 1000;
+// 连上来的扩展版本比稳定目录里的旧：让它重载用上新代码；它不认重载（老版本）就等这么久照常派题。
+const RELOAD_SETTLE_MS = 8 * 1000;
+const LAUNCHING_STEP = '正在后台打开 Chrome';
+const CLOSING_STEP = '等上一轮的 Chrome 关完再重新打开';
+const BROWSER_NO_EXTENSION_ERROR =
+  '已在后台打开 Chrome，但扩展 90 秒内没连上：确认 Chrome 里的「风 · Gemini 助手」扩展已装、已开';
+const BROWSER_RUNNING_NO_EXTENSION_ERROR =
+  'Chrome 开着，但里面的 Gemini 扩展 90 秒内没连上：确认扩展已装、已开';
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -99,6 +119,11 @@ function traceStamp(now) {
   );
 }
 
+/** 给了正整数毫秒就用它，否则用默认值。 */
+function positiveMs(value, fallback) {
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
 export async function createBridge(options) {
   const {
     port,
@@ -109,7 +134,18 @@ export async function createBridge(options) {
     token,
     maxTabs: maxTabsOption,
     writePairing: writePairingOption,
+    autoBrowser,
+    browser: browserOption,
+    session: sessionOption,
+    timing: timingOption,
   } = options;
+  // 几段等待的时长：默认照上面的常量；单测传短的，不真等几十秒。
+  const timing = {
+    connectWaitMs: positiveMs(timingOption?.connectWaitMs, BROWSER_CONNECT_WAIT_MS),
+    idleCloseMs: positiveMs(timingOption?.idleCloseMs, BROWSER_IDLE_CLOSE_MS),
+    closeReplyMs: positiveMs(timingOption?.closeReplyMs, BROWSER_CLOSE_REPLY_MS),
+    reloadSettleMs: positiveMs(timingOption?.reloadSettleMs, RELOAD_SETTLE_MS),
+  };
   // 口令和配对落 stateDir；回答落 saveDir。没显式给 stateDir 时跟 saveDir 走（单测、单独调试）。
   const stateDir =
     typeof stateDirOption === 'string' && stateDirOption !== '' ? stateDirOption : saveDir;
@@ -152,10 +188,39 @@ export async function createBridge(options) {
   // 最近一次交题暴露的问题：'' / 'not-logged-in' / 'page-error'；status 原样报给本机代问。
   let problem = '';
   let seq = 0;
+  // 本次连接器的会话号：题目编号带上它，连接器重启后编号又从 1 起，旧标签页回报的 1 号也对不上新 1 号。
+  // 默认每次启动随机 6 位十六进制；单测可传空串，编号就是 1、2、3。
+  const session =
+    typeof sessionOption === 'string' ? sessionOption : randomBytes(3).toString('hex');
+  const idOf = (tail) => (session === '' ? String(tail) : session + '-' + String(tail));
   let disposed = false;
   const jobs = [];
   const runningJobs = new Map();
   const byId = new Map();
+  // 后台开关浏览器：显式传 browser 的用它（单测传假的）；真机那套只给写配对的连接器用——
+  // 扩展只连配对文件里写的那个连接器，别的连接器（临时端口、单测拉起的进程）开了 Chrome 也等不到扩展，
+  // 白开一个浏览器还可能抢到前台，所以不写配对就不开。
+  const browser =
+    browserOption !== undefined && browserOption !== null
+      ? browserOption
+      : autoBrowser === true && writePairing
+        ? createBrowserController({ stateDir })
+        : null;
+  let launching = false;
+  let launchedThisTime = false;
+  let connectTimer;
+  let idleTimer;
+  let closeTimer;
+  let closing = false;
+  let closeRequestId = '';
+  let closeSeq = 0;
+  let closedPromise = null;
+  // 稳定目录里扩展清单的版本；连上来的扩展报的版本对不上，就是 Chrome 还在用旧代码。
+  let expectedVersion = '';
+  let reloadAsked = '';
+  let reloadTimer;
+  // 连着的扩展跑的是不是旧后台代码（握手报的 build 和稳定目录对不上）。
+  let runningStale = false;
 
   const ready = new Promise((resolveReady) => {
     server.once('error', (error) => resolveReady(error));
@@ -168,7 +233,10 @@ export async function createBridge(options) {
     } catch {
       /* 忽略 */
     }
-    if (listenError.code === 'EADDRINUSE') throw new Error('已有一个 Gemini 连接器在跑');
+    if (listenError.code === 'EADDRINUSE') {
+      // 只说端口被占：占着的是不是 Gemini 连接器，由门面探过 /gemini-client 再定（client.mjs）。
+      throw Object.assign(new Error('端口 ' + port + ' 被占着'), { code: 'EADDRINUSE' });
+    }
     throw listenError;
   }
   server.on('error', () => undefined);
@@ -191,7 +259,8 @@ export async function createBridge(options) {
   try {
     if (writePairing) {
       // 先把扩展代码刷到稳定目录，再写配对文件：两者都在换版碰不到的地方。
-      syncExtension(SOURCE_EXTENSION_DIR, extensionDir);
+      const synced = syncExtension(SOURCE_EXTENSION_DIR, extensionDir);
+      expectedVersion = typeof synced.version === 'string' ? synced.version : '';
       writeBootstrap(extensionDir, port, token);
     }
   } catch (error) {
@@ -226,9 +295,19 @@ export async function createBridge(options) {
     }
   }
 
+  /** 浏览器和扩展这一层的事（开浏览器、扩展换新代码）记到手上每件没完的题下面，排查时按题号就能看全。 */
+  function traceOpen(phase, detail) {
+    for (const job of jobs) {
+      if (job.status === 'queued' || job.status === 'running' || job.status === 'awaiting_plan') {
+        trace(job, phase, detail);
+      }
+    }
+  }
+
   // 最多同时放行 maxTabs 件；限流时把 maxTabs 压到 1，正在跑的不打断，后续排队来。
   function pump() {
-    if (disposed || !connected || current === null) return;
+    // 正在关浏览器、或等扩展重载换新代码时先不派，免得题交给马上要没的标签页。
+    if (disposed || !connected || current === null || closing || reloadTimer !== undefined) return;
     while (runningJobs.size < maxTabs) {
       const job = jobs.find((item) => item.status === 'queued');
       if (job === undefined) return;
@@ -245,6 +324,7 @@ export async function createBridge(options) {
         prompt: job.prompt,
         deepResearch: job.deepResearch,
         site: job.site,
+        deleteChat: job.deleteChat,
       });
       // 开页：这一题从这儿起在 Chrome 里有了自己的标签页。
       trace(job, '开页', 'site=' + job.site + ' 深度研究=' + (job.deepResearch ? '是' : '否'));
@@ -270,6 +350,143 @@ export async function createBridge(options) {
     }
     wakeWaiters(job);
     pump();
+    scheduleIdleClose();
+  }
+
+  function hasActiveJobs() {
+    return jobs.some(
+      (item) =>
+        item.status === 'queued' || item.status === 'running' || item.status === 'awaiting_plan',
+    );
+  }
+
+  function failQueued(error) {
+    for (const job of jobs.filter((item) => item.status === 'queued')) {
+      finish(job, 'failed', { error });
+    }
+  }
+
+  function clearConnectTimer() {
+    if (connectTimer !== undefined) {
+      globalThis.clearTimeout(connectTimer);
+      connectTimer = undefined;
+    }
+  }
+
+  /**
+   * 题来了扩展没连上：Chrome 没开就后台开（不抢前台），开着就等扩展自己连回来；
+   * 等满 BROWSER_CONNECT_WAIT_MS 还没连上，把排着的题报错退回，不让调用方干等。
+   */
+  function ensureBrowser() {
+    if (browser === null || disposed || (connected && current !== null)) return;
+    if (connectTimer === undefined) {
+      connectTimer = globalThis.setTimeout(() => {
+        connectTimer = undefined;
+        if (connected && current !== null) return;
+        failQueued(
+          launchedThisTime ? BROWSER_NO_EXTENSION_ERROR : BROWSER_RUNNING_NO_EXTENSION_ERROR,
+        );
+      }, timing.connectWaitMs);
+    }
+    if (launching || closing) return;
+    launching = true;
+    // 上回握手时 Chrome 还在跑旧后台代码（或从没确认过新代码生效）：这次开浏览器先打开换新代码页，
+    // 让扩展重载、按磁盘上的新代码重新注册；已确认生效就正常开。
+    let startUrl = '';
+    if (expectedVersion !== '' && writePairing) {
+      let confirmed;
+      try {
+        confirmed = loadRunningBuild(stateDir);
+      } catch {
+        confirmed = '';
+      }
+      if (confirmed !== expectedVersion) startUrl = reloadPageUrl(extensionDir);
+    }
+    Promise.resolve()
+      .then(() => browser.ensureOpen({ startUrl }))
+      .then(
+        (outcome) => {
+          launching = false;
+          if (disposed) return;
+          const error = typeof outcome?.error === 'string' ? outcome.error : '';
+          if (error !== '') {
+            traceOpen('开浏览器', '失败：' + error);
+            clearConnectTimer();
+            failQueued(error);
+            return;
+          }
+          if (outcome?.launched === true) {
+            launchedThisTime = true;
+            traceOpen(
+              '开浏览器',
+              '已在后台打开' + (startUrl !== '' ? '，先换扩展新代码 版本=' + expectedVersion : ''),
+            );
+          } else {
+            traceOpen('开浏览器', '已有 Chrome 在跑，不另开，等扩展连上');
+          }
+          for (const job of jobs) {
+            if (job.status === 'queued') job.step = WAITING_STEP;
+          }
+        },
+        (error) => {
+          launching = false;
+          if (disposed) return;
+          clearConnectTimer();
+          failQueued(
+            '后台打开 Chrome 失败：' + (error instanceof Error ? error.message : String(error)),
+          );
+        },
+      );
+  }
+
+  function cancelIdleClose() {
+    if (idleTimer !== undefined) {
+      globalThis.clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  }
+
+  /** 题都做完了：等一小会儿还没有新题，就关掉风自己起的 Chrome；有题在排、在跑、在等审方案都不关。 */
+  function scheduleIdleClose() {
+    if (browser === null || disposed || closing) return;
+    if (hasActiveJobs()) {
+      cancelIdleClose();
+      return;
+    }
+    if (idleTimer !== undefined) return;
+    idleTimer = globalThis.setTimeout(() => {
+      idleTimer = undefined;
+      void closeIfIdle();
+    }, timing.idleCloseMs);
+  }
+
+  async function closeIfIdle() {
+    if (browser === null || disposed || closing || hasActiveJobs()) return;
+    if (!connected || current === null) return;
+    let ours;
+    try {
+      ours = (await browser.isOurs()) === true;
+    } catch {
+      ours = false;
+    }
+    if (!ours || disposed || closing || hasActiveJobs() || !connected || current === null) return;
+    closing = true;
+    closeRequestId = idOf('close-' + String(++closeSeq));
+    send(current, { type: 'close-browser', id: closeRequestId });
+    // 扩展不回话：多半是还没换上新代码的老扩展，不认这条；别让后面的题一直排着。
+    closeTimer = globalThis.setTimeout(() => {
+      closeTimer = undefined;
+      if (!closing) return;
+      closing = false;
+      pump();
+    }, timing.closeReplyMs);
+  }
+
+  function clearCloseTimer() {
+    if (closeTimer !== undefined) {
+      globalThis.clearTimeout(closeTimer);
+      closeTimer = undefined;
+    }
   }
 
   // 等着的调用方就在 finish() 这一下被叫醒，回答写完当场拿到全文。
@@ -287,15 +504,19 @@ export async function createBridge(options) {
     if (!isSite(wantSite)) {
       return { status: 'failed', error: 'site 只能是 gemini 或 search' };
     }
-    if (!connected || current === null) {
+    const linked = connected && current !== null;
+    // 没开自动开浏览器时照旧当场报没连上；开了就先排上，后台开 Chrome 等扩展连上再派。
+    if (!linked && browser === null) {
       return { status: 'failed', error: NOT_CONNECTED_ERROR };
     }
-    const id = String(++seq);
+    const id = idOf(++seq);
     const job = {
       id,
       prompt,
       deepResearch: wantSite === 'gemini' && deepResearch === true,
       site: wantSite,
+      // 用完删会话：插件设置每题现读，设置页一改下一题就照新的来；谷歌搜索 AI 模式没有会话可删。
+      deleteChat: wantSite === 'gemini' && !loadKeepChats(stateDir),
       status: 'queued',
       step: '',
       answer: '',
@@ -308,7 +529,16 @@ export async function createBridge(options) {
     };
     byId.set(id, job);
     jobs.push(job);
-    pump();
+    cancelIdleClose();
+    if (closing) {
+      // 上一轮用完的 Chrome 正在关：等它关完（连接断开时）再重新打开派这件。
+      job.step = CLOSING_STEP;
+    } else if (!linked) {
+      job.step = LAUNCHING_STEP;
+      ensureBrowser();
+    } else {
+      pump();
+    }
     return { id };
   }
 
@@ -409,10 +639,85 @@ export async function createBridge(options) {
         case 'hello':
           current = ws;
           connected = true;
+          clearConnectTimer();
           if (typeof payload['version'] === 'string') version = payload['version'];
           send(ws, { type: 'hello-ok' });
+          // 后台脚本报的代码版本（src/build.js）：和稳定目录里的一样就记下「新代码已生效」；
+          // 对不上说明 Chrome 还在跑旧代码（清单版本会跟着磁盘变，后台脚本不会，所以只认这个）。
+          {
+            // 不带 build 的是还不会报版本的老后台脚本：它也不认「重载」，只能等下次后台开浏览器时用换新代码页换。
+            const hasBuild = typeof payload['build'] === 'string';
+            const build = hasBuild ? payload['build'] : '';
+            if (expectedVersion !== '' && build === expectedVersion) {
+              try {
+                saveRunningBuild(stateDir, build);
+              } catch {
+                /* 记不下来下次开浏览器多换一次新，不碍事 */
+              }
+            }
+            runningStale = hasBuild && expectedVersion !== '' && build !== expectedVersion;
+            traceOpen(
+              '扩展连上',
+              '代码版本=' +
+                (build === '' ? '未知' : build) +
+                (expectedVersion !== '' ? ' 应为=' + expectedVersion : ''),
+            );
+          }
+          // 旧代码：没题在跑就让它重载换新；每个版本只要一次，太老的扩展不认这条也不会来回重载。
+          if (runningStale && reloadAsked !== expectedVersion && runningJobs.size === 0) {
+            traceOpen('扩展换新代码', '让扩展重载');
+            reloadAsked = expectedVersion;
+            send(ws, { type: 'reload', version: expectedVersion });
+            reloadTimer = globalThis.setTimeout(() => {
+              reloadTimer = undefined;
+              pump();
+            }, timing.reloadSettleMs);
+            break;
+          }
           pump();
+          // 连上时手上没题（比如上一个连接器起的 Chrome 留着没关）：照样到点就关。
+          scheduleIdleClose();
           break;
+        case 'close-browser-result': {
+          if (String(payload['id'] ?? '') !== closeRequestId || !closing) break;
+          clearCloseTimer();
+          if (payload['closed'] === true) {
+            // 扩展在关窗口：连接马上会断；兜底等主进程退出，退了就删「风起的」标记。
+            // 关的这会儿来了新题，等进程真退了再重新开（drop 里接着办）。
+            closedPromise =
+              browser === null
+                ? Promise.resolve(true)
+                : Promise.resolve()
+                    .then(() => browser.ensureClosed())
+                    .catch(() => false);
+            // 窗口关了连接却一直不断（后台常驻之类）：别让新题一直排着。
+            closeTimer = globalThis.setTimeout(() => {
+              closeTimer = undefined;
+              if (!closing) return;
+              closing = false;
+              pump();
+            }, timing.closeReplyMs * 3);
+            break;
+          }
+          closing = false;
+          // 用户在这个 Chrome 里开了自己的页：以后不替他关，删掉「风起的」标记。
+          if (payload['reason'] === 'user-tabs' && browser !== null) browser.forget();
+          pump();
+          // 扩展还在收尾（删会话没删完）：过一会儿再试着关。
+          if (payload['reason'] === 'busy') scheduleIdleClose();
+          break;
+        }
+        case 'cleanup-done': {
+          const job = byId.get(String(payload['id']));
+          if (job === undefined) break;
+          const step = typeof payload['step'] === 'string' ? payload['step'] : '';
+          trace(
+            job,
+            '删会话',
+            (payload['ok'] === true ? '完成' : '没删成') + (step !== '' ? ' 停在=' + step : ''),
+          );
+          break;
+        }
         case 'ping':
           send(ws, { type: 'pong' });
           break;
@@ -500,11 +805,34 @@ export async function createBridge(options) {
       if (current !== ws) return;
       current = null;
       connected = false;
+      cancelIdleClose();
+      if (reloadTimer !== undefined) {
+        globalThis.clearTimeout(reloadTimer);
+        reloadTimer = undefined;
+      }
+      const wasClosing = closing;
+      closing = false;
+      clearCloseTimer();
       for (const job of jobs) {
         if (job.status === 'queued') job.step = WAITING_STEP;
       }
       for (const job of Array.from(runningJobs.values())) {
         finish(job, 'failed', { error: DISCONNECT_ERROR });
+      }
+      // 还有排着的题（关浏览器那会儿来的、或扩展掉线）：重新开浏览器或等扩展连回来。
+      // 刚让它关的，等旧进程真退了再开，不然会以为 Chrome 还开着、干等扩展。
+      if (jobs.some((item) => item.status === 'queued')) {
+        const before = wasClosing ? closedPromise : null;
+        closedPromise = null;
+        if (wasClosing) launchedThisTime = false;
+        if (before === null) {
+          ensureBrowser();
+        } else {
+          void before.then(() => {
+            if (disposed || (connected && current !== null)) return;
+            if (jobs.some((item) => item.status === 'queued')) ensureBrowser();
+          });
+        }
       }
     };
     ws.on('close', drop);
@@ -628,7 +956,26 @@ export async function createBridge(options) {
 
   async function close() {
     if (disposed) return;
+    // 连接器要退了：风起的 Chrome 手上又没题，顺手让扩展关掉，别留着占内存（扩展只关空白页和题目页）。
+    if (
+      browser !== null &&
+      current !== null &&
+      !hasActiveJobs() &&
+      !closing &&
+      typeof browser.markedSync === 'function' &&
+      browser.markedSync()
+    ) {
+      send(current, { type: 'close-browser', id: idOf('close-exit') });
+      await new Promise((resolveWait) => globalThis.setTimeout(resolveWait, 300));
+    }
     disposed = true;
+    clearConnectTimer();
+    cancelIdleClose();
+    clearCloseTimer();
+    if (reloadTimer !== undefined) {
+      globalThis.clearTimeout(reloadTimer);
+      reloadTimer = undefined;
+    }
     for (const job of jobs) {
       if (job.timer !== undefined) {
         globalThis.clearTimeout(job.timer);

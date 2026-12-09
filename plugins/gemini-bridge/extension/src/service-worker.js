@@ -17,7 +17,10 @@
   const GEMINI_NEW_CHAT = 'https://gemini.google.com/app';
   // 谷歌搜索 AI 模式：/aimode 会 301 到这里，带上 udm=50 才是 AI 模式页。
   const AI_MODE_NEW = 'https://www.google.com/search?udm=50';
+  const JOB_HASH = '#feng-job';
   const CONTENT_READY_TIMEOUT_MS = 60000;
+  // 回答交回后页面删会话最多等这么久，到点不管删没删完都关标签页。
+  const CLEANUP_WAIT_MS = 30000;
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
   try {
@@ -29,6 +32,15 @@
       /* 没有引导文件 = 还没配对，下面按 unpaired 处理 */
     }
   }
+
+  // 代码版本：连接器同步扩展时写的 src/build.js。握手时报给连接器，对不上说明 Chrome 还在跑旧代码。
+  try {
+    // 后台脚本本身在 src/ 里，相对路径会拼成 src/src/，所以从扩展根目录取。
+    importScripts('/src/build.js');
+  } catch (e3) {
+    /* 没有版本文件（直接加载源码目录）就报空，连接器只当版本未知 */
+  }
+  const BUILD = typeof self.FENG_BUILD === 'string' ? self.FENG_BUILD : '';
 
   // 改成 let：重读到新口令要换掉，旧 const 换不了。
   let bridge = self.FENG_BRIDGE || null;
@@ -87,6 +99,7 @@
       type: 'hello',
       extensionId: chrome.runtime.id,
       version: version,
+      build: BUILD,
     });
   }
 
@@ -149,6 +162,7 @@
       prompt: job.prompt,
       deepResearch: job.deepResearch,
       site: job.site,
+      deleteChat: job.deleteChat === true,
     };
     let called = false;
     const once = function (ok) {
@@ -210,7 +224,8 @@
 
   /** 每件题开一个新标签页（后台，不抢焦点），就绪后把这件交过去，一件一页。 */
   function dispatchAsk(job) {
-    const url = job.site === 'search' ? AI_MODE_NEW : GEMINI_NEW_CHAT;
+    // 带 #feng-job：页面脚本 page-visible.js 只认这个标记，让后台题目页当自己可见，用户自己开的页不受影响。
+    const url = (job.site === 'search' ? AI_MODE_NEW : GEMINI_NEW_CHAT) + JOB_HASH;
     chrome.tabs.create({ url: url, active: false }, function (tab) {
       if (chrome.runtime.lastError || !tab || !tab.id) {
         postError(job.id, 'no-page:create-failed');
@@ -234,12 +249,26 @@
       msg.type !== 'trace' &&
       msg.type !== 'plan' &&
       msg.type !== 'answer' &&
-      msg.type !== 'error'
+      msg.type !== 'error' &&
+      msg.type !== 'cleanup-done'
     ) {
       return;
     }
     const ask = asks.get(String(msg.id));
     if (!ask) return;
+    if (msg.type === 'cleanup-done') {
+      // 页面删完会话（或删不成）了：这时才收尾关标签页。
+      send({
+        type: 'cleanup-done',
+        id: msg.id,
+        ok: msg.ok === true,
+        step: typeof msg.step === 'string' ? msg.step : '',
+      });
+      endAsk(msg.id, ask);
+      return;
+    }
+    // 回答或报错已经交过，又来了一份（页面重复报）：不再转发。
+    if (ask.cleaning && (msg.type === 'answer' || msg.type === 'error')) return;
     const out = { type: msg.type, id: msg.id };
     if (msg.type === 'progress' && typeof msg.step === 'string') out.step = msg.step;
     if (msg.type === 'trace') {
@@ -255,15 +284,39 @@
     if (msg.type === 'error') out.reason = typeof msg.reason === 'string' ? msg.reason : 'error';
     send(out);
     // 只有回答写完或出错才收尾关标签页；等审核方案的标签页要一直开着。
+    // 要删会话的先不关：等页面删完报 cleanup-done；页面一直不报，到点也关。
     if (msg.type === 'answer' || msg.type === 'error') {
-      finishAsk(msg.id);
-      closeTab(ask.tabId, msg.id);
+      if (ask.deleteChat === true) {
+        ask.cleaning = true;
+        ask.cleanupTimer = setTimeout(function () {
+          const cur = asks.get(String(msg.id));
+          if (cur === ask) endAsk(msg.id, ask);
+        }, CLEANUP_WAIT_MS);
+        return;
+      }
+      endAsk(msg.id, ask);
     }
   });
+
+  /** 一件题彻底收尾：从表里拿掉、关掉它的标签页。 */
+  function endAsk(id, ask) {
+    if (ask.cleanupTimer) {
+      clearTimeout(ask.cleanupTimer);
+      ask.cleanupTimer = null;
+    }
+    finishAsk(id);
+    closeTab(ask.tabId, id);
+  }
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
     for (const [id, ask] of asks) {
       if (ask.tabId !== tabId) continue;
+      if (ask.cleaning) {
+        // 回答已经交了，只是删会话时页被关了：收个尾，不再报错。
+        if (ask.cleanupTimer) clearTimeout(ask.cleanupTimer);
+        finishAsk(id);
+        continue;
+      }
       postTrace(id, '关页', '外部关闭');
       postError(id, 'no-page:tab-closed');
     }
@@ -283,6 +336,23 @@
       return;
     }
     if (msg.type === 'pong') return;
+
+    if (msg.type === 'reload') {
+      // 连接器说稳定目录里的扩展代码比正在跑的新：手上没题就重载，用上新代码；有题在跑不打断。
+      if (asks.size > 0) return;
+      setStatus('offline', '扩展代码有新版，重载中');
+      try {
+        chrome.runtime.reload();
+      } catch (e) {
+        /* 重载不了就继续用旧代码 */
+      }
+      return;
+    }
+
+    if (msg.type === 'close-browser') {
+      closeBrowser(String(msg.id || ''));
+      return;
+    }
 
     if (msg.type === 'plan-action') {
       // 调用方审核完方案：把动作交给还开着的那个标签页，标签页没了就明确报错。
@@ -314,11 +384,90 @@
         prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
         deepResearch: msg.deepResearch === true,
         site: msg.site === 'search' ? 'search' : 'gemini',
+        // 用完删会话：连接器按插件设置给（默认删），谷歌搜索 AI 模式没有会话可删。
+        deleteChat: msg.deleteChat === true && msg.site !== 'search',
         tabId: null,
+        cleaning: false,
+        cleanupTimer: null,
       };
       asks.set(job.id, job);
       dispatchAsk(job);
       return;
+    }
+  }
+
+  // 空白页：新标签页、空白页。只剩这些和本扩展开的题目页时，才算没人在用这个 Chrome。
+  const BLANK_TAB_RE =
+    /^(chrome:\/\/(newtab|new-tab-page)\/?|chrome-search:\/\/local-ntp|about:blank)/i;
+  /** 本扩展自己的页（换新代码页）：和空白页一样，关浏览器时不算用户的页。 */
+  function isOwnPage(url) {
+    return url.indexOf('chrome-extension://' + chrome.runtime.id + '/') === 0;
+  }
+
+  /**
+   * 连接器让关浏览器（风在后台自己起的 Chrome，题都做完了）：只剩空白页和题目页才关；
+   * 有用户自己开的页就不关、回 user-tabs，连接器以后也不再替他关。
+   */
+  function closeBrowser(requestId) {
+    const reply = function (closed, reason, userTabs) {
+      send({
+        type: 'close-browser-result',
+        id: requestId,
+        closed: closed,
+        reason: reason || '',
+        userTabs: userTabs || 0,
+      });
+    };
+    if (asks.size > 0) {
+      reply(false, 'busy', 0);
+      return;
+    }
+    try {
+      chrome.windows.getAll({ populate: true }, function (windows) {
+        if (chrome.runtime.lastError || !Array.isArray(windows)) {
+          reply(false, 'list-failed', 0);
+          return;
+        }
+        let userTabs = 0;
+        for (const win of windows) {
+          for (const tab of win.tabs || []) {
+            const url = String(tab.pendingUrl || tab.url || '');
+            if (url === '' || BLANK_TAB_RE.test(url) || isOwnPage(url)) continue;
+            userTabs += 1;
+          }
+        }
+        if (userTabs > 0) {
+          reply(false, 'user-tabs', userTabs);
+          return;
+        }
+        // 先回话再关：窗口一关浏览器就退出，扩展跟着没了。
+        reply(true, '', 0);
+        for (const win of windows) {
+          try {
+            chrome.windows.remove(win.id);
+          } catch (e) {
+            /* 窗口已经没了 */
+          }
+        }
+      });
+    } catch (e) {
+      reply(false, 'list-failed', 0);
+    }
+  }
+
+  /** 连接断了：这一连接里的题连接器那头已按断开报错，旧标签页留着只会把回答串进重连后的同编号新题。 */
+  function dropAsks() {
+    const tabIds = [];
+    for (const ask of asks.values()) {
+      if (ask.tabId !== null && ask.tabId !== undefined) tabIds.push(ask.tabId);
+    }
+    asks.clear();
+    for (const tabId of tabIds) {
+      try {
+        chrome.tabs.remove(tabId);
+      } catch (e) {
+        /* 标签页已经没了 */
+      }
     }
   }
 
@@ -427,6 +576,7 @@
       connected = false;
       stopHeartbeat();
       ws = null;
+      dropAsks();
       setStatus('offline', '连不上：连接已断开，重连中');
       if (reconnectRequested) {
         reconnectRequested = false;

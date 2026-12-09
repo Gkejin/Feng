@@ -77,6 +77,8 @@ interface BridgeModule {
     token: string;
     maxTabs?: number;
     writePairing?: boolean;
+    /** 题号前缀：默认每次启动随机，单测给空串让题号就是 1、2、3。 */
+    session?: string;
   }) => Promise<BridgeLike>;
 }
 
@@ -184,7 +186,7 @@ function connect(url: string, headers?: Record<string, string>): Promise<WebSock
 
 function next(ws: WebSocket): Promise<Record<string, unknown>> {
   const box = inboxes.get(ws);
-  if (box === undefined) throw new Error('连接没有收件箱');
+  if (box === undefined) throw new Error('连接没有待读消息的队列');
   const frame = box.frames.shift();
   if (frame !== undefined) return Promise.resolve(frame);
   return new Promise((resolveFrame) => box.waiters.push(resolveFrame));
@@ -202,7 +204,7 @@ async function waitFrame(
   timeoutMs = 3000,
 ): Promise<Record<string, unknown>> {
   const box = inboxes.get(ws);
-  if (box === undefined) throw new Error('连接没有收件箱');
+  if (box === undefined) throw new Error('连接没有待读消息的队列');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const at = box.frames.findIndex(predicate);
@@ -281,6 +283,8 @@ async function makeBridge(port?: number, maxTabs?: number) {
     token,
     // 单测跑在临时端口上；写配对默认只给占住 18765 的那个连接器，这里显式打开。
     writePairing: true,
+    // 题号不带随机前缀，断言里直接写 1、2、3；默认前缀另有一例专门验。
+    session: '',
     ...(maxTabs === undefined ? {} : { maxTabs }),
   });
   bridges.push(bridge);
@@ -321,6 +325,8 @@ describe('Gemini 连接器：参数与配对', () => {
       stateDir: resolve(saveDir),
       port: 19999,
       maxTabs: 3,
+      autoBrowser: true,
+      portFixed: true,
     });
     expect(
       cfg.parseConfig([], {
@@ -334,6 +340,8 @@ describe('Gemini 连接器：参数与配对', () => {
       stateDir: resolve(saveDir),
       port: 19998,
       maxTabs: 3,
+      autoBrowser: true,
+      portFixed: true,
     });
   });
 
@@ -540,7 +548,12 @@ describe('Gemini 连接器：参数与配对', () => {
     mkdirSync(join(target, 'src'), { recursive: true });
     writeFileSync(join(target, 'src', 'bootstrap.js'), '配对结果');
 
-    expect(cfg.syncExtension(source, target)).toEqual({ dir: resolve(target), copied: 1 });
+    // 源目录没有清单就不改版本号、不写版本文件，version 回空串。
+    expect(cfg.syncExtension(source, target)).toEqual({
+      dir: resolve(target),
+      copied: 1,
+      version: '',
+    });
     expect(readFileSync(join(target, 'src', 'service-worker.js'), 'utf8')).toBe('新代码');
     expect(readFileSync(join(target, 'src', 'bootstrap.js'), 'utf8')).toBe('配对结果');
   });
@@ -602,7 +615,7 @@ describe('Gemini 连接器：排队与回答', () => {
     expect(frame1).toMatchObject({ type: 'ask', id: '1', prompt, deepResearch: true });
     await sleep(100);
     const box = inboxes.get(ws);
-    if (box === undefined) throw new Error('连接没有收件箱');
+    if (box === undefined) throw new Error('连接没有待读消息的队列');
     expect(box.frames.some((frame) => frame['type'] === 'ask' && frame['id'] === '2')).toBe(false);
 
     ws.send(JSON.stringify({ type: 'progress', id: '1', step: '等回答写完' }));
@@ -688,7 +701,7 @@ describe('Gemini 连接器：排队与回答', () => {
     expect(first).toMatchObject({ prompt: '甲', site: 'search' });
     await sleep(100);
     const box = inboxes.get(ws);
-    if (box === undefined) throw new Error('连接没有收件箱');
+    if (box === undefined) throw new Error('连接没有待读消息的队列');
     expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === '2')).toBe(false);
     expect(ctx.bridge.result('2')['status']).toBe('queued');
 
@@ -739,7 +752,7 @@ describe('Gemini 连接器：排队与回答', () => {
     expect(frameB['prompt']).toBe('乙');
     await sleep(100);
     const box = inboxes.get(ws);
-    if (box === undefined) throw new Error('连接没有收件箱');
+    if (box === undefined) throw new Error('连接没有待读消息的队列');
     // 第三件排队，不能先发出去。
     expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === '3')).toBe(false);
     expect(ctx.bridge.result('3')['status']).toBe('queued');
@@ -812,7 +825,7 @@ describe('Gemini 连接器：深度研究两段交互', () => {
     const second = ctx.bridge.ask('第二题', false);
     await sleep(100);
     const box = inboxes.get(ws);
-    if (box === undefined) throw new Error('连接没有收件箱');
+    if (box === undefined) throw new Error('连接没有待读消息的队列');
     expect(box.frames.some((f) => f['type'] === 'ask' && f['id'] === second['id'])).toBe(false);
     ws.terminate();
   });
@@ -959,8 +972,9 @@ describe('Gemini 连接器：MCP 入口', () => {
         answer: '代问服务答的：端口被占也要能问',
         links: [],
       });
-      // 走的确实是代问通道，端口归假服务占着。
-      expect(paths).toEqual(['/gemini-client']);
+      // 走的确实是代问通道，端口归假服务占着：先探一次认出是连接器（status），再代问，两次都走 /gemini-client。
+      expect(paths.length).toBeGreaterThan(0);
+      expect(paths.every((path) => path === '/gemini-client')).toBe(true);
     } finally {
       await client.close();
       for (const ws of relay.clients) ws.terminate();
@@ -1081,8 +1095,10 @@ describe('Gemini 连接器：MCP 入口', () => {
         status: 'failed',
         error: '这件不在等方案审核',
       });
+      // 占端口的先被探一次（op: 'status'），认出是连接器才代问。
+      expect(calls[0]).toEqual({ op: 'status', args: {} });
       // 两次审核都是发 op: 'plan' 请对端代办，start 不带意见时补空串。
-      expect(calls).toEqual([
+      expect(calls.filter((call) => call.op === 'plan')).toEqual([
         { op: 'plan', args: { id: '1', action: 'revise', feedback: '多查几篇，加对比' } },
         { op: 'plan', args: { id: '2', action: 'start', feedback: '' } },
         { op: 'plan', args: { id: '9', action: 'start', feedback: '' } },
@@ -1094,7 +1110,7 @@ describe('Gemini 连接器：MCP 入口', () => {
       });
       expect(bad.isError).toBe(true);
       expect(firstText(bad)).toBe('action 只能是 start 或 revise');
-      expect(calls).toHaveLength(3);
+      expect(calls.filter((call) => call.op === 'plan')).toHaveLength(3);
     } finally {
       await client.close();
       for (const ws of relay.clients) ws.terminate();

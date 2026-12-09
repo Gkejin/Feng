@@ -125,7 +125,11 @@ export async function main() {
   const token = loadOrCreateToken(config.stateDir);
   const gateway = createGateway({ ...config, token });
   const server = await startGatewayStdio(gateway);
+  let stopping = false;
   const stop = () => {
+    // 幂等：信号和管道关闭可能前后脚都来，只收一次尾。
+    if (stopping) return;
+    stopping = true;
     void server
       .close()
       .catch(() => undefined)
@@ -138,6 +142,10 @@ export async function main() {
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  // 客户端异常退出时常常只关管道、不发信号；MCP 的 stdio 传输不管输入结束，
+  // 不在这里收尾，连接器会一直占着 18765 端口和定时器。
+  process.stdin.once('end', stop);
+  process.stdin.once('close', stop);
   return { gateway, server };
 }
 

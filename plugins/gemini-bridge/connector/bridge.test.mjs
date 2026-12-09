@@ -48,6 +48,8 @@ async function makeBridge() {
     token,
     // 临时端口上跑，显式打开写配对：生产默认只给占住 18765 的那个连接器写。
     writePairing: true,
+    // 题号不带随机前缀，断言里直接写 1、2。
+    session: '',
   });
   openBridges.push(bridge);
   return { bridge, port, token, saveDir };

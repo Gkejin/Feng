@@ -1,7 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
@@ -121,6 +122,11 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
   const saveArg = firstValue(argv, '--save-dir', env, 'SAVE_DIR');
   const portArg = firstValue(argv, '--port', env, 'PORT');
   const maxTabsArg = firstValue(argv, '--max-tabs', env, 'MAX_TABS');
+  // 题来了扩展没连上就后台开 Chrome、用完关掉（browser.mjs）；--no-auto-browser 或 GEMINI_AUTO_BROWSER=0 关掉这项。
+  const autoBrowserArg = argv.includes('--no-auto-browser') ? '0' : env['GEMINI_AUTO_BROWSER'];
+  const autoBrowser = !(
+    typeof autoBrowserArg === 'string' && /^(0|false|off|no)$/i.test(autoBrowserArg.trim())
+  );
   const port = portArg === undefined ? DEFAULT_PORT : Number(portArg);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('端口不对：' + String(portArg));
@@ -146,12 +152,68 @@ export function parseConfig(argv = process.argv.slice(2), env = process.env) {
     saveDir,
     stateDir,
     port,
+    // 显式给了端口（--port / PORT）就只用它；没给就按「记下的端口，没记过用 18765」走，被占自动换。
+    portFixed: portArg !== undefined,
     maxTabs,
+    autoBrowser,
   };
 }
 
 export function tokenPath(stateDir) {
   return join(stateDir, '.连接器', '口令');
+}
+
+/**
+ * 插件设置（风设置页的开关写，连接器每次交题读）：keepChats 为 true 时用完留着 Gemini 里的会话；
+ * 默认 false = 用完当即删掉（用户 2026-12-09：不要留在用户的 Gemini，默认删，开关能改成留着）。
+ */
+export function pluginSettingsPath(stateDir) {
+  return join(stateDir, '.连接器', '设置.json');
+}
+
+/** 用完留不留会话：GEMINI_KEEP_CHATS 给了就照它（1/true/yes/on 为留），否则读设置文件，读不到按默认删。 */
+export function loadKeepChats(stateDir, env = process.env) {
+  const override = env['GEMINI_KEEP_CHATS'];
+  if (typeof override === 'string' && override.trim() !== '') {
+    return /^(1|true|yes|on)$/i.test(override.trim());
+  }
+  if (typeof stateDir !== 'string' || stateDir === '') return false;
+  try {
+    const settings = JSON.parse(readFileSync(pluginSettingsPath(stateDir), 'utf8'));
+    return settings !== null && typeof settings === 'object' && settings.keepChats === true;
+  } catch {
+    return false;
+  }
+}
+
+/** 默认端口被别的程序占着时最多往后试这么多个空端口。 */
+export const PORT_FALLBACK_SPAN = 20;
+
+/**
+ * 这份数据在用的端口：默认 18765 被别的程序占着时，连接器自己换到空端口并记在这里，
+ * 扩展照配对文件、同一台电脑上的其它连接器和风的设置页照这份记录找过来，用户不用设。
+ */
+export function portRecordPath(stateDir) {
+  return join(stateDir, '.连接器', '端口');
+}
+
+export function loadRecordedPort(stateDir) {
+  const file = portRecordPath(stateDir);
+  if (!existsSync(file)) return undefined;
+  try {
+    const text = readFileSync(file, 'utf8').trim();
+    if (!/^\d+$/.test(text)) return undefined;
+    const port = Number(text);
+    return port >= 1024 && port <= 65535 ? port : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveRecordedPort(stateDir, port) {
+  const file = portRecordPath(stateDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, String(port), 'utf8');
 }
 
 export function loadOrCreateToken(stateDir) {
@@ -219,6 +281,111 @@ export function writeBootstrap(extensionDir, port, token) {
 
 /** 配对文件是配对结果，同步代码时不碰它，否则换版会把「连回哪个连接器」抹掉。 */
 const BOOTSTRAP_REL = join('src', 'bootstrap.js');
+/** 清单单独写：版本号按代码指纹改过，不能原样复制。 */
+const MANIFEST_NAME = 'manifest.json';
+/** 代码版本文件：稳定目录里由同步写，后台脚本载入它、握手时报出来，连接器据此认出 Chrome 还在跑旧代码。 */
+const BUILD_REL = join('src', 'build.js');
+
+/** 不进扩展的文件：配对文件和版本文件由连接器另写；单测文件 Chrome 用不上，改了单测也不该让扩展重载。 */
+function notExtensionCode(rel) {
+  return rel === BOOTSTRAP_REL || rel === BUILD_REL || /\.test\.[cm]?js$/.test(rel);
+}
+
+/** 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>'。内容没变不重写。 */
+export function writeBuildFile(extensionDir, version) {
+  const file = join(extensionDir, BUILD_REL);
+  const text = "self.FENG_BUILD = '" + String(version).replace(/[^0-9.]/g, '') + "';\n";
+  if (existsSync(file) && readFileSync(file, 'utf8') === text) return false;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, 'utf8');
+  return true;
+}
+
+/** 按清单里固定的 key 算扩展编号（Chrome 的算法：公钥 SHA-256 前 32 位十六进制换成 a–p）。 */
+export function extensionIdOf(extensionDir) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(extensionDir, MANIFEST_NAME), 'utf8'));
+    if (typeof manifest.key !== 'string' || manifest.key === '') return '';
+    const hex = createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex');
+    return Array.from(hex.slice(0, 32), (c) => String.fromCharCode(97 + parseInt(c, 16))).join('');
+  } catch {
+    return '';
+  }
+}
+
+/** 换新代码页：Chrome 还在跑旧后台代码时，下次后台开 Chrome 拿它当起始页，让扩展重载换新。 */
+export function reloadPageUrl(extensionDir) {
+  const id = extensionIdOf(extensionDir);
+  return id === '' ? '' : 'chrome-extension://' + id + '/src/reload.html';
+}
+
+/** 记下 Chrome 里确实已经在跑的扩展代码版本（握手报上来的），没跑上新版时下次开浏览器先换新。 */
+export function runningBuildPath(stateDir) {
+  return join(stateDir, '.连接器', '扩展生效版本');
+}
+
+export function loadRunningBuild(stateDir) {
+  try {
+    return readFileSync(runningBuildPath(stateDir), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveRunningBuild(stateDir, version) {
+  const file = runningBuildPath(stateDir);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, String(version), 'utf8');
+}
+
+/**
+ * 扩展代码指纹：源目录里除配对文件外每个文件的相对路径和内容，按路径排好取 SHA-256 前 12 位。
+ */
+export function extensionFingerprint(sourceDir) {
+  const source = resolve(sourceDir);
+  const files = [];
+  const walk = (rel) => {
+    for (const entry of readdirSync(join(source, rel), { withFileTypes: true })) {
+      const childRel = rel === '' ? entry.name : join(rel, entry.name);
+      if (entry.isDirectory()) {
+        walk(childRel);
+        continue;
+      }
+      if (entry.isFile() && !notExtensionCode(childRel)) files.push(childRel);
+    }
+  };
+  walk('');
+  files.sort();
+  const hash = createHash('sha256');
+  for (const rel of files) {
+    hash.update(rel.split(sep).join('/'));
+    hash.update('\0');
+    hash.update(readFileSync(join(source, rel)));
+    hash.update('\0');
+  }
+  return hash.digest('hex').slice(0, 12);
+}
+
+/** 清单 version_name 里括号中的指纹：「1.0.0 (abc123def456)」→ abc123def456。 */
+function fingerprintOfVersionName(name) {
+  const match = /\(([0-9a-f]{12})\)\s*$/.exec(String(name ?? ''));
+  return match === null ? '' : match[1];
+}
+
+/**
+ * 稳定目录里清单的版本：源清单版本后面加一段计数（1.0.0 → 1.0.0.N），代码指纹变了 N 加一。
+ * Chrome 对版本号没变的解包扩展，重开浏览器也一直用注册时缓存的后台脚本
+ * （2026-12-09 实测：12-07 加的流水转发到 12-09 还没生效），版本一变才按新代码重新注册。
+ */
+export function nextExtensionVersion(sourceVersion, previous, fingerprint) {
+  const base = String(sourceVersion || '1.0.0');
+  const prevVersion = typeof previous?.version === 'string' ? previous.version : '';
+  const sameLine = prevVersion.startsWith(base + '.');
+  if (sameLine && previous.fingerprint === fingerprint) return prevVersion;
+  const tail = sameLine ? Number(prevVersion.slice(base.length + 1)) : 0;
+  const count = Number.isInteger(tail) && tail >= 0 ? tail : 0;
+  return base + '.' + Math.min(count + 1, 65535);
+}
 
 /**
  * 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，
@@ -238,7 +405,9 @@ export function syncExtension(sourceDir, targetDir) {
         walk(childRel);
         continue;
       }
-      if (!entry.isFile() || childRel === BOOTSTRAP_REL) continue;
+      if (!entry.isFile() || notExtensionCode(childRel) || childRel === MANIFEST_NAME) {
+        continue;
+      }
       const next = readFileSync(join(source, childRel));
       if (existsSync(to) && readFileSync(to).equals(next)) continue;
       mkdirSync(dirname(to), { recursive: true });
@@ -247,7 +416,37 @@ export function syncExtension(sourceDir, targetDir) {
     }
   };
   walk('');
-  return { dir: target, copied };
+  const version = writeVersionedManifest(source, target);
+  if (version.changed) copied += 1;
+  if (version.version !== '' && writeBuildFile(target, version.version)) copied += 1;
+  return { dir: target, copied, version: version.version };
+}
+
+/** 写稳定目录的清单：源清单照抄，只把 version 换成带计数的版本、version_name 记下代码指纹。 */
+function writeVersionedManifest(source, target) {
+  const from = join(source, MANIFEST_NAME);
+  if (!existsSync(from)) return { version: '', changed: false };
+  const manifest = JSON.parse(readFileSync(from, 'utf8'));
+  const to = join(target, MANIFEST_NAME);
+  let previous;
+  try {
+    const old = JSON.parse(readFileSync(to, 'utf8'));
+    previous = { version: old.version, fingerprint: fingerprintOfVersionName(old.version_name) };
+  } catch {
+    previous = undefined;
+  }
+  const fingerprint = extensionFingerprint(source);
+  const version = nextExtensionVersion(manifest.version, previous, fingerprint);
+  const text =
+    JSON.stringify(
+      { ...manifest, version, version_name: String(manifest.version) + ' (' + fingerprint + ')' },
+      null,
+      2,
+    ) + '\n';
+  if (existsSync(to) && readFileSync(to, 'utf8') === text) return { version, changed: false };
+  mkdirSync(target, { recursive: true });
+  writeFileSync(to, text, 'utf8');
+  return { version, changed: true };
 }
 
 export function sanitizeFileNamePart(text) {

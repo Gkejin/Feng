@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,12 @@ import { URL } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGateway } from './client.mjs';
-import { NOT_CONNECTED_ERROR, loadOrCreateToken } from './config.mjs';
+import {
+  NOT_CONNECTED_ERROR,
+  PORT_FALLBACK_SPAN,
+  loadOrCreateToken,
+  loadRecordedPort,
+} from './config.mjs';
 
 const openGateways = [];
 const openServers = [];
@@ -42,11 +47,22 @@ function makeDirs() {
   };
 }
 
-async function makeGateway(port, token) {
+async function makeGateway(port, token, extra = {}) {
   const dirs = makeDirs();
-  const gateway = createGateway({ port, token, ...dirs });
+  // 题号不带随机前缀，断言里直接写 1、2。
+  const gateway = createGateway({ port, token, ...dirs, session: '', ...extra });
   openGateways.push(gateway);
-  return gateway;
+  return { gateway, dirs };
+}
+
+/** 占住端口的普通 HTTP 服务：不接 WebSocket，不是连接器。 */
+async function occupyWithPlainServer(port) {
+  const plain = createHttpServer((request, response) => {
+    response.statusCode = 500;
+    response.end();
+  });
+  await new Promise((ok) => plain.listen(port, '127.0.0.1', ok));
+  openServers.push(() => new Promise((ok) => plain.close(() => ok())));
 }
 
 /** 假的对端：占着端口、按 bridge.mjs 的 /gemini-client 协议回话。 */
@@ -155,7 +171,7 @@ function connect(url) {
 
 async function nextFrame(ws, timeoutMs = 3000) {
   const box = boxes.get(ws);
-  if (box === undefined) throw new Error('连接没有收件箱');
+  if (box === undefined) throw new Error('连接没有待读消息的队列');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() <= deadline) {
     const frame = box.frames.shift();
@@ -181,11 +197,13 @@ describe('Gemini 连接器：端口被占时代问', () => {
     const port = await freePort();
     const token = loadOrCreateToken(makeDirs().saveDir);
     const relay = await startFakeRelay(port, token);
-    const gateway = await makeGateway(port, token);
+    const { gateway } = await makeGateway(port, token);
 
     const asked = await gateway.ask('代问一句', true, 'search');
     expect(asked).toEqual({ id: '7' });
-    expect(relay.seen[0]).toEqual({
+    // 占端口的先被探一次，认出是连接器才代问。
+    expect(relay.seen[0]).toEqual({ id: 'probe', op: 'status' });
+    expect(relay.seen[1]).toEqual({
       id: '1',
       op: 'ask',
       args: { prompt: '代问一句', deepResearch: true, site: 'search' },
@@ -193,7 +211,7 @@ describe('Gemini 连接器：端口被占时代问', () => {
 
     const done = await gateway.result('7');
     expect(done).toEqual({ status: 'done', answer: '代问的回答', links: [] });
-    expect(relay.seen[1]).toMatchObject({ op: 'result', args: { id: '7' } });
+    expect(relay.seen[2]).toMatchObject({ op: 'result', args: { id: '7' } });
     expect(gateway.usingRelay()).toBe(true);
   });
 
@@ -201,7 +219,7 @@ describe('Gemini 连接器：端口被占时代问', () => {
     const port = await freePort();
     const token = loadOrCreateToken(makeDirs().saveDir);
     const relay = await startFakeRelay(port, token);
-    const gateway = await makeGateway(port, token);
+    const { gateway } = await makeGateway(port, token);
 
     expect(await gateway.status()).toEqual({ connected: true, problem: '', version: '1.0.0' });
     expect(relay.seen[0]).toMatchObject({ op: 'status' });
@@ -212,7 +230,7 @@ describe('Gemini 连接器：端口被占时代问', () => {
     const port = await freePort();
     const token = loadOrCreateToken(makeDirs().saveDir);
     const relay = await startFakeRelay(port, token);
-    const gateway = await makeGateway(port, token);
+    const { gateway } = await makeGateway(port, token);
     expect(await gateway.ask('先代问一句')).toEqual({ id: '7' });
 
     await relay.stop();
@@ -242,18 +260,39 @@ describe('Gemini 连接器：端口被占时代问', () => {
     extension.close();
   });
 
-  it('代问入口连不上时回现有的 NOT_CONNECTED_ERROR', async () => {
+  it('端口被别的程序占着、没指定端口：往后找空端口起本机连接器，记下端口，配对文件跟着写新端口', async () => {
     const port = await freePort();
-    // 占着端口的是个不接 WebSocket 的普通服务，代问连不上。
-    const plain = createHttpServer((request, response) => {
-      response.statusCode = 500;
-      response.end();
-    });
-    await new Promise((ok) => plain.listen(port, '127.0.0.1', ok));
-    openServers.push(() => new Promise((ok) => plain.close(() => ok())));
-
-    const gateway = await makeGateway(port, loadOrCreateToken(makeDirs().saveDir));
+    await occupyWithPlainServer(port);
+    const dirs = makeDirs();
+    const token = loadOrCreateToken(dirs.saveDir);
+    const { gateway } = await makeGateway(port, token, dirs);
+    // 换到后面的空端口起了本机连接器：没扩展连上，回原有文案；没走代问。
     expect(await gateway.ask('问一句')).toEqual({ status: 'failed', error: NOT_CONNECTED_ERROR });
-    expect(await gateway.result('1')).toEqual({ status: 'failed', error: NOT_CONNECTED_ERROR });
+    expect(gateway.usingRelay()).toBe(false);
+    const moved = loadRecordedPort(dirs.saveDir);
+    expect(moved).toBeGreaterThan(port);
+    expect(moved).toBeLessThanOrEqual(port + PORT_FALLBACK_SPAN);
+    expect(readFileSync(join(dirs.extensionDir, 'src', 'bootstrap.js'), 'utf8')).toContain(
+      '127.0.0.1:' + moved + '/gemini-bridge',
+    );
+    // 下一个连接器照记录直接去新端口：认出那里是连接器，走代问，不再去碰被占的老端口。
+    const { gateway: second } = await makeGateway(port, token, dirs);
+    expect(await second.status()).toMatchObject({ connected: false });
+    expect(second.usingRelay()).toBe(true);
+  });
+
+  it('显式指定的端口被别的程序占着：不换端口，直接说清是别的程序占着', async () => {
+    const port = await freePort();
+    await occupyWithPlainServer(port);
+    const dirs = makeDirs();
+    const { gateway } = await makeGateway(port, loadOrCreateToken(dirs.saveDir), {
+      ...dirs,
+      portFixed: true,
+    });
+    const asked = await gateway.ask('问一句');
+    expect(asked.status).toBe('failed');
+    expect(asked.error).toContain('端口 ' + port + ' 被别的程序占着');
+    expect(await gateway.result('1')).toEqual({ status: 'failed', error: asked.error });
+    expect(loadRecordedPort(dirs.saveDir)).toBeUndefined();
   });
 });

@@ -16,6 +16,8 @@ import {
   dataFolderStateDir,
   extensionHomeDir,
   findDataFolder,
+  pluginSettingsPath,
+  portRecordPath,
   tokenPath,
 } from '../connector/config.mjs';
 
@@ -125,10 +127,58 @@ export default function apply(ctx, resources) {
   const extensionFs = ctx.fs({
     allow: [extensionDir, dirname(bootstrapFile)],
   });
-  const port =
-    typeof resources['connectorPort'] === 'number'
-      ? resources['connectorPort']
-      : portFromEnv(process.env.FENG_GEMINI_PORT);
+  const envPort =
+    typeof process.env.FENG_GEMINI_PORT === 'string' && process.env.FENG_GEMINI_PORT.trim() !== ''
+      ? portFromEnv(process.env.FENG_GEMINI_PORT)
+      : undefined;
+  // 显式给了端口就只问它；没给时连接器可能因 18765 被别的程序占着换过端口，探之前读它记下的那个。
+  const explicitPort =
+    typeof resources['connectorPort'] === 'number' ? resources['connectorPort'] : envPort;
+  const port = explicitPort ?? DEFAULT_PORT;
+  const portFile = portRecordPath(stateDir);
+  // 用完留不留 Gemini 里的会话：设置页开关写这份，连接器每次交题现读；默认 false = 用完当即删掉。
+  const settingsFile = pluginSettingsPath(stateDir);
+  let keepChats = false;
+
+  async function loadSettings() {
+    try {
+      const settings = JSON.parse(await scopedFs.readText(settingsFile));
+      keepChats = isRecord(settings) && settings['keepChats'] === true;
+    } catch {
+      keepChats = false;
+    }
+  }
+
+  async function setKeepChats(requestId, value) {
+    keepChats = value === true;
+    try {
+      await scopedFs.writeText(settingsFile, JSON.stringify({ keepChats }, null, 2) + '\n');
+    } catch {
+      await loadSettings();
+      emitState({
+        requestId,
+        op: 'set-keep-chats',
+        ok: false,
+        error: '开关没存上：风的数据文件夹写不进去，稍后再点一次',
+      });
+      return;
+    }
+    emitStatus(requestId);
+  }
+
+  async function probePort() {
+    if (explicitPort !== undefined) return explicitPort;
+    try {
+      const text = (await scopedFs.readText(portFile)).trim();
+      if (/^\d+$/.test(text)) {
+        const recorded = Number(text);
+        if (recorded >= 1024 && recorded <= 65535) return recorded;
+      }
+    } catch {
+      // 没记过：连接器用的就是默认端口。
+    }
+    return DEFAULT_PORT;
+  }
 
   let everConnected = false;
   let lastStatusSig = null;
@@ -215,6 +265,7 @@ export default function apply(ctx, resources) {
       host,
       connectorPath: connectorEntryPath,
       connectorLaunch: connectorLaunchOf(connectorEntryPath, port),
+      keepChats,
     };
   }
 
@@ -234,7 +285,9 @@ export default function apply(ctx, resources) {
       '|' +
       String(extensionReady) +
       '|' +
-      String(bootstrapReady)
+      String(bootstrapReady) +
+      '|' +
+      String(keepChats)
     );
   }
 
@@ -259,10 +312,12 @@ export default function apply(ctx, resources) {
     // 没口令就别拿空口令去撞连接器：被 4001 拒掉会被误判成端口被占。
     if (sharedToken === '') return { kind: 'no-token' };
     if (disposed) return { kind: 'free' };
+    const askPort = await probePort();
+    if (disposed) return { kind: 'free' };
     return await new Promise((resolveQuery) => {
       const url =
         'ws://127.0.0.1:' +
-        port +
+        askPort +
         CONNECTOR_CLIENT_PATH +
         (sharedToken === '' ? '' : '?token=' + encodeURIComponent(sharedToken));
       const probe = new WebSocket(url);
@@ -320,6 +375,7 @@ export default function apply(ctx, resources) {
   async function refreshConnector() {
     if (disposed) return;
     await refreshExtensionFiles();
+    await loadSettings();
     const snapshot = await queryConnector();
     if (disposed) return;
     connectorStatus = snapshot.kind === 'status' ? snapshot : null;
@@ -394,6 +450,8 @@ export default function apply(ctx, resources) {
     const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
     if (op === 'status') {
       void answerStatus(requestId);
+    } else if (op === 'set-keep-chats') {
+      void setKeepChats(requestId, record['keepChats'] === true);
     } else {
       emitState({
         requestId,

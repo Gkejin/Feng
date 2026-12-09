@@ -198,13 +198,20 @@ function loadContent(opts = {}) {
   const posted = [];
   let listener;
   const root = new El('div', { w: 1280, h: 800 });
+  // typeText：execCommand('insertText') 真把字写进输入框（默认不写，老用例照旧）。
+  const holder = { editor: null };
   const doc = {
     visibilityState: 'visible',
     body: root,
     querySelector: (sel) => root.querySelector(sel),
     querySelectorAll: (sel) => root.querySelectorAll(sel),
     createRange: () => ({ selectNodeContents: () => undefined }),
-    execCommand: () => true,
+    execCommand: (cmd, ui, value) => {
+      if (opts.typeText && cmd === 'insertText' && holder.editor && typeof value === 'string') {
+        holder.editor.textContent = value;
+      }
+      return true;
+    },
   };
   const win = {
     addEventListener: () => undefined,
@@ -241,7 +248,17 @@ function loadContent(opts = {}) {
     },
     window: win,
     document: doc,
-    location: { hostname: 'gemini.google.com' },
+    location: {
+      hostname: 'gemini.google.com',
+      origin: 'https://gemini.google.com',
+      pathname: opts.pathname ?? '/app',
+    },
+    // 删会话要用：页面里直接发 batchexecute 请求。
+    fetch: opts.fetch,
+    URLSearchParams,
+    AbortController,
+    clearTimeout: (handle) => globalThis.clearTimeout(handle),
+    performance: { now: () => 0 },
     Date: FakeDate,
     Promise,
     Math,
@@ -269,6 +286,7 @@ function loadContent(opts = {}) {
   const editor = inputArea.append(
     new El('div', { cls: 'ql-editor', attrs: { contenteditable: 'true' }, w: 700, h: 60 }),
   );
+  holder.editor = editor;
   const send = root.append(new El('button', { cls: 'send-button', w: 40, h: 40 }));
 
   return {
@@ -537,5 +555,194 @@ describe('Gemini 助手 content.js', () => {
     expect(answers[0].text).toMatch(/当前回合系统未分配联网检索额度/);
     expect(answers[0].text).toMatch(/第二节：正文继续/);
     expect(answers[0].text).toMatch(/第三节：更多内容/);
+  });
+});
+
+/** 造一题很快答完的普通提问：点发送就冒出提问气泡、回答和停止按钮，停止按钮随后消失。 */
+async function answerQuickly(h, id, deleteChat) {
+  let stop = null;
+  h.send.onClick = () => {
+    h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+    h.addResponse('答一句');
+    stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+  };
+  h.fire({ type: 'ask', id, prompt: '问一句', deepResearch: false, deleteChat });
+  await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+  stop.isConnected = false;
+  h.advance(4_000);
+  await until(() => h.posted.some((m) => m.type === 'answer'));
+}
+
+/** 页面源码里那三个值：删会话的请求要带上。 */
+function addPageValues(h) {
+  h.root.append(
+    new El('script', {
+      text: 'window.WIZ_global_data = {"SNlM0e":"口令-123","cfb2h":"boq_build","FdrFJe":"-4242"};',
+    }),
+  );
+}
+
+function fakeFetch(replyText, status = 200) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: status >= 200 && status < 300, status, text: async () => replyText };
+  };
+  return { calls, fn };
+}
+
+const DELETED = ")]}'\n\n120\n" + '[["wrb.fr","GzXR5e","[]",null,null,null,"generic"],["di",42]]';
+const REFUSED = ")]}'\n\n120\n" + '[["wrb.fr","GzXR5e",null,null,null,[3],"generic"],["di",42]]';
+
+describe('Gemini 助手 content.js：用完删会话（直接发请求，不点界面）', () => {
+  it('回答交回后发删除请求：本站 batchexecute、RPC GzXR5e、会话号带 c_、带页面里的三个值；令牌不进流水', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, pathname: '/app/abc123def', fetch: net.fn });
+    addPageValues(h);
+    await answerQuickly(h, 'del-1', true);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+
+    expect(h.posted.find((m) => m.type === 'cleanup-done')).toEqual({
+      type: 'cleanup-done',
+      id: 'del-1',
+      ok: true,
+      step: 'done',
+    });
+    const first = new URL(net.calls[0].url);
+    expect(first.origin + first.pathname).toBe(
+      'https://gemini.google.com/_/BardChatUi/data/batchexecute',
+    );
+    expect(first.searchParams.get('rpcids')).toBe('GzXR5e');
+    expect(first.searchParams.get('bl')).toBe('boq_build');
+    expect(first.searchParams.get('f.sid')).toBe('-4242');
+    expect(first.searchParams.get('source-path')).toBe('/app/abc123def');
+    expect(first.searchParams.get('rt')).toBe('c');
+    expect(net.calls[0].init).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+    expect(net.calls[0].init.headers['X-Same-Domain']).toBe('1');
+    const body = new URLSearchParams(net.calls[0].init.body);
+    expect(body.get('at')).toBe('口令-123');
+    expect(JSON.parse(body.get('f.req'))).toEqual([
+      [['GzXR5e', JSON.stringify(['c_abc123def']), null, 'generic']],
+    ]);
+    // 网页删完紧跟着的那一条也照发。
+    expect(new URL(net.calls[1].url).searchParams.get('rpcids')).toBe('qWymEb');
+    // 删除要用的令牌只在页面里用，流水里一个字都不出现。
+    expect(JSON.stringify(h.posted)).not.toContain('口令-123');
+  });
+
+  it('多账号地址（/u/1/app/…）：请求也发到这个账号自己的路径下', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, pathname: '/u/1/app/xyz789abc', fetch: net.fn });
+    addPageValues(h);
+    await answerQuickly(h, 'del-2', true);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+    expect(net.calls[0].url).toMatch(
+      /^https:\/\/gemini\.google\.com\/u\/1\/_\/BardChatUi\/data\/batchexecute\?/,
+    );
+    expect(JSON.parse(new URLSearchParams(net.calls[0].init.body).get('f.req'))[0][0][1]).toBe(
+      JSON.stringify(['c_xyz789abc']),
+    );
+  });
+
+  it('接口说删不了、回错误码、页面里没令牌：都报没删成并写明停在哪', async () => {
+    const refused = fakeFetch(REFUSED);
+    const a = loadContent({ autoStepMs: 0, pathname: '/app/aaa111bbb', fetch: refused.fn });
+    addPageValues(a);
+    await answerQuickly(a, 'r-1', true);
+    await until(() => a.posted.some((m) => m.type === 'cleanup-done'));
+    expect(a.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'rejected',
+    });
+
+    const httpError = fakeFetch('', 400);
+    const b = loadContent({ autoStepMs: 0, pathname: '/app/ccc222ddd', fetch: httpError.fn });
+    addPageValues(b);
+    await answerQuickly(b, 'r-2', true);
+    await until(() => b.posted.some((m) => m.type === 'cleanup-done'));
+    expect(b.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'http-400',
+    });
+
+    const noToken = fakeFetch(DELETED);
+    const c = loadContent({ autoStepMs: 0, pathname: '/app/eee333fff', fetch: noToken.fn });
+    await answerQuickly(c, 'r-3', true);
+    await until(() => c.posted.some((m) => m.type === 'cleanup-done'));
+    expect(c.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: false,
+      step: 'no-token',
+    });
+    expect(noToken.calls).toEqual([]);
+  });
+
+  it('设置成留着（deleteChat 不为真）：不发删除请求，也不报收尾', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, pathname: '/app/keep123keep', fetch: net.fn });
+    addPageValues(h);
+    await answerQuickly(h, 'keep-1', false);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(net.calls).toEqual([]);
+    expect(h.posted.some((m) => m.type === 'cleanup-done')).toBe(false);
+  });
+
+  it('没开出会话（地址还是 /app）：不用删，直接报收尾完成', async () => {
+    const net = fakeFetch(DELETED);
+    const h = loadContent({ autoStepMs: 0, fetch: net.fn });
+    addPageValues(h);
+    await answerQuickly(h, 'none-1', true);
+    await until(() => h.posted.some((m) => m.type === 'cleanup-done'));
+    expect(h.posted.find((m) => m.type === 'cleanup-done')).toMatchObject({
+      ok: true,
+      step: 'none',
+    });
+    expect(net.calls).toEqual([]);
+  });
+});
+
+describe('Gemini 助手 content.js：后台页里发送不生效时重发', () => {
+  it('点了发送题还留在输入框：几秒后改用回车再发一次，发出去就不再重发', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    let sendClicks = 0;
+    let enters = 0;
+    h.send.onClick = () => {
+      sendClicks += 1; // 第一下不生效：题还在输入框里
+    };
+    h.editor.addEventListener('keydown', () => {
+      enters += 1;
+      h.editor.textContent = '';
+      h.root.append(new El('user-query', { text: '问一句', w: 600, h: 40 }));
+      h.addResponse('答一句');
+    });
+    h.fire({ type: 'ask', id: 'resend-1', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+    expect(sendClicks).toBe(1);
+    h.advance(4_100);
+    await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
+    const resend = h.posted.find((m) => m.type === 'trace' && m.phase === '重发');
+    expect(resend.detail).toMatch(/^第 2 次（回车） 输入框还剩=3 /);
+    expect(enters).toBe(1);
+    h.advance(4_100);
+    await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+    // 回车那一下发出去了：不再点第三次。
+    expect(h.posted.filter((m) => m.type === 'trace' && m.phase === '重发')).toHaveLength(1);
+    expect(sendClicks).toBe(1);
+  });
+
+  it('页面上的提示框文字记进流水帮着查，带邮箱、写着账号的不记', async () => {
+    const h = loadContent({ autoStepMs: 0, typeText: true });
+    h.send.onClick = () => undefined;
+    h.root.append(new El('div', { attrs: { role: 'alert' }, text: '出了点问题，请重试' }));
+    h.root.append(
+      new El('div', { attrs: { role: 'dialog' }, text: 'Google 账号：某人 (someone@example.com)' }),
+    );
+    h.fire({ type: 'ask', id: 'notice-1', prompt: '问一句', deepResearch: false });
+    await until(() => h.posted.some((m) => m.type === 'progress' && /点发送/.test(m.step)));
+    h.advance(4_100);
+    await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
+    const detail = h.posted.find((m) => m.type === 'trace' && m.phase === '重发').detail;
+    expect(detail).toContain('页面提示=出了点问题，请重试');
+    expect(detail).not.toContain('example.com');
+    expect(detail).not.toContain('某人');
   });
 });
