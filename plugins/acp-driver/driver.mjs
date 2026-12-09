@@ -1286,17 +1286,28 @@ export function createAcpDriver(ctx, resources, options = {}) {
     if (session.closed) {
       return;
     }
-    // 进程在回话中途没了：先当场播报中断，群服务好把「在回话」清掉。
-    // 每个会话只报一次：stdout 的 close 可能重入，后面排着的轮次也不能再报一遍。
-    if (session.replying === true && session.exitAttentionSent !== true) {
+    // 已经入账的会话才算「成员已退出」：握手没走完就退的进程由启动失败那条路单独报错。
+    // 不管在不在回话都播报一次，群服务好把「在回话」清掉；每个会话只报一次，stdout 的 close 可能重入。
+    const accounted = sessions.has(session.sessionId);
+    if (accounted && session.exitAttentionSent !== true) {
       session.exitAttentionSent = true;
-      attention(
-        session,
-        'aborted',
-        '成员已退出',
-        '成员进程中途退出了，这一轮已中断，请重新发一次。',
-        false,
-      );
+      if (session.replying === true) {
+        attention(
+          session,
+          'aborted',
+          '成员已退出',
+          '成员进程中途退出了，这一轮已中断，请重新发一次。',
+          false,
+        );
+      } else {
+        attention(
+          session,
+          'aborted',
+          '成员已退出',
+          '成员进程已退出，会话已关闭，请重新发一次。',
+          false,
+        );
+      }
     }
     if (session.permissions.size > 0) {
       log(
@@ -1313,8 +1324,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
       // dispose 同步抛错也不能挡住后面的清理。
     }
     traffic.clearTraffic(session.sessionId);
-    // 进程没了，会话就失效：从 sessions 清掉并记下编号。之后按这个编号发话会明确报错，
-    // 既不会把话写进已断的管道，也不会悄悄重开一个进程、把这一会话的上下文丢掉。
+    // 进程没了，会话就失效：已入账的会话先发一条 closed 让界面标成已关，再从 sessions 清掉并记下编号。
+    // 之后按这个编号发话会明确报错，既不会把话写进已断的管道，也不会悄悄重开一个进程、把这一会话的上下文丢掉。
+    if (accounted) emitState(session, 'closed');
     sessions.delete(session.sessionId);
     deadSessions.add(session.sessionId);
     if (active === session) {
@@ -1536,6 +1548,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   /** 叫停正在起的会话：置状态、杀进程、清 starting、结清签条、发 attention、原命令回队。 */
   async function abortStarting(startEntry, session) {
+    // 卸载时已经收掉进程并结清了登记：启动流程随后走到检查点也不能再杀一遍或补播报。
+    if (startEntry.disposed === true) return null;
     startEntry.aborted = true;
     starting.delete(startEntry.sessionId);
     let killed = false;
@@ -1813,6 +1827,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       result: undefined,
       error: undefined,
       aborted: false,
+      disposed: false,
     };
     starting.set(sessionId, startEntry);
 
@@ -1918,10 +1933,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
         }
         throw error;
       }
+      // 进程句柄先记在 startEntry 上：中途叫停或插件卸载时，能直接收掉这个还在起的子进程。
+      startEntry.job = job;
       // 立刻接住 stderr：成员可能一句话没说完就退，晚一步这段就丢了。
       const memberProcess = watchMemberProcess(job);
       if (startEntry.stopRequested) {
-        startEntry.job = job;
         return await abortStarting(startEntry);
       }
       session = {
@@ -1997,6 +2013,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
       }
       session.protocol = asRecord(init)['protocolVersion'] === 1 ? 'v1' : 'v2';
       let created = null;
+      let loadFailure = null;
+      let resumeFailure = null;
       if (requestedSessionId !== null) {
         if (session.protocol === 'v1') {
           created = await session.rpc
@@ -2004,7 +2022,10 @@ export function createAcpDriver(ctx, resources, options = {}) {
               sessionId: requestedSessionId,
               mcpServers: session.mcpServers,
             })
-            .catch(() => null);
+            .catch((error) => {
+              loadFailure = error;
+              return null;
+            });
         }
         if (startEntry.stopRequested) {
           return await abortStarting(startEntry, session);
@@ -2014,10 +2035,28 @@ export function createAcpDriver(ctx, resources, options = {}) {
             sessionId: requestedSessionId,
             mcpServers: session.mcpServers,
           })
-          .catch(() => null);
+          .catch((error) => {
+            resumeFailure = error;
+            return null;
+          });
       }
       if (startEntry.stopRequested) {
         return await abortStarting(startEntry, session);
+      }
+      // 带会话号来续接，session/load、session/resume 都没成：转去新建之前先告诉用户续不上、各自失败在哪，
+      // 免得会话悄悄换了号、上一会话的上下文丢了，用户却不知道。
+      if (requestedSessionId !== null && created === null) {
+        const failures = [
+          loadFailure !== null ? `session/load：${errorReason(loadFailure)}` : null,
+          resumeFailure !== null ? `session/resume：${errorReason(resumeFailure)}` : null,
+        ].filter((text) => text !== null);
+        attention(
+          session,
+          'aborted',
+          '成员会话续不上，已新建会话',
+          `原会话 ${requestedSessionId} 续不上，已新建会话。失败原因：${failures.join('；')}`,
+          false,
+        );
       }
       created ??= await session.rpc.request('session/new', {
         cwd,
@@ -2454,6 +2493,27 @@ export function createAcpDriver(ctx, resources, options = {}) {
     sessionDeletedDispose = null;
     for (const session of [...sessions.values()]) {
       await close({ sessionId: session.sessionId });
+    }
+    // 还在起、还没入账的会话：插件要卸载了，不能把正在起的子进程留在后台。
+    // 先置上叫停、杀掉已起的进程，再清掉登记；句柄的收尾交给 start 走到下一个检查点时做。
+    for (const entry of [...starting.values()]) {
+      entry.stopRequested = true;
+      entry.aborted = true;
+      entry.disposed = true;
+      if (entry.job !== undefined) {
+        try {
+          entry.job.killParent();
+        } catch {
+          // 进程可能已经退了。
+        }
+        try {
+          await entry.job.dispose();
+        } catch {
+          // 收尾失败也不能挡住卸载。
+        }
+      }
+      starting.delete(entry.sessionId);
+      entry.finish?.(entry.result);
     }
     overrideUnsupportedNotified.clear();
     traffic.clearTraffic();

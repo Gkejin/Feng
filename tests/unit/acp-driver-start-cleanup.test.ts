@@ -14,6 +14,7 @@ interface JobProbe {
   readonly stderr: PassThrough;
   readonly killParent: ReturnType<typeof vi.fn>;
   readonly dispose: ReturnType<typeof vi.fn>;
+  readonly wasKilled: () => boolean;
 }
 
 interface HarnessOptions {
@@ -21,6 +22,12 @@ interface HarnessOptions {
   readonly failInitialize?: boolean;
   /** 让 session/new 回错误，模拟建会话失败。 */
   readonly failSessionNew?: boolean;
+  /** 让成员报 v1 协议：启动时先调 session/load，再调 session/resume。 */
+  readonly protocolV1?: boolean;
+  /** 让 session/load 回错误，模拟旧会话续不上。 */
+  readonly failSessionLoad?: boolean;
+  /** initialize 一直不回：进程已经起来，但 start 还停在 starting 里。 */
+  readonly hangInitialize?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -51,11 +58,16 @@ function harness(options: HarnessOptions = {}) {
         stderr: PassThrough;
         killParent: ReturnType<typeof vi.fn>;
         dispose: ReturnType<typeof vi.fn>;
+        wasKilled: () => boolean;
       }> {
         const stdin = new PassThrough();
         const stdout = new PassThrough();
         const stderr = new PassThrough();
-        const killParent = vi.fn(() => undefined);
+        let killed = false;
+        const wasKilled = () => killed;
+        const killParent = vi.fn(() => {
+          killed = true;
+        });
         const dispose = vi.fn(() => Promise.resolve());
         stdin.setEncoding('utf8');
         let buffer = '';
@@ -73,10 +85,17 @@ function harness(options: HarnessOptions = {}) {
             let result: Record<string, unknown> = {};
             let error: { code: number; message: string } | undefined;
             if (message.method === 'initialize') {
+              if (options.hangInitialize === true) return;
               if (options.failInitialize === true) {
                 error = { code: -32603, message: '初始化失败' };
               } else {
-                result = { protocolVersion: 2 };
+                result = { protocolVersion: options.protocolV1 === true ? 1 : 2 };
+              }
+            } else if (message.method === 'session/load') {
+              if (options.failSessionLoad === true) {
+                error = { code: -32602, message: '没有旧会话' };
+              } else {
+                result = { sessionId: `acp-${jobs.length + 1}`, configOptions: [] };
               }
             } else if (message.method === 'session/resume') {
               error = { code: -32602, message: '没有旧会话' };
@@ -110,7 +129,7 @@ function harness(options: HarnessOptions = {}) {
             );
           }
         });
-        jobs.push({ stdin, stdout, stderr, killParent, dispose });
+        jobs.push({ stdin, stdout, stderr, killParent, dispose, wasKilled });
         return Promise.resolve({
           pid: jobs.length,
           jobId: `job-${jobs.length}`,
@@ -119,6 +138,7 @@ function harness(options: HarnessOptions = {}) {
           stderr,
           killParent,
           dispose,
+          wasKilled,
         });
       },
     },
@@ -228,5 +248,47 @@ describe('ACP 起会话失败与并发启动的清理', () => {
     expect(expired).toHaveLength(1);
     expect(expired[0]?.payload['sessionId']).toBe('s-exit');
     await driver.dispose();
+  });
+
+  it('带会话号续接时 session/load、session/resume 都失败，转 session/new 前发出提醒', async () => {
+    const { driver, jobs, of } = harness({ protocolV1: true, failSessionLoad: true });
+    await expect(
+      driver.handle({ op: 'start', memberId: 'a', sessionId: 's-resume-fail' }),
+    ).resolves.toBeUndefined();
+
+    const notes = of('member/attention').filter(
+      (event) => event.payload['title'] === '成员会话续不上，已新建会话',
+    );
+    expect(notes).toHaveLength(1);
+    const body = String(notes[0]?.payload['body']);
+    expect(body).toContain('session/load：没有旧会话');
+    expect(body).toContain('session/resume：没有旧会话');
+    // 确实转去 session/new 并建起了会话：发出 running 的 acp/state，且只起了一个进程。
+    expect(of('acp/state').some((event) => event.payload['status'] === 'running')).toBe(true);
+    expect(jobs).toHaveLength(1);
+    await driver.dispose();
+  });
+
+  it('启动进行中就卸载，正在起的子进程被结束', async () => {
+    // initialize 一直不回：进程已经起来，start 还停在 starting 里，会话没入账。
+    const { driver, jobs, emit } = harness({ hangInitialize: true });
+    emit('acp/command', {
+      type: 'acp/command',
+      pluginId: 'dispatch',
+      targetPluginId: 'acp-driver',
+      op: 'start',
+      memberId: 'a',
+      sessionId: 's-dispose-start',
+    });
+    await expect.poll(() => jobs.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await driver.dispose();
+
+    // 子进程真的被收掉、句柄也释放，不是等启动自己超时。
+    expect(jobs[0]?.wasKilled()).toBe(true);
+    expect(jobs[0]?.dispose).toHaveBeenCalledTimes(1);
+    // 让挂着的 initialize 请求收口，不留 10 秒定时器。
+    jobs[0]?.stdout.emit('close');
   });
 });

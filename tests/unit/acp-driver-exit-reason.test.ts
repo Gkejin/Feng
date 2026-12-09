@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { createAcpDriver } from '../../plugins/acp-driver/driver.mjs';
 import type { AcpDriverJob } from '../../plugins/acp-driver/driver.mjs';
@@ -59,9 +60,48 @@ function spawnFailingMember(stderrText: string, exitCode: number): JobHandle {
   };
 }
 
+/** 能正常握手的假成员：initialize、session/new 都成功，stdout 用 PassThrough 便于手动关，模拟空闲退出。 */
+function handshakingHandle(): JobHandle {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  stdin.setEncoding('utf8');
+  let buffer = '';
+  stdin.on('data', (chunk: string) => {
+    buffer += chunk;
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.trim() === '') continue;
+      const message = JSON.parse(line) as { id?: number; method?: string };
+      if (typeof message.id !== 'number' || typeof message.method !== 'string') continue;
+      let result: Record<string, unknown> = {};
+      if (message.method === 'initialize') {
+        result = { protocolVersion: 2 };
+      } else if (message.method === 'session/new') {
+        result = { sessionId: 'acp-idle-session' };
+      } else if (message.method === 'session/set_config_option') {
+        result = { configOptions: [] };
+      }
+      stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\n');
+    }
+  });
+  return {
+    pid: 4242,
+    jobId: 'job-idle',
+    stdin,
+    stdout,
+    stderr: null,
+    exitCode: null,
+    isAlive: () => Promise.resolve(true),
+    killParent: () => undefined,
+    dispose: () => Promise.resolve(),
+  };
+}
+
 function harness(handle: () => JobHandle) {
   const listeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
   const emitted: Emitted[] = [];
+  let spawned: JobHandle | null = null;
   const ctx = {
     on(event: string, listener: (payload: unknown) => void) {
       const set = listeners.get(event) ?? new Set<(payload: Record<string, unknown>) => void>();
@@ -78,7 +118,10 @@ function harness(handle: () => JobHandle) {
   const resources = {
     job: {
       // 用例给什么进程就起什么进程：成员的真实退出码和 stderr 是这条用例要验的东西。
-      spawn: (): Promise<JobHandle> => Promise.resolve(handle()),
+      spawn: (): Promise<JobHandle> => {
+        spawned = handle();
+        return Promise.resolve(spawned);
+      },
     },
   };
   const driver = createAcpDriver(ctx, resources, { cwd: process.cwd() });
@@ -87,6 +130,8 @@ function harness(handle: () => JobHandle) {
     driver,
     attention: () => emitted.filter((event) => event.type === 'member/attention'),
     logs: () => emitted.filter((event) => event.type === 'plugin/log'),
+    states: () => emitted.filter((event) => event.type === 'acp/state'),
+    spawned: () => spawned,
     emit: (event: string, payload: Record<string, unknown>) => ctx.emit(event, payload),
   };
 }
@@ -142,6 +187,32 @@ describe('成员进程起不来时，报错说清真实原因', () => {
     expect(body).toContain('退出码 1');
     expect(body).toContain('TAIL-MARK');
     expect(body.includes('A'.repeat(401))).toBe(false);
+
+    await driver.dispose();
+  });
+
+  it('没发 prompt、空闲时 stdout 关闭，发出 closed 的 acp/state 和「成员已退出」提醒', async () => {
+    const { driver, attention, states, emit, spawned } = harness(() => handshakingHandle());
+
+    emit('acp/command', startCommand('member-idle'));
+    await expect
+      .poll(() => states().some((event) => event.payload['status'] === 'running'))
+      .toBe(true);
+
+    // 没有发 prompt，会话一直在空闲：直接关 stdout 模拟成员进程退出。
+    const handle = spawned();
+    expect(handle).not.toBeNull();
+    (handle!.stdout as PassThrough).emit('close');
+
+    await expect
+      .poll(() => states().some((event) => event.payload['status'] === 'closed'))
+      .toBe(true);
+
+    const closed = states().filter((event) => event.payload['status'] === 'closed');
+    expect(closed[0]?.payload['sessionId']).toBe('sess-exit');
+
+    const exited = attention().filter((event) => event.payload['title'] === '成员已退出');
+    expect(exited).toHaveLength(1);
 
     await driver.dispose();
   });
