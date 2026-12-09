@@ -35,6 +35,19 @@ import {
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
+import {
+  CARRY_ASIDE,
+  CARRY_TASK_PLACEHOLDER,
+  carryRows,
+  carrySummary,
+  defaultCarryPick,
+  FENG_PROMPT_ASIDE,
+  noticeLifetimeMs,
+  savedNotice,
+  toggledNotice,
+  type CarryNotice,
+  type MemoryComposeParts,
+} from './model';
 import { SEARCH_SCOPE_TEXT, searchSummaryOf } from './search-empty';
 import { searchAllowed, searchesOnKey } from './search-keys';
 import {
@@ -288,6 +301,18 @@ export function MemoryPage({
   const tools = useMemory(bridge);
   const workspace = useService(WORKSPACE);
   const groups = useStore(workspace?.store ?? EMPTY_WORKSPACE_STORE, (data) => data.groups);
+  const activeGroupId = useStore(
+    workspace?.store ?? EMPTY_WORKSPACE_STORE,
+    (data) => data.activeGroupId,
+  );
+  // 「下次新对话会带上」总览：默认收起成一行；展开后按选的小组和成员列，照服务端 compose 拆好的清单写。
+  const [carryOpen, setCarryOpen] = useState(false);
+  const [carryPick, setCarryPick] = useState<{ groupId: string; memberId: string } | null>(null);
+  const [carryParts, setCarryParts] = useState<MemoryComposeParts | null>(null);
+  const [carryText, setCarryText] = useState('');
+  const [carryPreview, setCarryPreview] = useState(false);
+  // 保存、开关之后那句提示：几秒自己收；开关关着时保存通用记忆带「打开」。
+  const [carryNotice, setCarryNotice] = useState<CarryNotice | null>(null);
   const look = useMemberLook(workspace);
   const memberName: NameOf = (id) => memberDisplayName(look(id).label, id);
   const groupName: NameOf = (id) => groups.find((group) => group.id === id)?.name ?? '未知小组';
@@ -446,13 +471,44 @@ export function MemoryPage({
   const toggleLoadRules = (): void => {
     const next = !loadRules;
     setLoadRules(next);
-    void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).catch(
+    void Promise.resolve(bridge.patchSettings({ 'memory.loadRules': next })).then(
+      () => setCarryNotice(toggledNotice(next)),
       (cause: unknown) => {
         setLoadRules(!next);
         setError(`没能改「新对话带上通用记忆」：${messageOf(cause)}。再点一次试试`);
       },
     );
   };
+
+  const pick = carryPick ?? defaultCarryPick(groups, activeGroupId);
+  const pickedGroup = groups.find((group) => group.id === pick.groupId);
+  // 便签、开关、选的小组成员变了就重拿一次清单；只读，不建对话。
+  useEffect(() => {
+    let active = true;
+    void run({
+      op: 'compose',
+      groupId: pick.groupId,
+      memberId: pick.memberId,
+      taskText: CARRY_TASK_PLACEHOLDER,
+    })
+      .then((state) => {
+        if (!active) return;
+        setCarryParts(state.composeParts ?? null);
+        setCarryText(state.composition ?? '');
+      })
+      .catch(() => {
+        if (active) setCarryParts(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [run, pick.groupId, pick.memberId, blocks, loadRules]);
+
+  useEffect(() => {
+    if (carryNotice === null) return undefined;
+    const timer = window.setTimeout(() => setCarryNotice(null), noticeLifetimeMs(carryNotice));
+    return () => window.clearTimeout(timer);
+  }, [carryNotice]);
 
   const loadChanges = useCallback(
     async (blockId: string): Promise<void> => {
@@ -629,6 +685,7 @@ export function MemoryPage({
         setCapacity(state.capacity ?? null);
         setBlockConflict(null);
         setNotice('已保存');
+        setCarryNotice(savedNotice('note', loadRules));
         navigate({ kind: 'block', value: state.block.id });
       }
     } catch (cause) {
@@ -771,6 +828,12 @@ export function MemoryPage({
         setDocumentDraft(state.document.content);
         setConflictDocument(null);
         setNotice('已保存');
+        // 进第一条消息的只有通用记忆那份（核心记忆，或这次拼首条读到的那份）；经验、项目这些照旧只写「已保存」。
+        const savedPath = state.document.path;
+        const carried =
+          rules.some((rule) => rule.path === savedPath && rule.isCore === true) ||
+          (carryParts !== null && carryParts.rules.path === savedPath);
+        setCarryNotice(savedNotice(carried ? 'rules' : 'other', loadRules));
       }
     } catch (cause) {
       setError(`没能保存：${messageOf(cause)}`);
@@ -1132,9 +1195,6 @@ export function MemoryPage({
           <span aria-hidden="true">←</span> 返回
         </button>
         <strong>记忆管理</strong>
-        <span className="memory-page-sub">
-          便签，加上记忆文件夹里的通用记忆、记忆、经验、技能、外部工具和项目
-        </span>
         <div className="memory-page-actions">
           <button
             className="btn"
@@ -1189,6 +1249,98 @@ export function MemoryPage({
           ) : null}
         </div>
       </header>
+      {carryParts === null ? null : (
+        <div className="memory-tools" data-testid="memory-carry">
+          <div className="memory-health">
+            <div className="memory-actions">
+              <span data-testid="memory-carry-summary">{carrySummary(carryParts)}</span>
+              <button
+                className="link-btn"
+                type="button"
+                aria-expanded={carryOpen}
+                onClick={() => setCarryOpen(!carryOpen)}
+              >
+                {carryOpen ? '收起' : '展开看清单'}
+              </button>
+            </div>
+            {carryOpen ? (
+              <>
+                <div className="memory-actions">
+                  <label className="memory-field">
+                    小组
+                    <select
+                      value={pick.groupId}
+                      onChange={(event) => {
+                        const group = groups.find((item) => item.id === event.target.value);
+                        setCarryPick({
+                          groupId: event.target.value,
+                          memberId: group?.members[0]?.id ?? '',
+                        });
+                      }}
+                    >
+                      {groups.map((group) => (
+                        <option key={group.id} value={group.id}>
+                          {group.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="memory-field">
+                    成员
+                    <select
+                      value={pick.memberId}
+                      onChange={(event) =>
+                        setCarryPick({ groupId: pick.groupId, memberId: event.target.value })
+                      }
+                    >
+                      {(pickedGroup?.members ?? []).map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    className="btn"
+                    type="button"
+                    aria-expanded={carryPreview}
+                    onClick={() => setCarryPreview(!carryPreview)}
+                    data-testid="memory-carry-preview"
+                  >
+                    {carryPreview ? '收起预览' : '预览第一条'}
+                  </button>
+                </div>
+                <ul data-testid="memory-carry-rows">
+                  {carryRows(carryParts).map((row) => (
+                    <li key={row}>{row}</li>
+                  ))}
+                </ul>
+                <p className="memory-hint">{CARRY_ASIDE}</p>
+                <p className="memory-hint">{FENG_PROMPT_ASIDE}</p>
+                {carryPreview ? (
+                  <textarea
+                    className="memory-editor-input"
+                    readOnly
+                    aria-label="下次新对话的第一条（只读预览）"
+                    value={carryText}
+                    rows={10}
+                  />
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </div>
+      )}
+      {carryNotice === null ? null : (
+        <div className="memory-conflict-bar" role="status" data-testid="memory-carry-notice">
+          {carryNotice.text}
+          {carryNotice.offerEnable && !loadRules ? (
+            <button className="link-btn" type="button" onClick={toggleLoadRules}>
+              打开
+            </button>
+          ) : null}
+        </div>
+      )}
       {conflictDocument !== null ? (
         <div className="memory-conflict-bar" role="alert" data-testid="memory-conflict">
           这份文件在你打开后被别人改过，手上的改动没有存进去。换成最新版会丢掉手上没存的改动，要留就先复制出来。
@@ -1242,6 +1394,7 @@ export function MemoryPage({
       ) : null}
       <div className="memory-page-grid">
         <aside className="memory-page-left" aria-label="记忆文件夹">
+          <div className="memory-side-title">记忆文件夹里有什么</div>
           <label className="memory-search-field">
             <Icon name="search" small />
             <input

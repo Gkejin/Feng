@@ -115,9 +115,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 59 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 60 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 272 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 72 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 73 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 285 | 独立记忆管理页：三栏同屏，便签、规则、项目资料都在这里读、改、搜。纸面头三个动作：「同步」展开同步到哪些 AI 客户端和远程仓库，「检查」展开规则体检、对话复查和 Magpie 建议，「提交」把手上的改动写回去；没有改动时「提交」按不下去。 |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -150,6 +150,20 @@
 | `MemoryMagpieCandidate` | 类型 | 8 |  |
 | `MemoryClientStatus` | 类型 | 9 |  |
 | `MemoryRemoteSyncResult` | 类型 | 10 |  |
+| `MemoryComposeParts` | 类型 | 16 | 「下次新对话会带上」总览：照服务端 compose 回的拆好清单（composeParts）写，不在界面另拼一遍。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节①。 |
+| `CARRY_TASK_PLACEHOLDER` | 常量 | 19 | 预览第一条时任务正文那段的占位，不发出去。 |
+| `CARRY_TASK_LINE` | 常量 | 22 | 展开后最后一行。 |
+| `CARRY_ASIDE` | 常量 | 25 | 展开后的灰字：哪些不进第一条消息。 |
+| `FENG_PROMPT_ASIDE` | 常量 | 29 | 展开后的灰字：风自己的系统提示词另在一处。 |
+| `carrySummary(parts)` | 函数 | 41 | 收起时那一行。 |
+| `carryRows(parts)` | 函数 | 59 | 展开后分行列的清单，最后一行是任务正文。 |
+| `CarryGroup` | 接口 | 79 |  |
+| `defaultCarryPick(groups, activeGroupId)` | 函数 | 85 | 展开时默认选的小组和成员：主窗口当前打开的小组和它的第一个成员，取不到就选第一个。 |
+| `SavedKind` | 类型 | 94 | 保存的是哪一类文件：便签、通用记忆（进第一条消息）、别的（经验、项目这类不进第一条）。 |
+| `CarryNotice` | 接口 | 96 |  |
+| `savedNotice(kind, loadRules)` | 函数 | 103 | 保存后的提示。 |
+| `toggledNotice(next)` | 函数 | 117 | 切「新对话带上通用记忆」之后的提示。 |
+| `noticeLifetimeMs(notice)` | 函数 | 127 | 提示条几秒后自己收；带「打开」按钮的多留一会儿。 |
 
 ### `client/ui/note-delete.ts`
 
