@@ -49,6 +49,35 @@ describe('插件中心分类', () => {
     ).not.toContain('其他');
   });
 
+  it('分类里照规格先后：工作台是记忆管理、资料库、画布、定时任务；表外的排后面按名字', () => {
+    const rows = [
+      row('schedule', '定时任务', '工作台'),
+      row('my-tool', '自己的工具', '工作台'),
+      row('canvas', '画布', '工作台'),
+      row('knowledge', '资料库', '工作台'),
+      row('another', '另一个', '工作台'),
+      row('memory', '记忆管理', '工作台'),
+    ];
+    expect(groupRows(rows)[0]?.rows.map((item) => item.pluginId)).toEqual([
+      'memory',
+      'knowledge',
+      'canvas',
+      'schedule',
+      'another',
+      'my-tool',
+    ]);
+    const members = [
+      row('member-feng', '风成员', '成员'),
+      row('member-claude', 'Claude Code 成员', '成员'),
+      row('member-antigravity', 'Antigravity 成员', '成员'),
+    ];
+    expect(groupRows(members)[0]?.rows.map((item) => item.pluginId)).toEqual([
+      'member-antigravity',
+      'member-claude',
+      'member-feng',
+    ]);
+  });
+
   it('目录里没有主程序时补上一行', () => {
     expect(withCoreApp([row('canvas', '画布')]).map((item) => item.pluginId)).toEqual([
       'canvas',

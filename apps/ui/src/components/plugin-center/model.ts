@@ -46,13 +46,45 @@ export function categoryOf(row: CatalogRow): string {
   return (SWITCH_CATEGORIES as readonly string[]).includes(named) ? named : OTHER_CATEGORY;
 }
 
+/** 分类里的先后，照规格 3.2 分类表；表里没有的排在后面，按名字排。 */
+export const PLUGIN_ORDER: readonly string[] = [
+  'memory',
+  'knowledge',
+  'canvas',
+  'schedule',
+  'gemini-bridge',
+  'magpie-agent',
+  'member-antigravity',
+  'member-claude',
+  'member-codex',
+  'member-marvis',
+  'member-feng',
+  'session-cleanup',
+  'leak-check',
+  'sample-panel',
+];
+
+/** 一组里的先后：表里的按表，表外的排后面按名字。 */
+export function sortInCategory(rows: readonly CatalogRow[]): readonly CatalogRow[] {
+  const rank = (row: CatalogRow): number => {
+    const at = PLUGIN_ORDER.indexOf(row.pluginId);
+    return at === -1 ? PLUGIN_ORDER.length : at;
+  };
+  return [...rows].sort(
+    (a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title, 'zh-Hans-CN'),
+  );
+}
+
 /** 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 */
 export function groupRows(
   rows: readonly CatalogRow[],
 ): readonly { readonly name: string; readonly rows: readonly CatalogRow[] }[] {
   const order = ['工作台', '接外部服务', '成员', '维护', OTHER_CATEGORY, '开发用', CORE_CATEGORY];
   return order
-    .map((name) => ({ name, rows: rows.filter((row) => categoryOf(row) === name) }))
+    .map((name) => ({
+      name,
+      rows: sortInCategory(rows.filter((row) => categoryOf(row) === name)),
+    }))
     .filter((group) => group.rows.length > 0);
 }
 
