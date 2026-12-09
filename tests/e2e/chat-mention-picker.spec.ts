@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchApp, prepareShot, THEMES } from './helpers/appWindow';
+import { expectComposerButtonsReachable } from './helpers/notices';
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
@@ -74,16 +75,6 @@ async function labels(scope: Locator): Promise<readonly string[]> {
   );
 }
 
-/**
- * 连跑多个用例时全局快捷键可能被上一个实例占住，界面会多一条「快捷键被占用」提示条，
- * 贴在状态栏上方、正好压住输入框区的按钮：点「关上」收掉再点，别让它挡点击。
- */
-async function dismissShortcutNotice(page: Page): Promise<void> {
-  const notice = page.locator('.app-shortcut-notice');
-  if ((await notice.count()) === 0) return;
-  await notice.getByRole('button', { name: '关上' }).click();
-  await expect(notice).toHaveCount(0);
-}
 async function seed(page: Page): Promise<void> {
   await expect(page.locator(CONNECTED)).toBeVisible();
   await groups(page, {
@@ -170,7 +161,7 @@ test('打字 @ 弹点名名单：按字筛、上下键挑、回车放进框里�
     await expect(options).toBeVisible();
     const typedMembers = (await labels(rows)).filter((label) => label !== '所有人');
     await composer.press('Escape');
-    await dismissShortcutNotice(page);
+    await expectComposerButtonsReachable(page);
     await page.getByRole('button', { name: '点名一个成员' }).click();
     const menuRows = page.locator('.mention-list .mention-item');
     await expect(menuRows.first()).toBeVisible();
