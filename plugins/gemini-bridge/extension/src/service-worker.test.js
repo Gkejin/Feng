@@ -1,6 +1,7 @@
 /*
- * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器、用完删会话的收尾、
- * 题目页带 #feng-job、断线丢题。chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
+ * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器（只关本扩展自己开的页）、
+ * 用完删会话的收尾（每种结局都报 cleanup-done）、题目页带 #feng-job、断线丢题。
+ * chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
  */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -92,7 +93,7 @@ function loadWorker(opts = {}) {
           created.push(info);
           cb({ id: nextTabId++ });
         },
-        get: (id, cb) => cb({ id, status: 'complete' }),
+        get: (id, cb) => cb({ id, status: opts.tabStatus ?? 'complete' }),
         sendMessage: (id, msg, cb) => {
           delivered.push({ tabId: id, msg });
           if (cb) cb({ ok: true });
@@ -130,6 +131,10 @@ function loadWorker(opts = {}) {
     },
     fromPage(msg, tabId = 42) {
       for (const fn of listeners.message ?? []) fn(msg, { tab: { id: tabId } }, () => undefined);
+    },
+    /** 页被关掉（用户点的、或浏览器自己关的）：走 chrome.tabs.onRemoved。 */
+    tabClosed(tabId) {
+      for (const fn of listeners.removed ?? []) fn(tabId, { isWindowClosing: false });
     },
     dropConnection() {
       const ws = socket();
@@ -219,15 +224,42 @@ describe('Gemini service worker：题目页和用完删会话', () => {
     expect(h.removedTabs).toEqual([42]);
   });
 
-  it('页面一直不报删完：最多等 30 秒，到点照样关页', async () => {
+  it('页面一直不报删完：最多等 45 秒，到点补一条 cleanup-done（ok:false、step:timeout）再关页', async () => {
     const h = await ready({ build: '1.0.0.9' });
     h.fromBridge({ type: 'ask', id: 'd-2', prompt: '问一句', deleteChat: true });
     await settle();
     h.fromPage({ type: 'answer', id: 'd-2', text: '答', links: [] });
-    await settle(29_000);
+    // 页面最坏要连着发两条请求、各 15 秒，等到 30 秒不能抢在它前面收尾。
+    await settle(44_000);
     expect(h.removedTabs).toEqual([]);
+    expect(h.toBridge().some((m) => m.type === 'cleanup-done')).toBe(false);
     await settle(1_500);
+    expect(h.toBridge().find((m) => m.type === 'cleanup-done')).toEqual({
+      type: 'cleanup-done',
+      id: 'd-2',
+      ok: false,
+      step: 'timeout',
+    });
     expect(h.removedTabs).toEqual([42]);
+  });
+
+  it('删会话时页被关了：补一条 cleanup-done（ok:false、step:tab-closed）再收，不报错也不重复报', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'd-3', prompt: '问一句', deleteChat: true });
+    await settle();
+    h.fromPage({ type: 'answer', id: 'd-3', text: '答', links: [] });
+    h.tabClosed(42);
+    expect(h.toBridge().find((m) => m.type === 'cleanup-done')).toEqual({
+      type: 'cleanup-done',
+      id: 'd-3',
+      ok: false,
+      step: 'tab-closed',
+    });
+    expect(h.toBridge().some((m) => m.type === 'error')).toBe(false);
+    // 这题已经收掉了：到点不再补一条，也不再去找那个页关。
+    await settle(50_000);
+    expect(h.toBridge().filter((m) => m.type === 'cleanup-done')).toHaveLength(1);
+    expect(h.removedTabs).toEqual([]);
   });
 
   it('不删会话的（设置成留着、或谷歌搜索）：回答交回当场关页', async () => {
@@ -268,7 +300,7 @@ describe('Gemini service worker：用完关浏览器', () => {
     expect(h.removedWindows).toEqual([]);
   });
 
-  it('浏览器里有用户自己的页：回 user-tabs，一个窗口都不关', async () => {
+  it('浏览器里有用户自己的页（空白页也算）：回 user-tabs，一个窗口都不关', async () => {
     const h = await ready({
       build: '1.0.0.9',
       windows: [
@@ -285,29 +317,46 @@ describe('Gemini service worker：用完关浏览器', () => {
     expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
       closed: false,
       reason: 'user-tabs',
-      userTabs: 1,
+      userTabs: 2,
     });
     expect(h.removedWindows).toEqual([]);
   });
 
-  it('只剩空白页和本扩展自己的页：先回已关，再关掉所有窗口', async () => {
+  it('用户刚开的空白页、地址还没出来的页：都算用户的页，回 user-tabs，一个窗口都不关', async () => {
     const h = await ready({
       build: '1.0.0.9',
       windows: [
         { id: 1, tabs: [{ id: 5, url: 'chrome://newtab/' }] },
-        {
-          id: 2,
-          tabs: [
-            { id: 7, url: 'chrome-extension://' + EXT_ID + '/src/reload.html' },
-            { id: 8, url: 'about:blank' },
-          ],
-        },
+        { id: 2, tabs: [{ id: 9, url: '' }] },
+        { id: 3, tabs: [{ id: 7, url: 'chrome-extension://' + EXT_ID + '/src/reload.html' }] },
       ],
     });
-    h.fromBridge({ type: 'close-browser', id: 'close-3' });
+    h.fromBridge({ type: 'close-browser', id: 'close-4' });
     expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
-      id: 'close-3',
+      id: 'close-4',
+      closed: false,
+      reason: 'user-tabs',
+      userTabs: 2,
+    });
+    expect(h.removedWindows).toEqual([]);
+  });
+
+  it('只剩本扩展自己开的题页和扩展页：先回已关，再关掉那些窗口', async () => {
+    // 页面一直不就绪：这题按报错收掉，扩展开的那页（编号 42）还留着，只有本扩展知道它是自己开的。
+    const h = await ready({ build: '1.0.0.9', tabStatus: 'loading' });
+    h.fromBridge({ type: 'ask', id: 'm-1', prompt: '问一句' });
+    await settle();
+    await settle(61_000);
+    expect(h.toBridge().some((m) => m.type === 'error' && m.id === 'm-1')).toBe(true);
+    h.setWindows([
+      { id: 1, tabs: [{ id: 42, url: 'https://gemini.google.com/app#feng-job' }] },
+      { id: 2, tabs: [{ id: 7, url: 'chrome-extension://' + EXT_ID + '/src/reload.html' }] },
+    ]);
+    h.fromBridge({ type: 'close-browser', id: 'close-5' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-5',
       closed: true,
+      userTabs: 0,
     });
     expect(h.removedWindows).toEqual([1, 2]);
   });

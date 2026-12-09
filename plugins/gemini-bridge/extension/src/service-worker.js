@@ -20,7 +20,8 @@
   const JOB_HASH = '#feng-job';
   const CONTENT_READY_TIMEOUT_MS = 60000;
   // 回答交回后页面删会话最多等这么久，到点不管删没删完都关标签页。
-  const CLEANUP_WAIT_MS = 30000;
+  // 页面删会话最坏要连着发两条请求、各 15 秒（共 30 秒），等 30 秒会和它撞上，留到 45 秒。
+  const CLEANUP_WAIT_MS = 45000;
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
   try {
@@ -55,6 +56,8 @@
 
   // 一件题一个标签页：id -> { id, prompt, deepResearch, site, tabId }。
   const asks = new Map();
+  // 本扩展自己开的标签页编号。关浏览器只关这些和自己扩展的页，用户开的页（哪怕空白页）一律不碰。
+  const ownTabIds = new Set();
 
   /** 只记状态，不记口令。 */
   function setStatus(state, detail) {
@@ -145,6 +148,7 @@
     // 关页是一条流水的最后一站：先记下来，再动手关。
     if (id !== undefined && id !== null) postTrace(id, '关页', '');
     if (tabId === null || tabId === undefined) return;
+    ownTabIds.delete(tabId);
     try {
       chrome.tabs.remove(tabId);
     } catch (e) {
@@ -231,6 +235,8 @@
         postError(job.id, 'no-page:create-failed');
         return;
       }
+      // 先记下这页是本扩展开的：关浏览器时只认这些编号。
+      ownTabIds.add(tab.id);
       const cur = asks.get(String(job.id));
       if (!cur) {
         closeTab(tab.id, job.id);
@@ -290,7 +296,10 @@
         ask.cleaning = true;
         ask.cleanupTimer = setTimeout(function () {
           const cur = asks.get(String(msg.id));
-          if (cur === ask) endAsk(msg.id, ask);
+          if (cur !== ask) return;
+          // 等不到页面报删完也得留一条收尾记录：连接器按它落日志、判这题结束。
+          send({ type: 'cleanup-done', id: msg.id, ok: false, step: 'timeout' });
+          endAsk(msg.id, ask);
         }, CLEANUP_WAIT_MS);
         return;
       }
@@ -309,11 +318,16 @@
   }
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
+    ownTabIds.delete(tabId);
     for (const [id, ask] of asks) {
       if (ask.tabId !== tabId) continue;
       if (ask.cleaning) {
-        // 回答已经交了，只是删会话时页被关了：收个尾，不再报错。
-        if (ask.cleanupTimer) clearTimeout(ask.cleanupTimer);
+        // 回答已经交了，只是删会话时页被关了：补一条收尾记录（页没了、会话没删成），再收掉这题。
+        if (ask.cleanupTimer) {
+          clearTimeout(ask.cleanupTimer);
+          ask.cleanupTimer = null;
+        }
+        send({ type: 'cleanup-done', id: id, ok: false, step: 'tab-closed' });
         finishAsk(id);
         continue;
       }
@@ -396,17 +410,15 @@
     }
   }
 
-  // 空白页：新标签页、空白页。只剩这些和本扩展开的题目页时，才算没人在用这个 Chrome。
-  const BLANK_TAB_RE =
-    /^(chrome:\/\/(newtab|new-tab-page)\/?|chrome-search:\/\/local-ntp|about:blank)/i;
-  /** 本扩展自己的页（换新代码页）：和空白页一样，关浏览器时不算用户的页。 */
+  /** 本扩展自己的页（换新代码页）：关浏览器时算本扩展的页，不算用户的页。 */
   function isOwnPage(url) {
     return url.indexOf('chrome-extension://' + chrome.runtime.id + '/') === 0;
   }
 
   /**
-   * 连接器让关浏览器（风在后台自己起的 Chrome，题都做完了）：只剩空白页和题目页才关；
-   * 有用户自己开的页就不关、回 user-tabs，连接器以后也不再替他关。
+   * 连接器让关浏览器（风在后台自己起的 Chrome，题都做完了）：只关本扩展自己开的标签页和窗口。
+   * 不是本扩展开的页一律当用户的页——刚开的新标签页、地址还没出来的页、正在地址栏输入的空页都算，
+   * 碰到就回 user-tabs、一个窗口都不关，连接器以后也不再替他关。
    */
   function closeBrowser(requestId) {
     const reply = function (closed, reason, userTabs) {
@@ -428,13 +440,19 @@
           reply(false, 'list-failed', 0);
           return;
         }
+        const closable = [];
         let userTabs = 0;
         for (const win of windows) {
-          for (const tab of win.tabs || []) {
-            const url = String(tab.pendingUrl || tab.url || '');
-            if (url === '' || BLANK_TAB_RE.test(url) || isOwnPage(url)) continue;
+          const tabs = win.tabs || [];
+          // 没有页的窗口不是本扩展开的，也不碰。
+          let allMine = tabs.length > 0;
+          for (const tab of tabs) {
+            if (ownTabIds.has(tab.id) || isOwnPage(String(tab.pendingUrl || tab.url || '')))
+              continue;
+            allMine = false;
             userTabs += 1;
           }
+          if (allMine) closable.push(win.id);
         }
         if (userTabs > 0) {
           reply(false, 'user-tabs', userTabs);
@@ -442,9 +460,9 @@
         }
         // 先回话再关：窗口一关浏览器就退出，扩展跟着没了。
         reply(true, '', 0);
-        for (const win of windows) {
+        for (const winId of closable) {
           try {
-            chrome.windows.remove(win.id);
+            chrome.windows.remove(winId);
           } catch (e) {
             /* 窗口已经没了 */
           }
@@ -463,6 +481,7 @@
     }
     asks.clear();
     for (const tabId of tabIds) {
+      ownTabIds.delete(tabId);
       try {
         chrome.tabs.remove(tabId);
       } catch (e) {
