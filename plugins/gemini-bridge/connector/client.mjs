@@ -10,6 +10,7 @@ import {
   PORT_FALLBACK_SPAN,
   loadRecordedPort,
   saveRecordedPort,
+  writeBootstrap,
 } from './config.mjs';
 import { TOOLS } from './mcp.mjs';
 
@@ -18,6 +19,9 @@ const BUSY_MESSAGE = '已有一个 Gemini 连接器在跑';
 const CLIENT_PATH = '/gemini-client';
 // 探一下端口上是不是认这份口令的 Gemini 连接器：问一句 status，这么久不回就当是别的程序。
 const PROBE_TIMEOUT_MS = 2000;
+// 探活没答上来时退避一会儿再问一次：两个连接器同时起时，先起的那个可能还没挂好 /gemini-client，
+// 一次探不通就判成「别的程序占着」，两边会各占一个端口、配对互相盖掉。
+const PROBE_RETRY_DELAY_MS = 300;
 const CLOSED_ERROR = '连接器已关闭';
 const REQUEST_TIMEOUT_MS = 30 * 1000;
 // 一次 wait 最多等 9 分钟（低于客户端每次工具调用的上限），到点没好就回 running 让调用方再调。
@@ -25,6 +29,10 @@ const WAIT_MAX_MINUTES = 9;
 const WAIT_DEFAULT_MINUTES = 5;
 // 代问那条路要给对端的等待留出比自己的等待更宽的回执时间。
 const WAIT_SLACK_MS = 10 * 1000;
+
+function positiveMs(value, fallback) {
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+}
 
 function clampWaitMinutes(value) {
   const minutes = typeof value === 'number' ? value : Number(value);
@@ -91,6 +99,15 @@ export function createGateway(options) {
   let relayPort = options.port;
   // 端口被别的程序占着、又没有连接器可代问时的原因；有值就直接回它，不再说成「扩展没连上」。
   let portTaken = '';
+  // 「默认端口」：正常就是 18765；单测注入别的值，免得真去占用户机器上的 18765。
+  const defaultPort = positiveMs(options.defaultPort, DEFAULT_PORT);
+  // 记录里的端口被占时往后找几个；单测注入 1，不真占二十多个端口。
+  const fallbackSpan = positiveMs(options.fallbackSpan, PORT_FALLBACK_SPAN);
+  // 探活的时长和重试间隔：默认照常量，单测传短的，不真等两秒。
+  const probeTimeoutMs = positiveMs(options.timing?.probeTimeoutMs, PROBE_TIMEOUT_MS);
+  const probeRetryDelayMs = positiveMs(options.timing?.probeRetryDelayMs, PROBE_RETRY_DELAY_MS);
+  // 探过、探不通的那份记录：同一份别反复探，免得一轮找端口白等好几次。
+  let recordProbeFailed = -1;
 
   /** 端口记录放哪：和连接器的口令、配对同一处（没给 stateDir 时连接器用 saveDir，这里跟着走）。 */
   function stateDirOf() {
@@ -114,8 +131,47 @@ export function createGateway(options) {
     }
   }
 
-  /** 端口上是不是认这份口令的 Gemini 连接器：连 /gemini-client 问一句 status，回了才算。 */
-  function probeConnector(port) {
+  /** 把配对写向某个端口：让给别人代问、或换回默认端口时，扩展得跟着改过来。 */
+  function writePairingFor(port) {
+    if (typeof options.extensionDir !== 'string' || options.extensionDir === '') return;
+    try {
+      writeBootstrap(options.extensionDir, port, options.token);
+    } catch {
+      /* 写不进去：等它自己占住端口时再写 */
+    }
+  }
+
+  /**
+   * 写记录前再读一次记录：别的连接器刚写下别的端口、那边探得通，就让给它、改走代问，
+   * 不拿自己的端口盖掉它的记录（两个连接器同时找端口时，后写的记录会让扩展指到已经关掉的那份）。
+   * seen 是这次开始找端口时读到的记录：那个端口已经试过，不再探。
+   */
+  async function adoptRecordedPort(own, seen) {
+    const now = recordedPort();
+    if (now === undefined || now === own || now === seen) return false;
+    if (now === recordProbeFailed) return false;
+    if (!(await probeConnector(now))) {
+      recordProbeFailed = now;
+      return false;
+    }
+    const bridge = local;
+    local = null;
+    if (bridge !== null) {
+      try {
+        await bridge.close();
+      } catch {
+        /* 已经关了 */
+      }
+    }
+    dropRelay();
+    relayPort = now;
+    portTaken = '';
+    writePairingFor(now);
+    return true;
+  }
+
+  /** 连一次 /gemini-client 问一句 status：答了才算认这份口令的 Gemini 连接器。 */
+  function probeOnce(port) {
     return new Promise((resolveProbe) => {
       let done = false;
       let ws = null;
@@ -131,7 +187,7 @@ export function createGateway(options) {
         }
         resolveProbe(ok);
       };
-      timer = globalThis.setTimeout(() => finish(false), PROBE_TIMEOUT_MS);
+      timer = globalThis.setTimeout(() => finish(false), probeTimeoutMs);
       try {
         ws = new WebSocket(
           'ws://127.0.0.1:' + port + CLIENT_PATH + '?token=' + encodeURIComponent(options.token),
@@ -154,6 +210,13 @@ export function createGateway(options) {
         if (frame !== null && frame['id'] === 'probe') finish(true);
       });
     });
+  }
+
+  /** 端口上是不是认这份口令的 Gemini 连接器：问一句 status，没答上来退避再问一次。 */
+  async function probeConnector(port) {
+    if (await probeOnce(port)) return true;
+    await new Promise((ok) => globalThis.setTimeout(ok, probeRetryDelayMs));
+    return probeOnce(port);
   }
 
   function settlePending(error) {
@@ -275,15 +338,22 @@ export function createGateway(options) {
    * 占端口：显式给了端口就只用它；没给就用记下的端口（没记过是 18765）。
    * 被别的程序占着就往后找空端口占住并记下来，扩展照新写的配对文件、别的连接器照记录找过来，
    * 每台电脑不用手动设端口（用户 2026-12-09：希望每个用户都能正常使用）。
+   * 后面一圈都占着时再回头试默认端口：记录里的端口可能早被别的程序占了，默认端口空着就该回默认。
    */
   async function takeLocal() {
     if (local !== null) return local;
     const recorded = recordedPort();
     const fixed = options.portFixed === true;
-    const home = recorded ?? DEFAULT_PORT;
     const start = fixed ? options.port : (recorded ?? options.port);
-    const first = await bindOrProbe(start, start === home);
-    if (first === 'bound') return local;
+    // 配对由「扩展会指过来的那个端口」的持有者写：默认端口，或记录里的那个端口。
+    // 记录里是别的端口、这次显式用默认端口起时也得写，并把记录改成当前端口，
+    // 否则扩展一直指着记录里的旧端口，换了电脑、换了端口都连不上。
+    const writesPairing = start === defaultPort || start === recorded;
+    const first = await bindOrProbe(start, writesPairing);
+    if (first === 'bound') {
+      if (writesPairing && recorded !== start) recordPort(start);
+      return local;
+    }
     if (first === 'relay') return null;
     if (fixed) {
       portTaken =
@@ -292,14 +362,27 @@ export function createGateway(options) {
         ' 被别的程序占着（不是 Gemini 连接器），连接器起不来：关掉占端口的程序，或换个 --port / PORT';
       return null;
     }
-    const last = Math.min(start + PORT_FALLBACK_SPAN, 65535);
+    const last = Math.min(start + fallbackSpan, 65535);
     for (let port = start + 1; port <= last; port += 1) {
+      // 别的连接器可能在这段时间里先占住并写下记录：先探记录，探得通就跟着它代问，不抢端口。
+      if (await adoptRecordedPort(port, recorded)) return null;
       const next = await bindOrProbe(port, true);
-      if (next === 'bound') {
-        recordPort(port);
+      if (next === 'relay') return null;
+      if (next !== 'bound') continue;
+      // 占住了再看一眼记录：两个连接器同时找端口时，别拿后写的记录盖掉先占住的那个。
+      if (await adoptRecordedPort(port, recorded)) return null;
+      recordPort(port);
+      return local;
+    }
+    if (start !== defaultPort) {
+      if (await adoptRecordedPort(defaultPort, recorded)) return null;
+      const back = await bindOrProbe(defaultPort, true);
+      if (back === 'relay') return null;
+      if (back === 'bound') {
+        if (await adoptRecordedPort(defaultPort, recorded)) return null;
+        recordPort(defaultPort);
         return local;
       }
-      if (next === 'relay') return null;
     }
     portTaken =
       '端口 ' +

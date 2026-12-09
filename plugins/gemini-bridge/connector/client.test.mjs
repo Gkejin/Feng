@@ -13,6 +13,7 @@ import {
   PORT_FALLBACK_SPAN,
   loadOrCreateToken,
   loadRecordedPort,
+  saveRecordedPort,
 } from './config.mjs';
 
 const openGateways = [];
@@ -66,12 +67,14 @@ async function occupyWithPlainServer(port) {
 }
 
 /** 假的对端：占着端口、按 bridge.mjs 的 /gemini-client 协议回话。 */
-async function startFakeRelay(port, token) {
+async function startFakeRelay(port, token, options = {}) {
   const wss = new WebSocketServer({ noServer: true });
   const http = createHttpServer();
   const seen = [];
   const answers = new Map();
   let nextId = 7;
+  // 前几次探活不回：模拟另一个连接器刚起、/gemini-client 还没挂好。
+  let dropped = 0;
   http.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url ?? '', 'http://127.0.0.1');
     if (url.pathname !== '/gemini-client' || url.searchParams.get('token') !== token) {
@@ -97,6 +100,10 @@ async function startFakeRelay(port, token) {
         return;
       }
       if (frame.op === 'status') {
+        if (dropped < (options.dropStatus ?? 0)) {
+          dropped += 1;
+          return;
+        }
         reply({ id: frame.id, ok: true, data: { connected: true, problem: '', version: '1.0.0' } });
         return;
       }
@@ -119,6 +126,48 @@ async function startFakeRelay(port, token) {
   };
   openServers.push(stop);
   return { seen, stop };
+}
+
+/** 占住端口的普通 HTTP 服务，被探活时替「另一个连接器」把端口记录改成别的端口。 */
+async function occupyAndRecord(port, stateDir, recorded) {
+  const plain = createHttpServer((request, response) => {
+    response.statusCode = 500;
+    response.end();
+  });
+  plain.on('upgrade', (request, socket) => {
+    saveRecordedPort(stateDir, recorded);
+    socket.destroy();
+  });
+  await new Promise((ok) => plain.listen(port, '127.0.0.1', ok));
+  openServers.push(() => new Promise((ok) => plain.close(() => ok())));
+}
+
+async function isPortFree(port) {
+  const server = createServer();
+  try {
+    await new Promise((ok, fail) => {
+      server.once('error', fail);
+      server.listen(port, '127.0.0.1', ok);
+    });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await new Promise((ok) => server.close(() => ok()));
+  }
+}
+
+/** 占住一段连续端口（模拟邻居都被别的程序占着）；这段里有系统占着的就换一段。返回起点。 */
+async function occupyRun(count) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const base = await freePort();
+    let usable = true;
+    for (let i = 0; i < count; i += 1) if (!(await isPortFree(base + i))) usable = false;
+    if (!usable) continue;
+    for (let i = 0; i < count; i += 1) await occupyWithPlainServer(base + i);
+    return base;
+  }
+  throw new Error('占不到连续端口');
 }
 
 /** 等端口真的空出来，免得 Windows 上关闭后立刻 bind 抢不到。 */
@@ -294,5 +343,89 @@ describe('Gemini 连接器：端口被占时代问', () => {
     expect(asked.error).toContain('端口 ' + port + ' 被别的程序占着');
     expect(await gateway.result('1')).toEqual({ status: 'failed', error: asked.error });
     expect(loadRecordedPort(dirs.saveDir)).toBeUndefined();
+  });
+
+  it('记录里留着换过的端口、这次显式用默认端口起：配对写到默认端口，记录也改成默认端口', async () => {
+    const defaultPort = await freePort();
+    let stale = await freePort();
+    while (stale === defaultPort) stale = await freePort();
+    const dirs = makeDirs();
+    const token = loadOrCreateToken(dirs.saveDir);
+    // 上次换到了 stale，扩展的配对文件指着它；这次显式用默认端口起。
+    saveRecordedPort(dirs.saveDir, stale);
+    const { gateway } = await makeGateway(defaultPort, token, {
+      ...dirs,
+      defaultPort,
+      portFixed: true,
+    });
+
+    expect(await gateway.ask('问一句')).toEqual({ status: 'failed', error: NOT_CONNECTED_ERROR });
+    expect(gateway.usingRelay()).toBe(false);
+    expect(loadRecordedPort(dirs.saveDir)).toBe(defaultPort);
+    expect(readFileSync(join(dirs.extensionDir, 'src', 'bootstrap.js'), 'utf8')).toContain(
+      '127.0.0.1:' + defaultPort + '/gemini-bridge',
+    );
+  });
+
+  it('记录里的端口和后面的邻居都被别的程序占着、默认端口空着：回头占默认端口，记录改回默认', async () => {
+    const start = await occupyRun(2);
+    let defaultPort = await freePort();
+    while (defaultPort === start || defaultPort === start + 1) defaultPort = await freePort();
+    const dirs = makeDirs();
+    const token = loadOrCreateToken(dirs.saveDir);
+    saveRecordedPort(dirs.saveDir, start);
+    const { gateway } = await makeGateway(defaultPort, token, {
+      ...dirs,
+      defaultPort,
+      fallbackSpan: 1,
+      timing: { probeTimeoutMs: 200, probeRetryDelayMs: 10 },
+    });
+
+    expect(await gateway.ask('问一句')).toEqual({ status: 'failed', error: NOT_CONNECTED_ERROR });
+    expect(gateway.usingRelay()).toBe(false);
+    expect(loadRecordedPort(dirs.saveDir)).toBe(defaultPort);
+    expect(readFileSync(join(dirs.extensionDir, 'src', 'bootstrap.js'), 'utf8')).toContain(
+      '127.0.0.1:' + defaultPort + '/gemini-bridge',
+    );
+  });
+
+  it('探活第一次没答上来：退避再问一次，认出是自己人就走代问', async () => {
+    const port = await freePort();
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    const relay = await startFakeRelay(port, token, { dropStatus: 1 });
+    const { gateway } = await makeGateway(port, token, {
+      timing: { probeTimeoutMs: 200, probeRetryDelayMs: 10 },
+    });
+
+    expect(await gateway.status()).toEqual({ connected: true, problem: '', version: '1.0.0' });
+    expect(relay.seen.map((frame) => frame.op)).toEqual(['status', 'status', 'status']);
+    expect(relay.seen[0]).toEqual({ id: 'probe', op: 'status' });
+    expect(relay.seen[1]).toEqual({ id: 'probe', op: 'status' });
+    expect(relay.seen[2]).toMatchObject({ id: '1', op: 'status' });
+    expect(gateway.usingRelay()).toBe(true);
+  });
+
+  it('找端口时别的连接器先写下记录：探得通就让给它代问，配对跟着改到那个端口', async () => {
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    let relayPort = await freePort();
+    const start = await freePort();
+    while (relayPort === start) relayPort = await freePort();
+    await startFakeRelay(relayPort, token);
+    const dirs = makeDirs();
+    // 记录端口被探活的那一刻，另一个连接器把记录改成了 relayPort。
+    await occupyAndRecord(start, dirs.saveDir, relayPort);
+    saveRecordedPort(dirs.saveDir, start);
+    const { gateway } = await makeGateway(start, token, {
+      ...dirs,
+      fallbackSpan: 1,
+      timing: { probeTimeoutMs: 200, probeRetryDelayMs: 10 },
+    });
+
+    expect(await gateway.ask('代问一句')).toEqual({ id: '7' });
+    expect(gateway.usingRelay()).toBe(true);
+    expect(loadRecordedPort(dirs.saveDir)).toBe(relayPort);
+    expect(readFileSync(join(dirs.extensionDir, 'src', 'bootstrap.js'), 'utf8')).toContain(
+      '127.0.0.1:' + relayPort + '/gemini-bridge',
+    );
   });
 });

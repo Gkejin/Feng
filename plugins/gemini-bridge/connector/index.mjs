@@ -4,7 +4,12 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { createGateway, startGatewayStdio } from './client.mjs';
-import { loadOrCreateToken, parseConfig } from './config.mjs';
+import {
+  dataFolderExtensionDir,
+  extensionIdOf,
+  loadOrCreateToken,
+  parseConfig,
+} from './config.mjs';
 
 /**
  * 没带 FENG_DATA_DIR 时（直接 node 起这个连接器）找已装风的数据文件夹。
@@ -58,6 +63,41 @@ function dataFolderOfExtensionPath(extensionPath) {
   return folder === '' ? undefined : resolve(folder);
 }
 
+/** 清单里的版本和版本名（版本名带代码指纹）：读不到给空，排最后。 */
+function manifestOf(extensionDir) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'));
+    return {
+      version: typeof manifest?.version === 'string' ? manifest.version : '',
+      name: typeof manifest?.version_name === 'string' ? manifest.version_name : '',
+    };
+  } catch {
+    return { version: '', name: '' };
+  }
+}
+
+/** 版本号逐段比大小：1.0.0.10 比 1.0.0.9 新；空版本排最后。 */
+function compareVersions(left, right) {
+  const partsOf = (value) =>
+    value === '' ? [-1] : value.split('.').map((part) => Number(part) || 0);
+  const a = partsOf(left);
+  const b = partsOf(right);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** 挑最新的那份：认得扩展编号的优先，再按清单版本、版本名（含代码指纹）比，一样就照记的顺序。 */
+function newerFirst(left, right) {
+  if ((left.id === '') !== (right.id === '')) return left.id === '' ? 1 : -1;
+  const byVersion = compareVersions(left.version, right.version);
+  if (byVersion !== 0) return -byVersion;
+  if (left.name === right.name) return 0;
+  return left.name < right.name ? 1 : -1;
+}
+
 /** 浏览器配置里记着的全部扩展加载路径：Default 在前，Profile 按名字排。 */
 function browserExtensionPaths(env) {
   const localAppData = typeof env['LOCALAPPDATA'] === 'string' ? env['LOCALAPPDATA'].trim() : '';
@@ -97,13 +137,25 @@ function browserExtensionPaths(env) {
 export function resolveConnectorEnv(env = process.env) {
   const given = typeof env['FENG_DATA_DIR'] === 'string' ? env['FENG_DATA_DIR'].trim() : '';
   if (given !== '') return { env, dataFolder: resolve(given) };
+  // 浏览器可能记着好几份数据文件夹的扩展路径（换过安装位置、旧的那份还没删）：
+  // 照顺序取第一份会写到浏览器没加载的那份，扩展就永远连不上，所以挑最新的那份写配对。
+  const candidates = [];
   for (const extensionPath of browserExtensionPaths(env)) {
     const folder = dataFolderOfExtensionPath(extensionPath);
-    if (folder !== undefined && existsSync(folder)) {
-      return { env: { ...env, FENG_DATA_DIR: folder }, dataFolder: folder };
-    }
+    if (folder === undefined || !existsSync(folder)) continue;
+    if (candidates.some((item) => item.folder === folder)) continue;
+    const extensionDir = dataFolderExtensionDir(folder);
+    const manifest = manifestOf(extensionDir);
+    candidates.push({
+      folder,
+      id: extensionIdOf(extensionDir),
+      version: manifest.version,
+      name: manifest.name,
+    });
   }
-  return { env, dataFolder: undefined };
+  const best = candidates.sort(newerFirst)[0];
+  if (best === undefined) return { env, dataFolder: undefined };
+  return { env: { ...env, FENG_DATA_DIR: best.folder }, dataFolder: best.folder };
 }
 
 /** 没认出已装风的数据文件夹时说一句：这次配对写到了哪儿、怎么改。 */
