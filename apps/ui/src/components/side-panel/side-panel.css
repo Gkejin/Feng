@@ -28,6 +28,8 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
+  /* 字号改大后右栏窄，避免末行只剩一两个字 */
+  text-wrap: pretty;
 }
 
 .side-cards {
