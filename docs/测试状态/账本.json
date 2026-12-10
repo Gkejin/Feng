@@ -81,15 +81,17 @@
     },
     "tests/e2e/first-run-memory-choice.spec.ts": {
       "result": "过",
-      "fingerprint": "bd9f2ce4884e1fbc",
-      "at": "2026-12-09T21:59:42.687Z",
-      "commit": "00319fefccde"
+      "ownFingerprint": "e71179fa07717b5a",
+      "coreFingerprint": "e447bbbfcd6a7b97",
+      "at": "2026-12-10T07:46:25.350Z",
+      "commit": "d9b5ffb246b7"
     },
     "tests/e2e/first-run-own-memory.spec.ts": {
       "result": "过",
-      "fingerprint": "0dcc48afbcdd1c38",
-      "at": "2026-12-09T21:59:42.687Z",
-      "commit": "00319fefccde"
+      "ownFingerprint": "bfe30ccdf0b150b9",
+      "coreFingerprint": "e447bbbfcd6a7b97",
+      "at": "2026-12-10T07:46:05.112Z",
+      "commit": "d9b5ffb246b7"
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
@@ -130,10 +132,10 @@
     },
     "tests/e2e/m11-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "40be83e4c7225ed8",
+      "ownFingerprint": "794935d0d7d56a6e",
       "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:42:03.082Z",
-      "commit": "87cd167ccf82"
+      "at": "2026-12-10T07:45:40.627Z",
+      "commit": "d9b5ffb246b7"
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
