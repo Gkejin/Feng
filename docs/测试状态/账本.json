@@ -521,10 +521,10 @@
     },
     "tests/e2e/settings-feng-rules.spec.ts": {
       "result": "过",
-      "ownFingerprint": "9c95c91bac8ae515",
+      "ownFingerprint": "9ec77463b8128c3a",
       "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T06:44:37.840Z",
-      "commit": "761ddda04944"
+      "at": "2026-12-10T07:23:18.412Z",
+      "commit": "3305de20d0b3"
     },
     "tests/e2e/settings-members.spec.ts": {
       "result": "过",
@@ -540,10 +540,10 @@
     },
     "tests/e2e/settings-skeleton.spec.ts": {
       "result": "过",
-      "ownFingerprint": "2e9988229621fbe8",
+      "ownFingerprint": "d4c122b2d2f4bdc8",
       "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T07:13:55.746Z",
-      "commit": "81a3c03f8a62"
+      "at": "2026-12-10T07:20:03.682Z",
+      "commit": "3305de20d0b3"
     },
     "tests/e2e/settings.spec.ts": {
       "result": "过",
