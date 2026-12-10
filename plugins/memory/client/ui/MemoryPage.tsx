@@ -1116,7 +1116,10 @@ export function MemoryPage({
           ? `${scopeText(currentBlock, groupName, memberName)} · 改过 ${Math.max(0, draft.expectedVersion - 1)} 次 · 上次写 ${clock(currentBlock.updatedAt)}`
           : isNewBlock
             ? '各小组共用 · 起好名字再保存'
-            : ''; // 标题已经写着「还没有打开内容」，下面这行不再重复一遍
+            : '';
+  // 什么都没打开时不出页头大标题，「还没有打开内容」和说明合成一块在中间那栏居中（走查第 6 条）。
+  const nothingOpen =
+    editorTitle === '' && fengSection === null && document === null && draft === null;
   const currentContent = document === null ? (draft?.content ?? '') : documentDraft;
   const setCurrentContent = (value: string): void => {
     if (document === null) {
@@ -1682,45 +1685,51 @@ export function MemoryPage({
         </aside>
 
         <main className="memory-sheet" aria-label="当前内容">
-          <div className="memory-sheet-head">
-            <div className="memory-sheet-title">
-              <h2>{editorTitle || '还没有打开内容'}</h2>
-              <p>{editorMeta}</p>
-            </div>
-            {currentBlock !== undefined && currentBlock.version > 1 ? (
-              confirmUndo ? (
-                <div className="memory-undo-confirm" role="group" aria-label="确认回到上一版">
-                  <span>
-                    {dirty
-                      ? '现在的内容会换成上一版，手上没存的改动也会丢掉'
-                      : '现在的内容会换成上一版'}
-                  </span>
+          {nothingOpen ? null : (
+            <div className="memory-sheet-head">
+              <div className="memory-sheet-title">
+                <h2>{editorTitle}</h2>
+                <p>{editorMeta}</p>
+              </div>
+              {currentBlock !== undefined && currentBlock.version > 1 ? (
+                confirmUndo ? (
+                  <div className="memory-undo-confirm" role="group" aria-label="确认回到上一版">
+                    <span>
+                      {dirty
+                        ? '现在的内容会换成上一版，手上没存的改动也会丢掉'
+                        : '现在的内容会换成上一版'}
+                    </span>
+                    <button
+                      className="link-btn"
+                      type="button"
+                      disabled={busy !== ''}
+                      data-testid="memory-undo-confirm"
+                      onClick={() => void undoBlock()}
+                    >
+                      确认回到上一版
+                    </button>
+                    <button
+                      className="link-btn"
+                      type="button"
+                      onClick={() => setConfirmUndo(false)}
+                    >
+                      不改
+                    </button>
+                  </div>
+                ) : (
                   <button
                     className="link-btn"
                     type="button"
                     disabled={busy !== ''}
-                    data-testid="memory-undo-confirm"
-                    onClick={() => void undoBlock()}
+                    data-testid="memory-undo"
+                    onClick={() => setConfirmUndo(true)}
                   >
-                    确认回到上一版
+                    回到上一版…
                   </button>
-                  <button className="link-btn" type="button" onClick={() => setConfirmUndo(false)}>
-                    不改
-                  </button>
-                </div>
-              ) : (
-                <button
-                  className="link-btn"
-                  type="button"
-                  disabled={busy !== ''}
-                  data-testid="memory-undo"
-                  onClick={() => setConfirmUndo(true)}
-                >
-                  回到上一版…
-                </button>
-              )
-            ) : null}
-          </div>
+                )
+              ) : null}
+            </div>
+          )}
           {panel === 'check' ? (
             <MemoryCheckTools
               bridge={bridge}
@@ -1741,7 +1750,12 @@ export function MemoryPage({
           {fengSection !== null ? (
             <FengPromptPane key={fengSection} section={fengSection} />
           ) : draft === null && document === null ? (
-            <div className="memory-sheet-empty">从左边选一条便签或一份文件，也可以新建便签。</div>
+            <div className="memory-sheet-empty">
+              <div className="memory-sheet-empty-text">
+                <h2>还没有打开内容</h2>
+                <p>从左边选一条便签或一份文件，也可以新建便签。</p>
+              </div>
+            </div>
           ) : (
             <>
               {isNewBlock ? (

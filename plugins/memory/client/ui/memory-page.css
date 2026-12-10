@@ -384,6 +384,24 @@
   line-height: var(--leading-sm);
 }
 
+/* 空状态的标题和说明是一块，同一条中线。 */
+.memory-sheet-empty-text {
+  text-align: center;
+}
+
+.memory-sheet-empty-text h2 {
+  margin: 0 0 var(--space-2);
+  color: var(--c-fg);
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: 600;
+}
+
+.memory-sheet-empty-text p {
+  margin: 0;
+}
+
 .memory-new-label {
   display: grid;
   gap: var(--space-1);
