@@ -206,7 +206,7 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
 
     // 生成文件：作废那件的产物不出现；角标是总数；悬停写相对路径和说明；打不开的那行下面原地说原因。
     const now = Date.now();
-    await seedBoard(page, [
+    const outTasks = [
       task(
         't-out',
         '整理导航文档',
@@ -218,7 +218,8 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
         now,
       ),
       task('t-cancel', '作废的那件', 'cancelled', [{ path: 'docs/作废.md', description: '' }], now),
-    ]);
+    ];
+    await seedBoard(page, outTasks);
     const outputs = side.locator('section[data-kind="side-outputs"]');
     const outputRows = outputs.locator('button.side-change');
     await expect(outputRows).toHaveCount(2);
@@ -228,6 +229,17 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     await expect(outputRows.nth(0)).toContainText('整理导航文档');
     await expect(outputRows.nth(0)).toHaveAttribute('title', 'docs/导航.md\n导航整理稿');
     await outputRows.nth(1).click();
+    // 打开的回执连着任务中心的真状态一起发回来，会把上面推进去的测试任务冲掉：回执到了再推一次，
+    // 那行下面的原因还在（原因记在组件里，按行认）。
+    await expect
+      .poll(
+        async () => {
+          await seedBoard(page, outTasks);
+          return outputs.getByRole('status').count();
+        },
+        { intervals: [1_000], timeout: 40_000 },
+      )
+      .toBeGreaterThan(0);
     await expect(outputs.getByRole('status')).toContainText('没能打开：');
     // 超过 8 份：只列 8 份，底下说还有几份在哪。
     await seedBoard(page, [
