@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { noticePlacement, type BoxRect } from './notice-placement';
+import { liftAboveObstacles, noticePlacement, type BoxRect } from './notice-placement';
 
 /**
  * 提示条栈：窗口里只挂一次。同时出几条提示条时，从中栏输入框区上沿再往上 8 起往上依次排开、间距 8，
@@ -67,7 +67,11 @@ export function insideRaisedLayer(layers: Iterable<LayerStyle>): boolean {
 function* ancestorLayers(node: Element): Generator<LayerStyle> {
   for (let element = node.parentElement; element !== null; element = element.parentElement) {
     const style = getComputedStyle(element);
-    yield { role: element.getAttribute('role'), position: style.position, zIndex: style.zIndex };
+    yield {
+      role: element.getAttribute('role'),
+      position: style.position,
+      zIndex: style.zIndex,
+    };
   }
 }
 
@@ -113,7 +117,12 @@ export function NoticeFrame({
 function rectOf(element: Element | null): BoxRect | null {
   if (element === null || element.getClientRects().length === 0) return null;
   const rect = element.getBoundingClientRect();
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
 }
 
 /**
@@ -126,7 +135,39 @@ function composerVisible(composer: Element, rect: BoxRect, stack: Element): bool
   return top !== undefined && composer.contains(top);
 }
 
-/** 量一次输入框区和中栏，把栈摆到输入框区上方；量不到就清掉，退回 CSS 默认位置。 */
+/** 栈里几条提示条合起来占的框；栈本身整窗宽，只看条本身。 */
+function itemsRect(stack: HTMLElement): BoxRect | null {
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const child of stack.children) {
+    const rect = child.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) continue;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  if (!Number.isFinite(left)) return null;
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+/** 看得见的插件出错条（时间线里那块、右下角浮出的那条）；行内那种只是一行字，不算。 */
+function faultRects(stack: HTMLElement): BoxRect[] {
+  const rects: BoxRect[] = [];
+  for (const element of document.querySelectorAll('.plugin-fault:not(span)')) {
+    if (stack.contains(element)) continue;
+    const rect = rectOf(element);
+    if (rect !== null) rects.push(rect);
+  }
+  return rects;
+}
+
+/**
+ * 量一次输入框区和中栏，把栈摆到输入框区上方；量不到就清掉，退回 CSS 默认位置。
+ * 摆好后再看有没有盖住插件出错条，盖住了就往上抬到出错条上方 8。
+ */
 function placeStack(stack: HTMLElement): void {
   const composer = document.querySelector('.col-center .composer');
   const composerRect = rectOf(composer);
@@ -136,19 +177,26 @@ function placeStack(stack: HTMLElement): void {
     window.innerHeight,
     composer !== null && composerRect !== null && composerVisible(composer, composerRect, stack),
   );
+  stack.style.removeProperty('bottom');
   if (placement === null) {
     stack.style.removeProperty('left');
     stack.style.removeProperty('right');
     stack.style.removeProperty('width');
-    stack.style.removeProperty('bottom');
     stack.removeAttribute('data-anchor');
-    return;
+  } else {
+    stack.style.left = `${placement.left}px`;
+    stack.style.right = 'auto';
+    stack.style.width = `${placement.width}px`;
+    stack.style.bottom = `${placement.bottom}px`;
+    stack.setAttribute('data-anchor', 'composer');
   }
-  stack.style.left = `${placement.left}px`;
-  stack.style.right = 'auto';
-  stack.style.width = `${placement.width}px`;
-  stack.style.bottom = `${placement.bottom}px`;
-  stack.setAttribute('data-anchor', 'composer');
+  const box = itemsRect(stack);
+  const faults = faultRects(stack);
+  if (box === null || faults.length === 0) return;
+  const base = Number.parseFloat(getComputedStyle(stack).bottom);
+  if (!Number.isFinite(base)) return;
+  const lifted = liftAboveObstacles(box, base, faults, window.innerHeight);
+  if (lifted !== base) stack.style.bottom = `${lifted}px`;
 }
 
 /**
@@ -179,6 +227,16 @@ export function NoticeStack() {
     };
     const children = new MutationObserver(schedule);
     children.observe(stack, { childList: true });
+    // 插件出错条随时会出、时间线里那块还跟着滚：有提示条时界面一变就重摆一次（每帧最多一次）。
+    const faults = new MutationObserver(() => {
+      if (stack.childElementCount > 0) schedule();
+    });
+    const app = stack.parentElement;
+    if (app !== null) faults.observe(app, { childList: true, subtree: true });
+    const onScroll = (): void => {
+      if (stack.childElementCount > 0) schedule();
+    };
+    document.addEventListener('scroll', onScroll, true);
     const watched = [
       document.querySelector('.col-center'),
       document.querySelector('.col-center .composer'),
@@ -189,6 +247,8 @@ export function NoticeStack() {
     return () => {
       if (frame !== 0) cancelAnimationFrame(frame);
       children.disconnect();
+      faults.disconnect();
+      document.removeEventListener('scroll', onScroll, true);
       sizes?.disconnect();
       window.removeEventListener('resize', schedule);
     };

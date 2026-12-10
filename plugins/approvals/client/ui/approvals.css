@@ -184,8 +184,9 @@
   background: var(--c-surface-raised);
   box-shadow: var(--shadow-overlay);
   color: var(--c-fg);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  /* 和共用提示条一样用正文字号（t1988）。 */
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
   transform: translateX(-50%);
 }
 

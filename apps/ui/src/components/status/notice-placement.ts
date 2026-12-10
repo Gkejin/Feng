@@ -34,5 +34,43 @@ export function noticePlacement(
   if (composer.width <= 0 || composer.height <= 0 || center.width <= 0) return null;
   const bottom = Math.round(viewportHeight - composer.top + NOTICE_GAP);
   if (bottom <= 0 || bottom >= viewportHeight) return null;
-  return { left: Math.round(center.left), width: Math.round(center.width), bottom };
+  return {
+    left: Math.round(center.left),
+    width: Math.round(center.width),
+    bottom,
+  };
+}
+
+function overlaps(a: BoxRect, b: BoxRect): boolean {
+  return (
+    a.left < b.left + b.width &&
+    b.left < a.left + a.width &&
+    a.top < b.top + b.height &&
+    b.top < a.top + a.height
+  );
+}
+
+/**
+ * 栈不盖住插件出错条：栈的框（摆好后量到的）和哪条出错条叠上了，就把栈的底边抬到那条上沿再往上 8，
+ * 抬完再看有没有叠上别的，直到谁也不叠。返回新的离窗底距离；本来就不叠时原样返回 bottom。
+ * 抬到窗顶也放不下时不再抬，免得栈被推出窗外。
+ */
+export function liftAboveObstacles(
+  stack: BoxRect,
+  bottom: number,
+  obstacles: readonly BoxRect[],
+  viewportHeight: number,
+): number {
+  if (stack.width <= 0 || stack.height <= 0) return bottom;
+  let box = stack;
+  let next = bottom;
+  for (let round = 0; round <= obstacles.length; round += 1) {
+    const hit = obstacles.find((item) => item.width > 0 && item.height > 0 && overlaps(box, item));
+    if (hit === undefined) return next;
+    const lifted = Math.round(viewportHeight - hit.top + NOTICE_GAP);
+    if (lifted + box.height >= viewportHeight || lifted <= next) return next;
+    box = { ...box, top: box.top - (lifted - next) };
+    next = lifted;
+  }
+  return next;
 }

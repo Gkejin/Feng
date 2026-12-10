@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { NoticeFrame } from './NoticeStack';
+import { noticePieces, splitNoticeLines } from './notice-text';
 
 /** 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 */
 export interface NoticeBarProps {
@@ -13,24 +14,39 @@ export interface NoticeBarProps {
   readonly className?: string;
 }
 
-// 数字连单位整块不拆行，避免「N 分钟 / N 个 / N 件 / N 条」在末行断开。
+// 一行字按段渲染：数字连单位整块不拆行（避免「N 分钟 / N 个 / N 件 / N 条」在末行断开），
+// 「」对象名太长时截断、悬停看全名。
+function renderPieces(line: string): ReactNode {
+  return noticePieces(line).map((piece, index) => {
+    const key = `${index}-${piece.value}`;
+    if (piece.kind === 'num') {
+      return (
+        <span key={key} className="app-notice-num">
+          {piece.value}
+        </span>
+      );
+    }
+    if (piece.kind === 'name') {
+      return (
+        <span key={key} className="app-notice-name" title={piece.value.slice(1, -1)}>
+          {piece.value}
+        </span>
+      );
+    }
+    return piece.value;
+  });
+}
+
+// 文字里有换行时第一行加粗当现象、其余当说明；没有换行照旧一段。
 function renderNoticeText(text: string): ReactNode {
-  const nodes: ReactNode[] = [];
-  const pattern = /(\d+(?:\.\d+)?\s*(?:分钟|件事|个|件|条|次|轮|秒))/g;
-  let lastIndex = 0;
-  let key = 0;
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index ?? 0;
-    if (index > lastIndex) nodes.push(text.slice(lastIndex, index));
-    nodes.push(
-      <span key={`${key++}-${match[0]}`} className="app-notice-num">
-        {match[0]}
-      </span>,
-    );
-    lastIndex = index + match[0].length;
-  }
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
-  return nodes.length === 0 ? text : nodes;
+  const lines = splitNoticeLines(text);
+  if (lines.title === null) return renderPieces(lines.body);
+  return (
+    <>
+      <strong className="app-notice-title">{renderPieces(lines.title)}</strong>
+      <span className="app-notice-body">{renderPieces(lines.body)}</span>
+    </>
+  );
 }
 
 export function NoticeBar({
@@ -51,7 +67,13 @@ export function NoticeBar({
         .join(' ')}
       role={role ?? (tone === 'danger' ? 'alert' : 'status')}
     >
-      <span className="app-notice-text">{renderNoticeText(text)}</span>
+      <span
+        className={
+          'app-notice-text' + (splitNoticeLines(text).title === null ? '' : ' is-two-line')
+        }
+      >
+        {renderNoticeText(text)}
+      </span>
       {detail !== undefined && detail !== '' ? (
         <code className="state-code app-notice-detail">{detail}</code>
       ) : null}

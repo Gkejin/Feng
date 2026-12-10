@@ -831,9 +831,10 @@
   border-radius: var(--radius-md);
   background: var(--c-surface-raised);
   box-shadow: var(--shadow-overlay);
-  color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  color: var(--c-fg);
+  /* 字号和对话正文一样：提示条是扫一眼就要判断要不要管的地方，不能比正文小（design-manual G12）。 */
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
 }
 
 .app-notice.is-danger {
@@ -853,6 +854,30 @@
   word-break: keep-all;
   overflow-wrap: normal;
   line-break: strict;
+}
+
+/* 有换行的提示：第一行加粗写现象，下一行写系统怎么处理、要不要你动手。 */
+.app-notice-text.is-two-line {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.app-notice-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.app-notice-body {
+  color: var(--c-fg-muted);
+}
+
+/* 「」里的对象名（任务标题这类）太长就截断，悬停看全名（title）。 */
+.app-notice-name {
+  display: inline-block;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 /* 数字连单位（N 分钟 / N 个 / N 件 / N 条）整块不拆行，避免末行只剩一两个字。 */
