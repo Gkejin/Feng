@@ -336,6 +336,74 @@ test('风的系统提示词：读不到时设置一行照样能去记忆管理�
   }
 });
 
+/** 插件中心里把记忆管理关掉（插件热装卸，不用重启）：关好后回到对话。 */
+async function turnMemoryOff(page: Page): Promise<void> {
+  await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+  await page.getByTestId('open-plugin-center').click();
+  await expect(page.getByTestId('plugin-center-page')).toBeVisible();
+  const toggle = page.getByTestId('plugin-center-switch-memory');
+  await toggle.scrollIntoViewIfNeeded();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await page.getByTestId('plugin-page-back').click();
+  await expect(page.getByTestId('plugin-center-page')).toHaveCount(0);
+}
+
+test('风的系统提示词：记忆管理插件关着时，设置那一行就地弹出同一块，改、存好后文件变了，关掉焦点回到按钮', async () => {
+  test.setTimeout(180_000);
+  const realBefore = realPromptFingerprint();
+  const feng = makeFengHome();
+  const { electronApp, page } = await launchApp({
+    env: { FENG_HOME: feng.home, FENG_DISPATCH_CONFIG: dispatchConfig(feng.root) },
+  });
+  try {
+    await settleHealth(electronApp);
+    await turnMemoryOff(page);
+    const row = await openFengRow(page);
+
+    // 深链没人接：这一行改成就地看和改，灰字说明记忆管理关着
+    await expect(row).toHaveAttribute('data-entry', 'inline');
+    await expect(row.locator('.settings-field-description')).toHaveText(
+      '记忆管理插件关着，在这里看和改',
+    );
+    const button = row.getByTestId('feng-rules-to-memory');
+    await expect(button).toHaveText('看和改');
+
+    // 点了弹出同一块，先开「派活固定规矩」，不替用户打开记忆页
+    await button.click();
+    const dialog = page.getByTestId('feng-rules-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId('memory-page')).toHaveCount(0);
+    const pane = dialog.getByTestId('feng-prompt-pane');
+    await expect(pane).toHaveAttribute('data-section', '派活固定规矩');
+    await expect(
+      dialog.getByRole('group', { name: '看哪一段' }).locator('[aria-pressed="true"]'),
+    ).toHaveCount(1);
+
+    // 改一行、存好：临时风根目录里那份文件变了
+    const editor = pane.getByRole('textbox', { name: '你加的规矩' });
+    await expect(editor).toHaveValue(FENG_MINE);
+    const save = pane.getByTestId('feng-rules-save');
+    await expect(save).toBeDisabled();
+    await editor.fill(`${FENG_MINE}\n${ADDED}`);
+    await save.click();
+    await expect
+      .poll(() => normalize(readFileSync(feng.ruleFile, 'utf8')))
+      .toBe(`${FENG_MINE}\n${ADDED}`);
+    await expect(save).toBeDisabled();
+
+    // 关掉弹窗：焦点回到「看和改」
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+  } finally {
+    await electronApp.close();
+  }
+  // 读写只落在临时副本：真风根目录前后一样
+  expect(realPromptFingerprint()).toEqual(realBefore);
+});
+
 test('风的系统提示词截图：设置一行、记忆页改了展开、改过、预览整份、读不到，浅深两色 1280 与 1024', async () => {
   test.setTimeout(300_000);
   const feng = makeFengHome();

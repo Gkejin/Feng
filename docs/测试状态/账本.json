@@ -511,10 +511,10 @@
       "commit": "bd7e36d787d1"
     },
     "tests/e2e/settings-feng-rules.spec.ts": {
-      "result": "过",
-      "fingerprint": "d749364769839480",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "没过",
+      "fingerprint": "c4156aaed1c093c3",
+      "at": "2026-12-10T03:50:54.047Z",
+      "commit": "246cbc598d55"
     },
     "tests/e2e/settings-members.spec.ts": {
       "result": "过",
