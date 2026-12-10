@@ -25,8 +25,8 @@
 
 .side-empty {
   margin: var(--space-2) var(--space-1) 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -157,8 +157,8 @@
 
 .side-error {
   margin: 0 var(--space-1) var(--space-1);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-danger-fg);
 }
 

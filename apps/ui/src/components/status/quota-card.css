@@ -93,8 +93,8 @@
 .quota-switched {
   margin: 0;
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* 两档三列：档名 / 剩余 / 重置；剩余列等宽数字右对齐，细条横跨整行压在底下。 */

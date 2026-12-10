@@ -717,8 +717,8 @@
 
 .field-hint {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 

@@ -31,8 +31,8 @@
   border-radius: var(--radius-md);
   background: var(--c-surface-raised);
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .plugin-center-notice > span {
@@ -69,7 +69,7 @@
 
 .plugin-center-group-note {
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   font-weight: normal;
 }
 

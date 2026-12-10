@@ -268,8 +268,8 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--c-line-subtle);
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 .usage-empty {
   margin: var(--space-3) 0;
@@ -321,8 +321,8 @@
 .usage-card-hint {
   margin: var(--space-2) 0 0;
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 .usage-card-warning {
   margin: var(--space-2) 0 0;

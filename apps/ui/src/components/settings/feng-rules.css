@@ -102,8 +102,8 @@
 .feng-rules-note {
   margin: 0;
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .feng-rules-editor {

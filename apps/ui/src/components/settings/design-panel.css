@@ -122,8 +122,8 @@
   border-radius: var(--radius-sm);
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .design-panel-reset {
