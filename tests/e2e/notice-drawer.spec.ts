@@ -9,6 +9,7 @@ import {
   shotOutputDir,
   THEMES,
 } from './helpers/appWindow';
+import { expectPageButtonsClearOfNotices } from './helpers/notices';
 
 /**
  * t2064：右栏抽屉开着时提示条不伸进抽屉，右边收到抽屉左边缘；抽屉关上恢复原宽。
@@ -115,6 +116,60 @@ test('t2064 右栏抽屉开着时提示条右边不过抽屉左边缘，关上�
           await page.screenshot({ path: join(dir, shotFileName('提示条-右栏', theme, width)) });
         }
         await removeNotice(page);
+      }
+    }
+  } finally {
+    await electronApp.close().catch(() => undefined);
+  }
+});
+
+test('t2075 整页开着、有提示条时整页底边让开，底部按钮能点到；1024、1440、1920 浅深两色', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launchApp({ useTempDataDir: true });
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    const dir = shotOutputDir();
+    await page.getByRole('button', { name: '记忆管理' }).click();
+    const memory = page.getByTestId('memory-page');
+    await expect(memory).toBeVisible();
+    for (const theme of THEMES) {
+      for (const width of [1024, 1440, 1920]) {
+        await setWindowWidth(electronApp, width + 80);
+        await prepareShot({ electronApp, page, theme, width });
+        await addNotice(page);
+        await settle(page);
+        // 整页底边在提示条上沿再往上 8 之上
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const root = document.querySelector('[data-testid="memory-page"]');
+              const bar = document.querySelector('[data-e2e-fake]');
+              if (root === null || bar === null) return false;
+              const box = root.getBoundingClientRect();
+              const inner = box.top + root.clientTop + root.clientHeight;
+              return inner <= bar.getBoundingClientRect().top - 8 + 1;
+            }),
+          )
+          .toBe(true);
+        await expectPageButtonsClearOfNotices(page, '[data-testid="memory-page"]');
+        await page.screenshot({ path: join(dir, shotFileName('提示条-记忆页', theme, width)) });
+        await removeNotice(page);
+        // 提示条走了，底边跟着收：只剩别的提示条时让到剩下那摞，一条不剩时归 0
+        await expect
+          .poll(() =>
+            page.evaluate(() => {
+              const stack = document.querySelector('[data-testid="notice-stack"]');
+              const reach = Number.parseFloat(
+                getComputedStyle(document.documentElement).getPropertyValue('--notice-stack-reach'),
+              );
+              if (stack === null || stack.childElementCount === 0) return reach === 0;
+              const top = Math.min(
+                ...[...stack.children].map((bar) => bar.getBoundingClientRect().top),
+              );
+              return Math.abs(reach - Math.ceil(window.innerHeight - top + 8)) <= 1;
+            }),
+          )
+          .toBe(true);
       }
     }
   } finally {

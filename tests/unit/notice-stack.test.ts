@@ -7,6 +7,7 @@ import {
   inNoticeStack,
   insideRaisedLayer,
   NOTICE_STACK_LAYER,
+  noticeStackReach,
   RAISED_LAYER_MIN,
   type LayerStyle,
 } from '../../apps/ui/src/components/status/NoticeStack';
@@ -174,5 +175,26 @@ describe('右栏抽屉开着时让开（t2064）', () => {
 
   it('抽屉盖过栈的左边时宽度归 0，不出负数', () => {
     expect(widthBesideDrawer(800, 200, drawer)).toBe(0);
+  });
+});
+
+describe('整页底边让开提示条（t2075）', () => {
+  it('没有提示条时是 0，整页不让', () => {
+    expect(noticeStackReach(null, 800)).toBe(0);
+  });
+
+  it('有提示条时是那一摞上沿再往上 8 离窗底的高度', () => {
+    // 窗高 800、状态栏 28、提示条贴状态栏上方 8、高 44：上沿 720，整页底边要让 88
+    expect(noticeStackReach({ left: 300, top: 720, width: 400, height: 44 }, 800)).toBe(88);
+  });
+
+  it('样式里三种整页的底边都跟着这个变量让', () => {
+    const layout = read('apps/ui/src/styles/layout.css');
+    expect(layout).toContain(
+      'border-bottom: max(var(--statusbar-height), var(--notice-stack-reach)) solid var(--c-canvas);',
+    );
+    expect(layout).toContain('calc(var(--notice-stack-reach) - var(--statusbar-height))');
+    expect(layout).toContain('border-bottom: var(--notice-stack-reach) solid var(--c-canvas);');
+    expect(read('apps/ui/src/styles/tokens.css')).toContain('--notice-stack-reach: 0px;');
   });
 });

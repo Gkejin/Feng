@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { expectPageButtonsClearOfNotices } from './helpers/notices';
 import {
   launchApp,
   pinHealthReport,
@@ -215,6 +216,8 @@ test('风的系统提示词：设置一行去记忆管理；记忆页里看内�
     await expect(pane.locator('.settings-feng-rules-changed')).toHaveCount(0);
     const save = pane.getByTestId('feng-rules-save');
     await expect(save).toBeDisabled();
+    // 提示条压在整页之上：整页底边让开提示条，底部「存好」这些按钮能点到、不和提示条叠（t2075）
+    await expectPageButtonsClearOfNotices(page, '[data-testid="memory-page"]');
 
     // 改一行：出「和默认比」，比出来少一行、多一行；「恢复默认」把框里换回默认，还没存
     await editor.fill(FENG_MINE.replace(MINE_LINE_OLD, MINE_LINE_NEW));

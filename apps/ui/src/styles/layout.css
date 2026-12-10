@@ -365,7 +365,24 @@
   top: 0;
   bottom: 0;
   border-top: var(--titlebar-height) solid var(--c-canvas);
-  border-bottom: var(--statusbar-height) solid var(--c-canvas);
+  /* 底边让到提示条那一摞上沿再往上 8：提示条压在整页之上，底部按钮和最后一行不被它盖住；没有提示条只让状态栏 */
+  border-bottom: max(var(--statusbar-height), var(--notice-stack-reach)) solid var(--c-canvas);
+}
+
+/* 中档、窄档的整页：插件页、记忆页底边本来就在状态栏上沿，设置页铺到窗口底。
+   有提示条时一样让到提示条上沿再往上 8，没有提示条不让（t2075）。 */
+.app:not([data-layout='wide']) :is(.plugin-page, .memory-page) {
+  border-bottom: max(0px, calc(var(--notice-stack-reach) - var(--statusbar-height))) solid
+    var(--c-canvas);
+}
+
+.app:not([data-layout='wide']) .settings-page {
+  border-bottom: var(--notice-stack-reach) solid var(--c-canvas);
+}
+
+/* 提示条来去时底边跟着让，不一下跳过去 */
+.app :is(.plugin-page, .memory-page, .settings-page) {
+  transition: border-bottom-width var(--duration-2) var(--ease-move);
 }
 
 .app[data-layout='wide'] > .titlebar,

@@ -208,10 +208,23 @@ function writeNoticeSpace(px: number): void {
   document.documentElement.style.setProperty(NOTICE_SPACE_VAR, `${px}px`);
 }
 
-/** 量提示条那一摞盖住时间线多高，写进变量；没有提示条时写 0。 */
+/** 提示条那一摞最上沿再往上 8 离窗口底边多高；没有提示条时是 0。 */
+export function noticeStackReach(items: BoxRect | null, viewportHeight: number): number {
+  if (items === null) return 0;
+  return Math.max(0, Math.ceil(viewportHeight - items.top + NOTICE_GAP));
+}
+
+/** 写给整页用的变量：layout.css 里设置、记忆、插件页的底边跟着它让开提示条（t2075）。 */
+export const NOTICE_REACH_VAR = '--notice-stack-reach';
+
+/** 量提示条那一摞盖住时间线多高、离窗底多高，写进变量；没有提示条时写 0。 */
 function updateNoticeSpace(stack: HTMLElement): void {
   const items = stack.childElementCount > 0 ? itemsRect(stack) : null;
   writeNoticeSpace(noticeStackSpace(items, rectOf(document.querySelector('.col-center .flow'))));
+  document.documentElement.style.setProperty(
+    NOTICE_REACH_VAR,
+    `${noticeStackReach(items, window.innerHeight)}px`,
+  );
 }
 
 /**
@@ -336,6 +349,7 @@ export function NoticeStack() {
       sizes?.disconnect();
       window.removeEventListener('resize', schedule);
       document.documentElement.style.removeProperty(NOTICE_SPACE_VAR);
+      document.documentElement.style.removeProperty(NOTICE_REACH_VAR);
     };
   }, [stack]);
   return <div ref={ref} className="notice-stack" data-testid="notice-stack" />;
