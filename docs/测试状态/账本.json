@@ -373,10 +373,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/o2-main-chain.spec.ts": {
-      "result": "没过",
-      "fingerprint": "890745c783ed925d",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "57d39e6fba749ea4",
+      "at": "2026-12-10T03:41:41.167Z",
+      "commit": "e7ff72aef1a1"
     },
     "tests/e2e/o3-main-chain.spec.ts": {
       "result": "过",
