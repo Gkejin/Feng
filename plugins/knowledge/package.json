@@ -20,6 +20,9 @@
       "butler:secret",
       "model-services:service"
     ],
+    "optional": [
+      "task-board:center"
+    ],
     "slots": [],
     "permissions": [
       "host:analyzeImage"

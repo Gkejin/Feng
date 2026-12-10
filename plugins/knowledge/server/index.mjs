@@ -76,8 +76,8 @@ const KNOWLEDGE_BASE_ROOT =
   process.env['FENG_REPO_ROOT'] ?? fileURLToPath(new URL('../../../', import.meta.url));
 /** 风的源码仓库位置：有值且目录在时，docs/代码结构、docs/机制、docs/测试状态 按它收进索引。 */
 const KNOWLEDGE_REPO_ROOT_SETTING_KEY = 'knowledge.repoRoot';
-/** 任务中心的服务名：仓库位置没设时，按派活用过的 repoPath 补一次。 */
-const CENTER_SERVICE = 'center';
+/** 任务中心服务名：和派活读的是同一个全名，借基座 reflect 取，清单里声明为可选。 */
+const CENTER_SERVICE = 'task-board:center';
 /** 文档目录的名字：判「这个仓库是不是风的仓库」就认这三份里的第一份。 */
 const CODE_DOCS_SUBDIR = join('docs', '代码结构');
 /**
@@ -650,11 +650,21 @@ export default function apply(ctx, resources) {
     }
   }
 
+  // 本轮插件推断过一次就记住：补不出来时别让每次搜索都把任务中心的 repoPath 重扫一遍。
+  let repoRootInferSettled = false;
+  let repoRootInferred = '';
+
   /** 从任务中心现成的服务读派活记录，挑出现过最多、又有 docs/代码结构 的仓库位置；都不成回空串。 */
   async function inferRepoRoot() {
+    if (repoRootInferSettled) return repoRootInferred;
     let center;
     try {
-      center = typeof ctx?.[CENTER_SERVICE] !== 'undefined' ? ctx[CENTER_SERVICE] : null;
+      // 和 worktrees 一样：先借基座 reflect 按「插件:能力」全名取，取不到再用直挂的 ctx 全名。
+      const reflect = ctx?.['reflect'];
+      center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](CENTER_SERVICE)
+          : ctx?.[CENTER_SERVICE];
     } catch {
       center = null;
     }
@@ -663,21 +673,25 @@ export default function apply(ctx, resources) {
         ? await Promise.resolve(center.view()).catch(() => null)
         : null;
     const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
+    // 先把 repoPath 去重记次数：任务中心约 2000 件，一样的路径只探一次目录。
     const counts = new Map();
     for (const task of tasks) {
       const repoPath =
         isRecord(task) && typeof task['repoPath'] === 'string' ? task['repoPath'].trim() : '';
-      if (repoPath === '' || !(await hasCodeDocs(repoPath))) continue;
+      if (repoPath === '') continue;
       counts.set(repoPath, (counts.get(repoPath) ?? 0) + 1);
     }
+    // 出现多的先探，撞到有 docs/代码结构 的就是要补的那个。
+    const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     let best = '';
-    let bestCount = 0;
-    for (const [repoPath, count] of counts) {
-      if (count > bestCount) {
+    for (const [repoPath] of ordered) {
+      if (await hasCodeDocs(repoPath)) {
         best = repoPath;
-        bestCount = count;
+        break;
       }
     }
+    repoRootInferred = best;
+    repoRootInferSettled = true;
     return best;
   }
 

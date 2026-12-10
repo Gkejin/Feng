@@ -80,6 +80,7 @@ async function 造插件(options: {
   values: Record<string, unknown>;
   tasks?: { repoPath: string }[];
   fs?: 作用域fs;
+  viaReflect?: boolean;
 }) {
   const { default: apply } = (await import(插件地址 + '?t=' + Date.now())) as {
     default: (ctx: unknown, resources: unknown) => () => void;
@@ -106,7 +107,11 @@ async function 造插件(options: {
           return { applied: true };
         },
       },
-      center,
+      ...(options.viaReflect
+        ? {
+            reflect: { get: (name: string) => (name === 'task-board:center' ? center : undefined) },
+          }
+        : { 'task-board:center': center }),
     },
     {
       dataDir: 插件数据目录,
@@ -191,18 +196,48 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
     }
   });
 
-  it('任务中心没有可用 repoPath 时留空，app.asar 里的路径也不收进索引', async () => {
+  it('任务中心服务经 reflect.get 按全名取也能自动补', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 仓库 = 造仓库(临时目录(), '风源码');
     const { 服务, 资料目录, patches, 停止 } = await 造插件({
       repoRoot: '',
       values: {},
-      tasks: [{ repoPath: join(临时目录(), '别的项目') }],
+      viaReflect: true,
+      tasks: [{ repoPath: 仓库 }, { repoPath: 仓库 }],
     });
     try {
+      const 结果 = await 服务.search(资料目录, 'watchAlert', 10);
+      expect(结果.passages.map((item) => 正斜杠(item.path))).toContain(
+        正斜杠(join(仓库, 'docs', '代码结构', '检索.md')),
+      );
+      expect(patches).toEqual([{ 'knowledge.repoRoot': 仓库 }]);
+    } finally {
+      停止();
+    }
+  });
+
+  it('同一 repoPath 只探一次目录，补不出来时本轮不再重扫', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 别处 = join(临时目录(), '别的项目');
+    mkdirSync(别处, { recursive: true });
+    const fs = 造作用域();
+    let 探目录次数 = 0;
+    const 原list = fs.list.bind(fs);
+    fs.list = (path: string) => {
+      if (正斜杠(path).endsWith('/docs/代码结构')) 探目录次数 += 1;
+      return 原list(path);
+    };
+    const { 服务, 资料目录, patches, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      fs,
+      tasks: Array.from({ length: 50 }, () => ({ repoPath: 别处 })),
+    });
+    try {
+      await 服务.search(资料目录, 'watchAlert', 10);
+      await 服务.search(资料目录, 'watchAlert', 10);
       expect(patches).toEqual([]);
-      const 全部 = await 服务.search(资料目录, 'watchAlert', 10);
-      expect(全部.passages.map((item) => item.path)).toEqual([]);
-      expect(全部.passages.map((item) => 正斜杠(item.path).includes('/docs/'))).not.toContain(true);
+      expect(探目录次数).toBe(1);
     } finally {
       停止();
     }
