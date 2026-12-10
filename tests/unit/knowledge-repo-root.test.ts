@@ -259,6 +259,54 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
     }
   });
 
+  it('读任务视图拖过整体时限再放行时，后台照样把仓库位置写进设置', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 仓库 = 造仓库(临时目录(), '风源码');
+    let 问过视图 = 0;
+    let 放行视图 = (): void => undefined;
+    const 卡住 = new Promise<void>((resolve) => {
+      放行视图 = () => {
+        resolve();
+      };
+    });
+    const { 服务, patches, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      tasks: [{ repoPath: 仓库 }],
+      // 视图一直挂到放行为止：这一轮只能当「超时」，不能当成任务中心里没有仓库。
+      view: () => {
+        问过视图 += 1;
+        return 卡住.then(() => ({ tasks: [{ repoPath: 仓库 }] }));
+      },
+      repoInferTimeoutMs: 60,
+      限制范围: true,
+    });
+    try {
+      const 结果 = await 服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: 'watchAlert',
+        dir: 'docs/代码结构',
+        limit: 5,
+      });
+      // 回包时视图还挂着（没放行）：这轮没等到视图，搜索没被拖到管道超时，设置也没被写。
+      expect(问过视图).toBeGreaterThan(0);
+      expect(Array.isArray(结果.passages)).toBe(true);
+      expect(patches).toEqual([]);
+      放行视图();
+      // 读视图超时算超时、不算「候选目录都不存在」：后台用宽裕时限接着推完并写进设置。
+      await vi.waitFor(
+        () => {
+          expect(patches).toContainEqual({ 'knowledge.repoRoot': 仓库 });
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+    } finally {
+      放行视图();
+      停止();
+    }
+  });
+
   it('超时那轮后台接着推完照样写进设置，下次启动按存盘位置直接用', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
     const 仓库 = 造仓库(临时目录(), '风源码');

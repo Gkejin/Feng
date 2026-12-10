@@ -133,6 +133,14 @@ function isDeadline(value) {
   return isRecord(value) && value.timedOut === true;
 }
 
+/**
+ * 仓库位置推断这一轮到点没等到（读视图超时、探目录到点、整体时限到点）：
+ * 回超时标记而不是空串，外层才分得清「超时」和「候选目录都不存在」，超时一律交后台补推。
+ */
+function 推断超时标记(时限) {
+  return { timedOut: true, step: '仓库位置推断', waitedMs: 时限 };
+}
+
 function textOf(values, key) {
   const value = values?.[key];
   return typeof value === 'string' ? value : '';
@@ -778,7 +786,8 @@ export default function apply(ctx, resources) {
         center == null ? '任务中心服务不可用' : '已取到',
       );
       await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
-      if (!还有时间()) return null;
+      // 到点回超时标记（不是 null）：null 是「真读到视图、候选目录都不存在」，超时那轮得交后台补推。
+      if (!还有时间()) return 推断超时标记(时限);
       const view =
         isRecord(center) && typeof center.view === 'function'
           ? await withDeadline(
@@ -789,13 +798,14 @@ export default function apply(ctx, resources) {
           : null;
       if (isDeadline(view)) {
         记仓库推断('读任务视图', false, `超时 ${view.waitedMs}ms，本轮不推`);
-        return null;
+        // 读视图超时和整体超时同一种处理：交回超时标记，外层照「超时」走后台补推。
+        return view;
       }
       if (view === null && center != null) 记仓库推断('读任务视图', false, 'view 不可用');
       const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
       记仓库推断('读任务视图', view !== null, `任务数 ${tasks.length}`);
       await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
-      if (!还有时间()) return null;
+      if (!还有时间()) return 推断超时标记(时限);
       // 先把 repoPath 去重记次数：任务中心约 2000 件，一样的路径只探一次目录。
       const counts = new Map();
       for (const task of tasks) {
@@ -822,12 +832,19 @@ export default function apply(ctx, resources) {
       return best;
     })();
     return withDeadline('仓库位置推断', 本轮, 时限).then(async (result) => {
-      if (isDeadline(result) || result === null || result === '') {
-        if (isDeadline(result)) {
+      // 超时（读视图超时、探目录到点、整体时限到点）和「候选目录确实都不存在」分开：
+      // 超时只说明这轮没等到，不能当成任务中心里没有仓库根，一律交后台补推。
+      const 超时 = isDeadline(result);
+      if (超时 || result === null || result === '') {
+        if (超时) {
+          const 超时步骤 = typeof result.step === 'string' ? result.step : '仓库位置推断';
+          const 等了多久 = typeof result.waitedMs === 'number' ? result.waitedMs : 时限;
           // 外层总时限抢先到时，内层「读任务视图」那行可能还没落盘，这里补一笔。
-          记仓库推断('读任务视图', false, `超时 ${result.waitedMs}ms，本轮不推`);
+          if (超时步骤 !== '读任务视图') {
+            记仓库推断('读任务视图', false, `超时 ${等了多久}ms，本轮不推`);
+          }
           // 超时那轮不丢：后台用宽裕时限接着推完，推出就写盘；同时只跑一份。
-          记仓库推断('推断结束', false, `整体超时 ${result.waitedMs}ms，后台接着推`);
+          记仓库推断('推断结束', false, `超时 ${超时步骤} ${等了多久}ms，后台接着推`);
           if (repoRootInferBackground === null) {
             repoRootInferBackground = (async () => {
               const found = await inferRepoRootUnbounded();
@@ -847,7 +864,7 @@ export default function apply(ctx, resources) {
               });
           }
         } else {
-          // 候选目录都不存在（没超时）：不后台重探，照旧下一轮搜索再推。
+          // 真读到视图、候选目录确实都不存在（没超时）：不后台重探，照旧下一轮搜索再推。
           记仓库推断('推断结束', false, '本轮没推出仓库位置，下次搜索再推');
         }
         repoRootInferFailedThisSearch = true;
