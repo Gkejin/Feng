@@ -390,6 +390,8 @@ export default function apply(ctx, resources) {
 
   /** 扫描图缓存：同一份目录 30 秒内只扫一次。 */
   let graphCache = null;
+  /** MCP 那张跨范围扫描图缓存：以前每搜一次都全量扫一遍所有范围，连着搜就白扫几十秒。 */
+  let mcpGraphCache = null;
   /** 同一张扫描图只算一次段落摘要，供按意思找建索引用。 */
   let passageKeysCache = new WeakMap();
   /** 在途搜索请求：卸载后不再写缓存。 */
@@ -864,6 +866,14 @@ export default function apply(ctx, resources) {
 
   /** 读原文要在所有配置范围里找节点：把各范围的扫描图并起来，同一路径只留一份。 */
   async function mcpGraph(directory) {
+    if (
+      !disposed &&
+      mcpGraphCache !== null &&
+      mcpGraphCache.directory === directory &&
+      Date.now() - mcpGraphCache.at < KNOWLEDGE_GRAPH_TTL_MS
+    ) {
+      return mcpGraphCache.graph;
+    }
     const { roots } = await knowledgeScope();
     const scanRoots = [
       ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
@@ -879,7 +889,22 @@ export default function apply(ctx, resources) {
         nodes.push({ ...node, id: `${index}:${node.id}` });
       }
     });
-    return { nodes, links: [] };
+    const graph = { nodes, links: [] };
+    if (!disposed) mcpGraphCache = { directory, at: Date.now(), graph };
+    return graph;
+  }
+
+  /** 只想给回包补一句「有几篇没进搜索」时用：有现成缓存就拿，绝不为了一句话现扫整张图。 */
+  async function mcpGraphIfCached(directory) {
+    if (
+      !disposed &&
+      mcpGraphCache !== null &&
+      mcpGraphCache.directory === directory &&
+      Date.now() - mcpGraphCache.at < KNOWLEDGE_GRAPH_TTL_MS
+    ) {
+      return mcpGraphCache.graph;
+    }
+    return null;
   }
 
   /** 一次搜索先走毫秒级 SQLite 字面加标题索引；命中太少或带 smart 时按需扩词重排，向量仍是选填。 */
@@ -1206,6 +1231,10 @@ export default function apply(ctx, resources) {
 
   /** 各家 AI 经任务那条线查知识库：搜索笔记、读原文，只读设置里的知识目录。 */
   function mcp(command) {
+    // 命令进插件的时刻：到搜索真正开始时这段是排队（设置、目录），整次时长到写日志为止。
+    const receivedAt = Date.now();
+    let queueMs = 0;
+    let graphMs = 0;
     // 搜索原始回包里的 timings（含超时步）留给日志用；MCP 回包只透出毫秒字段。
     let rawTimings = null;
     // 模型那半失败的具体原因也留给日志。
@@ -1216,8 +1245,15 @@ export default function apply(ctx, resources) {
         const value = values['knowledge.directory'];
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
-      graph: mcpGraph,
+      graph: async (directory) => {
+        const started = Date.now();
+        const graph = await mcpGraph(directory);
+        graphMs += Date.now() - started;
+        return graph;
+      },
+      graphIfCached: mcpGraphIfCached,
       search: async (directory, question, limit, filters, options) => {
+        queueMs = Date.now() - receivedAt;
         const found = await findPassages(
           directory,
           question,
@@ -1270,11 +1306,17 @@ export default function apply(ctx, resources) {
               .map((passage) => String(passage.file ?? ''))
               .filter((file) => file !== ''),
             // 各步耗时和超时步（步骤名、等了多久）随日志一起记下。
-            timings: isRecord(rawTimings)
-              ? rawTimings
-              : isRecord(result?.timings)
-                ? result.timings
-                : {},
+            // queuedMs=收到命令到开始搜索（含前面的排队），graphMs=扫图，totalMs=整次。
+            timings: {
+              ...(isRecord(rawTimings)
+                ? rawTimings
+                : isRecord(result?.timings)
+                  ? result.timings
+                  : {}),
+              queuedMs: queueMs,
+              graphMs,
+              totalMs: Date.now() - receivedAt,
+            },
             ...(typeof result?.note === 'string' && result.note !== ''
               ? { note: result.note }
               : {}),
@@ -1347,6 +1389,9 @@ export default function apply(ctx, resources) {
     if (graphCache !== null && Date.now() - graphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
       graphCache = null;
     }
+    if (mcpGraphCache !== null && Date.now() - mcpGraphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
+      mcpGraphCache = null;
+    }
   }, KNOWLEDGE_CACHE_SWEEP_MS);
 
   return () => {
@@ -1354,6 +1399,7 @@ export default function apply(ctx, resources) {
     disposed = true;
     globalThis.clearInterval(cacheTimer);
     graphCache = null;
+    mcpGraphCache = null;
     passageKeysCache = new WeakMap();
     // 卸载后不再建库：清掉节流时间和在途记录，之后进到搜索也直接返回。
     indexRefreshedAt = 0;

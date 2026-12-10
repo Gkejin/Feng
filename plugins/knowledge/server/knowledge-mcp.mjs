@@ -58,8 +58,15 @@ export async function handleKnowledgeMcp(command, deps) {
       smart: command.smart === true,
     });
     let passages = found.passages ?? [];
-    const graph = await deps.graph(directory);
-    if (Object.keys(filters).length > 0) {
+    // 整张跨范围扫描图只为带筛选的重找和「有几篇没进搜索」那句话服务。
+    // 没有筛选时先用缓存的那张（没有就不扫），别为一句提示每次全量扫几十秒。
+    const hasFilters = Object.keys(filters).length > 0;
+    const graph = hasFilters
+      ? await deps.graph(directory)
+      : await (typeof deps.graphIfCached === 'function'
+          ? deps.graphIfCached(directory)
+          : Promise.resolve(null));
+    if (hasFilters && graph !== null) {
       // 在线那半先合并再截断；筛选要回到整张图按词重找，别把被截掉的命中漏掉。
       const keyword = searchPassages(command.question, { graph, limit: 20, ...filters });
       passages = mergeKnowledgePassages([passages, keyword], filters).slice(0, limit);
@@ -68,7 +75,7 @@ export async function handleKnowledgeMcp(command, deps) {
       typeof found.mode === 'string' && found.mode !== ''
         ? modeLabel(found.mode)
         : modeOf(found.semantic);
-    const skipped = graph.skipped;
+    const skipped = graph?.skipped;
     if (skipped && skipped.count > 0) {
       mode += `；有 ${skipped.count} 篇没进搜索：${skipped.reasons.join('、')}`;
     }
