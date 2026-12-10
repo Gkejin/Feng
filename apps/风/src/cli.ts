@@ -126,6 +126,12 @@ const FENG_VERSION = (
   }
 ).version;
 
+/**
+ * 风自己的思考档：当前固定 off。模型定义要和它保持一致——pi-ai 只有在 model.reasoning 为真
+ * 时才按思考档写思考开关，把 reasoning 写死 false 会让请求里不带任何开关，开不开全看网关默认。
+ */
+const FENG_THINKING_LEVEL = 'off' as const;
+
 export interface Settings {
   模型: {
     服务: string;
@@ -1092,7 +1098,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     provider: settings.模型.服务,
     baseUrl: settings.模型.地址,
     input: ['text', 'image'],
-    reasoning: false,
+    // anthropic-messages 关思考时也要写明 thinking:{type:"disabled"}（pi-ai 只在 model.reasoning
+    // 为真时才发这个字段）；openai 系接口在 reasoning 为真时会按 thinkingFormat 多发
+    // enable_thinking / thinking / reasoning 等字段，行为会变，所以这里只给 anthropic-messages 声明。
+    reasoning: settings.模型.接口 === 'anthropic-messages',
+    ...(FENG_THINKING_LEVEL !== 'off' && settings.模型.接口 === 'anthropic-messages'
+      ? { compat: { allowEmptySignature: true } }
+      : {}),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     // 只是带给模型定义的窗口（请求的 max_tokens 按它夹，pi 原有的做法，这里不动）；
     // 压缩不再看它，缺这一项按 0 处理，等于不声明窗口，也不报错。
@@ -1772,7 +1784,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       // 续接时 messages 以系统消息开头，agent-core 不会拿这里的值去换。
       systemPrompt: loadedPrompt?.text ?? '',
       model,
-      thinkingLevel: 'off',
+      thinkingLevel: FENG_THINKING_LEVEL,
       tools,
       messages,
     },
@@ -2000,6 +2012,26 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       agent.state.messages = all.slice(0, -1);
       sessionWriter.sync(agent.state.messages);
     }
+  };
+
+  /** 会话最后一条用户消息是不是这句催促：连着空回时不连排两条同文用户消息。 */
+  const lastUserTextIs = (text: string): boolean => {
+    const messages = agent.state.messages;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.role !== 'user') continue;
+      const content = (message as { content?: unknown }).content;
+      if (!Array.isArray(content)) return false;
+      const parts: string[] = [];
+      for (const part of content) {
+        if (typeof part !== 'object' || part === null) continue;
+        const record = part as Record<string, unknown>;
+        if (record['type'] === 'text' && typeof record['text'] === 'string')
+          parts.push(record['text']);
+      }
+      return parts.join('\n') === text;
+    }
+    return false;
   };
 
   /** 空回复重试和催促都用满才停：记下「是因为空回催满才停」和最后一条空回的模型名，收尾照中断放回队里。 */
@@ -2720,7 +2752,24 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       );
       if (action.reason === 'empty-reply') removeTrailingEmptyReply();
       if (nudgeBackoffMs > 0) await sleepFn(nudgeBackoffMs);
-      await promptAgent(nudgeText);
+      if (
+        typeof nudgeText === 'string' &&
+        action.reason === 'empty-reply' &&
+        lastUserTextIs(nudgeText)
+      ) {
+        // 上一条同文催促已经连在末尾：再追加一条只会让历史里排两条一样的催促，模型并不会
+        // 因为重复催促多回一句。去掉空回后末尾正好是那条催促，续跑沿用原句即可。
+        log(
+          JSON.stringify({
+            type: 'nudge_skip',
+            reason: '上一条已是同一句催促，不再追加',
+            催促: nudgeText,
+          }),
+        );
+        await promptAgent();
+      } else {
+        await promptAgent(nudgeText);
+      }
     }
     await settleTask();
   } catch (error) {
