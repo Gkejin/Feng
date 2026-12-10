@@ -643,11 +643,11 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/user-extensions.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "2300d4edf8624430",
-      "coreFingerprint": "dc93d40134937138",
-      "at": "2026-12-10T11:49:53.908Z",
-      "commit": "184b977ed890"
+      "result": "过",
+      "ownFingerprint": "5342cdf9c7529b73",
+      "coreFingerprint": "45ca546b8ae6dd0c",
+      "at": "2026-12-10T12:05:32.095Z",
+      "commit": "2dbcadd8c6ce"
     },
     "tests/e2e/visual.spec.ts": {
       "result": "没过",
