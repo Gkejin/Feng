@@ -4,6 +4,7 @@
  * 已结束的件按页给摘要，单件按编号给全字段，回执只放在 results[requestId] 里。
  */
 import { describe, expect, it } from 'vitest';
+import { isTaskMcpCommand } from '@feng/contracts';
 import { createMcpServer } from './core.mjs';
 
 /** 一条回包：只带任务中心那一截状态。 */
@@ -77,8 +78,13 @@ function fakeBoard({ finished = 3000 } = {}) {
   const lookups = [];
   const sendCommand = async (command) => {
     const payload = command?.payload ?? {};
+    // 取件的命令借 op: 'state' 这条只读通道过管道，action 仍是 lookup：先按 action 认。
+    // 管道那一头会先校验这条命令，过不了当场回失败、到不了插件：这里照管道的规矩先查一遍。
+    if (payload.action === 'lookup' && !isTaskMcpCommand({ ...command, type: 'plugin:event' })) {
+      throw new Error('管道会拒这条取件命令');
+    }
     // query_task 发的是 op: 'state' 的只读快照，没有 action。
-    if (payload.op === 'state' || payload.action === 'state') {
+    if (payload.action !== 'lookup' && (payload.op === 'state' || payload.action === 'state')) {
       // 在线广播：只有未结束的件 + finishedTotal，已结束的件一件都不带。
       return stateReply({
         tasks: active,
@@ -297,7 +303,8 @@ describe('任务中心查已结束的件', () => {
     const active = tasks.filter((task) => task.status === 'open');
     const sendCommand = async (command) => {
       const payload = command?.payload ?? {};
-      if (payload.op === 'state' || payload.action === 'state') {
+      // 取件的命令借 op: 'state' 这条只读通道过管道，action 仍是 lookup：先按 action 认。
+      if (payload.action !== 'lookup' && (payload.op === 'state' || payload.action === 'state')) {
         return stateReply({
           tasks: active,
           finishedTotal: 3,

@@ -1357,15 +1357,19 @@ async function boardOutcome(reply, taskId, lookUp = null) {
 /**
  * lookup 命令的请求编号自己排：取一件、一批已结束的件，或按页取整张板的摘要。
  * 广播里只有未结束的件，这几样都得单独问任务中心一次，回执按 requestId 认。
+ * 管道只放行 op=state 和写动作白名单里的几条，center 的只读动作 lookup 不在白名单里
+ * （发 op=center 会被管道当场拒成 bad-actor）：取件借 op=state 这条只读通道过管道，
+ * action 照写 lookup，任务中心按 action 分派（见 plugins/task-board/server/index.mjs）。
+ * 同时带上 actor：任务中心算回执要看是谁在查，缺了它插件那头也认不出这次是谁的。
  */
-function lookupRequestOf(input) {
+function lookupRequestOf(input, actor) {
   const requestId = `mcp-lookup-${randomUUID()}`;
   return {
     requestId,
     command: {
       pluginId: 'task-board',
       event: 'task-board/command',
-      payload: { op: 'center', action: 'lookup', input, requestId },
+      payload: { op: 'state', action: 'lookup', actor, input, requestId },
     },
   };
 }
@@ -1433,7 +1437,7 @@ export function createMcpServer(options = {}) {
   /** 按编号一次取几件的全量字段：已结束的件不在广播里，查过去的活、detail=full 补正文都走这条。 */
   async function lookUpMany(taskIds) {
     if (taskIds.length === 0) return new Map();
-    const { requestId, command } = lookupRequestOf({ taskIds });
+    const { requestId, command } = lookupRequestOf({ taskIds }, actor);
     try {
       const { result } = centerResultOf(await sendCommand(command), requestId);
       const tasks = Array.isArray(result?.tasks) ? result.tasks : [];
@@ -1457,7 +1461,7 @@ export function createMcpServer(options = {}) {
    * 这时标 paged: false，交给调用方照旧在本地筛、本地切页，新旧两版服务端都能用。
    */
   async function lookedUpPage(input) {
-    const { requestId, command } = lookupRequestOf(input);
+    const { requestId, command } = lookupRequestOf(input, actor);
     try {
       const { result } = centerResultOf(await sendCommand(command), requestId);
       if (!isRecord(result) || result['ok'] !== true) return null;

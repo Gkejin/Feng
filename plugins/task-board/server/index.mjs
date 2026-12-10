@@ -36,6 +36,11 @@ const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 const KNOWLEDGE_SERVICE = 'knowledge:service';
 /** 看门狗连着两次到点之间至少隔这么久：判过一轮没改成、库也没变时别空转。 */
 const WATCH_FLOOR_MS = 1_000;
+/**
+ * 只读取件这几样动作管道不放行（白名单里只有 op=state 和几个写动作）：MCP 借 op=state
+ * 这条只读通道进来，这里照 op=center 那条路分派，回执仍按 requestId 放进 results 槽。
+ */
+const READ_ONLY_CENTER_ACTIONS = new Set(['lookup', 'finishedPage', 'report']);
 /** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
 const MAX_FINISHED_PAGE_SIZE = 200;
 /** 回执按请求编号留最近几条：回执只在这一阵并发里认领用，不必长留（和直写桥同一个上限）。 */
@@ -662,6 +667,9 @@ export default async function apply(ctx, resources) {
       } else if (op === 'state') {
         // 只读快照：先重读一次库，直写桥刚写进去的领取当场就看得见（不再靠定时轮询）。
         center.reload();
+        // 带只读取件动作的（lookup / finishedPage / report）照 center 那条路算回执，
+        // 下面照发一次状态，回执随 results 槽回给发命令的一方。
+        if (READ_ONLY_CENTER_ACTIONS.has(str(record['action']))) centerCommand(record);
       } else if (op === 'center') {
         centerCommand(record);
       } else if (op === 'queue') {
