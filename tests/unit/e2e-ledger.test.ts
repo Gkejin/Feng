@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { SMOKE_E2E } from '../../scripts/affected-checks.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,7 @@ import {
   queryLedger,
   smokePassed,
   readLedger,
+  record,
   recordManual,
   resultsFromReport,
   runChuKa,
@@ -753,5 +755,82 @@ describe('共用代码指纹与冒烟组兜底', () => {
     const md = summaryMarkdown(ledger, split, { smokePassed: true });
     expect(md).not.toContain('过过');
     expect(md).toContain('| 过（代码没变） |');
+  });
+});
+
+describe('账本读盘出错不冲掉历史', () => {
+  const entry = () => ({ result: '过' as const, at: '2026-12-10T00:00:00.000Z', commit: 'abc' });
+  const ledgerPath = (dir: string) => join(dir, 'docs/测试状态/账本.json');
+  const pendingPath = (dir: string) => join(dir, '.cache/测过账本-待补记.json');
+
+  it('账本是半截 JSON：record 抛错、账本原样不动，这次结果进待补记，修好后并回去', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      mkdirSync(join(dir, 'docs/测试状态'), { recursive: true });
+      const broken = '{"specs": {"tests/e2e/a.spec.ts": ';
+      writeFileSync(ledgerPath(dir), broken, 'utf8');
+      expect(() => record(dir, { 'tests/e2e/b.spec.ts': entry() })).toThrow(/读不到账本/);
+      expect(readFileSync(ledgerPath(dir), 'utf8')).toBe(broken);
+      const pending = JSON.parse(readFileSync(pendingPath(dir), 'utf8')) as Record<string, unknown>;
+      const pendingSpecs = pending['specs'] as Record<string, unknown>;
+      expect(pendingSpecs).toBeTypeOf('object');
+      expect(Object.keys(pendingSpecs)).toEqual(['tests/e2e/b.spec.ts']);
+      writeFileSync(
+        ledgerPath(dir),
+        JSON.stringify({ specs: { 'tests/e2e/a.spec.ts': entry() }, manual: {} }),
+        'utf8',
+      );
+      record(dir, { 'tests/e2e/c.spec.ts': entry() });
+      expect(Object.keys(readLedger(dir).specs).sort()).toEqual([
+        'tests/e2e/a.spec.ts',
+        'tests/e2e/b.spec.ts',
+        'tests/e2e/c.spec.ts',
+      ]);
+      expect(existsSync(pendingPath(dir))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('账本文件不存在：record 照常新建，换会话能读回', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      expect(existsSync(ledgerPath(dir))).toBe(false);
+      record(dir, { 'tests/e2e/new.spec.ts': entry() });
+      const ledger = readLedger(dir);
+      expect(ledger.specs['tests/e2e/new.spec.ts']).toEqual(entry());
+      expect(ledger.manual).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('两个进程同时记账：两条都在，谁也不盖谁', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      const scriptUrl = new URL('../../scripts/e2e-ledger.mjs', import.meta.url).href;
+      const note = (spec: string) => {
+        const results = { [spec]: entry() };
+        const code =
+          `import(${JSON.stringify(scriptUrl)})` +
+          `.then(m => m.record(${JSON.stringify(dir)}, ${JSON.stringify(results)}))` +
+          '.then(() => process.exit(0))' +
+          '.catch(e => { console.error(e.message || e); process.exit(1); })';
+        return new Promise<void>((resolve, reject) => {
+          const child = spawn(process.execPath, ['-e', code], { windowsHide: true });
+          child.on('error', reject);
+          child.on('exit', (code) =>
+            code === 0 ? resolve() : reject(new Error(`子进程退出 ${code}`)),
+          );
+        });
+      };
+      await Promise.all([note('tests/e2e/p1.spec.ts'), note('tests/e2e/p2.spec.ts')]);
+      expect(Object.keys(readLedger(dir).specs).sort()).toEqual([
+        'tests/e2e/p1.spec.ts',
+        'tests/e2e/p2.spec.ts',
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

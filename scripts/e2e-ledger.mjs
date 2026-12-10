@@ -31,10 +31,11 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf, readDeclarations } from './affected-checks.mjs';
 
@@ -44,7 +45,129 @@ const LEDGER_FILE = `${LEDGER_DIR}/账本.json`;
 const FEATURE_FILE = `${LEDGER_DIR}/功能清单.json`;
 const SUMMARY_FILE = `${LEDGER_DIR}/测试状态.md`;
 const LOCK_FILE = '.cache/测过账本.lock';
+const PENDING_FILE = '.cache/测过账本-待补记.json';
 const ALL = '全部';
+const RETRY_TIMES = 3;
+const RETRY_MS = 200;
+const TRANSIENT_CODES = new Set(['UNKNOWN', 'EBUSY', 'EPERM', 'EACCES']);
+
+/** Windows 上杀毒、索引会临时占住文件；写一半的 JSON 解析不过也值得等一下再读。 */
+function isTransient(error) {
+  return TRANSIENT_CODES.has(error?.code) || error instanceof SyntaxError;
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function retrySync(action, shouldRetry = isTransient, backoff = false) {
+  let delay = RETRY_MS;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return action();
+    } catch (error) {
+      if (attempt >= RETRY_TIMES || !shouldRetry(error)) throw error;
+      sleepSync(delay);
+      if (backoff) delay *= 2;
+    }
+  }
+}
+
+function retryError(path, action, error) {
+  return new Error(
+    action +
+      ' ' +
+      path +
+      '（已重试 ' +
+      RETRY_TIMES +
+      ' 次）：' +
+      (error instanceof Error ? error.message : String(error)),
+    { cause: error },
+  );
+}
+
+/** 同目录临时文件写完再换名：换名被占用就退避重试，绝不留下半截账本或汇总页。 */
+function atomicWriteFileSync(target, content, encoding) {
+  const dir = dirname(target);
+  mkdirSync(dir, { recursive: true });
+  const temp = join(dir, '.' + basename(target) + '.' + process.pid + '.' + Date.now() + '.tmp');
+  try {
+    retrySync(() => writeFileSync(temp, content, encoding), isTransient, true);
+    retrySync(() => renameSync(temp, target), isTransient, true);
+  } catch (error) {
+    throw retryError(target, '写不到', error);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function pendingPath(root) {
+  return join(root, PENDING_FILE);
+}
+
+/** 写盘失败那次的结果先留在 .cache；下次记账并进账本、写盘成功后再清掉。 */
+function appendPending(root, patch) {
+  const path = pendingPath(root);
+  let current = { specs: {}, manual: {} };
+  if (existsSync(path)) {
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        current = { specs: parsed.specs ?? {}, manual: parsed.manual ?? {} };
+      }
+    } catch {
+      // 待补记自己坏了就重写一份，主账本优先
+    }
+  }
+  const { ledger } = mergeLedgerEntries(current, patch);
+  atomicWriteFileSync(path, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
+}
+
+function applyPending(root, ledger) {
+  const path = pendingPath(root);
+  if (!existsSync(path)) return;
+  let pending;
+  try {
+    pending = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return;
+  }
+  if (!pending || typeof pending !== 'object' || Array.isArray(pending)) return;
+  const { ledger: merged } = mergeLedgerEntries(ledger, pending);
+  ledger.specs = merged.specs;
+  ledger.manual = merged.manual;
+}
+
+function clearPending(root) {
+  rmSync(pendingPath(root), { force: true });
+}
+
+function hasPending(root) {
+  return existsSync(pendingPath(root));
+}
+
+function writeLedgerFile(root, ledger) {
+  atomicWriteFileSync(join(root, LEDGER_FILE), JSON.stringify(ledger, null, 2) + '\n', 'utf8');
+}
+
+/** 待补记写好了就把原错连同一句说明抛出去，调用方不会误以为这次记上了。 */
+function failedWithPending(root, patch, error) {
+  try {
+    appendPending(root, patch);
+  } catch (pendingError) {
+    throw new Error(
+      error.message +
+        '；这次结果也没能写进 ' +
+        PENDING_FILE +
+        '：' +
+        (pendingError instanceof Error ? pendingError.message : String(pendingError)),
+      { cause: pendingError },
+    );
+  }
+  throw new Error(error.message + '；这次结果已写进 ' + PENDING_FILE + '，下次记账会并进去', {
+    cause: error,
+  });
+}
 
 /** 仓库里每个文件已提交的内容哈希：取 HEAD 的树，工作区/暂存区没提交的改动都不算。 */
 export function fileHashes(root = ROOT) {
@@ -177,21 +300,26 @@ export function smokePassed(split, ledger) {
 }
 
 export function readLedger(root = ROOT) {
+  const path = join(root, LEDGER_FILE);
+  let parsed;
   try {
-    const parsed = JSON.parse(readFileSync(join(root, LEDGER_FILE), 'utf8'));
-    if (!parsed || typeof parsed !== 'object') return { specs: {}, manual: {} };
-    const specs =
-      parsed.specs && typeof parsed.specs === 'object' && !Array.isArray(parsed.specs)
-        ? parsed.specs
-        : {};
-    const manual =
-      parsed.manual && typeof parsed.manual === 'object' && !Array.isArray(parsed.manual)
-        ? parsed.manual
-        : {};
-    return { ...parsed, specs, manual };
-  } catch {
-    return { specs: {}, manual: {} };
+    // 读和解析一起重试：读到半截时等一会儿再读，文件可能已经完整。
+    parsed = retrySync(() => JSON.parse(readFileSync(path, 'utf8')));
+  } catch (error) {
+    // 只有文件真的不存在才算空账本；占用、权限、坏 JSON 都抛错，不让接着写盘冲掉历史。
+    if (error?.code === 'ENOENT') return { specs: {}, manual: {} };
+    throw retryError(path, '读不到账本', error);
   }
+  if (!parsed || typeof parsed !== 'object') return { specs: {}, manual: {} };
+  const specs =
+    parsed.specs && typeof parsed.specs === 'object' && !Array.isArray(parsed.specs)
+      ? parsed.specs
+      : {};
+  const manual =
+    parsed.manual && typeof parsed.manual === 'object' && !Array.isArray(parsed.manual)
+      ? parsed.manual
+      : {};
+  return { ...parsed, specs, manual };
 }
 
 /** 功能清单：每条 {功能, 入口, 端到端:[spec 文件名], 手测:[编号]}；顶层数组或对象的 .功能 都认。 */
@@ -228,10 +356,20 @@ export function pendingManual(prints, ledger) {
 /** 记一条手测（别的分片同时在记也不会互相盖掉）。 */
 export function recordManual(root, id, entry) {
   withLock(root, () => {
-    const ledger = readLedger(root);
+    let ledger;
+    try {
+      ledger = readLedger(root);
+    } catch (error) {
+      failedWithPending(root, { manual: { [id]: entry } }, error);
+    }
+    applyPending(root, ledger);
     ledger.manual[id] = entry;
-    mkdirSync(join(root, LEDGER_DIR), { recursive: true });
-    writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+    try {
+      writeLedgerFile(root, ledger);
+    } catch (error) {
+      failedWithPending(root, { manual: { [id]: entry } }, error);
+    }
+    clearPending(root);
   });
 }
 
@@ -394,10 +532,20 @@ function withLock(root, fn) {
 /** 把一次跑的结果并进账本（别的分片同时在记也不会互相盖掉）。 */
 export function record(root, results) {
   withLock(root, () => {
-    const ledger = readLedger(root);
+    let ledger;
+    try {
+      ledger = readLedger(root);
+    } catch (error) {
+      failedWithPending(root, { specs: results }, error);
+    }
+    applyPending(root, ledger);
     for (const [spec, entry] of Object.entries(results)) ledger.specs[spec] = entry;
-    mkdirSync(join(root, LEDGER_DIR), { recursive: true });
-    writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+    try {
+      writeLedgerFile(root, ledger);
+    } catch (error) {
+      failedWithPending(root, { specs: results }, error);
+    }
+    clearPending(root);
   });
 }
 
@@ -522,7 +670,7 @@ function writeSummary(root, prints) {
   withLock(root, () => {
     mkdirSync(join(root, LEDGER_DIR), { recursive: true });
     const ledger = readLedger(root);
-    writeFileSync(
+    atomicWriteFileSync(
       join(root, SUMMARY_FILE),
       summaryMarkdown(ledger, prints, {
         manualPrints: manualFingerprints(fileHashes(root), ledger.manual),
@@ -855,13 +1003,18 @@ async function main() {
       throw new Error(`另一份账本 ${otherPath} 不是合法的账本 JSON：缺 specs 对象`);
     }
     const { ledger, merged } = mergeLedgerEntries(readLedger(root), other);
-    if (merged.length === 0) {
+    if (merged.length === 0 && !hasPending(root)) {
       console.log('没有要并的');
       return;
     }
     withLock(root, () => {
-      mkdirSync(join(root, LEDGER_DIR), { recursive: true });
-      writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+      applyPending(root, ledger);
+      try {
+        writeLedgerFile(root, ledger);
+      } catch (error) {
+        failedWithPending(root, { specs: ledger.specs, manual: ledger.manual }, error);
+      }
+      clearPending(root);
     });
     writeSummary(root, currentPrints(root));
     console.log(`并入 ${merged.length} 条：${merged.join('、')}`);
