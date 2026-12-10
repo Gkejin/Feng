@@ -26,6 +26,9 @@ export type ImageFlowNode = Node<ImageNodeData, 'image'>;
 /** 新放进来的图默认宽 320，高按原图比例。 */
 export const IMAGE_NODE_WIDTH = 320;
 
+/** 撤销不存历史：悬停说清只在这次有效、要回原图去哪儿。 */
+export const UNDO_HINT = '撤销只在这次打开画布时有效；要回到原图，点裁剪里的「还原原图」';
+
 /** 每块图片的裁剪历史，「撤销」一步步往回退；关掉画布就清空，不进画布文件。 */
 const history = new Map<string, Crop[]>();
 
@@ -79,7 +82,13 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
           <button type="button" className="btn" onClick={() => setCropping(true)}>
             裁剪
           </button>
-          <button type="button" className="btn" onClick={undo} disabled={steps === 0}>
+          <button
+            type="button"
+            className="btn"
+            onClick={undo}
+            disabled={steps === 0}
+            title={UNDO_HINT}
+          >
             撤销
           </button>
         </div>

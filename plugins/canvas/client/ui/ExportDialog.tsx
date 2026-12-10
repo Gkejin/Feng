@@ -3,7 +3,7 @@
  * 图在界面里按裁剪框和倍率画好，后端请外壳弹选文件夹并写盘；文字块这一版不导出。
  */
 import { Dialog, messageOf, type PluginHost } from '@host';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ask } from './api';
 import { FORMATS, SCALES, fileNameFor, renderImage, safeStem, type ExportFormat } from './export';
 import type { ImageFlowNode } from './ImageNode';
@@ -58,6 +58,32 @@ export function exportFailureText(raw: unknown): string {
     : `没导出：${reason}。再点一次「选文件夹并导出」试试`;
 }
 
+/**
+ * 外壳回的 written 只有文件名（canvas-export.ts 写进 folder 下的那个名字）：拼回完整路径，
+ * 「在文件夹中显示」「发回群聊」都要完整路径。分隔符跟着文件夹路径走。
+ */
+export function exportedPath(folder: string, name: string): string {
+  if (/^(?:[A-Za-z]:[\\/]|\\\\|\/)/u.test(name)) return name;
+  const sep = folder.includes('\\') ? '\\' : '/';
+  return folder.endsWith(sep) ? `${folder}${name}` : `${folder}${sep}${name}`;
+}
+
+/** 复制到剪贴板只收一张：多张时按钮灰着，悬停说这一句。 */
+export const COPY_ONE_ONLY = '一次只能复制一张，多张请导出到文件夹';
+
+/** 复制按钮能不能点、悬停写什么：只导一张时能点。 */
+export function copyState(count: number): { readonly enabled: boolean; readonly title?: string } {
+  if (count === 1) return { enabled: true };
+  return count === 0 ? { enabled: false } : { enabled: false, title: COPY_ONE_ONLY };
+}
+
+/** base64 的 PNG 放进系统剪贴板。 */
+async function copyPng(base64: string): Promise<void> {
+  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  const blob = new Blob([bytes], { type: 'image/png' });
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+}
+
 export function ExportDialog({
   host,
   name,
@@ -79,11 +105,38 @@ export function ExportDialog({
   const [stem, setStem] = useState(name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  // 「已复制」停 1.5 秒再变回来。
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
 
   const picked = scope === 'selected' ? selected : images;
   const ext = FORMATS.find((item) => item.id === format)?.ext ?? 'png';
   const first = picked.length === 0 ? '' : fileNameFor(stem, 0, picked.length, ext);
   const last = picked.length < 2 ? '' : fileNameFor(stem, picked.length - 1, picked.length, ext);
+
+  // 只导一张时：照当前倍率画好，以 PNG 放进剪贴板（剪贴板只认 PNG，选了 JPG、WebP 也按 PNG 放）。
+  const copy = async (): Promise<void> => {
+    const node = picked[0];
+    if (picked.length !== 1 || node === undefined || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const url = await readUrl(node.data.src);
+      const drawn = await renderImage(url, node.data.crop, scale, 'png');
+      await copyPng(drawn.base64);
+      setCopied(true);
+    } catch (caught: unknown) {
+      host.log.error('复制图片没成', caught);
+      setError('复制到剪贴板没成，再试一次；还是不行就导出到文件夹');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copyable = copyState(picked.length);
 
   const run = async (): Promise<void> => {
     if (picked.length === 0 || busy) return;
@@ -116,7 +169,9 @@ export function ExportDialog({
         clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');
       const written = Array.isArray(reply.fields['written'])
-        ? reply.fields['written'].filter((item): item is string => typeof item === 'string')
+        ? reply.fields['written']
+            .filter((item): item is string => typeof item === 'string')
+            .map((item) => exportedPath(folder, item))
         : [];
       const count = files.length - failed;
       const rest = notes.join('，');
@@ -224,6 +279,15 @@ export function ExportDialog({
             <div className="dialog-actions">
               <button type="button" className="btn" disabled={busy} onClick={() => onClose(null)}>
                 取消
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || !copyable.enabled}
+                title={copyable.title}
+                onClick={() => void copy()}
+              >
+                {copied ? '已复制' : '复制到剪贴板'}
               </button>
               <button
                 type="submit"
