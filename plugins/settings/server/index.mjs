@@ -79,11 +79,14 @@ export const SETTING_GROUPS = [
 
 // 这几项由设置页的专门界面管，不进通用表单：成员的并发上限与休息只认派活配置.json，
 // concurrency.marvis 只给 Marvis 插件当兜底上限；实时改设计读写 theme.overrides；
-// 数据文件夹插件的开关列在「插件」里，自己的主题在「外观」里选。
+// sidebar.pluginOrder 由左栏插件入口拖动排序时写；plugins.disabled 和 plugins.userApproved
+// 是插件中心开关、数据文件夹插件开关的存值，列在「插件」里；自己的主题在「外观」里选。
 const HIDDEN_KEYS = new Set([
   'concurrency.marvis',
   'recovery.dismissedRestoreAt',
   'theme.overrides',
+  'sidebar.pluginOrder',
+  'plugins.disabled',
   'plugins.userApproved',
   'theme.custom',
 ]);

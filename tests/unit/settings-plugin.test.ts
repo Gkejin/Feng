@@ -42,6 +42,12 @@ describe('设置插件声明', () => {
       const schema = group.schema as { properties?: Record<string, unknown> };
       expect(Object.keys(schema.properties ?? {}).length).toBeLessThanOrEqual(5);
     }
+    const general = view.groups.find((group) => group.id === 'general');
+    const generalSchema = general?.schema as { properties?: Record<string, unknown> };
+    expect(Object.keys(generalSchema.properties ?? {})).not.toContain('sidebar.pluginOrder');
+    expect(Object.keys(generalSchema.properties ?? {})).not.toContain('plugins.disabled');
+    expect(view.index.map((entry) => entry.id)).not.toContain('sidebar.pluginOrder');
+    expect(view.index.map((entry) => entry.id)).not.toContain('plugins.disabled');
     expect(view.index.map((entry) => entry.id)).toContain('reading.fontSize');
     expect(view.index).toContainEqual({
       id: 'reading.fontSize',
