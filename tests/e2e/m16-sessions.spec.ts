@@ -20,7 +20,9 @@ interface SessionProbe {
 
 interface GroupsStateProbe {
   readonly sessions: readonly SessionProbe[];
-  readonly messages: readonly MessageProbe[];
+  /** 状态事件只带这个会话（sessionId）的最新一页消息，不再整份推。 */
+  readonly sessionId?: string;
+  readonly page?: { readonly messages: readonly MessageProbe[] };
   readonly fork?: { readonly id: string } | null;
   readonly sideQuestion?: { readonly sessionId: string; readonly messageCount: number };
   readonly export?: { readonly requestId: string; readonly markdown: string };
@@ -52,6 +54,20 @@ function latestState(debug: DebugState | undefined): GroupsStateProbe | undefine
   return debug?.groupStates.at(-1);
 }
 
+/** 点名要这个会话的状态，读它带的最新一页正文（不到一页就是全部）。 */
+async function messageTexts(
+  electronApp: ElectronApplication,
+  page: Page,
+  sessionId: string,
+): Promise<readonly string[] | undefined> {
+  await groups(page, 'listMessages', { sessionId });
+  const state = (await readDebug(electronApp))?.groupStates
+    .slice()
+    .reverse()
+    .find((item) => item.sessionId === sessionId);
+  return state?.page?.messages.map((item) => item.text);
+}
+
 test('M16 后端：侧边提问不改主时间线、消息分叉互不影响、导出 Markdown 可读', async () => {
   const { electronApp, page } = await launchApp();
   try {
@@ -64,15 +80,17 @@ test('M16 后端：侧边提问不改主时间线、消息分叉互不影响、�
       await groups(page, 'message', { id, sessionId: 's-main', text, memberId: '甲', at: 1000 });
     }
     await expect
-      .poll(async () => latestState(await readDebug(electronApp))?.messages.length)
-      .toBe(2);
+      .poll(() => messageTexts(electronApp, page, 's-main'))
+      .toEqual(['第一条', '第二条']);
 
-    const beforeSide = latestState(await readDebug(electronApp))?.messages.length;
+    const beforeSide = 2;
     await groups(page, 'sideQuestion', { sessionId: 's-main', question: '顺口一问' });
     await expect
       .poll(async () => latestState(await readDebug(electronApp))?.sideQuestion?.messageCount)
       .toBe(beforeSide);
-    expect(latestState(await readDebug(electronApp))?.messages.length).toBe(beforeSide);
+    await expect
+      .poll(async () => (await messageTexts(electronApp, page, 's-main'))?.length)
+      .toBe(beforeSide);
     await groups(page, 'closeSideQuestion', { sessionId: 's-main' });
 
     await groups(page, 'forkSession', {
@@ -90,17 +108,11 @@ test('M16 后端：侧边提问不改主时间线、消息分叉互不影响、�
     await groups(page, 'message', { id: 'm-main-3', sessionId: 's-main', text: '主会话新话' });
     await groups(page, 'message', { id: 'm-fork-3', sessionId: forkId, text: '分叉新话' });
 
-    await groups(page, 'listMessages', { sessionId: 's-main' });
     await expect
-      .poll(async () =>
-        latestState(await readDebug(electronApp))?.messages.map((item) => item.text),
-      )
+      .poll(() => messageTexts(electronApp, page, 's-main'))
       .toEqual(['第一条', '第二条', '主会话新话']);
-    await groups(page, 'listMessages', { sessionId: forkId });
     await expect
-      .poll(async () =>
-        latestState(await readDebug(electronApp))?.messages.map((item) => item.text),
-      )
+      .poll(() => messageTexts(electronApp, page, forkId))
       .toEqual(['第一条', '第二条', '分叉新话']);
 
     // 群后端只拼正文、按请求编号交回；存到哪由你在另存为里选，文件由窗口壳写。

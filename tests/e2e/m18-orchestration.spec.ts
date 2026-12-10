@@ -26,6 +26,8 @@ interface GroupsStateProbe {
     readonly roster?: readonly GroupRosterProbe[];
   }[];
   readonly page?: { readonly messages: readonly { readonly text: string }[] };
+  /** 这份状态带的是哪个会话的那一页。 */
+  readonly sessionId?: string;
 }
 
 interface DebugState {
@@ -135,6 +137,9 @@ test('M18 后端：@idle 组播只叫到空闲的假成员', async () => {
       .poll(async () => latestRoster(await readDebug(electronApp)).map((member) => member.status))
       .toEqual(['idle', 'busy']);
 
+    // 群后端只往已建好的会话里写（没建的回「会话不存在」，不造孤儿消息）：先在这个群里开好会话。
+    await groups(page, 'switchGroup', { groupId: 'm18-group' });
+    await groups(page, 'createSession', { id: 'm18-group-session', appTitle: 'M18 组播' });
     await dispatch(page, 'groupMessage', {
       groupId: 'm18-group',
       sessionId: 'm18-group-session',
@@ -148,12 +153,18 @@ test('M18 后端：@idle 组播只叫到空闲的假成员', async () => {
 
     const debug = await readDebug(electronApp);
     expect(debug?.acpEvents.length ?? 0).toBeGreaterThan(0);
-    const messageTexts =
-      debug?.groupStates.flatMap(
-        (state) => state.page?.messages.map((message) => message.text) ?? [],
-      ) ?? [];
-    expect(messageTexts).toContain('请检查 M18 点名');
-    expect(messageTexts.some((text) => text.includes('@idle'))).toBe(false);
+    // 群里记下的那句去掉了 @idle：要这个会话的整份消息看（状态事件只带最近会话的最新一页，
+    // 成员回话一多，早先那几份状态就被挤出调试记录了）。成员回话里会原样带回派活卡，只看用户那句。
+    const listed = async (): Promise<readonly string[]> => {
+      await groups(page, 'listMessages', { sessionId: 'm18-group-session' });
+      const state = (await readDebug(electronApp))?.groupStates
+        .slice()
+        .reverse()
+        .find((item) => item.sessionId === 'm18-group-session');
+      return state?.page?.messages.map((item) => item.text) ?? [];
+    };
+    await expect.poll(listed).toContain('请检查 M18 点名');
+    expect((await listed()).some((text) => text.includes('@idle'))).toBe(false);
   } finally {
     await electronApp.close();
   }

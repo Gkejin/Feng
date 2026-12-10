@@ -23,8 +23,10 @@ interface MessageProbe {
 interface GroupsStateProbe {
   readonly activeGroupId: string;
   readonly sessions: readonly SessionProbe[];
-  readonly messages: readonly MessageProbe[];
-  readonly page: { readonly summary?: { readonly count?: number } };
+  readonly page: {
+    readonly messages?: readonly MessageProbe[];
+    readonly summary?: { readonly count?: number; readonly total?: number };
+  };
   readonly inbox: readonly unknown[];
   readonly matches?: readonly SessionProbe[];
 }
@@ -89,10 +91,11 @@ test('M8 后端：建群切换、消息分页、标题搜索归档、通知用�
       title: '成员假标题',
     });
     await groups(page, 'createSession', { id: 's-3', appTitle: '自动标题三' });
-    await expect
-      .poll(async () => latestState(await readDebug(electronApp))?.sessions.length)
-      .toBe(3);
-    const sessions = latestState(await readDebug(electronApp))?.sessions ?? [];
+    // 启动时自动建的「主对话」那个群也有一个会话：只数这次建的三个。
+    const created = (debug: DebugState | undefined): readonly SessionProbe[] =>
+      latestState(debug)?.sessions.filter((item) => ['s-1', 's-2', 's-3'].includes(item.id)) ?? [];
+    await expect.poll(async () => created(await readDebug(electronApp)).length).toBe(3);
+    const sessions = created(await readDebug(electronApp));
     expect(sessions.every((session) => session.title.trim() !== '')).toBe(true);
     expect(sessions.some((session) => session.title === '成员假标题')).toBe(false);
 
@@ -127,8 +130,12 @@ test('M8 后端：建群切换、消息分页、标题搜索归档、通知用�
         seq: i,
       });
     }
-    const messages = latestState(await readDebug(electronApp))?.messages ?? [];
-    expect(messages[0]?.text).toBe('消息31');
+    // 状态事件只带最新一页（30 条，按时间从早到晚）：32 条里最早的两条（消息31、消息30）不在这页。
+    await expect
+      .poll(async () => latestState(await readDebug(electronApp))?.page.summary?.total)
+      .toBe(32);
+    const messages = latestState(await readDebug(electronApp))?.page.messages ?? [];
+    expect(messages[0]?.text).toBe('消息29');
     expect(messages.at(-1)?.text).toBe('消息0');
     await groups(page, 'pageMessages', { sessionId: 's-1' });
     await expect

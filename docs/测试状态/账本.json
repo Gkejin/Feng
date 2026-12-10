@@ -157,16 +157,16 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m16-sessions.spec.ts": {
-      "result": "没过",
-      "fingerprint": "eacf5ebf80b9b379",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "8fd0a61d5d009699",
+      "at": "2026-12-10T02:54:48.248Z",
+      "commit": "c0348fa5926c"
     },
     "tests/e2e/m18-orchestration.spec.ts": {
-      "result": "没过",
-      "fingerprint": "43f20a151f3f52df",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "80d8b3e0a962027d",
+      "at": "2026-12-10T02:54:48.248Z",
+      "commit": "c0348fa5926c"
     },
     "tests/e2e/m19-citations.spec.ts": {
       "result": "过",
@@ -175,10 +175,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m19-schedules.spec.ts": {
-      "result": "没过",
-      "fingerprint": "6060c54749901a7b",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "ab01223dd111f66c",
+      "at": "2026-12-10T02:51:22.968Z",
+      "commit": "c0348fa5926c"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
@@ -235,10 +235,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m8-groups.spec.ts": {
-      "result": "没过",
-      "fingerprint": "42dd15d4103be8f6",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "4ae532a26df89095",
+      "at": "2026-12-10T02:52:56.381Z",
+      "commit": "c0348fa5926c"
     },
     "tests/e2e/m8-s24.spec.ts": {
       "result": "过",
@@ -446,9 +446,9 @@
     },
     "tests/e2e/s04-session-cleanup.spec.ts": {
       "result": "没过",
-      "fingerprint": "5b328a14c342d13d",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "7ba20f7c843f57c0",
+      "at": "2026-12-10T02:42:30.833Z",
+      "commit": "358f634793a5"
     },
     "tests/e2e/s29b3-restore-notice-shots.spec.ts": {
       "result": "没过",
@@ -654,5 +654,6 @@
       "at": "2026-12-10T01:32:43.807Z",
       "commit": "4c2135f40953"
     }
-  }
+  },
+  "manual": {}
 }
