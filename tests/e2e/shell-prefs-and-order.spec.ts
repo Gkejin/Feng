@@ -37,27 +37,16 @@ async function openBackup(page: Page) {
   return row;
 }
 
-/** 档位控件可能是下拉也可能是一排单选：按看得见的那种选。 */
-async function chooseSchedule(row: ReturnType<Page['locator']>, label: string): Promise<void> {
-  const select = row.locator('select');
-  if ((await select.count()) > 0) {
-    await select.selectOption({ label });
-    return;
-  }
-  await row.getByRole('radio', { name: label }).click();
+/**
+ * 档位按存的值认（hourly / daily / weekly）：下拉现在把英文原值直接显示给人看（产品问题已交回），
+ * 测试先按值选、按值判，界面改成中文以后也不用跟着改。
+ */
+async function chooseSchedule(row: ReturnType<Page['locator']>, value: string): Promise<void> {
+  await row.locator('select').selectOption(value);
 }
 
 async function scheduleShown(row: ReturnType<Page['locator']>): Promise<string> {
-  const select = row.locator('select');
-  if ((await select.count()) > 0) {
-    return select.evaluate((element) => {
-      const picked = (element as HTMLSelectElement).selectedOptions[0];
-      return picked?.textContent?.trim() ?? '';
-    });
-  }
-  return (
-    (await row.locator('[role="radio"][aria-checked="true"]').first().textContent()) ?? ''
-  ).trim();
+  return row.locator('select').inputValue();
 }
 
 async function closeSettings(page: Page): Promise<void> {
@@ -133,11 +122,11 @@ test('左栏插件入口三种方式调顺序、拖过分隔线不生效、备�
 
       // 备份档位：默认每周，切每小时再切每天；「只看我改过的」能列出它；关了设置重开还是每天。
       let row = await openBackup(page);
-      expect(await scheduleShown(row)).toBe('每周');
-      await chooseSchedule(row, '每小时');
-      await expect.poll(() => scheduleShown(row)).toBe('每小时');
-      await chooseSchedule(row, '每天');
-      await expect.poll(() => scheduleShown(row)).toBe('每天');
+      expect(await scheduleShown(row)).toBe('weekly');
+      await chooseSchedule(row, 'hourly');
+      await expect.poll(() => scheduleShown(row)).toBe('hourly');
+      await chooseSchedule(row, 'daily');
+      await expect.poll(() => scheduleShown(row)).toBe('daily');
       await expect(page.getByRole('alert')).toHaveCount(0);
       await expect
         .poll(() =>
@@ -150,7 +139,7 @@ test('左栏插件入口三种方式调顺序、拖过分隔线不生效、备�
       await page.getByRole('button', { name: /只看我改过的/ }).click();
       await closeSettings(page);
       row = await openBackup(page);
-      expect(await scheduleShown(row)).toBe('每天');
+      expect(await scheduleShown(row)).toBe('daily');
       await closeSettings(page);
     } finally {
       await electronApp.close();
@@ -165,7 +154,7 @@ test('左栏插件入口三种方式调顺序、拖过分隔线不生效、备�
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       await expect.poll(() => pluginOrder(page)).toEqual(finalOrder);
       const row = await openBackup(page);
-      expect(await scheduleShown(row)).toBe('每天');
+      expect(await scheduleShown(row)).toBe('daily');
       await closeSettings(page);
       const backupDir = join(dataDir, '备份');
       await expect
