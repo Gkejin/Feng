@@ -117,8 +117,14 @@ async function save(
 
 async function launch(): Promise<{ electronApp: ElectronApplication; page: Page }> {
   const launched = await launchApp();
-  await expect(launched.page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-  await seedChat(launched.page);
+  // 等连上、灌对话任何一步出错都先关窗再抛，不留 Electron 进程。
+  try {
+    await expect(launched.page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await seedChat(launched.page);
+  } catch (error: unknown) {
+    await launched.electronApp.close().catch(() => undefined);
+    throw error;
+  }
   return launched;
 }
 
