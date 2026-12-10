@@ -217,6 +217,7 @@ async function deleteByMembers(ctx, rows, executor, program, scriptPath) {
     groups.get(key).push(row);
   }
   const deleted = [];
+  const missing = [];
   const kept = [];
   const forgetIds = [];
   for (const [key, group] of groups) {
@@ -236,11 +237,14 @@ async function deleteByMembers(ctx, rows, executor, program, scriptPath) {
     }
     const list = Array.isArray(results) ? results : [];
     group.forEach((row, index) => {
-      if (isRecord(list[index]) && list[index].ok === true) {
-        deleted.push(row);
+      const item = list[index];
+      if (isRecord(item) && item.ok === true) {
+        // 清单照旧划掉：文件本来就不在，说明已经处理过；但汇总只把真删的算「清掉了」。
         forgetIds.push(row.id);
+        if (item.missing === true) missing.push(row);
+        else deleted.push(row);
       } else {
-        kept.push({ ...row, action: 'skip', reason: failureReason(list[index]) });
+        kept.push({ ...row, action: 'skip', reason: failureReason(item) });
       }
     });
   }
@@ -255,7 +259,7 @@ async function deleteByMembers(ctx, rows, executor, program, scriptPath) {
       /* 划清单失败不改这次结果 */
     }
   }
-  return { deleted, kept };
+  return { deleted, kept, missing };
 }
 
 /** 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 */
@@ -332,8 +336,18 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       message: '只演示不删：会清 ' + willDelete.length + ' 个会话；确认后重发同一个命令',
     });
 
-  const { deleted, kept } = await deleteByMembers(ctx, willDelete, executor, program, scriptPath);
-  const reasons = new Map(kept.map((row) => [row.id, row.reason]));
+  const { deleted, kept, missing } = await deleteByMembers(
+    ctx,
+    willDelete,
+    executor,
+    program,
+    scriptPath,
+  );
+  // 本来就不在的和没删成的都进「留下」那行，按原因单列，不混进「清掉了」。
+  const reasons = new Map([
+    ...kept.map((row) => [row.id, row.reason]),
+    ...missing.map((row) => [row.id, '本来就不在']),
+  ]);
   const deletedIds = new Set(deleted.map((row) => row.id));
   const sessions = view.map((row) =>
     deletedIds.has(row.id)
@@ -352,7 +366,12 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
     plan: [],
     willDelete,
     deleted,
-    message: '已清理 ' + deleted.length + ' 个会话',
+    missing,
+    message:
+      '已清理 ' +
+      deleted.length +
+      ' 个会话' +
+      (missing.length > 0 ? '；本来就不在 ' + missing.length + ' 条' : ''),
   });
 }
 
