@@ -403,3 +403,52 @@
   background: var(--c-surface-hover);
   transition: background 200ms ease-out;
 }
+
+/*
+ * 对话流在主区里居中限宽（t1990，design-manual 场景/10「对话流在主区里居中限宽，表格和代码可以放宽」）：
+ * 正文栏宽度跟阅读设置里的「正文最大宽度」走（和 reading.css 里 .entry-text 同一个算法，最宽 40em），
+ * 加左边名字槽 64 和间距 16 成一整列，在中栏里水平居中；输入框和消息流同宽、同一条中线；
+ * 窗口变宽时两侧留白一起变。窄窗（中栏比整列窄）排法和原来一样。
+ * 整列宽 = min(阅读宽度, 40em) + 80；令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
+ */
+.col-center .flow {
+  container-type: inline-size;
+}
+
+.col-center .flow > * {
+  max-width: calc(min(var(--reading-measure), 40em) + 80px);
+  margin-inline: auto;
+}
+
+.col-center .composer {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(min(var(--reading-measure), 40em) + 80px + 2 * var(--space-8));
+  margin-inline: auto;
+}
+
+/*
+ * 表格、代码块可以比正文宽，最多 1100，以正文为中心对称放宽，横向放不下就滚。
+ * 100cqw 是消息流内容宽：正文中心离两边各至少 50cqw - 40，所以对称最宽 100cqw - 80，不会伸出主区。
+ * 收起成 8 行的长消息会裁掉伸出去的部分，一问多答的卡片本身就窄，这两处不放宽。
+ */
+.col-center .flow .entry-text:not(.is-folded) .md :is(table, pre) {
+  position: relative;
+  left: 50%;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(1100px, 100cqw - 80px);
+  translate: -50% 0;
+}
+
+.col-center .flow .entry-text:not(.is-folded) .md table {
+  display: block;
+  overflow-x: auto;
+}
+
+.col-center .flow .entry-ask .md :is(table, pre) {
+  left: auto;
+  max-width: 100%;
+  translate: none;
+}
