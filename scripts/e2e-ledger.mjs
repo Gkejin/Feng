@@ -2,9 +2,11 @@
 /**
  * 测过账本：端到端测过什么、在什么代码内容上过没过，记在盘上，换会话、换成员都认。
  *
- * 每套端到端的「指纹」= 测试文件本身 + 它第一行「// 覆盖：」登记的各块代码 + 人人都用的那部分代码
- * （按 affected-checks.mjs 的 e2eUnitOf 归成 all 的文件），都取 git 的文件内容哈希，没提交的改动现算。
- * 指纹和账本里上次通过时一样就不用再跑；变了、上次没过、从没跑过的才跑。
+ * 每套端到端记两份指纹：own = 测试文件本身 + 它第一行「// 覆盖：」登记的各块代码；core = 人人都用的那部分代码
+ * （按 affected-checks.mjs 的 e2eUnitOf 归成 all 的文件，含 apps/ui/src/App.tsx）。都取已提交的文件内容哈希，
+ * 工作区/暂存区没提交的改动不算进来，免得别人正在改的活把账本冲掉。
+ * own 变了、上次没过、从没跑过的才跑；只是 core 变了、冒烟组（affected-checks.mjs 的 SMOKE_E2E）在当前 core
+ * 上都过了的，由冒烟组兜底，不列待测；冒烟组没过或没跑就只列冒烟组那几套。「待测 --全」照旧全列。
  *
  * 用法：
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
@@ -34,7 +36,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { e2eUnitOf, readDeclarations } from './affected-checks.mjs';
+import { SMOKE_E2E, e2eUnitOf, readDeclarations } from './affected-checks.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LEDGER_DIR = 'docs/测试状态';
@@ -44,7 +46,7 @@ const SUMMARY_FILE = `${LEDGER_DIR}/测试状态.md`;
 const LOCK_FILE = '.cache/测过账本.lock';
 const ALL = '全部';
 
-/** 仓库里每个文件的内容哈希：已跟踪的取索引里的，工作区改过的和新加的现算。 */
+/** 仓库里每个文件已提交的内容哈希：取 HEAD 的树，工作区/暂存区没提交的改动都不算。 */
 export function fileHashes(root = ROOT) {
   const git = (args) =>
     execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
@@ -53,19 +55,10 @@ export function fileHashes(root = ROOT) {
       maxBuffer: 64 * 1024 * 1024,
     });
   const hashes = new Map();
-  for (const line of git(['ls-files', '-s']).split('\n')) {
-    const match = /^\d+ ([0-9a-f]+) \d+\t(.+)$/u.exec(line);
+  const out = git(['ls-tree', '-r', '-z', 'HEAD']);
+  for (const line of out.split('\0')) {
+    const match = /^\d+ blob ([0-9a-f]+)\t(.+)$/u.exec(line);
     if (match !== null) hashes.set(match[2], match[1]);
-  }
-  const dirty = git(['ls-files', '-m', '-o', '--exclude-standard'])
-    .split('\n')
-    .filter((file) => file !== '');
-  for (const file of dirty) {
-    if (!existsSync(join(root, file))) {
-      hashes.delete(file);
-      continue;
-    }
-    hashes.set(file, git(['hash-object', '--', file]).trim());
   }
   return hashes;
 }
@@ -124,6 +117,63 @@ export function fingerprints(hashes, declarations) {
     result.set(spec, digest(parts));
   }
   return result;
+}
+
+/**
+ * 拆成两份指纹：own = 测试文件本身 + 登记的覆盖范围；core = 人人都用的那部分代码（e2eUnitOf 归成 all 的文件）。
+ * 都取已提交的内容算，工作区/暂存区没提交的改动不算进来。smoke 记下这次声明里实际出现的冒烟组测试。
+ */
+export function splitFingerprints(hashes, declarations) {
+  const units = new Map();
+  for (const [file, hash] of hashes) units.set(file, { unit: e2eUnitOf(file), hash });
+  const core = digest(
+    [...units].filter(([, v]) => v.unit === 'all').map(([file, v]) => [file, v.hash]),
+  );
+  const everything = digest(
+    [...units]
+      .filter(([, v]) => v.unit !== 'none' && !v.unit.endsWith('.spec.ts'))
+      .map(([file, v]) => [file, v.hash]),
+  );
+  const own = new Map();
+  for (const [spec, covers] of declarations) {
+    const specHash = hashes.get(spec) ?? '';
+    if (covers === ALL) {
+      own.set(
+        spec,
+        digest([
+          ['spec', specHash],
+          [ALL, everything],
+        ]),
+      );
+      continue;
+    }
+    const parts = [['spec', specHash]];
+    for (const prefix of covers) {
+      parts.push([
+        prefix,
+        digest(
+          [...units]
+            .filter(([file, v]) => v.unit === prefix || file.startsWith(`${prefix}/`))
+            .map(([file, v]) => [file, v.hash]),
+        ),
+      ]);
+    }
+    own.set(spec, digest(parts));
+  }
+  const smoke = [...declarations.keys()].filter((spec) => SMOKE_E2E.includes(spec)).sort();
+  return { own, core, smoke };
+}
+
+/** 冒烟组在当前共用指纹上都过了、且自己那份没变，才算共用代码有兜底。 */
+export function smokePassed(split, ledger) {
+  return split.smoke.every((spec) => {
+    const entry = ledger.specs?.[spec];
+    return (
+      entry?.result === '过' &&
+      entry.ownFingerprint === split.own.get(spec) &&
+      entry.coreFingerprint === split.core
+    );
+  });
 }
 
 export function readLedger(root = ROOT) {
@@ -213,15 +263,23 @@ export function mergeLedgerEntries(mine, other) {
   return { ledger: { ...mine, specs, manual }, merged: merged.sort() };
 }
 
-/** 要跑的：没记过、上次没过、指纹变了。 */
-export function pending(prints, ledger) {
-  return [...prints]
-    .filter(([spec, print]) => {
-      const entry = ledger.specs[spec];
-      return entry === undefined || entry.result !== '过' || entry.fingerprint !== print;
-    })
-    .map(([spec]) => spec)
-    .sort();
+/** 要跑的：没记过、上次没过、自己那份指纹变了；只是共用那份变了由冒烟组兜底，--全 照旧全列。 */
+export function pending(split, ledger, options = {}) {
+  const { all = false, smokePassed: smokeOk = false } = options;
+  const specs = [...split.own.keys()].sort();
+  if (all) return specs;
+  const smoked = new Set(split.smoke ?? []);
+  return specs.filter((spec) => {
+    const entry = ledger.specs[spec];
+    if (entry === undefined || entry.result !== '过') return true;
+    // 旧账本条目没分开记 own/core，当成要重测。
+    if (typeof entry.ownFingerprint !== 'string') return true;
+    if (entry.ownFingerprint !== split.own.get(spec)) return true;
+    if (entry.coreFingerprint === split.core) return false;
+    // 只是共用那份变了：冒烟组过了就不列；没过就只列冒烟组那几套。
+    if (smoked.has(spec)) return !smokeOk;
+    return smokeOk ? false : smoked.size === 0;
+  });
 }
 
 /** 一条测试的状态：没记过 / 上次没过 / 过但代码变了 / 过且代码没变。 */
@@ -229,6 +287,17 @@ export function stateOf(result, fingerprint, current) {
   if (result === undefined) return '没测过';
   if (result !== '过') return '没过';
   return fingerprint === current ? '过且代码没变' : '要重测';
+}
+
+/** 端到端条目的状态：own 变了要重测；只是 core 变了、冒烟组已过就算有兜底。 */
+function specStateOf(entry, spec, split, smokeOk) {
+  if (entry === undefined) return '没测过';
+  if (entry.result !== '过') return '没过';
+  if (typeof entry.ownFingerprint !== 'string' || entry.ownFingerprint !== split.own.get(spec)) {
+    return '要重测';
+  }
+  if (entry.coreFingerprint === split.core) return '过且代码没变';
+  return smokeOk ? '过且代码没变' : '要重测';
 }
 
 /** 功能清单里的 spec 文件名补成账本里的完整路径。 */
@@ -241,9 +310,7 @@ export function featureCoverage(feature, prints, manualPrints, ledger) {
   const specs = (feature.端到端 ?? []).map(specKeyOf);
   const ids = feature.手测 ?? [];
   const states = [
-    ...specs.map((spec) =>
-      stateOf(ledger.specs[spec]?.result, ledger.specs[spec]?.fingerprint, prints.get(spec)),
-    ),
+    ...specs.map((spec) => specStateOf(ledger.specs[spec], spec, prints, false)),
     ...ids.map((id) =>
       stateOf(ledger.manual?.[id]?.结果, ledger.manual?.[id]?.fingerprint, manualPrints.get(id)),
     ),
@@ -273,7 +340,7 @@ export function queryLedger({ keyword, prints, manualPrints, ledger, declaration
     rows.push({
       类型: '端到端',
       名称: spec,
-      状态: stateOf(entry?.result, entry?.fingerprint, prints.get(spec)),
+      状态: specStateOf(entry, spec, prints, false),
       依据: `覆盖 ${coverText}`,
     });
   }
@@ -365,17 +432,30 @@ function commitOf(root) {
 }
 
 export function summaryMarkdown(ledger, prints, options = {}) {
-  const { manualPrints = new Map(), features = [], commit = '', generatedAt = '' } = options;
-  const rows = [...prints.keys()].sort().map((spec) => {
+  const {
+    manualPrints = new Map(),
+    features = [],
+    commit = '',
+    generatedAt = '',
+    smokePassed: smokeOk = false,
+  } = options;
+  let onlyCore = 0;
+  const rows = [...prints.own.keys()].sort().map((spec) => {
     const entry = ledger.specs[spec];
-    const state =
-      entry === undefined
-        ? '没跑过'
-        : entry.result !== '过'
-          ? '没过'
-          : entry.fingerprint === prints.get(spec)
-            ? '过（代码没变）'
-            : '过过，代码已改，待重测';
+    let state;
+    if (entry === undefined) state = '没跑过';
+    else if (entry.result !== '过') state = '没过';
+    else if (
+      typeof entry.ownFingerprint !== 'string' ||
+      entry.ownFingerprint !== prints.own.get(spec)
+    )
+      state = '过，代码已改，待重测';
+    else if (entry.coreFingerprint !== prints.core) {
+      if (smokeOk) {
+        state = '过（代码没变）';
+        onlyCore += 1;
+      } else state = '过，共用代码已改，待冒烟组重测';
+    } else state = '过（代码没变）';
     return `| ${spec.replace('tests/e2e/', '')} | ${state} | ${entry?.at?.slice(0, 16).replace('T', ' ') ?? ''} | ${entry?.commit ?? ''} |`;
   });
   const count = (word) => rows.filter((row) => row.includes(`| ${word}`)).length;
@@ -413,7 +493,7 @@ export function summaryMarkdown(ledger, prints, options = {}) {
     '',
     '## 端到端',
     '',
-    `共 ${rows.length} 套：过且代码没变 ${count('过（代码没变）')}，待重测 ${count('过过')}，没过 ${count('没过')}，没跑过 ${count('没跑过')}。`,
+    `共 ${rows.length} 套：过且代码没变 ${count('过（代码没变）')}，待重测 ${count('过，代码已改，待重测')}，没过 ${count('没过')}，没跑过 ${count('没跑过')}；只动了共用代码、冒烟组已过 ${onlyCore} 套。`,
     '',
     '| 测试 | 状态 | 最近一次（UTC） | 提交 |',
     '| --- | --- | --- | --- |',
@@ -449,6 +529,7 @@ function writeSummary(root, prints) {
         features: readFeatures(root),
         commit: commitOf(root),
         generatedAt: new Date().toISOString(),
+        smokePassed: smokePassed(prints, ledger),
       }),
       'utf8',
     );
@@ -458,7 +539,7 @@ function writeSummary(root, prints) {
 function currentPrints(root) {
   const { declarations, problems } = readDeclarations(root);
   if (problems.length > 0) throw new Error(problems.join('\n'));
-  return fingerprints(fileHashes(root), declarations);
+  return splitFingerprints(fileHashes(root), declarations);
 }
 
 function shardOf(list, arg) {
@@ -504,7 +585,10 @@ function oneCard(specs, ledger, root) {
     '不用 git stash/reset/checkout',
   ].join('\n');
   return {
-    title: `修端到端：${joined}`,
+    title:
+      `修端到端：${joined}`.length > 120
+        ? `修端到端：${specs.length} 套端到端`
+        : `修端到端：${joined}`,
     repoPath: root,
     writeScope: [...specs],
     verify: `npx playwright test --config config/playwright.config.ts ${spaced}`,
@@ -690,8 +774,14 @@ export async function runChuKa({
   const published = [];
   if (!listOnly) {
     for (const card of cards) {
-      await client.publish(card);
-      published.push(card.title);
+      try {
+        await client.publish(card);
+        published.push(card.title);
+      } catch (error) {
+        log(
+          `出卡失败，接着发下一张：${card.title}｜${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
     }
   }
   return { cards, published, blocked };
@@ -835,7 +925,10 @@ async function main() {
   }
   if (command === '待测') {
     const ledger = readLedger(root);
-    const list = pending(prints, ledger);
+    const list = pending(prints, ledger, {
+      all: rest.includes('--全'),
+      smokePassed: smokePassed(prints, ledger),
+    });
     const manualPrints = manualFingerprints(fileHashes(root), ledger.manual);
     const manualList = pendingManual(manualPrints, ledger);
     console.log(`待测 ${list.length} 套（共 ${prints.size} 套）`);
@@ -854,7 +947,8 @@ async function main() {
   if (command === '跑') {
     const shardArg = rest[rest.indexOf('--分片') + 1];
     const names = rest.filter((arg, i) => arg !== '--分片' && rest[i - 1] !== '--分片');
-    const picked = pending(prints, readLedger(root)).filter(
+    const ledger = readLedger(root);
+    const picked = pending(prints, ledger, { smokePassed: smokePassed(prints, ledger) }).filter(
       (spec) => names.length === 0 || names.some((name) => spec.endsWith(name)),
     );
     const list = shardOf(picked, rest.includes('--分片') ? shardArg : undefined);
@@ -894,7 +988,8 @@ async function main() {
       if (got === undefined || got.count === 0) continue;
       results[spec] = {
         result: got.failed ? '没过' : '过',
-        fingerprint: prints.get(spec),
+        ownFingerprint: prints.own.get(spec),
+        coreFingerprint: prints.core,
         at,
         commit,
       };

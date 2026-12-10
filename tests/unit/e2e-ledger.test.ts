@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { SMOKE_E2E } from '../../scripts/affected-checks.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,10 +13,12 @@ import {
   pending,
   pendingManual,
   queryLedger,
+  smokePassed,
   readLedger,
   recordManual,
   resultsFromReport,
   runChuKa,
+  splitFingerprints,
   summaryMarkdown,
   taskCenterToken,
   type Feature,
@@ -64,13 +67,46 @@ describe('测过账本的指纹', () => {
       expect(after.get('tests/e2e/a.spec.ts')).not.toBe(before);
     }
   });
-  it('只挑没记过、没过、指纹变了的', () => {
-    const prints = fingerprints(base, declarations);
-    const fingerprint = prints.get('tests/e2e/a.spec.ts') ?? '';
-    const ledger: Ledger = { specs: { 'tests/e2e/a.spec.ts': { result: '过', fingerprint } } };
-    expect(pending(prints, ledger)).toEqual(['tests/e2e/b.spec.ts']);
-    ledger.specs['tests/e2e/a.spec.ts'] = { result: '没过', fingerprint };
-    expect(pending(prints, ledger)).toEqual(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts']);
+  it('只挑没记过、没过、自己那份指纹变了的；只动共用代码、冒烟组已过就不列', () => {
+    const split = splitFingerprints(base, declarations);
+    const ownA = split.own.get('tests/e2e/a.spec.ts') ?? '';
+    const ledger: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '过', ownFingerprint: ownA, coreFingerprint: split.core },
+      },
+    };
+    expect(pending(split, ledger, { smokePassed: true })).toEqual(['tests/e2e/b.spec.ts']);
+    // 只动共用代码、冒烟组没在当前共用指纹上过：普通套件不列，只列冒烟组
+    const stale: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': {
+          result: '过',
+          ownFingerprint: ownA,
+          coreFingerprint: 'old-core',
+        },
+      },
+    };
+    expect(pending(split, stale, { smokePassed: false })).toEqual([
+      'tests/e2e/a.spec.ts',
+      'tests/e2e/b.spec.ts',
+    ]);
+    // 旧账本条目没分开的当成要重测
+    const legacy: Ledger = {
+      specs: { 'tests/e2e/a.spec.ts': { result: '过', fingerprint: 'old-combined' } },
+    };
+    expect(pending(split, legacy, { smokePassed: true })).toEqual([
+      'tests/e2e/a.spec.ts',
+      'tests/e2e/b.spec.ts',
+    ]);
+    ledger.specs['tests/e2e/a.spec.ts'] = {
+      result: '没过',
+      ownFingerprint: ownA,
+      coreFingerprint: split.core,
+    };
+    expect(pending(split, ledger, { smokePassed: true })).toEqual([
+      'tests/e2e/a.spec.ts',
+      'tests/e2e/b.spec.ts',
+    ]);
   });
   it('报告里一个文件有一条失败就算没过', () => {
     const byFile = resultsFromReport({
@@ -443,12 +479,16 @@ describe('手测也记账、按指纹判重测', () => {
       { 功能: '派活上限', 入口: '设置页', 端到端: [], 手测: ['M-并发'] },
       { 功能: '完全没测的功能', 入口: '某页', 端到端: [], 手测: [] },
     ];
-    const md = summaryMarkdown(ledger, new Map(), {
-      manualPrints: mprints,
-      features,
-      commit: 'deadbeef',
-      generatedAt: '2026-12-10T03:00:00.000Z',
-    });
+    const md = summaryMarkdown(
+      ledger,
+      { own: new Map(), core: 'x', smoke: [] },
+      {
+        manualPrints: mprints,
+        features,
+        commit: 'deadbeef',
+        generatedAt: '2026-12-10T03:00:00.000Z',
+      },
+    );
     expect(md).toContain('## 手测');
     expect(md).toContain('## 功能覆盖');
     expect(md).toContain('生成于 2026-12-10T03:00:00.000Z（UTC），提交 deadbeef');
@@ -468,7 +508,7 @@ describe('手测也记账、按指纹判重测', () => {
       ['tests/e2e/settings.spec.ts', 's1'],
       ['apps/ui/src/components/settings/Members.tsx', 'u1'],
     ]);
-    const prints = fingerprints(h, decl);
+    const prints = splitFingerprints(h, decl);
     const m: Record<string, ManualEntry> = {
       'M-设置': {
         说明: 'settings 页把并发改成 2',
@@ -482,7 +522,8 @@ describe('手测也记账、按指纹判重测', () => {
       specs: {
         'tests/e2e/settings.spec.ts': {
           result: '过',
-          fingerprint: prints.get('tests/e2e/settings.spec.ts') ?? '',
+          ownFingerprint: prints.own.get('tests/e2e/settings.spec.ts') ?? '',
+          coreFingerprint: prints.core,
         },
       },
       manual: { 'M-设置': { ...m['M-设置']!, fingerprint: mprints.get('M-设置') ?? '' } },
@@ -571,10 +612,16 @@ describe('手测也记账、按指纹判重测', () => {
   });
 
   it('功能关联的一条过一条没过，功能状态取最差', () => {
-    const prints = new Map([['tests/e2e/a.spec.ts', 'f']]);
+    const prints = {
+      own: new Map([['tests/e2e/a.spec.ts', 'f']]),
+      core: 'c',
+      smoke: [],
+    };
     const mprints = new Map([['M1', 'f']]);
     const ledger: Ledger = {
-      specs: { 'tests/e2e/a.spec.ts': { result: '过', fingerprint: 'f' } },
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '过', ownFingerprint: 'f', coreFingerprint: 'c' },
+      },
       manual: {
         M1: { 说明: '手测', 覆盖: [], fingerprint: 'f', 结果: '没过' },
       },
@@ -588,5 +635,123 @@ describe('手测也记账、按指纹判重测', () => {
     expect(cov.状态).toBe('没过');
     expect(cov.要不要重测).toBe('是');
     expect(cov.条数).toBe(2);
+  });
+});
+
+describe('共用代码指纹与冒烟组兜底', () => {
+  const smokeSpecs = SMOKE_E2E.slice(0, 2);
+  const decl = new Map<string, string[] | '全部'>([
+    ['tests/e2e/a.spec.ts', ['plugins/dispatch']],
+    ['tests/e2e/b.spec.ts', ['plugins/schedule']],
+    [smokeSpecs[0]!, ['plugins/dispatch']],
+    [smokeSpecs[1]!, '全部'],
+  ]);
+  const hashes = new Map([
+    ['tests/e2e/a.spec.ts', 'a1'],
+    ['tests/e2e/b.spec.ts', 'b1'],
+    [smokeSpecs[0]!, 's1'],
+    [smokeSpecs[1]!, 's2'],
+    ['plugins/dispatch/server/index.mjs', 'd1'],
+    ['plugins/schedule/server/index.mjs', 'sc1'],
+  ]);
+
+  function allPassed(coreFp: string) {
+    const split = splitFingerprints(hashes, decl);
+    const specs: Ledger['specs'] = {};
+    for (const spec of decl.keys()) {
+      specs[spec] = {
+        result: '过',
+        ownFingerprint: split.own.get(spec) ?? '',
+        coreFingerprint: coreFp === 'current-core' ? split.core : coreFp,
+      };
+    }
+    return { split, ledger: { specs } as Ledger };
+  }
+
+  it('只动共用代码、冒烟组已过：普通套件不进待测', () => {
+    const { split, ledger } = allPassed('current-core');
+    expect(pending(split, ledger, { smokePassed: true })).toEqual([]);
+  });
+
+  it('冒烟组没过：只列冒烟组那几套', () => {
+    const { split, ledger } = allPassed('stale-core');
+    expect(pending(split, ledger, { smokePassed: false })).toEqual(smokeSpecs);
+  });
+
+  it('改了套件自己覆盖的文件：进待测（只列命中的那几套）', () => {
+    const { ledger } = allPassed('current-core');
+    const changed = new Map([...hashes, ['plugins/dispatch/server/index.mjs', 'd2']]);
+    const splitChanged = splitFingerprints(changed, decl);
+    expect(pending(splitChanged, ledger, { smokePassed: true }).sort()).toEqual(
+      ['tests/e2e/a.spec.ts', smokeSpecs[0]!, smokeSpecs[1]!].sort(),
+    );
+  });
+
+  it('「待测 --全」照旧全列：只动共用代码也全列', () => {
+    const { split, ledger } = allPassed('stale-core');
+    void split;
+    expect(pending(split, ledger, { all: true, smokePassed: false }).sort()).toEqual(
+      [...decl.keys()].sort(),
+    );
+  });
+
+  it('smokePassed 只认冒烟组在当前共用指纹上都过且自己那份没变', () => {
+    const { split, ledger } = allPassed('current-core');
+    expect(smokePassed(split, ledger)).toBe(true);
+    const broken: Ledger = {
+      ...ledger,
+      specs: {
+        ...ledger.specs,
+        [smokeSpecs[1]!]: {
+          result: '过',
+          ownFingerprint: split.own.get(smokeSpecs[1]!) ?? '',
+          coreFingerprint: 'old',
+        },
+      },
+    };
+    expect(smokePassed(split, broken)).toBe(false);
+  });
+
+  it('出卡标题超长不失败：只列套数、文件名写进补充说明', async () => {
+    const specs: string[] = [];
+    for (let i = 0; i < 6; i++) specs.push('tests/e2e/very-long-name-' + i + '.spec.ts');
+    const many: Ledger = {
+      specs: Object.fromEntries(specs.map((s) => [s, { result: '没过' as const }])),
+    };
+    const groups = new Map(specs.map((s) => [s, ['plugins/dispatch']]));
+    const cards = cardsToPublish(many, groups, 'D:/repo');
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(card.title.length).toBeLessThanOrEqual(120);
+    expect(cards[0]!.title).toBe('修端到端：4 套端到端');
+    expect(cards[0]!.notes).toContain(specs[0]!);
+    const sent: RepairCard[] = [];
+    let fails = 0;
+    const client: TaskClient = {
+      list: () => Promise.resolve([]),
+      publish: (card) => {
+        fails++;
+        if (fails === 1) return Promise.reject(new Error('炸了'));
+        sent.push(card);
+        return Promise.resolve({});
+      },
+    };
+    const logs: string[] = [];
+    const result = await runChuKa({
+      root: 'D:/repo',
+      ledger: many,
+      declarations: groups,
+      client,
+      log: (m) => logs.push(m),
+    });
+    expect(sent).toHaveLength(1);
+    expect(logs.some((l) => l.includes('出卡失败'))).toBe(true);
+    expect(result.published).toHaveLength(1);
+  });
+
+  it('汇总不出叠字：只动共用代码、冒烟组已过的仍写「过（代码没变）」', () => {
+    const { split, ledger } = allPassed('stale-core');
+    const md = summaryMarkdown(ledger, split, { smokePassed: true });
+    expect(md).not.toContain('过过');
+    expect(md).toContain('| 过（代码没变） |');
   });
 });

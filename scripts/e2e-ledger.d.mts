@@ -1,8 +1,15 @@
 export interface LedgerEntry {
   result: '过' | '没过';
   fingerprint?: string;
+  ownFingerprint?: string;
+  coreFingerprint?: string;
   at?: string;
   commit?: string;
+}
+export interface SplitFingerprints {
+  own: Map<string, string>;
+  core: string;
+  smoke: string[];
 }
 export interface ManualEntry {
   说明: string;
@@ -40,6 +47,11 @@ export function fingerprints(
   hashes: ReadonlyMap<string, string>,
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
 ): Map<string, string>;
+export function splitFingerprints(
+  hashes: ReadonlyMap<string, string>,
+  declarations: ReadonlyMap<string, readonly string[] | '全部'>,
+): SplitFingerprints;
+export function smokePassed(split: SplitFingerprints, ledger: Ledger): boolean;
 export function readLedger(root?: string): Ledger;
 export function readFeatures(root?: string): Feature[];
 export function manualFingerprints(
@@ -55,13 +67,13 @@ export function stateOf(
 ): '过且代码没变' | '要重测' | '没过' | '没测过';
 export function featureCoverage(
   feature: Feature,
-  prints: ReadonlyMap<string, string>,
+  prints: SplitFingerprints,
   manualPrints: ReadonlyMap<string, string>,
   ledger: Ledger,
 ): Coverage;
 export function queryLedger(options: {
   keyword: string;
-  prints: ReadonlyMap<string, string>;
+  prints: SplitFingerprints;
   manualPrints: ReadonlyMap<string, string>;
   ledger: Ledger;
   declarations: ReadonlyMap<string, readonly string[] | '全部'>;
@@ -71,17 +83,22 @@ export function mergeLedgerEntries(
   mine: Ledger,
   other: Ledger,
 ): { ledger: Ledger; merged: string[] };
-export function pending(prints: ReadonlyMap<string, string>, ledger: Ledger): string[];
+export function pending(
+  split: SplitFingerprints,
+  ledger: Ledger,
+  options?: { all?: boolean; smokePassed?: boolean },
+): string[];
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
 export function summaryMarkdown(
   ledger: Ledger,
-  prints: ReadonlyMap<string, string>,
+  prints: SplitFingerprints,
   options?: {
     manualPrints?: ReadonlyMap<string, string>;
     features?: readonly Feature[];
     commit?: string;
     generatedAt?: string;
+    smokePassed?: boolean;
   },
 ): string;
 export interface BasePipeEnsureOptions {
