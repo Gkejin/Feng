@@ -154,3 +154,40 @@ export function nextDisabled(
   const rest = disabled.filter((id) => !pluginIds.includes(id));
   return off ? [...rest, ...pluginIds] : rest;
 }
+
+/**
+ * 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。
+ * 编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。
+ */
+export const MEMBER_PLUGIN_MEMBERS: Readonly<Record<string, readonly string[]>> = {
+  'member-claude': ['claude'],
+  'member-codex': ['codex'],
+  'member-feng': ['feng'],
+  'member-marvis': ['marvis'],
+  'member-antigravity': ['antigravity', 'antigravity-claude', 'antigravity-cli'],
+};
+
+/** 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 */
+export function busyCountOf(pluginId: string, running: Readonly<Record<string, number>>): number {
+  return (MEMBER_PLUGIN_MEMBERS[pluginId] ?? []).reduce(
+    (sum, memberId) => sum + (running[memberId] ?? 0),
+    0,
+  );
+}
+
+/** 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 */
+export function stopAskText(
+  title: string,
+  busy: number,
+  others: readonly { readonly title: string }[],
+  joined: string,
+): string {
+  const work = busy > 0 ? `「${title}」手上还有 ${String(busy)} 件在做，关掉会停下这些活` : '';
+  const deps = others.length > 0 ? `${joined}靠「${title}」，关掉它会跟着停` : '';
+  return [work, deps].filter((part) => part !== '').join('；');
+}
+
+/** 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 */
+export function stopConfirmLabel(othersCount: number): string {
+  return othersCount > 0 ? `一起关掉 ${String(othersCount + 1)} 个` : '仍然关掉';
+}

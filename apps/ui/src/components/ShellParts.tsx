@@ -146,17 +146,140 @@ export interface SideAlertSource {
 
 const NO_ALERT: SideAlertSource = { getAlert: () => '', subscribe: () => () => undefined };
 
-/** 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。 */
-function SideFootButton({ item }: { readonly item: SideShortcut }) {
+/** 入口出现、消失的淡入淡出时长（规格：插件中心 3.3，150ms，不做位移）。 */
+export const SIDE_FOOT_FADE_MS = 150;
+
+/** 一个入口这会儿在干什么：刚出现在淡入、刚被关掉在淡出、平常为空。 */
+export type SideFootPhase = 'entering' | 'leaving' | '';
+
+function reducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+/** 两次之间入口有什么变化：被移走的（带原来的位置）和新出现的。 */
+export function sideFootChanges(
+  before: readonly SideShortcut[],
+  after: readonly SideShortcut[],
+): {
+  readonly gone: readonly { readonly item: SideShortcut; readonly index: number }[];
+  readonly added: readonly string[];
+} {
+  const now = new Set(after.map((item) => item.id));
+  const old = new Set(before.map((item) => item.id));
+  return {
+    gone: before.map((item, index) => ({ item, index })).filter(({ item }) => !now.has(item.id)),
+    added: after.filter((item) => !old.has(item.id)).map((item) => item.id),
+  };
+}
+
+/** 把正在淡出的入口插回它原来的位置（又开回来的不重复插）。 */
+export function withLeavingEntries(
+  items: readonly SideShortcut[],
+  leaving: readonly { readonly item: SideShortcut; readonly index: number }[],
+): readonly SideShortcut[] {
+  const shown = [...items];
+  for (const { item, index } of leaving) {
+    if (shown.some((entry) => entry.id === item.id)) continue;
+    shown.splice(Math.min(index, shown.length), 0, item);
+  }
+  return shown;
+}
+
+/**
+ * 插件组的入口开关时淡入淡出：头一回画出来的不淡入（启动时不闪）；之后新出现的标「淡入」150ms，
+ * 刚被移走的在原位置多留 150ms 标「淡出」，到点再拿掉。用户要求少动画时不留、不标，直接出现和消失。
+ * 返回要画的入口（含正在淡出的）和每个入口的状态。
+ */
+export function useSideFootFade(items: readonly SideShortcut[]): {
+  readonly shown: readonly SideShortcut[];
+  readonly phaseOf: (id: string) => SideFootPhase;
+} {
+  const previous = useRef<readonly SideShortcut[] | null>(null);
+  const timers = useRef(new Map<string, number>());
+  const [leaving, setLeaving] = useState<readonly { item: SideShortcut; index: number }[]>([]);
+  const [entering, setEntering] = useState<ReadonlySet<string>>(() => new Set());
+
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = items;
+    if (before === null || reducedMotion()) return;
+    const ids = new Set(items.map((item) => item.id));
+    const { gone, added } = sideFootChanges(before, items);
+    const later = (id: string, done: () => void): void => {
+      const old = timers.current.get(id);
+      if (old !== undefined) window.clearTimeout(old);
+      timers.current.set(
+        id,
+        window.setTimeout(() => {
+          timers.current.delete(id);
+          done();
+        }, SIDE_FOOT_FADE_MS),
+      );
+    };
+    // 又开回来的不再淡出。
+    setLeaving((current) => [
+      ...current.filter((entry) => !ids.has(entry.item.id)),
+      ...gone.filter((entry) => !current.some((old) => old.item.id === entry.item.id)),
+    ]);
+    for (const { item } of gone) {
+      later(item.id, () =>
+        setLeaving((current) => current.filter((entry) => entry.item.id !== item.id)),
+      );
+    }
+    if (added.length > 0) {
+      setEntering((current) => new Set([...current, ...added]));
+      for (const id of added) {
+        later(id, () =>
+          setEntering((current) => new Set([...current].filter((entry) => entry !== id))),
+        );
+      }
+    }
+  }, [items]);
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending.values()) window.clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
+
+  const shown = withLeavingEntries(items, leaving);
+  const leavingIds = new Set(leaving.map((entry) => entry.item.id));
+  return {
+    shown,
+    phaseOf: (id) => (leavingIds.has(id) ? 'leaving' : entering.has(id) ? 'entering' : ''),
+  };
+}
+
+/**
+ * 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。
+ * 正在淡出的入口点不了、拖不动、读屏不念（已经关掉了，只是还没从眼前消失）。
+ */
+export function SideFootButton({
+  item,
+  phase = '',
+}: {
+  readonly item: SideShortcut;
+  readonly phase?: SideFootPhase;
+}) {
   const source = item.alert ?? NO_ALERT;
   const alert = useSyncExternalStore(source.subscribe, source.getAlert, source.getAlert);
+  const leaving = phase === 'leaving';
   return (
     <button
       type="button"
-      className="side-foot-item"
-      data-testid={item.testId}
+      className={'side-foot-item' + (phase === '' ? '' : ` is-${phase}`)}
+      data-testid={leaving ? undefined : item.testId}
       aria-label={alert === '' ? undefined : `${item.label}，${alert}`}
-      onClick={item.onOpen}
+      aria-hidden={leaving || undefined}
+      disabled={leaving}
+      tabIndex={leaving ? -1 : undefined}
+      onClick={leaving ? undefined : item.onOpen}
     >
       <Icon name={item.icon} />
       <span>{item.label}</span>
@@ -172,15 +295,17 @@ function SideFootButton({ item }: { readonly item: SideShortcut }) {
 function SideFootList({
   label,
   items,
+  phaseOf,
 }: {
   readonly label: string;
   readonly items: readonly SideShortcut[];
+  readonly phaseOf?: (id: string) => SideFootPhase;
 }) {
   return (
     <ul className="side-foot-list" role="list" aria-label={label}>
       {items.map((item) => (
         <li key={item.id} role="listitem" data-entry-id={item.id}>
-          <SideFootButton item={item} />
+          <SideFootButton item={item} phase={phaseOf?.(item.id) ?? ''} />
         </li>
       ))}
     </ul>
@@ -192,19 +317,20 @@ function SideFootList({
  * 两组外观一样，只靠中间一条 1px 分隔线分开。
  */
 export function SideFoot({ groups }: { readonly groups: SideShortcutGroups }) {
-  if (groups.plugins.length === 0 && groups.essentials.length === 0) return null;
+  const { shown: plugins, phaseOf } = useSideFootFade(groups.plugins);
+  if (plugins.length === 0 && groups.essentials.length === 0) return null;
   return (
     <nav className="side-foot" aria-label="独立页入口">
-      {groups.plugins.length === 0 ? null : (
+      {plugins.length === 0 ? null : (
         <>
           {groups.saveOrder === undefined ? (
-            <SideFootList label="插件入口" items={groups.plugins} />
+            <SideFootList label="插件入口" items={plugins} phaseOf={phaseOf} />
           ) : (
             <SideFootReorder
-              items={groups.plugins}
+              items={plugins}
               order={groups.pluginOrder ?? []}
               save={groups.saveOrder}
-              renderItem={(item) => <SideFootButton item={item} />}
+              renderItem={(item) => <SideFootButton item={item} phase={phaseOf(item.id)} />}
             />
           )}
           <hr className="side-foot-divider" data-testid="side-foot-divider" />

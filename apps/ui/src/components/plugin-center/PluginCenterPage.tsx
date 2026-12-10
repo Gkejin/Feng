@@ -2,9 +2,11 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DISABLED_PLUGINS_SETTING_KEY } from '@feng/contracts';
 import { messageOf } from '@host';
 import { Icon } from '../../host/kit/icons';
+import { useCenterRunningCounts } from '../settings/member-running';
 import { joinTitles, pluginsNeededBy, pluginsStoppedBy } from '../settings/plugin-deps';
 import { UserPluginList } from '../settings/UserPlugins';
 import {
+  busyCountOf,
   categoryOf,
   COLLAPSED_CATEGORIES,
   CORE_CATEGORY,
@@ -14,6 +16,8 @@ import {
   nextDisabled,
   openedNoticeText,
   openedPlace,
+  stopAskText,
+  stopConfirmLabel,
   switchFailureText,
   withCoreApp,
   type CatalogRow,
@@ -52,11 +56,13 @@ function disabledOf(values: Readonly<Record<string, unknown>>): readonly string[
   return Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : [];
 }
 
-/** 等人点头的一次改动：关一个连带停几个，或开一个要先开几个。 */
+/** 等人点头的一次改动：关一个连带停几个、关一个手上还有活的成员，或开一个要先开几个。 */
 interface Pending {
   readonly pluginId: string;
   readonly off: boolean;
   readonly others: readonly CatalogRow[];
+  /** 关的是成员插件时它手上在做几件；不是成员或没有活为 0。 */
+  readonly busy: number;
 }
 
 /**
@@ -74,6 +80,7 @@ export function PluginCenterPage({
   readonly onGoTo: (place: OpenedPlace) => void;
 }) {
   const { rows, error } = useCatalog();
+  const running = useCenterRunningCounts();
   const saved = disabledOf(values);
   // 当场翻面：写盘回来前先按点的样子显示，写不上再翻回。
   const [optimistic, setOptimistic] = useState<readonly string[] | null>(null);
@@ -153,8 +160,10 @@ export function PluginCenterPage({
     const others = off
       ? pluginsStoppedBy(deps, disabled, row.pluginId)
       : pluginsNeededBy(deps, disabled, row.pluginId);
-    if (others.length === 0) apply(row, [row.pluginId], off);
-    else setPending({ pluginId: row.pluginId, off, others });
+    // 成员插件手上还有在做的活：关掉会停下这些活，先就地问一句（规格 3.3 关掉的例外）。
+    const busy = off ? busyCountOf(row.pluginId, running) : 0;
+    if (others.length === 0 && busy === 0) apply(row, [row.pluginId], off);
+    else setPending({ pluginId: row.pluginId, off, others, busy });
   }
 
   function renderRow(row: CatalogRow) {
@@ -218,7 +227,7 @@ export function PluginCenterPage({
           <div className="settings-plugin-confirm" role="alert">
             <p>
               {asking.off
-                ? `${joinTitles(asking.others)}靠「${row.title}」，关掉它会跟着停`
+                ? stopAskText(row.title, asking.busy, asking.others, joinTitles(asking.others))
                 : `「${row.title}」要先打开${joinTitles(asking.others)}才起得来`}
             </p>
             <div className="settings-plugin-confirm-actions">
@@ -234,7 +243,7 @@ export function PluginCenterPage({
                 }
               >
                 {asking.off
-                  ? `一起关掉 ${String(asking.others.length + 1)} 个`
+                  ? stopConfirmLabel(asking.others.length)
                   : `一起打开 ${String(asking.others.length + 1)} 个`}
               </button>
               <button type="button" className="btn" autoFocus onClick={() => setPending(null)}>
@@ -269,7 +278,7 @@ export function PluginCenterPage({
       <div className="plugin-page-body plugin-center-body">
         <div className="plugin-center-inner">
           <p className="plugin-center-lead">
-            按需打开要用的功能。开了以后它会出现在下表写的地方，关了就收起；关掉不会删你的资料。
+            按需打开要用的功能。开了以后页顶会告诉你去哪儿找，关了就收起；关掉不会删你的资料。
           </p>
           {notice === null ? null : (
             <div className="plugin-center-notice" role="status" data-testid="plugin-center-notice">

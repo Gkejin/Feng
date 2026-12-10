@@ -359,6 +359,46 @@
   cursor: pointer;
 }
 
+/* 插件开关时入口淡入淡出 150ms，不做位移；淡出那一下点不了、拖不动（规格：插件中心 3.3）。 */
+.side-foot-item.is-entering {
+  animation: side-foot-fade-in 150ms ease-out;
+}
+
+.side-foot-item.is-leaving {
+  animation: side-foot-fade-out 150ms ease-in forwards;
+  pointer-events: none;
+}
+
+[data-entry-id]:has(> * .side-foot-item.is-leaving),
+[data-entry-id]:has(> .side-foot-item.is-leaving) {
+  pointer-events: none;
+}
+
+@keyframes side-foot-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes side-foot-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-foot-item.is-entering,
+  .side-foot-item.is-leaving {
+    animation: none;
+  }
+}
+
 .side-foot-item:hover {
   background: var(--c-surface-hover);
   color: var(--c-fg);

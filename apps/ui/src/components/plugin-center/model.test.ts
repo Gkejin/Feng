@@ -1,6 +1,13 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  busyCountOf,
   categoryOf,
+  MEMBER_PLUGIN_MEMBERS,
+  stopAskText,
+  stopConfirmLabel,
   filterRows,
   groupRows,
   nextDisabled,
@@ -129,5 +136,52 @@ describe('开关写盘', () => {
   it('写不上那句：开写「没打开」，关写「没关掉」，原因末尾的句号不重复', () => {
     expect(switchFailureText(false, '设置文件被占用。')).toBe('没打开：设置文件被占用');
     expect(switchFailureText(true, '')).toBe('没关掉：设置没存上');
+  });
+});
+
+describe('关成员插件前看它手上的活', () => {
+  it('按插件管的成员把在做的件数加起来，不是成员插件为 0', () => {
+    const running = { antigravity: 1, 'antigravity-cli': 2, claude: 3 };
+    expect(busyCountOf('member-antigravity', running)).toBe(3);
+    expect(busyCountOf('member-claude', running)).toBe(3);
+    expect(busyCountOf('member-codex', running)).toBe(0);
+    expect(busyCountOf('canvas', running)).toBe(0);
+  });
+
+  it('手上有活、有连带分开说，都有时一起说；按钮按有没有连带写', () => {
+    expect(stopAskText('Marvis 成员', 2, [], '')).toBe(
+      '「Marvis 成员」手上还有 2 件在做，关掉会停下这些活',
+    );
+    expect(stopAskText('派活', 0, [{ title: '任务中心' }], '「任务中心」')).toBe(
+      '「任务中心」靠「派活」，关掉它会跟着停',
+    );
+    expect(stopAskText('风', 1, [{ title: 'X' }], '「X」')).toBe(
+      '「风」手上还有 1 件在做，关掉会停下这些活；「X」靠「风」，关掉它会跟着停',
+    );
+    expect(stopConfirmLabel(0)).toBe('仍然关掉');
+    expect(stopConfirmLabel(2)).toBe('一起关掉 3 个');
+  });
+
+  it('表里的成员编号在对应插件源码里都找得到，成员插件也都登记了', () => {
+    const plugins = fileURLToPath(new URL('../../../../../plugins/', import.meta.url));
+    const memberPlugins = readdirSync(plugins).filter(
+      (name) => name.startsWith('member-') && name !== 'member-registry',
+    );
+    expect(Object.keys(MEMBER_PLUGIN_MEMBERS).sort()).toEqual(memberPlugins.sort());
+    const sourceOf = (dir: string): string =>
+      readdirSync(dir, { withFileTypes: true })
+        .map((entry) => {
+          const full = join(dir, entry.name);
+          if (entry.isDirectory()) {
+            return entry.name === 'node_modules' || entry.name === 'dist' ? '' : sourceOf(full);
+          }
+          return /\.(mjs|ts)$/u.test(entry.name) ? readFileSync(full, 'utf8') : '';
+        })
+        .join('\n');
+    for (const [pluginId, members] of Object.entries(MEMBER_PLUGIN_MEMBERS)) {
+      const source = sourceOf(join(plugins, pluginId));
+      for (const memberId of members)
+        expect(source, `${pluginId} 里找 ${memberId}`).toContain(`'${memberId}'`);
+    }
   });
 });

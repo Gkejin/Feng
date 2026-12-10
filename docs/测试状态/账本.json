@@ -620,9 +620,9 @@
     },
     "tests/e2e/wake.spec.ts": {
       "result": "过",
-      "fingerprint": "0d2a1e0ba8529d35",
-      "at": "2026-12-09T20:11:43.014Z",
-      "commit": "930aa3978256"
+      "fingerprint": "b8a180211efaa02b",
+      "at": "2026-12-10T00:16:55.563Z",
+      "commit": "34111b26c5b3"
     },
     "tests/e2e/worktree-undo-center.spec.ts": {
       "result": "过",
@@ -635,6 +635,12 @@
       "fingerprint": "ff1a2181d717fc3b",
       "at": "2026-12-09T23:41:54.813Z",
       "commit": "9a3cd2efe01a"
+    },
+    "tests/e2e/plugin-center-gaps.spec.ts": {
+      "result": "过",
+      "fingerprint": "8e5a3fd71e55066d",
+      "at": "2026-12-10T00:16:55.563Z",
+      "commit": "34111b26c5b3"
     }
   }
 }
