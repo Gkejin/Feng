@@ -312,10 +312,11 @@
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  color: var(--c-fg-muted);
-  font-family: var(--font-serif);
+  color: var(--c-fg);
+  /* 成员名统一用正文字体加粗，和后面的身份小字同一套字（走查第 8 条）。 */
+  font-family: var(--font-sans);
   font-size: var(--text-label);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--leading-label);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -397,8 +398,8 @@
 }
 
 .settings-member-login-inline {
+  /* 和上面的说明文字左边齐（走查第 7 条）。 */
   margin-top: var(--space-2);
-  margin-left: var(--space-8);
 }
 
 .settings-member-running {
