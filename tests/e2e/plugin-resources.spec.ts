@@ -26,8 +26,8 @@ test('卸载插件后定时器停、端口释放、日志文件可删并可重�
   // 插件日志落在内核下发的插件数据目录：随窗口壳算出的数据根目录走，不写回插件代码目录。
   const { electronApp, page, dataDir } = await launchApp({ samplePanel: true });
   const logFile = join(dataDir ?? '', 'sample-panel', 'panel.log');
-  await setWindowWidth(electronApp, 1320);
   try {
+    await setWindowWidth(electronApp, 1320);
     await expect(
       page.frameLocator('iframe[title="示例面板"]').first().getByText('示例面板已就绪'),
     ).toBeVisible();
