@@ -1,4 +1,5 @@
 import { heavyModeOf, inFengRepo } from './heavy.mjs';
+import { taskIdOfSession } from './session-registry.mjs';
 
 /**
  * 任务中心派活：有能领的活、有空位的成员，就替成员领一件、给它备好工作目录、起会话；
@@ -463,6 +464,11 @@ export function createCenterDispatcher(deps) {
 
   /** 会话编号 → 这个会话在做的任务、谁、这一轮的回复、已经提醒过的版本和退回。 */
   const sessions = new Map();
+  /**
+   * 直派会话（dispatch_task 起的 m9-<任务号>）的续租登记：会话编号 → 任务号、上次续租时刻。
+   * 这类会话走 publish/startBySelf 时没进 sessions，只在这里记，续租和失联预警才认得出它。
+   */
+  const externalSessions = new Map();
   /** 防饿死停派轻活的进度：为哪件停、从什么时候停、歇到什么时候（drainDecision 改）。 */
   const exclDrain = { id: null, since: 0, restUntil: 0 };
   /** 领了、还在备工作目录和起会话的任务：这时还没进 sessions，别当成丢了会话的。 */
@@ -1348,7 +1354,12 @@ export function createCenterDispatcher(deps) {
     for (const task of view.tasks) {
       if (task.status !== 'claimed' || starting.has(task.id) || proposals.has(task.id)) continue;
       // 主会话自己接的没有成员会话，不算孤儿。
-      if (task.claim?.bySelf === true || sessions.has(task.claim?.sessionId ?? '')) continue;
+      if (
+        task.claim?.bySelf === true ||
+        sessions.has(task.claim?.sessionId ?? '') ||
+        externalSessions.has(task.claim?.sessionId ?? '')
+      )
+        continue;
       const reason = '会话不在了（应用重启过或会话被关掉），放回队里重派';
       center.requeue(DISPATCHER, { taskId: task.id, reason });
       center.note?.(DISPATCHER, { taskId: task.id, kind: 'requeued_no_session', text: reason });
@@ -1396,7 +1407,18 @@ export function createCenterDispatcher(deps) {
   function reclaimLost(center, view) {
     const now = deps.now();
     let changed = false;
-    for (const [sessionId, entry] of [...sessions]) {
+    // 直派会话的续租登记只用来判租约：任务离手、换了会话就清掉，别一直留着。
+    for (const [sessionId, entry] of [...externalSessions]) {
+      const task = view.tasks.find((item) => item.id === entry.taskId);
+      if (
+        task === undefined ||
+        task.status !== 'claimed' ||
+        String(task.claim?.sessionId ?? '') !== sessionId
+      ) {
+        externalSessions.delete(sessionId);
+      }
+    }
+    for (const [sessionId, entry] of new Map([...sessions, ...externalSessions])) {
       if (starting.has(entry.taskId) || proposals.has(entry.taskId)) continue;
       const task = view.tasks.find((item) => item.id === entry.taskId);
       if (task === undefined || task.status !== 'claimed') continue;
@@ -1459,6 +1481,7 @@ export function createCenterDispatcher(deps) {
 
   /** 关停：清掉错开起会话挂的那个定时器，热卸载时不留占用。 */
   function stop() {
+    externalSessions.clear();
     if (staggerTimer === null) return;
     globalThis.clearTimeout(staggerTimer);
     staggerTimer = null;
@@ -1720,11 +1743,61 @@ export function createCenterDispatcher(deps) {
     deps.close({ memberId: entry.memberId, sessionId });
   }
 
-  function renewIfDue(sessionId, entry) {
+  /**
+   * 续租：直派会话（m9-<任务号>）用心跳续，只推租约、刷真动静，不清掉刚报的预警；
+   * 别的会话照旧用 renew（真进展清预警）。tracked 表示这一帧是说话、调工具、想事情。
+   */
+  function renewEntry(sessionId, entry, tracked) {
     const now = deps.now();
     if (now - entry.renewedAt < RENEW_EVERY_MS) return;
     entry.renewedAt = now;
-    service()?.renew(DISPATCHER, { taskId: entry.taskId });
+    const center = service();
+    if (center === null) return;
+    if (String(sessionId).startsWith('m9-')) {
+      center.heartbeat(DISPATCHER, {
+        taskId: entry.taskId,
+        sessionId,
+        ...(tracked === true ? { sessionTracked: true } : {}),
+      });
+      return;
+    }
+    center.renew(DISPATCHER, { taskId: entry.taskId });
+  }
+
+  function renewIfDue(sessionId, entry) {
+    renewEntry(sessionId, entry, false);
+  }
+
+  /**
+   * 直派会话不一定在 sessions 里（dispatch_task 走 publish/startBySelf 时没登记）：
+   * 按会话号反推任务号，从轻量视图确认这件确实被这条会话领着，才建一条只用来续租的登记。
+   * 找不到、不在做、或领它的不是这条会话都回 undefined——会话真没了就照原样报。
+   */
+  function externalEntryOf(sessionId) {
+    const existing = externalSessions.get(sessionId);
+    if (existing !== undefined) return existing;
+    const taskId = taskIdOfSession(sessionId);
+    if (taskId === '') return undefined;
+    const center = service();
+    if (center === null) return undefined;
+    const tasks = typeof center.lightView === 'function' ? center.lightView() : null;
+    const task = Array.isArray(tasks) ? tasks.find((item) => item?.id === taskId) : undefined;
+    if (task === undefined || task.status !== 'claimed' || task.claim == null) return undefined;
+    if (String(task.claim.sessionId ?? '') !== sessionId) return undefined;
+    const entry = {
+      taskId,
+      memberId: String(task.claim.memberId ?? ''),
+      sessionId,
+      renewedAt: 0,
+      pausedAt: 0,
+      waitingAt: 0,
+      busy: true,
+      seenRunning: false,
+      settling: false,
+      external: true,
+    };
+    externalSessions.set(sessionId, entry);
+    return entry;
   }
 
   /**
@@ -1738,12 +1811,18 @@ export function createCenterDispatcher(deps) {
       return;
     }
     const entry = sessions.get(payload?.sessionId);
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      // 直派会话的动静照样续租：对不上 sessions 登记时按 m9-<任务号> 反推。
+      const external = externalEntryOf(payload?.sessionId);
+      if (external === undefined) return;
+      renewEntry(payload.sessionId, external, true);
+      return;
+    }
     entry.paused = false;
     entry.pausedAt = 0;
     // 有动静了（说话、调工具、想事情）：不再是干等着，等待计时清零。
     entry.waitingAt = 0;
-    renewIfDue(payload.sessionId, entry);
+    renewEntry(payload.sessionId, entry, true);
     if (payload?.kind !== 'message') return;
     if (typeof payload.round === 'number' && payload.round !== entry.round) {
       entry.round = payload.round;
@@ -1761,9 +1840,15 @@ export function createCenterDispatcher(deps) {
       return;
     }
     const entry = sessions.get(sessionId);
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      // 直派会话还活着（acp/state running）也照样续租。
+      const external = externalEntryOf(sessionId);
+      if (external === undefined) return;
+      renewEntry(sessionId, external, false);
+      return;
+    }
     entry.seenRunning = true;
-    renewIfDue(sessionId, entry);
+    renewEntry(sessionId, entry, false);
   }
 
   async function onAttention(payload) {
@@ -1775,7 +1860,16 @@ export function createCenterDispatcher(deps) {
       return;
     }
     const entry = sessions.get(sessionId);
-    if (entry === undefined) return;
+    if (entry === undefined) {
+      // 直派会话交回或叫停：这条续租登记用完就收，别留着给下一轮。
+      if (
+        externalSessions.has(sessionId) &&
+        (payload?.reason === 'completed' || payload?.reason === 'aborted')
+      ) {
+        externalSessions.delete(sessionId);
+      }
+      return;
+    }
     const center = service();
     if (center === null) return;
     const reason = payload?.reason;

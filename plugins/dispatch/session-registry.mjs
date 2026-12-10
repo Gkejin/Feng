@@ -151,7 +151,7 @@ export function isFinishedTaskStatus(status) {
  * 会话编号按 `m9-<任务号>` 起（index.mjs 的 startAndPrompt），这里反推回任务号去问任务中心。
  * 认不出任务号的不动：宁可多算一条在跑，也不误关一条正干着的会话。
  */
-function taskIdOfSession(sessionId) {
+export function taskIdOfSession(sessionId) {
   const id = str(sessionId);
   return id.startsWith('m9-') ? id.slice('m9-'.length) : '';
 }
