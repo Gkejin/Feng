@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PORTABLE_LAYOUT } from '../../apps/shell/src/portable-layout';
@@ -154,6 +154,9 @@ static class FakeFeng {
 }`;
 
 let work = '';
+// 整个测试组的临时目录：起启动器时把 TEMP、TMP 都指到这里，启动器的 Path.GetTempPath() 就落到「组目录」，
+// 它写的「风启动器.log」跟着进组目录，不再往用户真实的 %TEMP% 里写测试行（真正换版的那些行要和测试行分得开）。
+let group = '';
 let launcherExe = '';
 let fakeExe = '';
 const roots: string[] = [];
@@ -213,7 +216,26 @@ function writeAddress(root: string, port: number, token: string, pid: number): v
   );
 }
 
-const LOG_FILE = join(tmpdir(), '风启动器.log');
+// 用户真实的这份日志：测试跑前跑后它的字节数都不能变。
+const REAL_LOG_FILE = join(tmpdir(), '风启动器.log');
+
+function sizeOf(file: string): number | null {
+  try {
+    return statSync(file).size;
+  } catch {
+    return null;
+  }
+}
+
+// 启动器自己那份日志：和它认的 Path.GetTempPath() 一样取 TEMP、TMP（都没设时才是 TMPDIR、/tmp 这些）。
+function launcherLogFile(): string {
+  return join(process.env['TEMP'] ?? process.env['TMP'] ?? tmpdir(), '风启动器.log');
+}
+
+// 起的时候定一次：下面起启动器、读日志都用这一份。
+let LOG_FILE = launcherLogFile();
+// 跑之前用户那份日志多大（没有就是 null）：跑完要一样，测试行一行都不能落进去。
+const REAL_SIZE_BEFORE = sizeOf(REAL_LOG_FILE);
 
 function logSize(): number {
   try {
@@ -344,6 +366,11 @@ function killTree(pid: number): Promise<void> {
 
 describe.skipIf(csc === null)('便携版启动器', () => {
   beforeAll(() => {
+    group = mkdtempSync(join(tmpdir(), 'pa-unit-launcher-temp-'));
+    process.env['TEMP'] = group;
+    process.env['TMP'] = group;
+    LOG_FILE = launcherLogFile();
+    if (LOG_FILE !== join(group, '风启动器.log')) throw new Error('日志没跟着 TEMP、TMP 走');
     work = mkdtempSync(join(tmpdir(), 'pa-unit-launcher-build-'));
     launcherExe = buildLauncher({ out: join(work, '风.exe'), csc }).out;
     const fakeSource = join(work, 'FakeFeng.cs');
@@ -373,8 +400,21 @@ describe.skipIf(csc === null)('便携版启动器', () => {
   });
 
   afterAll(() => {
+    // 这一组起的启动器都把日志写进了组目录：日志跟着组目录一起清掉。
+    if (existsSync(LOG_FILE)) expect(dirname(LOG_FILE)).toBe(group);
     if (work !== '')
       rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    if (group !== '')
+      rmSync(group, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  it('测试不往用户真实的「风启动器.log」里写：它的字节数跑前跑后一样', () => {
+    // 用户那份日志可能根本还没有（没换过版），那跑前跑后都得还是没有。
+    expect(sizeOf(REAL_LOG_FILE)).toBe(REAL_SIZE_BEFORE);
+    // 日志确实换到了组目录：这一组起的启动器写的行都落在那里，别处的行不会混进来。
+    // 一份都没有时（编译工具没找到、整组跳过）组目录里不会多出日志，也照实对。
+    expect(LOG_FILE).toBe(join(group, '风启动器.log'));
+    expect(sizeOf(LOG_FILE) !== null).toBe(logSize() > 0);
   });
 
   it('启动器小于 1 MB，名字和程序这边认的一致', () => {
