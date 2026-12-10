@@ -34,7 +34,11 @@ test('定时任务中心：新建、暂停、继续、删除前确认', async ()
     const form = panel.getByRole('form', { name: '新建定时任务' });
     await form.getByLabel('到点做什么').fill('把昨天交回的活汇总成日报');
     await form.getByRole('button', { name: '工作日 09:00' }).click();
-    await expect(form).toContainText('工作日 09:00，按这台电脑的时间');
+    // 界面写出这台电脑的时区名（628f288）；按测试环境实际的时区认，不写死某个时区。
+    const zone = await page.evaluate(
+      () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
+    );
+    await expect(form).toContainText(`工作日 09:00，按这台电脑的时区 ${zone}`);
     await form.getByRole('textbox', { name: '自定义时间（高级写法）' }).fill('30 18 * * 1-5');
     await expect(form).toContainText('工作日 18:30');
     await shot('定时任务-新建');
