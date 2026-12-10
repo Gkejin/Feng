@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { liftAboveObstacles, noticePlacement, type BoxRect } from './notice-placement';
+import {
+  holdPlacement,
+  liftAboveObstacles,
+  MODAL_OVERLAY_SELECTOR,
+  noticePlacement,
+  type BoxRect,
+} from './notice-placement';
 
 /**
  * 提示条栈：窗口里只挂一次。同时出几条提示条时，从中栏输入框区上沿再往上 8 起往上依次排开、间距 8，
@@ -243,6 +249,8 @@ export function NoticeStack() {
         // 输入框区可能比栈晚挂上（对话插件后装），每次都补着盯一下；同一个元素重复盯不碍事。
         const composer = document.querySelector('.col-center .composer');
         if (composer !== null) sizes?.observe(composer);
+        // 弹窗开着时位置原样不动（暗层盖着输入框，量了会误判成被整页盖住）；弹窗一关就重摆。
+        if (holdPlacement(document.querySelector(MODAL_OVERLAY_SELECTOR) !== null)) return;
         // 没有提示条时不用量；来了第一条再摆，免得空栈白量。
         if (stack.childElementCount > 0) placeStack(stack);
         // 摆好以后再量这一摞盖住时间线多高，给时间线底部留空；提示条走光了留空归 0。
@@ -257,6 +265,9 @@ export function NoticeStack() {
     });
     const app = stack.parentElement;
     if (app !== null) faults.observe(app, { childList: true, subtree: true });
+    // 弹窗经门户挂在 body 下：开关弹窗时 body 的直接子元素会增减，关上那一刻当场重摆。
+    const portals = new MutationObserver(schedule);
+    portals.observe(document.body, { childList: true });
     const onScroll = (): void => {
       if (stack.childElementCount > 0) schedule();
     };
@@ -274,6 +285,7 @@ export function NoticeStack() {
       if (frame !== 0) cancelAnimationFrame(frame);
       children.disconnect();
       faults.disconnect();
+      portals.disconnect();
       document.removeEventListener('scroll', onScroll, true);
       sizes?.disconnect();
       window.removeEventListener('resize', schedule);

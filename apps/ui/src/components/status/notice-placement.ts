@@ -17,6 +17,17 @@ export interface StackPlacement {
   readonly bottom: number;
 }
 
+/**
+ * 资料库、命令面板这类弹窗开着时，暗层盖住了输入框区，量出来会当成「输入框被盖住」退回默认位置、
+ * 压在输入框上。弹窗开着时提示条本来就在暗层下面跟着压暗，所以位置原样不动，弹窗关了再重摆。
+ */
+export function holdPlacement(modalOpen: boolean): boolean {
+  return modalOpen;
+}
+
+/** 页面上开着的弹窗暗层（各弹窗统一用 .dialog-overlay）。 */
+export const MODAL_OVERLAY_SELECTOR = '.dialog-overlay';
+
 /** 栈底边离输入框区上沿的距离，和 --space-2 一样。 */
 export const NOTICE_GAP = 8;
 
