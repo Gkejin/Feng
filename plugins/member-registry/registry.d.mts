@@ -15,6 +15,8 @@ export interface MemberDefinition {
   readonly overrideCommand?: string;
   readonly overrideKeys?: readonly string[];
   readonly overrideVia?: 'acp';
+  /** 开会话时经 ACP 会话配置下发的默认值；本次点名的同名项盖过它。 */
+  readonly configDefaults?: Readonly<Record<string, string>>;
   readonly launch?: () => MemberLaunch | null;
   readonly sessionMeta?: () => unknown;
   readonly buildLaunchArgs?: (options?: Record<string, unknown>) => readonly string[];

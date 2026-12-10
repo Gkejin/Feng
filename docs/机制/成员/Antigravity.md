@@ -19,6 +19,7 @@
   - packages/contracts/src/error-guidance.ts
 测试:
   - tests/unit/member-registry.test.ts
+  - tests/unit/member-registry-antigravity-model.test.ts
   - tests/unit/dispatch-member-quota.test.ts
   - tests/unit/dispatch-rules-server.test.ts
   - tests/unit/member-icons.test.ts
@@ -46,7 +47,7 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 
 ## 怎么走
 
-1. 登记：`defaultRegistry` 里 `registry.register('antigravity', …)`（`plugins/member-registry/registry.mjs:214`）和 `registry.register('antigravity-claude', …)`（`:221`）；两条都是 `command: 'agy'`、`args: ['acp']`（`:216-217`、`:223-224`），差别只在 Claude 池带 `configDefaults: { model: 'claude-sonnet-5-5', thought_level: 'medium' }`（`:227`）；`:212` 的注释写明「谷歌模型和 Claude 模型是 Antigravity 里两个额度池，各登记成一个成员、各占一个并发名额」。
+1. 登记：`defaultRegistry` 里 `registry.register('antigravity', …)`（`plugins/member-registry/registry.mjs:217`）和 `registry.register('antigravity-claude', …)`（`:225`）；两条都是 `command: 'agy'`、`args: ['acp']`（`:219-220`、`:227-228`），各自带一份 `configDefaults`：谷歌池 `model: 'gemini-4-neon'`、`thought_level: 'high'`（`:223`），Claude 池 `model: 'claude-sonnet-5-5'`、`thought_level: 'medium'`（`:231`）；`:212-216` 的注释写明「谷歌模型和 Claude 模型是 Antigravity 里两个额度池，各登记成一个成员、各占一个并发名额」，以及两池都不吃 agy 自己的默认模型。以前谷歌池没有 `configDefaults`，开会话跟着 agy 设置里的默认模型走；默认模型是 Claude 时派给「谷歌池」的活实际烧 Claude 池，用完还把谷歌池一起挡了，所以现在也按 ACP 会话配置明确切到谷歌模型。
 2. 启动参数解析：`resolveLaunchWithOverrides`（`plugins/member-registry/registry.mjs:86-113`）把成员自带的 `configDefaults` 拼进 `configOverrides`（`:91-98`），本次点名的 `model`、`thought_level` 盖过默认（`:109`）；两池都走 `overrideVia: 'acp'`（`:218`、`:224`），即覆盖项通过 ACP 会话配置下发，不改启动命令。
 3. 派活起会话：`startAndPrompt`（`plugins/dispatch/server/index.mjs:2660`）→ `emitAcp('start')`（`:1905-1916`）发 `acp/command` 事件；acp-driver 把命令挂在 `acp/command` 上（`plugins/acp-driver/driver.mjs:2075`，入口 `plugins/acp-driver/server/index.mjs:93`）→ `ensureSession` / `start`（`plugins/acp-driver/driver.mjs:1600-1640`）。
 4. 起进程：`start` 里从注册表取解析结果，合并 `configOverrides`（`plugins/acp-driver/driver.mjs:1692-1701`），`resources.job.spawn('agy', ['acp'], …)`（`:1727`）；会话对象记下 `configOverrides`（`:1762`）。没显式给工作目录的会话站在 `<数据文件夹>/会话/<会话编号>`（`plugins/acp-driver/driver.mjs:81`、`:101`，常量 `:88`；acp-driver 入口把默认工作目录设为数据文件夹 `plugins/acp-driver/server/index.mjs:41-42`）。
@@ -71,7 +72,8 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 | 每池并发名额 | 默认 2；配置范围 1–8 | `limitOf` 没配置时给 2（`plugins/dispatch/server/index.mjs:2267-2272`，兜底常量 `plugins/dispatch/concurrency.mjs:24`）；派活规则里 antigravity 默认 `maxConcurrent: 2`（`plugins/dispatch-rules/server/index.mjs:152`）；范围 1–8 写在配置说明（`apps/shell/src/dispatch-config.ts:41`） | 两池各自计数互不挤占，各占一个并发名额（`plugins/member-registry/registry.mjs:212`）；改大会增加同时会话 |
 | 版本命令超时 | 10 秒 | `VERSION_TIMEOUT_MS = 10000`（`plugins/health/check.mjs:18`） | 只对会跑版本命令的成员生效；antigravity 直接不跑 |
 | 派活配置推送去重 | 同一指纹 10 秒内只推一次 | `QUOTA_REPUSH_MS = 10_000`（`apps/shell/main.ts:572`，判断 `:581`） | 避免外壳和派活插件你来我往刷屏 |
-| Claude 池默认会话配置 | model `claude-sonnet-5-5`、thought_level `medium` | `plugins/member-registry/registry.mjs:227` | 开会话默认中档；本次点名模型盖过默认（`:93-98`、`:109`） |
+| 谷歌池默认会话配置 | model `gemini-4-neon`、thought_level `high`（在 agy 模型表里拼成 `gemini-4-neon-high`） | `plugins/member-registry/registry.mjs:223` | 开会话明确切到 Gemini 4 Neon 高档：Google 的 Antigravity 公告把 Neon 放在 Carbon（最深的长程活）与 Hydrogen（快的日常活）之间，有它的套餐里新对话默认就用它；不选 agy 默认模型是为了不误烧 Claude 池。本次点名模型盖过默认（`:93-98`、`:109`） |
+| Claude 池默认会话配置 | model `claude-sonnet-5-5`、thought_level `medium`（在 agy 模型表里拼成 `claude-sonnet-5-5-medium`） | `plugins/member-registry/registry.mjs:231` | 开会话默认中档；本次点名模型盖过默认（`:93-98`、`:109`） |
 | 账号摘要长度 | SHA-256 前 12 位 | `DIGEST_LENGTH = 12`（`plugins/dispatch/quota-account.mjs:19-20`） | 够区分账号又不把原值漏出去 |
 | history.jsonl 的 workspace 匹配 | 归一化后完全相同才算 | `samePath`（`plugins/member-antigravity/history.mjs:32-37`） | 用户自己项目的目录不误删 |
 
@@ -90,7 +92,7 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 ## 边界
 
 - 只按 PATH 找 `agy` 判装没装，不跑版本、登录、额度命令（`plugins/health/check.mjs:47-57`）——官方没给命令行查法，不编。
-- 不碰 agy 的登录与设置：启动只传 `agy acp` 加会话配置（`plugins/member-registry/registry.mjs:216-217`、`:227`）；账号摘要只读 `app_storage.json` 的一个字段（`plugins/dispatch/quota-account.mjs:35-39`）。
+- 不碰 agy 的登录与设置：启动只传 `agy acp` 加会话配置，两池的默认模型都只经 ACP 会话覆盖下发（`plugins/member-registry/registry.mjs:219-220`、`:223`、`:231`）；账号摘要只读 `app_storage.json` 的一个字段（`plugins/dispatch/quota-account.mjs:35-39`）。
 - 两池不共享并发名额：各自一个编号、各自一个 limit（`plugins/member-registry/registry.mjs:212`；`plugins/dispatch/server/index.mjs:2267-2272`）。
 - 只删 `workspace` 正好等于本次会话文件夹的记录，用户自己平时开项目留下的对话一概不碰（`plugins/member-antigravity/history.mjs:46-62`、`:90-96`）。
 - `antigravity-claude` 不参与体检、不在设置成员列表、派活规则也不点名它（`plugins/health/check.mjs:47`；`apps/ui/src/components/settings/member-registry.ts:40`；`plugins/dispatch-rules/server/index.mjs:147` 只列 antigravity）；它只能被派活点名用到，头像按前缀认成 Antigravity（`apps/ui/src/host/kit/member-icons.ts:12-13`）。

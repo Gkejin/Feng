@@ -87,11 +87,14 @@ describe('成员注册表最小版', () => {
     expect(registry.resolveLaunch('codex')).toBeNull();
     expect(sharedRegistry.resolveLaunch('fake')).not.toBeNull();
   });
-  it('Antigravity 分谷歌和 Claude 两个池：Claude 那池默认切 Sonnet 中档，点名的模型盖过默认', () => {
+  it('Antigravity 分谷歌和 Claude 两个池：两池开会话各切自己的模型，点名的模型盖过默认', () => {
     const registry = defaultRegistry();
     expect(registry.get('antigravity')?.label).toBe('Antigravity（谷歌）');
     expect(registry.get('antigravity-claude')?.label).toBe('Antigravity（Claude）');
-    expect(registry.resolveLaunchWithOverrides('antigravity', {}).configOverrides).toBeUndefined();
+    expect(registry.resolveLaunchWithOverrides('antigravity', {})).toMatchObject({
+      launch: { command: 'agy', args: ['acp'] },
+      configOverrides: { model: 'gemini-4-neon', thought_level: 'high' },
+    });
     expect(registry.resolveLaunchWithOverrides('antigravity-claude', {})).toMatchObject({
       launch: { command: 'agy', args: ['acp'] },
       configOverrides: { model: 'claude-sonnet-5-5', thought_level: 'medium' },
@@ -100,5 +103,9 @@ describe('成员注册表最小版', () => {
       registry.resolveLaunchWithOverrides('antigravity-claude', { model: 'claude-opus-5-5' })
         .configOverrides,
     ).toEqual({ model: 'claude-opus-5-5', thought_level: 'medium' });
+    expect(
+      registry.resolveLaunchWithOverrides('antigravity', { model: 'gemini-4-hydrogen' })
+        .configOverrides,
+    ).toEqual({ model: 'gemini-4-hydrogen', thought_level: 'high' });
   });
 });

@@ -211,13 +211,16 @@ export function defaultRegistry() {
   });
   // 拉起官方的 agy 命令行（它自带 ACP），用户在 Antigravity 里自己登录；风不碰它的登录和设置。
   // 谷歌模型和 Claude 模型是 Antigravity 里两个额度池，各登记成一个成员、各占一个并发名额。
-  // 谷歌那池用 agy 自己设置里的默认模型；Claude 那池开会话时切到 Sonnet 5.5 中档。
+  // 两池都在开会话时按 ACP 会话配置切模型，不吃 agy 自己的默认模型：
+  // 谷歌那池切到 Gemini 4 Neon 高档（Neon 排在长程的 Carbon 与快活的 Hydrogen 之间，是含它套餐里新对话的默认档）；
+  // Claude 那池切到 Sonnet 5.5 中档。两处只覆盖会话配置，不改 agy 的设置和登录。
   registry.register('antigravity', {
     label: 'Antigravity（谷歌）',
     command: 'agy',
     args: ['acp'],
     overrideVia: 'acp',
     overrideKeys: ['model', 'thought_level'],
+    configDefaults: { model: 'gemini-4-neon', thought_level: 'high' },
   });
   registry.register('antigravity-claude', {
     label: 'Antigravity（Claude）',
