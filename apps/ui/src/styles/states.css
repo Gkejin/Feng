@@ -93,7 +93,8 @@ span.plugin-fault {
   right: var(--space-4);
   /* 同 .app-notice：贴在状态栏上方，不压住状态栏右端的按钮 */
   bottom: calc(var(--statusbar-height) + var(--space-2));
-  z-index: 320;
+  /* 插件出错要马上看到：压在弹出菜单之上 */
+  z-index: calc(var(--z-tooltip) + 1);
   max-width: 360px;
   box-shadow: var(--shadow-overlay);
 }

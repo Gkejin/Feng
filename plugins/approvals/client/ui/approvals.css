@@ -177,7 +177,8 @@
   position: fixed;
   bottom: calc(var(--statusbar-height) + var(--space-2));
   left: 50%;
-  z-index: 30;
+  /* 审批汇总比普通提示条低一格，和原来一致 */
+  z-index: calc(var(--z-toast) - 1);
   box-sizing: border-box;
   display: flex;
   align-items: center;

@@ -12,7 +12,8 @@
       "outline": ["/^var\\(--focus-ring\\)$/"],
       "outline-color": ["/^var\\(--c-focus-ring\\)$/"],
       "outline-width": ["/^var\\(--focus-ring-width\\)$/"],
-      "outline-offset": ["/^var\\(--focus-ring-offset\\)$/"]
+      "outline-offset": ["/^var\\(--focus-ring-offset\\)$/"],
+      "z-index": ["/^var\\(--z-[a-z]+\\)$/", "/^calc\\(var\\(--z-[a-z]+\\) [+-] \\d+\\)$/"]
     }
   },
   "overrides": [

@@ -18,7 +18,8 @@
 .preview-pane.is-overlay {
   position: absolute;
   inset: 0;
-  z-index: 120;
+  /* 中档窄档盖住中栏那张纸：比整页、顶栏状态栏高，比抽屉暗层低 */
+  z-index: calc(var(--z-sticky) + 20);
 }
 
 .preview-head {
@@ -96,7 +97,8 @@
   position: absolute;
   top: 44px;
   left: var(--space-3);
-  z-index: 140;
+  /* 预览格自成一层，列表只要压过格里的头和画面 */
+  z-index: calc(var(--z-base) + 1);
   width: min(320px, 86%);
   margin: 0;
   padding: var(--space-1);

@@ -210,7 +210,7 @@
   bottom: var(--space-1);
   left: var(--space-4);
   width: 1px;
-  z-index: 1;
+  z-index: calc(var(--z-base) + 1);
   background: var(--c-line);
   pointer-events: none;
 }

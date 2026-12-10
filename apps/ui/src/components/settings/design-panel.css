@@ -1,12 +1,12 @@
 /*
  * 边看边改：贴在窗口一侧的浮动面板，宽 320，高跟着内容走、到顶栏和状态栏之间为止。
- * 层级 250：盖得住设置页（50）、记忆页（100）和中宽右栏抽屉（200），让开命令面板和菜单（300 起）。
+ * 层级：盖得住设置页、记忆页、中宽右栏抽屉和提示条，让开弹窗、命令面板和菜单。
  */
 .design-panel {
   position: fixed;
   top: calc(40px + var(--space-3));
   right: var(--space-3);
-  z-index: 250;
+  z-index: calc(var(--z-toast) + 1);
   display: flex;
   flex-direction: column;
   width: min(320px, calc(100vw - 2 * var(--space-3)));

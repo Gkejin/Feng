@@ -2,7 +2,8 @@
 .memory-page {
   position: fixed;
   inset: var(--titlebar-height) 0 var(--statusbar-height);
-  z-index: 100;
+  /* 记忆页压在设置页和拖动影子之上，和原来一致 */
+  z-index: calc(var(--z-sticky) + 3);
   display: flex;
   flex-direction: column;
   background: var(--c-canvas);
@@ -795,7 +796,7 @@
     display: block;
     position: absolute;
     inset: 0;
-    z-index: 1;
+    z-index: calc(var(--z-base) + 1);
     background: var(--c-overlay-drawer);
   }
 
@@ -805,7 +806,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: 2;
+    z-index: calc(var(--z-base) + 2);
     width: 320px;
     border-left: 1px solid var(--c-line);
     background: var(--c-surface);

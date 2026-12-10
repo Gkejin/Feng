@@ -39,6 +39,14 @@
   /* 对话阅读区的正文字号：窄窗用正文档，宽窗分档放大（activity.css 按窗口宽改写）；
      行宽按 em 算，字号放大时每行字数不变、正文列跟着变宽。 */
   --text-flow: var(--text-base);
+  /* 层级：业务样式不写裸 z-index，只用这六档；夹在两档之间的在某档上加减几并注明为什么。
+     提示条在抽屉之上、弹窗之下：弹窗开着时跟着压暗。 */
+  --z-base: 0;
+  --z-sticky: 100;
+  --z-drawer: 200;
+  --z-toast: 250;
+  --z-modal: 300;
+  --z-tooltip: 500;
   --reading-focus: 0;
   --leading-reading: var(--reading-leading);
   --text-reading: calc(var(--text-root) * var(--reading-scale));

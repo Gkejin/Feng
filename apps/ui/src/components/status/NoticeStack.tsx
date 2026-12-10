@@ -15,8 +15,14 @@ import {
 let stackElement: Element | null = null;
 const listeners = new Set<() => void>();
 
-/** 栈的层级，和 workspace.css 里 .notice-stack 的 z-index 一致。 */
-export const NOTICE_STACK_LAYER = 40;
+/** 栈的层级：tokens.css 的 --z-toast，workspace.css 里 .notice-stack 用的就是它。抽屉之上、弹窗之下。 */
+export const NOTICE_STACK_LAYER = 250;
+
+/**
+ * 整页（插件、设置、记忆页）、抽屉、弹窗这些盖住中栏的层从 --z-sticky 起。
+ * 提示条长在这些层里就留在原地：栈贴着中栏输入框区排，那里正被这层盖着，挪过去就和它说的东西分开了。
+ */
+export const RAISED_LAYER_MIN = 100;
 
 /** 栈挂上、卸下时记下它，在用的提示条跟着换地方。 */
 function attachStack(element: Element | null): void {
@@ -57,15 +63,15 @@ export interface LayerStyle {
 }
 
 /**
- * 提示条是不是长在一层比栈高的界面里（弹窗、窄窗口的抽屉、整页的设置和插件页）：是的话留在原地，
- * 不然挪进栈就被那层盖住，弹窗还会拦着点不到、读屏也读不到。layers 从近到远排。
+ * 提示条是不是长在盖住中栏的那层界面里（弹窗、窄窗口的抽屉、整页的设置和插件页）：是的话留在原地，
+ * 不然挪进栈就离开了那层，弹窗还会拦着点不到、读屏也读不到。layers 从近到远排。
  */
 export function insideRaisedLayer(layers: Iterable<LayerStyle>): boolean {
   for (const layer of layers) {
     if (layer.role === 'dialog' || layer.role === 'alertdialog') return true;
     if (layer.position === 'static') continue;
     const z = Number.parseInt(layer.zIndex, 10);
-    if (Number.isFinite(z) && z > NOTICE_STACK_LAYER) return true;
+    if (Number.isFinite(z) && z >= RAISED_LAYER_MIN) return true;
   }
   return false;
 }

@@ -152,7 +152,7 @@
  * 外框留 4，项内再留 8，字离边 12。哪个浮层要别的内边距写 .popover.xxx，不靠样式表先后。
  */
 .popover {
-  z-index: 310;
+  z-index: var(--z-tooltip);
   min-width: 220px;
   padding: var(--space-1);
   border: 1px solid var(--c-line);
@@ -302,7 +302,8 @@
 /* 拖着的那一项跟着指针走，半透明。 */
 .side-foot-ghost {
   position: fixed;
-  z-index: 60;
+  /* 拖动影子在设置页之上、记忆页之下，和原来一致 */
+  z-index: calc(var(--z-sticky) + 2);
   opacity: 0.6;
   pointer-events: none;
   background: var(--c-surface-raised);
@@ -584,7 +585,7 @@
 .dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: 300;
+  z-index: var(--z-modal);
   background: var(--c-overlay);
   animation: fade-in var(--duration-2) var(--ease-enter);
 }
@@ -593,7 +594,8 @@
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: 301;
+  /* 对话框在自己的暗层之上 */
+  z-index: calc(var(--z-modal) + 1);
   width: min(480px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
   display: flex;
@@ -796,7 +798,7 @@
   left: 0;
   right: 0;
   bottom: calc(var(--statusbar-height) + var(--space-2));
-  z-index: 40;
+  z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -828,7 +830,7 @@
   left: 50%;
   /* 贴在状态栏上方 8：离窗底 16 会压住状态栏中间的按钮（150% 字号时「全部暂停」点不到） */
   bottom: calc(var(--statusbar-height) + var(--space-2));
-  z-index: 40;
+  z-index: var(--z-toast);
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -912,7 +914,7 @@
   top: auto;
   bottom: calc(100% + var(--space-2));
   right: 0;
-  z-index: 20;
+  z-index: calc(var(--z-base) + 1);
   min-width: 240px;
   max-width: min(480px, 70vw);
   max-height: min(240px, 50vh);
@@ -1052,7 +1054,7 @@
   position: absolute;
   right: 0;
   bottom: calc(100% + var(--space-2));
-  z-index: 310;
+  z-index: var(--z-tooltip);
   display: inline-flex;
   align-items: center;
   gap: var(--space-4);
@@ -1076,7 +1078,8 @@
   position: fixed;
   top: calc(var(--titlebar-height) + var(--space-3));
   left: 50%;
-  z-index: 40;
+  /* 首次打开的记忆小卡浮在中栏上，被各种整页盖住 */
+  z-index: calc(var(--z-sticky) - 1);
   width: min(560px, calc(100vw - var(--space-12)));
   transform: translateX(-50%);
   display: flex;

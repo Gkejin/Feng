@@ -2,7 +2,8 @@
 .settings-page {
   position: fixed;
   inset: var(--titlebar-height) 0 0;
-  z-index: 50;
+  /* 设置页压在插件整页之上：整页开着时开设置要看得见 */
+  z-index: calc(var(--z-sticky) + 1);
   overflow-y: auto;
   /* 有没有滚动条内容都不动，搜索无结果时不往右跳。 */
   scrollbar-gutter: stable;
@@ -38,7 +39,7 @@
 .settings-sticky {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: calc(var(--z-base) + 1);
   background: var(--c-canvas);
   border-bottom: 1px solid var(--c-line-subtle);
 }
@@ -236,7 +237,7 @@
   content: '';
   position: absolute;
   inset: 0 calc(-1 * var(--space-3));
-  z-index: -1;
+  z-index: calc(var(--z-base) - 1);
   border-radius: var(--radius-md);
   background-color: var(--c-info-soft);
   box-shadow: inset 3px 0 0 var(--c-info);
@@ -427,7 +428,7 @@
 
 .popover.settings-member-candidates {
   position: absolute;
-  z-index: 2;
+  z-index: calc(var(--z-base) + 2);
   top: calc(100% - var(--space-1));
   left: var(--space-4);
   width: min(360px, calc(100% - var(--space-8)));
@@ -836,7 +837,7 @@
   /* 同 .app-notice：提示条一律贴在状态栏上方 */
   bottom: calc(var(--statusbar-height) + var(--space-2));
   left: 50%;
-  z-index: 60;
+  z-index: var(--z-toast);
   transform: translateX(-50%);
   max-width: min(480px, 100%);
   padding: var(--space-2) var(--space-3);
@@ -1179,7 +1180,7 @@
 .settings-nav {
   position: fixed;
   left: var(--space-4);
-  z-index: 1;
+  z-index: calc(var(--z-base) + 1);
   display: none;
   flex-direction: column;
   gap: var(--space-1);

@@ -7,6 +7,7 @@ import {
   inNoticeStack,
   insideRaisedLayer,
   NOTICE_STACK_LAYER,
+  RAISED_LAYER_MIN,
   type LayerStyle,
 } from '../../apps/ui/src/components/status/NoticeStack';
 
@@ -78,15 +79,19 @@ describe('提示条进栈', () => {
     );
   });
 
-  it('长在比栈高的层里（弹窗、抽屉、整页）的留在原地，主界面里的进栈', () => {
+  it('长在盖住中栏的层里（弹窗、抽屉、整页，z 从 --z-sticky 起）的留在原地，主界面里的进栈', () => {
     const plain: LayerStyle = { role: null, position: 'static', zIndex: 'auto' };
     const column: LayerStyle = { role: null, position: 'relative', zIndex: 'auto' };
     const statusbar: LayerStyle = { role: null, position: 'absolute', zIndex: '1' };
-    // 宽窗口的左右栏、窗口本身：没比栈高，进栈。
+    // 宽窗口的左右栏、窗口本身：没盖住中栏，进栈。
     expect(insideRaisedLayer([plain, column, statusbar])).toBe(false);
     expect(
-      insideRaisedLayer([{ role: null, position: 'fixed', zIndex: String(NOTICE_STACK_LAYER) }]),
+      insideRaisedLayer([{ role: null, position: 'fixed', zIndex: String(RAISED_LAYER_MIN - 1) }]),
     ).toBe(false);
+    // 栈本身那一档（--z-toast）比整页高，长在同档的层里也不往栈里挪。
+    expect(
+      insideRaisedLayer([{ role: null, position: 'fixed', zIndex: String(NOTICE_STACK_LAYER) }]),
+    ).toBe(true);
     // 弹窗：留在弹窗里，不然被遮罩盖住、点不到也读不到。
     expect(insideRaisedLayer([plain, { role: 'dialog', position: 'fixed', zIndex: '301' }])).toBe(
       true,
@@ -94,9 +99,11 @@ describe('提示条进栈', () => {
     expect(insideRaisedLayer([{ role: 'alertdialog', position: 'static', zIndex: 'auto' }])).toBe(
       true,
     );
-    // 窄窗口的抽屉（200）、整页的设置和插件页（50、100 这类）：留在那层里。
+    // 窄窗口的抽屉（--z-drawer 200）、整页的设置和插件页（--z-sticky 100 起）：留在那层里。
     expect(insideRaisedLayer([plain, { role: null, position: 'fixed', zIndex: '200' }])).toBe(true);
-    expect(insideRaisedLayer([{ role: null, position: 'fixed', zIndex: '41' }])).toBe(true);
+    expect(
+      insideRaisedLayer([{ role: null, position: 'fixed', zIndex: String(RAISED_LAYER_MIN) }]),
+    ).toBe(true);
     // 没定位的元素写了 z-index 也不起作用，不算。
     expect(insideRaisedLayer([{ role: null, position: 'static', zIndex: '500' }])).toBe(false);
   });
@@ -111,7 +118,10 @@ describe('栈的样子', () => {
     expect(stack).toContain('left: 0;');
     expect(stack).toContain('right: 0;');
     expect(stack).toContain('bottom: calc(var(--statusbar-height) + var(--space-2));');
-    expect(stack).toContain(`z-index: ${NOTICE_STACK_LAYER};`);
+    expect(stack).toContain('z-index: var(--z-toast);');
+    // 常量和令牌是同一个数：栈在抽屉之上、弹窗之下。
+    expect(read('apps/ui/src/styles/tokens.css')).toContain(`--z-toast: ${NOTICE_STACK_LAYER};`);
+    expect(read('apps/ui/src/styles/tokens.css')).toContain(`--z-sticky: ${RAISED_LAYER_MIN};`);
     expect(stack).toContain('display: flex;');
     // 从上往下排：后挂上的排在后面，也就贴近状态栏。
     expect(stack).toContain('flex-direction: column;');

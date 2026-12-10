@@ -238,7 +238,7 @@
 .cv-drop-hint {
   position: absolute;
   inset: var(--space-3);
-  z-index: 10;
+  z-index: calc(var(--z-base) + 1);
   display: flex;
   align-items: flex-start;
   justify-content: center;

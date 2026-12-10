@@ -125,7 +125,7 @@
   top: var(--titlebar-height);
   right: 0;
   bottom: var(--statusbar-height);
-  z-index: 200;
+  z-index: var(--z-drawer);
   width: 320px;
   padding: var(--space-3);
   background: var(--c-surface);
@@ -152,7 +152,8 @@
   display: block;
   position: fixed;
   inset: var(--titlebar-height) 0 var(--statusbar-height);
-  z-index: 199;
+  /* 暗层垫在抽屉下面 */
+  z-index: calc(var(--z-drawer) - 1);
   background: var(--c-overlay-drawer);
 }
 
@@ -263,7 +264,7 @@
   position: fixed;
   top: var(--titlebar-height);
   bottom: var(--statusbar-height);
-  z-index: 200;
+  z-index: var(--z-drawer);
   width: 320px;
   max-width: calc(100vw - 40px);
   padding: var(--space-3);
@@ -299,7 +300,8 @@
   display: block;
   position: fixed;
   inset: var(--titlebar-height) 0 var(--statusbar-height);
-  z-index: 199;
+  /* 暗层垫在抽屉下面 */
+  z-index: calc(var(--z-drawer) - 1);
   background: var(--c-overlay-drawer);
 }
 
@@ -319,7 +321,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  z-index: 1;
+  z-index: calc(var(--z-base) + 1);
   pointer-events: none;
 }
 
@@ -368,7 +370,8 @@
 
 .app[data-layout='wide'] > .titlebar,
 .app[data-layout='wide']:has(.plugin-page, .memory-page, .settings-page) > .statusbar {
-  z-index: 101;
+  /* 顶栏、状态栏压在各种整页和拖动影子之上 */
+  z-index: calc(var(--z-sticky) + 4);
 }
 
 /* 窄档中栏贴着窗口左右边，两条竖线就是多余的边框。 */
