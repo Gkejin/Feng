@@ -1,3 +1,4 @@
+/** 会话不在了放回队里时也往中心事件和基座日志写明原因，不留无声的放回。 */
 /** 独占件回到队里到现在的等待毫秒数：按 updatedAt 算，没写退回 createdAt；时间不可信返回 0。 */
 export function waitMsSinceQueued(task: unknown, now: number): number;
 /** 这件活会不会和独占件抢：只读件、副本/副本写件、不在 Feng 仓库里的件都不抢。 */

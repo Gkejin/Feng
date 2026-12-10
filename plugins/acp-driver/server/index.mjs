@@ -98,11 +98,30 @@ export default async function apply(ctx, resources, options = {}) {
     return true;
   }
 
+  // 起会话当场失败的那条会话：派活已把任务放回队里，后面排队的 prompt 不许再拉起一条进程空转。
+  const failedStarts = new Set();
+  const stopFailedStart = ctx.on('member/attention', (payload) => {
+    const record = isRecord(payload) ? payload : {};
+    if (record['reason'] !== 'aborted') return;
+    const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+    if (sessionId !== '') failedStarts.add(sessionId);
+  });
+
   // 基座和壳都从这个事件发命令，改名要两头一起改。
-  driver.apply(ACP_COMMAND_EVENT, (payload) =>
-    handleTrafficCommand(isRecord(payload) ? payload : {}),
-  );
+  driver.apply(ACP_COMMAND_EVENT, (payload) => {
+    const record = isRecord(payload) ? payload : {};
+    if (record['op'] === 'start') {
+      const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+      failedStarts.delete(sessionId);
+    } else if (record['op'] === 'prompt') {
+      const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+      if (failedStarts.has(sessionId)) return true;
+    }
+    return handleTrafficCommand(record);
+  });
   return async () => {
+    stopFailedStart?.();
+    failedStarts.clear();
     await driver.dispose();
   };
 }

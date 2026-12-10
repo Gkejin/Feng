@@ -1347,10 +1347,10 @@ export function createCenterDispatcher(deps) {
       if (task.status !== 'claimed' || starting.has(task.id) || proposals.has(task.id)) continue;
       // 主会话自己接的没有成员会话，不算孤儿。
       if (task.claim?.bySelf === true || sessions.has(task.claim?.sessionId ?? '')) continue;
-      center.requeue(DISPATCHER, {
-        taskId: task.id,
-        reason: '会话不在了（应用重启过或会话被关掉），放回队里重派',
-      });
+      const reason = '会话不在了（应用重启过或会话被关掉），放回队里重派';
+      center.requeue(DISPATCHER, { taskId: task.id, reason });
+      center.note?.(DISPATCHER, { taskId: task.id, kind: 'requeued_no_session', text: reason });
+      deps.log?.(`任务中心：${task.id} ${reason}`);
       // 上一任的工作副本留着会让下一任继承半成品，重派时换新的。
       if (task.workspace?.path !== undefined && task.workspace?.path !== '') {
         dirtyWorktrees.add(task.id);

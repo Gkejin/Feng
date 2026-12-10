@@ -166,6 +166,14 @@ export function createCenterFollowup(shared) {
       [str(attention['title']), str(attention['body'])].filter((item) => item !== '').join('：') ||
       'ACP 命令失败';
     recordDispatchFailure(shared.state, { taskId, memberId, reasons: [reason] });
+    // 起不来要当场看得见原因：写一行基座日志，并杀掉刚起来的成员进程，不留空转。
+    shared.ctx.emit('plugin/log', {
+      type: 'plugin/log',
+      pluginId: shared.PLUGIN_ID,
+      level: 'warn',
+      message: `派给 ${memberId} 的会话 ${sessionId} 没起来，放回队里：${reason}`,
+    });
+    shared.emitAcp('kill-parent', { sessionId, memberId });
     if (mirror !== undefined) {
       shared.centerMirror.delete(sessionId);
       // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
@@ -175,19 +183,27 @@ export function createCenterFollowup(shared) {
       );
       const center = shared.centerOf();
       if (center !== null) {
-        // 放回队里：会话没起来等于没派成，等下一拍重新派给能做的成员。
-        const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, {
+        // 用 sessionFailed 而不是裸 reassign：它把原因写进任务中心 failures、状态回到排队，
+        // 任务中心那件点开就看得到为什么没派成；只有它失败才退回老的裸放回。
+        const failed = center['sessionFailed']?.(shared.DISPATCHER_ACTOR, {
           taskId: mirror.taskId,
-          memberId: '',
+          kind: 'cannot_start',
+          message: reason,
         });
-        if (putBack?.ok !== true) {
-          shared.mirror.noteCenterStep(
-            center,
-            mirror.taskId,
-            mirror.title,
-            'dispatch_reassign_failed',
-            `放回队里没成：${str(putBack?.error, '没回应')}`,
-          );
+        if (failed?.ok !== true) {
+          const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, {
+            taskId: mirror.taskId,
+            memberId: '',
+          });
+          if (putBack?.ok !== true) {
+            shared.mirror.noteCenterStep(
+              center,
+              mirror.taskId,
+              mirror.title,
+              'dispatch_reassign_failed',
+              `放回队里没成：${str(putBack?.error, '没回应')}`,
+            );
+          }
         }
       }
     }
