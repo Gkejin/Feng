@@ -16,7 +16,8 @@
 .undo-empty {
   margin: 0;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .undo-center h3 {
@@ -182,7 +183,7 @@
 
 .undo-risk {
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
 }
 
 .undo-muted {

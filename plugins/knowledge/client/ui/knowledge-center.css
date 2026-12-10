@@ -77,6 +77,13 @@
   overflow-wrap: anywhere;
 }
 
+/* 提示和空状态是要读的话，用小号正文；资料块的统计数字和图片说明留最小档。 */
+.knowledge-hint,
+.knowledge-empty {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 .knowledge-nodes,
 .knowledge-images {
   display: grid;
