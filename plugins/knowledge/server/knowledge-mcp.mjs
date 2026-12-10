@@ -1,9 +1,11 @@
 import { relative, resolve, sep } from 'node:path';
 import { redact } from '@feng/redact';
 import {
+  knowledgeDirAnchorsOf,
   knowledgeFilterFields,
   mergeKnowledgePassages,
   searchPassages,
+  userDirOf,
 } from './knowledge-search.mjs';
 import { MODE_CHAT, MODE_CHAT_VECTOR, MODE_LITERAL, MODE_VECTOR } from './knowledge-chat.mjs';
 /**
@@ -58,6 +60,7 @@ export async function handleKnowledgeMcp(command, deps) {
       smart: command.smart === true,
     });
     let passages = found.passages ?? [];
+    const dirAnchors = knowledgeDirAnchorsOf([directory]);
     // 整张跨范围扫描图只为带筛选的重找和「有几篇没进搜索」那句话服务。
     // 没有筛选时先用缓存的那张（没有就不扫），别为一句提示每次全量扫几十秒。
     const hasFilters = Object.keys(filters).length > 0;
@@ -96,7 +99,7 @@ export async function handleKnowledgeMcp(command, deps) {
           file: fileOf(directory, passage.path),
           title: passage.title,
           heading: passage.heading,
-          dir: typeof passage.dir === 'string' ? passage.dir : '',
+          dir: userDirOf(dirAnchors, passage.path, filters.dir),
           titlePath,
           tags: Array.isArray(passage.tags) ? passage.tags : [],
           startLine: passage.startLine,

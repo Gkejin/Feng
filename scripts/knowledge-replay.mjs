@@ -196,7 +196,7 @@ export async function replayOne(entry, deps, options = {}) {
   let graphMs = 0;
   let graphTimedOut = false;
   const hasFilters = Object.keys(filters).length > 0;
-  if (hasFilters) passages = filterPassages(passages, filters).slice(0, limit);
+  if (hasFilters) passages = (await filterPassages(passages, filters)).slice(0, limit);
   const needGraph = !hasFilters && passages.length === 0;
   if (needGraph && typeof deps.graphSearch === 'function') {
     const graph = await withTimeout(
@@ -278,12 +278,6 @@ function within(root, candidate) {
   return !isAbsolute(rel) && rel !== '' && rel !== '..' && !rel.startsWith('..' + sep);
 }
 
-function dirOfPath(root, path) {
-  const rel = portable(relative(root, path));
-  const slash = rel.lastIndexOf('/');
-  return slash < 0 ? '' : rel.slice(0, slash);
-}
-
 /** 索引库里的标题路径是 JSON 数组；老库退回文本列。 */
 function titlePathOf(row) {
   try {
@@ -305,7 +299,7 @@ function passageOf(roots, row, sqlite) {
     path,
     title: String(row['标题'] ?? ''),
     heading: String(row['标题'] ?? ''),
-    dir: dirOfPath(root, path),
+    dir: '',
     titlePath: titlePathOf(row),
     tags: Array.isArray(row['标签列表']) ? row['标签列表'].map(String) : [],
     startLine: Number(row['起始行'] ?? 0),
@@ -316,6 +310,12 @@ function passageOf(roots, row, sqlite) {
 }
 
 /** 把 MCP 的筛选换成 SQLite 索引的筛选条件，和插件那半一致：dir 不交给 SQLite。 */
+/** 一段命中相对用户锚点的目录；和插件用同一个函数，锚点是每个范围根及其各级父目录。 */
+function anchoredDir(search, roots, path, wanted) {
+  const anchors = search.knowledgeDirAnchorsOf(roots.map((r) => resolve(r)));
+  return search.userDirOf(anchors, path, wanted);
+}
+
 function sqlFiltersOf(filters) {
   const sql = {};
   if (typeof filters.heading === 'string' && filters.heading !== '')
@@ -407,11 +407,11 @@ export async function makeNativeDeps(dataDir, options = {}) {
   if (directory !== null && !roots.includes(resolve(directory))) roots.unshift(resolve(directory));
 
   return {
-    literalSearch(question, filters, limit) {
+    async literalSearch(question, filters, limit) {
       const db = openReadOnly(indexFile);
       try {
         const hasDir = typeof filters.dir === 'string' && filters.dir !== '';
-        const hits = embedded.搜索混合(db, {
+        const hits = await embedded.搜索混合(db, {
           查询词: question,
           嵌入函数: undefined,
           上限: hasDir ? Math.max(limit, 500) : limit,
@@ -420,7 +420,17 @@ export async function makeNativeDeps(dataDir, options = {}) {
         const passages = [];
         for (const hit of Array.isArray(hits) ? hits : []) {
           const passage = passageOf(roots, hit, sqlite);
-          if (passage !== null) passages.push(passage);
+          if (passage !== null) {
+            const dir = anchoredDir(
+              search,
+              roots,
+              passage.path,
+              typeof filters.dir === 'string' ? filters.dir : '',
+            );
+            if (hasDir === false || dir === filters.dir || dir.startsWith(filters.dir + '/')) {
+              passages.push({ ...passage, dir });
+            }
+          }
         }
         return { passages };
       } finally {

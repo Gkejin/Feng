@@ -4,6 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+// 插件是运行时 .mjs，根 tsc 没有它的声明文件；用变量地址动态载入再断言形状。
+const searchUrl = new URL('../../plugins/knowledge/server/knowledge-search.mjs', import.meta.url)
+  .href;
+const searchModule = (await import(searchUrl)) as Record<string, (...args: never[]) => unknown>;
+const knowledgeDirAnchorsOf = searchModule['knowledgeDirAnchorsOf'] as (
+  roots: string[],
+) => string[];
+const userDirOf = searchModule['userDirOf'] as (
+  anchors: string[],
+  path: string,
+  wanted: string,
+) => string;
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities.ts';
 import { 建立索引 } from '../../apps/知识库/src/索引.ts';
 
@@ -181,5 +193,39 @@ describe('资料库带筛选的搜索', () => {
     } finally {
       host.停止();
     }
+  });
+});
+
+describe('目录写法归一化', () => {
+  const gap = String.fromCharCode(92);
+  const 根 = ['D:', '示例', '我的'].join(gap);
+  const 范围根 = [
+    根,
+    ['D:', '示例', '风', 'docs', '代码结构'].join(gap),
+    ['D:', '示例', '风', 'docs', '机制'].join(gap),
+  ];
+  const 锚点 = knowledgeDirAnchorsOf(范围根);
+  const 文件 = [根, '项目', '风', '方案', '派活', '任务中心.md'].join(gap);
+
+  it('反斜杠、正斜杠、./、结尾斜杠都归一到同一目录', () => {
+    for (const 写法 of [
+      '项目/风/方案/派活',
+      String.raw`项目\风\方案\派活`,
+      './项目/风/方案/派活/',
+      '项目//风/方案//派活',
+    ]) {
+      expect(userDirOf(锚点, 文件, 写法)).toBe('项目/风/方案/派活');
+    }
+  });
+
+  it('用户带 docs/代码结构 前缀时能按顶层锚点命中范围里的目录', () => {
+    const 另一篇 = ['D:', '示例', '风', 'docs', '代码结构', '插件', 'knowledge.md'].join(gap);
+    expect(userDirOf(锚点, 另一篇, 'docs/代码结构/插件')).toBe('docs/代码结构/插件');
+    expect(userDirOf(锚点, 另一篇, '插件')).toBe('插件');
+  });
+
+  it('大小写不同的锚点路径一样能命中', () => {
+    const 大写锚点 = knowledgeDirAnchorsOf([['D:', '示例', '我的'].join(gap)]);
+    expect(userDirOf(大写锚点, 文件, '项目/风/方案/派活')).toBe('项目/风/方案/派活');
   });
 });

@@ -26,6 +26,42 @@ function inside(root, candidate) {
 function portable(path) {
   return path.split(sep).join('/');
 }
+/**
+ * 目录锚点：每个索引范围根以及它的各级父目录。用户给的 dir 是相对这些顶层锚点说的，
+ * 不是相对范围根（docs/代码结构 范围里只记「插件」，用户却写 docs/代码结构）。
+ * 长的先试，先匹配到最贴切的那一层。
+ */
+export function knowledgeDirAnchorsOf(rootList) {
+  const set = new Set();
+  for (const root of Array.isArray(rootList) ? rootList : []) {
+    if (typeof root !== 'string' || root === '') continue;
+    let abs = resolve(root);
+    set.add(portable(abs));
+    for (let up = 0; up < 10; up += 1) {
+      const parent = dirname(abs);
+      if (parent === abs) break;
+      abs = parent;
+      set.add(portable(abs));
+    }
+  }
+  return [...set].sort((a, b) => b.length - a.length);
+}
+/** 一段命中相对用户锚点的目录（用户 dir 的口径），找不到锚点时退回第一个范围根。 */
+export function userDirOf(anchors, path, wanted) {
+  const wantedDir =
+    typeof wanted === 'string' ? portable(wanted).replace(/^\.\//u, '').replace(/\/+$/u, '') : '';
+  let first = '';
+  for (const anchor of Array.isArray(anchors) ? anchors : []) {
+    const rel = relative(anchor, path);
+    if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) continue;
+    const portablePath = portable(rel);
+    const slash = portablePath.lastIndexOf('/');
+    const dir = slash < 0 ? '' : portablePath.slice(0, slash);
+    if (first === '') first = dir;
+    if (wantedDir !== '' && (dir === wantedDir || dir.startsWith(wantedDir + '/'))) return dir;
+  }
+  return first;
+}
 function decoder() {
   return new TextDecoder('utf-8', { fatal: false });
 }

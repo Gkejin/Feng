@@ -23,6 +23,8 @@ import { redact } from '@feng/redact';
 import {
   scanKnowledgeGraph,
   refreshKnowledgeGraph,
+  knowledgeDirAnchorsOf,
+  userDirOf,
   knowledgeFilterFields,
   recommendRelatedNotes,
   knowledgePassages,
@@ -969,40 +971,6 @@ export default function apply(ctx, resources) {
     return Object.keys(sql).length === 0 ? {} : { 筛选: sql };
   }
 
-  /** 用户口径 dir 的锚点：各范围根，外加不在范围里的父目录（docs/代码结构 的父是仓库根）。长的先试。 */
-  function dirAnchorsOf(rootList) {
-    const set = new Set();
-    for (const root of rootList) {
-      if (typeof root !== 'string' || root === '') continue;
-      const abs = resolve(root);
-      set.add(abs);
-      const parent = dirname(abs);
-      if (
-        parent !== abs &&
-        !rootList.some((item) => typeof item === 'string' && resolve(item) === parent)
-      ) {
-        set.add(parent);
-      }
-    }
-    return [...set].sort((a, b) => b.length - a.length);
-  }
-
-  /** 一段命中相对顶层锚点的目录（用户 dir 的口径），不在任何范围里回空串。 */
-  function userDirOf(anchors, path, wanted) {
-    let first = '';
-    for (const anchor of anchors) {
-      const rel = relative(anchor, path);
-      if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) continue;
-      const portablePath = rel.split(sep).join('/');
-      const slash = portablePath.lastIndexOf('/');
-      const dir = slash < 0 ? '' : portablePath.slice(0, slash);
-      if (first === '') first = dir;
-      if (typeof wanted === 'string' && (dir === wanted || dir.startsWith(wanted + '/')))
-        return dir;
-    }
-    return first;
-  }
-
   /**
    * 查 apps/知识库 的 sqlite 索引：字面加文件名标题融合；索引不在或读不了就交回 null。
    * skipRefresh 为真时跳过建索引：调用方（findPassages）已经带时限地刷新过，
@@ -1039,7 +1007,7 @@ export default function apply(ctx, resources) {
       const 范围根 = [
         ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
       ];
-      const 锚点 = dirAnchorsOf(范围根);
+      const 锚点 = knowledgeDirAnchorsOf(范围根);
       const 候选 = [];
       for (const hit of hits) {
         const path = String(hit['文件路径'] ?? '');
