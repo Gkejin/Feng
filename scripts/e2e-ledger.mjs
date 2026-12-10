@@ -1347,6 +1347,7 @@ async function main() {
         runTests: ({ dir: target, specs, reportPath, workers }) => {
           // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
           // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
+          // 台账跑的 json reporter 和 outputFile 在配置里；命令行只传 line，避免同名 reporter 覆盖掉 outputFile。
           // 工作进程崩过就单 worker 重跑，和主仓「跑」同一条兜底路。
           const env = {
             ...process.env,
@@ -1355,7 +1356,7 @@ async function main() {
           };
           const outcome = spawnSync(
             [
-              'npx playwright test --config config/playwright.config.ts --reporter=line,json',
+              'npx playwright test --config config/playwright.config.ts --reporter=line',
               ...specs,
             ].join(' '),
             {
@@ -1520,7 +1521,7 @@ async function main() {
           };
           const outcome = spawnSync(
             [
-              'npx playwright test --config config/playwright.config.ts --reporter=line,json',
+              'npx playwright test --config config/playwright.config.ts --reporter=line',
               ...specs,
             ].join(' '),
             {
