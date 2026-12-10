@@ -20,10 +20,10 @@
     },
     "tests/e2e/canvas-accept-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "b07623c33762a948",
-      "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T07:06:35.690Z",
-      "commit": "4691e3fe5b7d"
+      "ownFingerprint": "8d18b6b0c62163fe",
+      "coreFingerprint": "e447bbbfcd6a7b97",
+      "at": "2026-12-10T07:51:54.458Z",
+      "commit": "551cc83f602f"
     },
     "tests/e2e/chat-default-target.spec.ts": {
       "result": "过",
@@ -361,10 +361,10 @@
     },
     "tests/e2e/m9-task-board.spec.ts": {
       "result": "过",
-      "ownFingerprint": "e864075a615c8192",
+      "ownFingerprint": "f953ace701aae3e4",
       "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:40:04.857Z",
-      "commit": "87cd167ccf82"
+      "at": "2026-12-10T07:51:30.640Z",
+      "commit": "551cc83f602f"
     },
     "tests/e2e/m9-usage.spec.ts": {
       "result": "过",
@@ -576,10 +576,10 @@
     },
     "tests/e2e/task-center.spec.ts": {
       "result": "过",
-      "ownFingerprint": "81961a28d2ea2ac3",
+      "ownFingerprint": "7e78e60001ee6159",
       "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:39:43.244Z",
-      "commit": "87cd167ccf82"
+      "at": "2026-12-10T07:51:09.445Z",
+      "commit": "551cc83f602f"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",
@@ -664,17 +664,17 @@
     },
     "tests/e2e/chat-image-to-canvas.spec.ts": {
       "result": "过",
-      "ownFingerprint": "485e5f0eb43bab10",
-      "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T07:07:40.343Z",
-      "commit": "4691e3fe5b7d"
+      "ownFingerprint": "a32e4a8506095438",
+      "coreFingerprint": "e447bbbfcd6a7b97",
+      "at": "2026-12-10T07:52:58.906Z",
+      "commit": "551cc83f602f"
     },
     "tests/e2e/canvas-export-send-back.spec.ts": {
       "result": "过",
-      "ownFingerprint": "3db795555691792b",
-      "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T07:07:03.415Z",
-      "commit": "4691e3fe5b7d"
+      "ownFingerprint": "eee1e878fff02fc2",
+      "coreFingerprint": "e447bbbfcd6a7b97",
+      "at": "2026-12-10T07:52:22.039Z",
+      "commit": "551cc83f602f"
     }
   },
   "manual": {

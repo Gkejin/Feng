@@ -502,7 +502,7 @@ export function TaskBoard() {
             <p className="tc-blank-title">还没有任务</p>
             <p>要几步配合才做得完的事，主助手会拆成任务列在这里</p>
             {!composing && (
-              <button type="button" className="btn" onClick={() => setComposing(true)}>
+              <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}>
                 写下要做的事
               </button>
             )}
