@@ -332,7 +332,11 @@ describe('O2 危险动作先停下，批了或拒了交回成员', () => {
       (event) => event.type === 'approvals/command' && event.payload['op'] === 'withdraw',
     );
     expect(withdrawn.map((event) => event.payload['approvalId'])).toEqual([approvalId]);
-    expect(attentions(harness.emitted, 'aborted')).toHaveLength(1);
+    // 2423b68 有意新增：带旧会话号续不上时先提醒一句，再发停止提醒；两句原因不同，都要留。
+    expect(attentions(harness.emitted, 'aborted').map((event) => event.payload['title'])).toEqual([
+      '成员会话续不上，已新建会话',
+      '成员已停下',
+    ]);
     // 迟到的决定找不到在等的请求，什么都不发。
     harness.decide(approvalId, true);
     expect(permissionAnswers(harness.fromDriver)).toHaveLength(1);
@@ -395,9 +399,10 @@ describe('O2 危险动作先停下，批了或拒了交回成员', () => {
     const harness = createHarness();
     harness.script(() => Promise.resolve('max_tokens'));
     harness.command({ op: 'prompt', sessionId: 's-long', text: '写长文' });
-    await until(() => attentions(harness.emitted, 'aborted').length === 1, '停在半截');
+    // 带会话号按 v1 假成员的双失败路径启动时，2423b68 会先广播一句「续不上，已新建会话」。
+    await until(() => attentions(harness.emitted, 'aborted').length === 2, '停在半截');
     expect(attentions(harness.emitted, 'completed')).toHaveLength(0);
-    expect(attentions(harness.emitted, 'aborted')[0]?.payload['title']).toBe('成员没说完');
+    expect(attentions(harness.emitted, 'aborted')[1]?.payload['title']).toBe('成员没说完');
   });
 
   it('卸载时卡片撤回，之后的决定不再答复成员', async () => {
@@ -415,7 +420,10 @@ describe('O2 危险动作先停下，批了或拒了交回成员', () => {
     harness.decide(approvalId, true);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(permissionAnswers(harness.fromDriver)).toHaveLength(0);
-    expect(attentions(harness.emitted, 'aborted')).toHaveLength(0);
+    // 2423b68 有意新增的续接提醒：卸载只撤回卡片、不再答复成员，不撤销启动时已经发出的那句。
+    expect(attentions(harness.emitted, 'aborted').map((event) => event.payload['title'])).toEqual([
+      '成员会话续不上，已新建会话',
+    ]);
   });
 });
 
@@ -589,7 +597,12 @@ describe('O3 成员问你、进程退出、认不出的编号、自动放行', (
     expect(harness.fromDriver.filter((frame) => frame.method === 'session/prompt')).toHaveLength(
       promptsBefore,
     );
-    expect(attentions(harness.emitted, 'aborted')).toHaveLength(0);
+    // 2423b68 有意新增：空闲退出也标已关，会话号再发话会失败；此时不能往死进程写话或弹「ACP 命令失败」，
+    // 但「成员已退出」这句是新加的退出提醒，和启动时的续接提醒各说一件事。
+    expect(attentions(harness.emitted, 'aborted').map((event) => event.payload['title'])).toEqual([
+      '成员会话续不上，已新建会话',
+      '成员已退出',
+    ]);
   });
 
   it('自己关的会话不算进程退出：关会话时挂着的卡照旧撤回', async () => {
