@@ -68,6 +68,7 @@ import {
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 import { cancelsOnKey } from './name-keys';
 import { IMPORT_SWITCH_NOTE, switchBlocked } from './switch-lock';
+import { listErrorOf, reasonOf, type ListError } from './list-error';
 
 const NODE_TYPES = { text: TextNode, image: ImageNode };
 const SAVE_DELAY_MS = 800;
@@ -177,7 +178,7 @@ export function CanvasPage() {
   const host = useHost();
   const place = useSyncExternalStore(subscribePlace, pendingPlace, pendingPlace);
   const [canvases, setCanvases] = useState<CanvasSummary[] | null>(null);
-  const [listError, setListError] = useState('');
+  const [listError, setListError] = useState<ListError | null>(null);
   const [current, setCurrent] = useState('');
   const [creating, setCreating] = useState(false);
   // 画板正在导入图片：换画布的入口灰掉，导完或没成再放开。
@@ -186,12 +187,12 @@ export function CanvasPage() {
   const refresh = useCallback(async (): Promise<CanvasSummary[]> => {
     const reply = await ask(host, 'canvas.list');
     if (!reply.ok) {
-      setListError(`没能读到画布清单：${reply.error}。重启风再试`);
+      setListError(listErrorOf(reply.error));
       setCanvases([]);
       return [];
     }
     const list = summariesOf(reply.fields['canvases']);
-    setListError('');
+    setListError(null);
     setCanvases(list);
     return list;
   }, [host]);
@@ -228,7 +229,7 @@ export function CanvasPage() {
     }
     void ask(host, 'canvas.create', { name: UNTITLED_CANVAS }).then((reply) => {
       if (!reply.ok) {
-        setListError(`没能新建画布来放图：${reply.error}`);
+        setListError({ text: `没能新建画布来放图：${reasonOf(reply.error)}`, detail: reply.error });
         finishPlace(place);
         return;
       }
@@ -271,10 +272,14 @@ export function CanvasPage() {
             {IMPORT_SWITCH_NOTE}
           </p>
         ) : null}
-        {listError === '' ? null : (
-          <p className="cv-error" role="alert">
-            {listError}
-          </p>
+        {listError === null ? null : (
+          <div className="cv-error" role="alert">
+            <p>{listError.text}</p>
+            <details className="cv-error-detail">
+              <summary>详情</summary>
+              <code>{listError.detail}</code>
+            </details>
+          </div>
         )}
         <ul className="cv-list-items">
           {(canvases ?? []).map((item) => (
@@ -308,7 +313,7 @@ export function CanvasPage() {
           </ReactFlowProvider>
         ) : empty && !creating ? (
           <div className="cv-empty">
-            <p>还没有画布，起个名字新建一个</p>
+            <p>还没有画布，新建一个就会自动建好文件夹</p>
             <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
               新建画布
             </button>

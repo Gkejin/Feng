@@ -17,7 +17,7 @@
   padding: var(--space-4) var(--space-3) var(--space-3);
   border-right: 1px solid var(--c-line-subtle);
   background: var(--c-surface);
-  overflow-y: auto;
+  overflow: hidden auto;
 }
 
 .cv-new {
@@ -93,10 +93,29 @@
 }
 
 .cv-error {
-  margin: 0;
+  min-width: 0;
   color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.cv-error p {
+  margin: 0;
+}
+
+/* 后台原文和路径收在这里，长路径在任意处折行，左栏不出横向滚动条。 */
+.cv-error-detail {
+  margin-top: var(--space-1);
+  color: var(--c-fg-muted);
+}
+
+.cv-error-detail code {
+  display: block;
+  margin-top: var(--space-1);
   font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 导入图片时清单上方那句「导完再换画布」：一行小字，不抢眼 */
