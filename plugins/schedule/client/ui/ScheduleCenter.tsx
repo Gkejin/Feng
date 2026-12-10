@@ -48,6 +48,34 @@ interface Draft {
 }
 
 const LOCAL_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+
+/**
+ * 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；
+ * 取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。
+ */
+export function timezoneLabel(zone: string, locale = 'zh-CN'): string {
+  const part = (style: 'longGeneric' | 'long' | 'shortOffset'): string => {
+    try {
+      return (
+        new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName: style })
+          .formatToParts(new Date())
+          .find((item) => item.type === 'timeZoneName')?.value ?? ''
+      );
+    } catch {
+      return '';
+    }
+  };
+  // 没有本地名的时区，long 会给出「GMT+08:00」这种偏移写法，不算本地名。
+  const named = [part('longGeneric'), part('long')].find(
+    (name) => name !== '' && !/^(?:GMT|UTC)/u.test(name),
+  );
+  if (named !== undefined) return named;
+  const offset = part('shortOffset');
+  if (offset !== '') return offset.replace(/^GMT/u, 'UTC');
+  return zone;
+}
+
+const LOCAL_TIMEZONE_LABEL = timezoneLabel(LOCAL_TIMEZONE);
 const DEFAULT_MEMBER = REGISTRY_MEMBERS.find((member) => member.id === 'feng')?.id ?? 'feng';
 const EMPTY_DRAFT: Draft = {
   text: '',
@@ -356,8 +384,8 @@ export function ScheduleCenter() {
             />
             <p className="field-hint" aria-live="polite">
               {understood
-                ? `${human}，按这台电脑的时区 ${LOCAL_TIMEZONE}`
-                : `高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时区 ${LOCAL_TIMEZONE}`}
+                ? `${human}，按这台电脑的时间（${LOCAL_TIMEZONE_LABEL}）`
+                : `高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时间（${LOCAL_TIMEZONE_LABEL}）`}
             </p>
           </fieldset>
           <fieldset className="field">
@@ -438,7 +466,7 @@ export function ScheduleCenter() {
                   <span className="schedule-meta">
                     <span title={when.raw === '' ? undefined : when.raw}>{when.text}</span>
                     {/* 每条标出按哪个时区算的：存的时候记下的那个，老存档没记就是这台电脑的。 */}
-                    {`（${entry.timezone || LOCAL_TIMEZONE}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)} · ${catchUpText(entry.catchUp)}`}
+                    {`（${timezoneLabel(entry.timezone || LOCAL_TIMEZONE)}） · 派给 ${memberName(entry.memberId)} · ${nextRunText(entry, now)} · ${lastRunText(entry.lastRun, now)} · ${catchUpText(entry.catchUp)}`}
                     {resultId !== '' && (
                       <>
                         {' · '}

@@ -34,11 +34,20 @@ test('定时任务中心：新建、暂停、继续、删除前确认', async ()
     const form = panel.getByRole('form', { name: '新建定时任务' });
     await form.getByLabel('到点做什么').fill('把昨天交回的活汇总成日报');
     await form.getByRole('button', { name: '工作日 09:00' }).click();
-    // 界面写出这台电脑的时区名（628f288）；按测试环境实际的时区认，不写死某个时区。
-    const zone = await page.evaluate(
-      () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai',
-    );
-    await expect(form).toContainText(`工作日 09:00，按这台电脑的时区 ${zone}`);
+    // 界面写时区的本地叫法（t2028）：和 ScheduleCenter 的 timezoneLabel 同一套取法，按测试环境实际的时区算，不写死。
+    const zoneLabel = await page.evaluate(() => {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+      const part = (style: 'longGeneric' | 'long' | 'shortOffset'): string =>
+        new Intl.DateTimeFormat('zh-CN', { timeZone: zone, timeZoneName: style })
+          .formatToParts(new Date())
+          .find((item) => item.type === 'timeZoneName')?.value ?? '';
+      const named = [part('longGeneric'), part('long')].find(
+        (name) => name !== '' && !/^(?:GMT|UTC)/u.test(name),
+      );
+      return named ?? part('shortOffset').replace(/^GMT/u, 'UTC');
+    });
+    await expect(form).toContainText(`工作日 09:00，按这台电脑的时间（${zoneLabel}）`);
+    await expect(form).not.toContainText('Asia/');
     await form.getByRole('textbox', { name: '自定义时间（高级写法）' }).fill('30 18 * * 1-5');
     await expect(form).toContainText('工作日 18:30');
     await shot('定时任务-新建');
