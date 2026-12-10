@@ -263,11 +263,11 @@
       "commit": "761ddda04944"
     },
     "tests/e2e/m8-timeline-long-name-shots.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "f6ee6aedea2aa988",
+      "result": "过",
+      "ownFingerprint": "dfd88a8aade27ad4",
       "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T06:47:56.110Z",
-      "commit": "761ddda04944"
+      "at": "2026-12-10T07:00:48.904Z",
+      "commit": "fdf628ae4a31"
     },
     "tests/e2e/m9-command-palette-shots.spec.ts": {
       "result": "过",

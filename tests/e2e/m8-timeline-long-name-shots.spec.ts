@@ -47,12 +47,10 @@ test('截图：时间线长英文名整名换行、悬停全名、不贴正文 �
         await prepareShotFrame({ electronApp, page, theme, width });
         const sessionId = 's-long-name-' + theme + '-' + String(width);
         await startShotSession(page, GROUP_ID, sessionId);
-        await groups(page, {
-          op: 'send',
-          sessionId,
-          memberIds: ['long-name-member', 'four-name-member', 'six-name-member'],
-          text: MESSAGE,
-        });
+        // 一次只发一个成员：同时发给几个人时回复排成并排卡片（4f63240 起），名字不在 64 宽的槽里。
+        for (const memberId of ['long-name-member', 'four-name-member', 'six-name-member']) {
+          await groups(page, { op: 'send', sessionId, memberIds: [memberId], text: MESSAGE });
+        }
 
         const reply = page.locator(`[data-entry="turn"][aria-label="${LONG_NAME}的回复"]`).last();
         await expect(reply).toBeVisible();
