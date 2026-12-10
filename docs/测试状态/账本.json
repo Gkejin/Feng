@@ -774,6 +774,19 @@
       "证据": "2026-12-10 17:50-17:56 测试版 a1ceb7f（含 t1994 e076a76）：不限目录问「派活卡怎么写」6 秒回、搜得到；限定 docs/机制 连着两次等满 2 分钟管道超时，比修之前（很快回空）还糟，t2030 在修",
       "at": "2026-12-10T09:58:30.006Z",
       "commit": "eb08594c41a7"
+    },
+    "M-出包目录出测试版": {
+      "说明": "主仓有别人没提交的改动时跑 FENG_E2E_WORKERS=1 npx pnpm 出测试版，在 Feng-build 里按主仓 HEAD 出包、写进主仓「发布」，版本文件 dirty 为假",
+      "覆盖": [
+        "scripts/build-release.mjs",
+        "scripts/build-dir.mjs",
+        "scripts/affected-checks.mjs"
+      ],
+      "fingerprint": "144c19e85fa7cc0e",
+      "结果": "没过",
+      "证据": "2026-12-10 19:21 在 516b95f：出包目录切提交加装依赖 4.7 秒；electron-builder 一步没传 projectDir，仍按主仓取文件，报找不到主仓 apps/ui/dist 的 css 没出成，t2038 在修",
+      "at": "2026-12-10T11:36:10.223Z",
+      "commit": "050f26bb4264"
     }
   }
 }
