@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * 资料库回放评测：把「调用.jsonl」里的真实问句，在本进程用资料库插件现成的搜索函数
- * （plugins/knowledge/server/knowledge-search.mjs 的 searchPassages/scanKnowledgeGraph，
- * 加 apps/知识库 的 SQLite 字面检索）对本机现有索引和资料文件夹重放。
+ * （plugins/knowledge/server/knowledge-search.mjs 的 searchPassages/filterKnowledgePassages，
+ * 加 apps/知识库 的 SQLite 字面检索）对本机现有索引和资料文件夹重放；
+ * 筛选在索引里做，和插件一样不为带筛选的问句等扫描图。
  * 只读：不写任何数据、不连基座、不读凭据；模型那步默认跳过，加 --带模型 才尝试本机免密服务。
  * 用法：node scripts/knowledge-replay.mjs [--数据 目录] [--自 日期] [--带模型]
  *                                        [--字面超时 毫秒] [--扫描超时 毫秒]
@@ -79,7 +80,7 @@ export function entryKeyOf(entry) {
   return question + '\u0000' + JSON.stringify(fixed);
 }
 
-/** 带目录筛选的搜索：在线那半会为它全量扫图重找。 */
+/** 问句是否带筛选：带筛选的只走索引，不等扫描图。 */
 export function hasDirFilter(filters) {
   return typeof normalizeFilters(filters).dir === 'string';
 }
@@ -175,7 +176,8 @@ function sourceOf(passage) {
 }
 
 /**
- * 重放一句：先查字面索引，带目录筛选或字面 0 命中再扫图重找；模型步默认跳过。
+ * 重放一句：查字面索引；带 dir/heading/tags 的只按插件口径在索引里筛，不扫图。
+ * 无筛选且字面 0 命中时才扫图；模型步默认跳过。
  * deps.literalSearch/deps.graphSearch 返回 { passages }，由调用方注入真实现或测试替身。
  */
 export async function replayOne(entry, deps, options = {}) {
@@ -189,9 +191,13 @@ export async function replayOne(entry, deps, options = {}) {
   let passages = Array.isArray(literal.value?.passages)
     ? literal.value.passages.slice(0, limit)
     : [];
+  const filterPassages =
+    typeof deps.filterPassages === 'function' ? deps.filterPassages : (items) => items;
   let graphMs = 0;
   let graphTimedOut = false;
-  const needGraph = hasDirFilter(filters) || passages.length === 0;
+  const hasFilters = Object.keys(filters).length > 0;
+  if (hasFilters) passages = filterPassages(passages, filters).slice(0, limit);
+  const needGraph = !hasFilters && passages.length === 0;
   if (needGraph && typeof deps.graphSearch === 'function') {
     const graph = await withTimeout(
       deps.graphSearch(question, filters, Math.max(limit, 20)),
@@ -309,10 +315,9 @@ function passageOf(roots, row, sqlite) {
   };
 }
 
-/** 把 MCP 的筛选换成 SQLite 索引的筛选条件，和插件那半一致。 */
+/** 把 MCP 的筛选换成 SQLite 索引的筛选条件，和插件那半一致：dir 不交给 SQLite。 */
 function sqlFiltersOf(filters) {
   const sql = {};
-  if (typeof filters.dir === 'string' && filters.dir !== '') sql.目录前缀 = filters.dir;
   if (typeof filters.heading === 'string' && filters.heading !== '')
     sql.标题关键词 = filters.heading;
   if (
@@ -405,10 +410,11 @@ export async function makeNativeDeps(dataDir, options = {}) {
     literalSearch(question, filters, limit) {
       const db = openReadOnly(indexFile);
       try {
+        const hasDir = typeof filters.dir === 'string' && filters.dir !== '';
         const hits = embedded.搜索混合(db, {
           查询词: question,
           嵌入函数: undefined,
-          上限: limit,
+          上限: hasDir ? Math.max(limit, 500) : limit,
           ...sqlFiltersOf(filters),
         });
         const passages = [];
@@ -420,6 +426,9 @@ export async function makeNativeDeps(dataDir, options = {}) {
       } finally {
         db.close();
       }
+    },
+    filterPassages(passages, filters) {
+      return search.filterKnowledgePassages(passages, filters);
     },
     graphSearch(question, filters, limit) {
       return (async () => {

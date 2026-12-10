@@ -40,6 +40,7 @@ interface ReplayModule {
     entry: ReplayEntry,
     deps: {
       literalSearch: (q: string, f: unknown, limit: number) => Promise<{ passages: unknown[] }>;
+      filterPassages?: (passages: unknown[], filters: unknown) => unknown[];
       graphSearch?: (q: string, f: unknown, limit: number) => Promise<{ passages: unknown[] }>;
     },
     options?: { literalTimeoutMs?: number; graphTimeoutMs?: number; useModel?: boolean },
@@ -142,26 +143,47 @@ describe('回放评测读日志', () => {
 });
 
 describe('回放评测重放一句', () => {
-  it('带目录筛选时字面和扫图两路去重合并，命中数和出处看得见', async () => {
+  it('带目录/标题/标签筛选时只按索引结果筛，不扫图，命中数和出处看得见', async () => {
+    const graphCalls: string[] = [];
+    const filtered: { path: string; filters: unknown }[] = [];
     const result = await mod.replayOne(
-      { time: '', question: '派活卡怎么写', filters: { dir: 'docs/机制' }, limit: 5 },
+      {
+        time: '',
+        question: '派活卡怎么写',
+        filters: { dir: 'docs/机制', heading: '派活', tags: ['机制'] },
+        limit: 5,
+      },
       {
         literalSearch: () =>
           Promise.resolve({
-            passages: [passage('docs/机制/甲.md'), passage('docs/机制/乙.md')],
+            passages: [
+              { ...passage('docs/机制/甲.md'), titlePath: ['派活', '机制'], tags: ['机制'] },
+              { ...passage('别的/乙.md'), titlePath: ['派活'], tags: ['机制'] },
+              { ...passage('docs/机制/丙.md'), titlePath: ['机制'], tags: ['机制'] },
+            ],
           }),
-        graphSearch: () =>
-          Promise.resolve({
-            passages: [passage('docs/机制/乙.md'), passage('docs/机制/丙.md')],
-          }),
+        filterPassages: (passages, filters) => {
+          filtered.push({ path: String((passages as { path: string }[])[0]?.path), filters });
+          return (passages as Record<string, unknown>[]).filter(
+            (item) =>
+              String(item['path']).startsWith('docs/机制/') &&
+              Array.isArray(item['titlePath']) &&
+              (item['titlePath'] as string[]).includes('派活'),
+          );
+        },
+        graphSearch: () => {
+          graphCalls.push('called');
+          return Promise.resolve({ passages: [passage('docs/机制/丁.md')] });
+        },
       },
       { literalTimeoutMs: 1000, graphTimeoutMs: 1000 },
     );
-    expect(result.hits).toBe(3);
-    expect(result.sources).toEqual([
-      'docs/机制/甲.md:1-4',
-      'docs/机制/乙.md:1-4',
-      'docs/机制/丙.md:1-4',
+    expect(result.hits).toBe(1);
+    expect(result.sources).toEqual(['docs/机制/甲.md:1-4']);
+    expect(result.graphMs).toBe(0);
+    expect(graphCalls).toEqual([]);
+    expect(filtered).toEqual([
+      { path: 'docs/机制/甲.md', filters: { dir: 'docs/机制', heading: '派活', tags: ['机制'] } },
     ]);
     expect(mod.hasDirFilter(result.filters)).toBe(true);
   });
