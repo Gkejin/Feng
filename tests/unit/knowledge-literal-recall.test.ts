@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+
+import * as sqliteModule from '../../apps/知识库/src/sqlite.ts';
+
+const sqlite = sqliteModule;
+
+function 索引(
+  条目: { id: string; path: string; title: string; text: string; headings?: string[] }[],
+) {
+  const { db } = sqlite.打开索引数据库(':memory:');
+  for (const item of 条目) {
+    sqlite.写入块索引(db, {
+      块标识: item.id,
+      文件路径: item.path,
+      相对路径: item.path,
+      范围: '测试',
+      标题: item.title,
+      标题层级: 2,
+      标题路径: JSON.stringify(item.headings ?? [item.title]),
+      标题路径文本: (item.headings ?? [item.title]).join(' > '),
+      起始行: 1,
+      结束行: 5,
+      内容: item.text,
+      修改时间毫秒: 0,
+      修改时间: '',
+      文件大小: 0,
+    });
+  }
+  return db;
+}
+
+describe('资料库长问句字面检索（SQLite 索引层）', () => {
+  it('没有空格的长中文问句整句短语为 0 时，词项 OR 召回并命中目标', () => {
+    const db = 索引([
+      {
+        id: '无关',
+        path: '调研/其它.md',
+        title: '随手记',
+        text: '换版偶尔提到风.exe，等待时间说得很长',
+      },
+      {
+        id: '目标',
+        path: '记忆/验收/测试与挑刺.md',
+        title: '什么时候测、什么时候打包',
+        headings: ['测试与挑刺', '什么时候测、什么时候打包'],
+        text: '换版一律走命令行 <便携根>风.exe --更新：查新版、备好、交启动器换版一步做完；换版不等用户点头，换完照常自己验收。',
+      },
+    ]);
+    try {
+      const rows = sqlite.搜索块(db, '风换版时风没开怎么办，风.exe --更新 的步骤和要等多久', 5);
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows[0]?.块标识).toBe('目标');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('短词查询精确度不降，仍是 instr 包含语义', () => {
+    const db = 索引([
+      { id: '中', path: '甲.md', title: '额度上限', text: '额度超限说明' },
+      { id: '不中', path: '乙.md', title: '无关', text: '这里是别的内容' },
+    ]);
+    try {
+      expect(sqlite.搜索块(db, '额度', 10).map((row) => row.块标识)).toEqual(['中']);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('高频字不占满前几条，标题命中词多的段排前', () => {
+    const db = 索引([
+      { id: '高频', path: '甲.md', title: '无关', text: '风 '.repeat(200) },
+      {
+        id: '目标',
+        path: '方案/派活/任务中心.md',
+        title: '任务中心派活机制',
+        headings: ['任务中心', '派活机制'],
+        text: '任务中心怎么派活，机制写在派活这一节',
+      },
+    ]);
+    try {
+      const rows = sqlite.搜索块(db, '任务中心怎么派活 机制', 2);
+      expect(rows[0]?.块标识).toBe('目标');
+      expect(rows.map((row) => row.块标识)).not.toContain('高频');
+    } finally {
+      db.close();
+    }
+  });
+});
