@@ -717,24 +717,24 @@
     },
     "tests/e2e/wake.spec.ts": {
       "result": "过",
-      "ownFingerprint": "46246f2886774499",
-      "coreFingerprint": "a6e9bef5f54a7819",
-      "at": "2026-12-10T20:32:55.885Z",
-      "commit": "6e6a82e53b4a"
+      "ownFingerprint": "15d8a372cd6ef06a",
+      "coreFingerprint": "87979905b99f3729",
+      "at": "2026-12-10T23:25:30.180Z",
+      "commit": "1b2e9c924ebc"
     },
     "tests/e2e/worktree-undo-center.spec.ts": {
       "result": "过",
-      "ownFingerprint": "1ade08439c80a6bd",
-      "coreFingerprint": "4a792610eea6ee19",
-      "at": "2026-12-10T08:55:30.543Z",
-      "commit": "262ad75f5ea4"
+      "ownFingerprint": "994c4e13500f6c87",
+      "coreFingerprint": "87979905b99f3729",
+      "at": "2026-12-10T23:25:30.180Z",
+      "commit": "1b2e9c924ebc"
     },
     "tests/e2e/watch-alert.spec.ts": {
       "result": "过",
-      "ownFingerprint": "9ca94497aff55560",
-      "coreFingerprint": "55adb1296a273bf6",
-      "at": "2026-12-10T17:19:36.470Z",
-      "commit": "e6d08f2049a5"
+      "ownFingerprint": "3c495fc4ce5cc5fb",
+      "coreFingerprint": "87979905b99f3729",
+      "at": "2026-12-10T23:25:30.180Z",
+      "commit": "1b2e9c924ebc"
     },
     "tests/e2e/plugin-center-gaps.spec.ts": {
       "result": "过",
