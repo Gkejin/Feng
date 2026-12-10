@@ -39,7 +39,11 @@ setup('构建以后先冷启动一次应用', async () => {
   const stamp = productStamp();
   setup.skip(stamp !== '' && stamp === lastStamp(), '构建产物没变过，这台已经热过');
   const { electronApp } = await launchApp();
-  await electronApp.close();
+  try {
+    // 冷启动只为把缓存热起来，起来就关；以后在这中间加步骤也一定关窗。
+  } finally {
+    await electronApp.close();
+  }
   mkdirSync(dirname(MARK), { recursive: true });
   writeFileSync(MARK, JSON.stringify({ stamp, at: new Date().toISOString() }), 'utf8');
 });
