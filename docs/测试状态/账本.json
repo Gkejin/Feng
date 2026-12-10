@@ -410,9 +410,9 @@
     },
     "tests/e2e/plugin-load-failure.spec.ts": {
       "result": "过",
-      "fingerprint": "b7ed4e999fc76141",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "f79c7be2fcbc7955",
+      "at": "2026-12-10T02:32:37.684Z",
+      "commit": "efb77ad6c23f"
     },
     "tests/e2e/plugin-panel.spec.ts": {
       "result": "过",
@@ -422,9 +422,9 @@
     },
     "tests/e2e/plugin-resources.spec.ts": {
       "result": "过",
-      "fingerprint": "2f87804182296c0f",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "cd45b0c6da2f7d9f",
+      "at": "2026-12-10T02:32:37.684Z",
+      "commit": "efb77ad6c23f"
     },
     "tests/e2e/portable-move.spec.ts": {
       "result": "过",
@@ -458,9 +458,9 @@
     },
     "tests/e2e/s34-member-registry.spec.ts": {
       "result": "过",
-      "fingerprint": "8a5576118c5b01de",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "8d327d06922f58b1",
+      "at": "2026-12-10T02:32:37.684Z",
+      "commit": "efb77ad6c23f"
     },
     "tests/e2e/s34a6-shots.spec.ts": {
       "result": "过",
@@ -559,10 +559,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/task-center.spec.ts": {
-      "result": "没过",
-      "fingerprint": "906b9d997e470a21",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "4223caaa8297f9de",
+      "at": "2026-12-10T02:32:37.684Z",
+      "commit": "efb77ad6c23f"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",
@@ -590,9 +590,9 @@
     },
     "tests/e2e/u47a4-drawer-narrow-shots.spec.ts": {
       "result": "过",
-      "fingerprint": "f83c1f4fcad3e1a6",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "9d5c4e5c07722aa7",
+      "at": "2026-12-10T02:32:37.684Z",
+      "commit": "efb77ad6c23f"
     },
     "tests/e2e/u47d-timeline-shots.spec.ts": {
       "result": "过",
