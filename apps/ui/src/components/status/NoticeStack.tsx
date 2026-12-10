@@ -5,6 +5,7 @@ import {
   liftAboveObstacles,
   MODAL_OVERLAY_SELECTOR,
   noticePlacement,
+  widthBesideDrawer,
   type BoxRect,
 } from './notice-placement';
 
@@ -140,11 +141,26 @@ function rectOf(element: Element | null): BoxRect | null {
 /**
  * 输入框区露没露在外面：它中间那一点、跳过提示条栈自己以后最上层的元素还在输入框区里才算
  * （设置页、插件整页盖住时不算）。要跳过栈：摆好之前提示条还在老位置，正好压在输入框区上。
+ * 也跳过右栏抽屉的暗层：抽屉开着时输入框区还在原处，提示条照旧贴在它上方，只是右边让开抽屉。
  */
 function composerVisible(composer: Element, rect: BoxRect, stack: Element): boolean {
   const hits = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-  const top = hits.find((element) => !stack.contains(element));
+  const top = hits.find(
+    (element) => !stack.contains(element) && !element.matches('.drawer-overlay'),
+  );
   return top !== undefined && composer.contains(top);
+}
+
+/**
+ * 开着的右栏抽屉的框：中档、窄档的右栏是固定定位、从右边滑出来的抽屉；宽档右栏是普通一栏、
+ * 抽屉关着时右栏藏起来，这两种都返回 null。
+ */
+function openDrawerRect(): BoxRect | null {
+  const drawer = document.querySelector('.col-right');
+  if (drawer === null) return null;
+  const style = getComputedStyle(drawer);
+  if (style.position !== 'fixed' || style.visibility === 'hidden') return null;
+  return rectOf(drawer);
 }
 
 /** 栈里几条提示条合起来占的框；栈本身整窗宽，只看条本身。 */
@@ -213,16 +229,19 @@ function placeStack(stack: HTMLElement): void {
     window.innerHeight,
     composer !== null && composerRect !== null && composerVisible(composer, composerRect, stack),
   );
+  const drawer = openDrawerRect();
   stack.style.removeProperty('bottom');
   if (placement === null) {
     stack.style.removeProperty('left');
-    stack.style.removeProperty('right');
     stack.style.removeProperty('width');
+    // 退回整窗居中时，抽屉开着就只在抽屉左边那块里居中。
+    if (drawer === null) stack.style.removeProperty('right');
+    else stack.style.right = `${Math.max(0, Math.ceil(window.innerWidth - drawer.left))}px`;
     stack.removeAttribute('data-anchor');
   } else {
     stack.style.left = `${placement.left}px`;
     stack.style.right = 'auto';
-    stack.style.width = `${placement.width}px`;
+    stack.style.width = `${widthBesideDrawer(placement.left, placement.width, drawer)}px`;
     stack.style.bottom = `${placement.bottom}px`;
     stack.setAttribute('data-anchor', 'composer');
   }
@@ -276,6 +295,23 @@ export function NoticeStack() {
     // 弹窗经门户挂在 body 下：开关弹窗时 body 的直接子元素会增减，关上那一刻当场重摆。
     const portals = new MutationObserver(schedule);
     portals.observe(document.body, { childList: true });
+    // 右栏抽屉开关（.app 的 data-drawer、窄档的 data-tab）和滑动结束时重摆：栈的右边跟着抽屉让开、关上恢复。
+    const drawerState = new MutationObserver(() => {
+      if (stack.childElementCount > 0) schedule();
+    });
+    const shell = document.querySelector('.app');
+    if (shell !== null) {
+      drawerState.observe(shell, {
+        attributes: true,
+        attributeFilter: ['data-drawer', 'data-tab', 'data-layout'],
+      });
+    }
+    const onDrawerSlid = (event: TransitionEvent): void => {
+      const target = event.target;
+      if (target instanceof Element && target.matches('.col-right') && stack.childElementCount > 0)
+        schedule();
+    };
+    document.addEventListener('transitionend', onDrawerSlid, true);
     const onScroll = (): void => {
       if (stack.childElementCount > 0) schedule();
     };
@@ -294,6 +330,8 @@ export function NoticeStack() {
       children.disconnect();
       faults.disconnect();
       portals.disconnect();
+      drawerState.disconnect();
+      document.removeEventListener('transitionend', onDrawerSlid, true);
       document.removeEventListener('scroll', onScroll, true);
       sizes?.disconnect();
       window.removeEventListener('resize', schedule);

@@ -10,6 +10,7 @@ import {
   RAISED_LAYER_MIN,
   type LayerStyle,
 } from '../../apps/ui/src/components/status/NoticeStack';
+import { widthBesideDrawer } from '../../apps/ui/src/components/status/notice-placement';
 
 // 根目录没装 React：静态渲染用界面那份 react / react-dom（和单测里 react 别名指的是同一份）。
 // 元素的类型借 inNoticeStack 的参数类型来写，根目录不用另装 React 的类型。
@@ -153,5 +154,25 @@ describe('窗口里只挂一个栈', () => {
     const app = read('apps/ui/src/App.tsx');
     expect(app.match(/<NoticeStack \/>/g)).toHaveLength(1);
     expect(app).toMatch(/<InNoticeStack>\s*<CommandFailureBanner/);
+  });
+});
+
+describe('右栏抽屉开着时让开（t2064）', () => {
+  const drawer = { left: 704, top: 40, width: 320, height: 732 };
+
+  it('栈伸进抽屉时右边收到抽屉左边缘', () => {
+    // 1024 宽中档：输入框框子 355 起、宽 586，右端 941 伸进抽屉 237。
+    expect(widthBesideDrawer(355, 586, drawer)).toBe(704 - 355);
+    expect(355 + widthBesideDrawer(355, 586, drawer)).toBeLessThanOrEqual(drawer.left);
+  });
+
+  it('抽屉关着、没有抽屉、或栈本来就在抽屉左边时宽度不变', () => {
+    expect(widthBesideDrawer(355, 586, null)).toBe(586);
+    expect(widthBesideDrawer(355, 586, { ...drawer, width: 0 })).toBe(586);
+    expect(widthBesideDrawer(100, 500, drawer)).toBe(500);
+  });
+
+  it('抽屉盖过栈的左边时宽度归 0，不出负数', () => {
+    expect(widthBesideDrawer(800, 200, drawer)).toBe(0);
   });
 });

@@ -52,6 +52,16 @@ export function noticePlacement(
   };
 }
 
+/**
+ * 右栏抽屉开着时（中档、窄档的右栏是贴右边浮出来的抽屉），栈的右边收到抽屉左边缘，不伸进抽屉；
+ * 没有抽屉、或栈本来就在抽屉左边时宽度原样返回。返回收过以后的宽度，不会小于 0。
+ */
+export function widthBesideDrawer(left: number, width: number, drawer: BoxRect | null): number {
+  if (drawer === null || drawer.width <= 0 || drawer.height <= 0) return width;
+  if (left + width <= drawer.left) return width;
+  return Math.max(0, Math.floor(drawer.left - left));
+}
+
 function overlaps(a: BoxRect, b: BoxRect): boolean {
   return (
     a.left < b.left + b.width &&
