@@ -278,7 +278,9 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
         buttonWidth: buttonRect.width,
         bodyRight: bodyRect.right,
         buttonLeft: buttonRect.left,
-        topDiff: Math.abs(bodyRect.top - buttonRect.top),
+        centerDiff: Math.abs(
+          bodyRect.top + bodyRect.height / 2 - (buttonRect.top + buttonRect.height / 2),
+        ),
         // 正文没有被截断：内容高度不超过可见高度。
         truncated: text.scrollHeight > text.clientHeight + 1,
         textWrap: textStyle.textWrap,
@@ -295,7 +297,7 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     expect(layout.buttonWidth).toBeGreaterThanOrEqual(32);
     expect(layout.bodyRight).toBeLessThanOrEqual(layout.buttonLeft);
     // 共用提示条底部居中，按钮对多行正文垂直居中，不再要求顶部齐平。
-    expect(layout.topDiff).toBeLessThanOrEqual(8);
+    expect(layout.centerDiff).toBeLessThanOrEqual(2);
     expect(layout.truncated).toBe(false);
     // 正文用 pretty 收尾，末行不会只剩一两个字。
     expect(layout.textWrap).toBe('pretty');
