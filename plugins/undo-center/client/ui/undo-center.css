@@ -89,7 +89,7 @@
   font-size: var(--text-caption);
 }
 
-/* 看完整差异：就地展开在这一条下面的按行对比。最高 40vh 自己滚；等宽字、保留换行，长行横着滚、不折行。
+/* 看完整差异：就地展开在这一条下面的按行对比。最高 360px（约窗口高的四成）自己滚；等宽字、保留换行，长行横着滚、不折行。
    删的行红底前写「−」、加的行绿底前写「+」，跟设置「和默认比」同一套颜色。
    列表项的样式（.undo-list li、.undo-list span）会套到这里的行上，这里都用两级类名压过去。 */
 .undo-item-body .undo-diff-toggle {
@@ -97,7 +97,7 @@
 }
 
 .undo-item-body .undo-diff {
-  max-height: 40vh;
+  max-height: 360px;
   overflow: auto;
   border: 1px solid var(--c-line-subtle);
   border-radius: var(--radius-md);

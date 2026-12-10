@@ -9,8 +9,11 @@
   padding: var(--space-6) var(--space-4) var(--space-8);
 }
 
-.plugin-center .plugin-page-head strong:focus {
-  outline: none;
+/* 页名打开时会拿到焦点：浏览器只在键盘过来时画圈（:focus-visible），这里换成主题的焦点色。 */
+.plugin-center .plugin-page-head strong:focus-visible {
+  outline: 2px solid var(--c-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 
 .plugin-center-lead {
