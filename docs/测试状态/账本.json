@@ -92,9 +92,10 @@
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
-      "fingerprint": "ae83d71a6e923186",
-      "at": "2026-12-09T21:50:44.350Z",
-      "commit": "d2a676ce6f28"
+      "ownFingerprint": "71ccae7837285250",
+      "coreFingerprint": "8d75e057f2741514",
+      "at": "2026-12-10T06:21:16.512Z",
+      "commit": "b1a5c35448ac"
     },
     "tests/e2e/hot-reload.spec.ts": {
       "result": "过",

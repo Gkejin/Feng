@@ -48,6 +48,8 @@ export interface ConnectionState extends KeepChatsState {
   readonly oldConnector: boolean;
   /** 连接器自报的版本，旧版连接器占着时写进提示；不知道时是空串。 */
   readonly connectorVersion: string;
+  /** 点了「重新检查」、还在等后台回话：按钮写「检查中…」且点不动。 */
+  readonly rechecking: boolean;
 }
 
 const EMPTY: ConnectionState = {
@@ -60,6 +62,7 @@ const EMPTY: ConnectionState = {
   bootstrapReady: null,
   oldConnector: false,
   connectorVersion: '',
+  rechecking: false,
   ...KEEP_CHATS_EMPTY,
 };
 const EVENT = 'gemini-bridge/state';
@@ -125,11 +128,15 @@ function patch(next: Partial<ConnectionState>): void {
 
 /** 问一次插件现在连没连上；扩展断了会自己重连，这里只是重新看一眼。 */
 export async function recheck(): Promise<void> {
-  if (hostRef === null) return;
+  if (hostRef === null || storeRef?.getState().rechecking === true) return;
+  patch({ rechecking: true });
   try {
     await hostRef.backend.command({ op: 'status' });
   } catch (error) {
     hostRef.log.error('Gemini 连接状态读不到', error);
+  } finally {
+    // 查完结果就在状态卡里换（状态事件推过来），按钮回到「重新检查」。
+    patch({ rechecking: false });
   }
 }
 

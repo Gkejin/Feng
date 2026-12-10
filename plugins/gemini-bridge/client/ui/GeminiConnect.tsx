@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { jsonConfig, tomlConfig } from './client-config';
 import {
   copyClientConfig,
@@ -9,7 +9,7 @@ import {
   useConnection,
 } from './connection';
 import { keepSwitchView } from './keep-chats';
-import { canRecheck, statusText, toneOfState } from './status-text';
+import { canRecheck, statusLines, toneOfState } from './status-text';
 
 /** 安装四步：一步一个动作，第 1、3 步各带一个按钮。 */
 function InstallSteps() {
@@ -194,8 +194,63 @@ function KeepChatsRow() {
 }
 
 /**
- * 左栏「Gemini 网页版」点进来的整页：一句说明、状态一行、「用完删掉会话」开关、装扩展四步、
- * 给别的 AI 客户端接上、出错一行、隐私说明。页头「← 回到对话」和页名由外壳的整页外框给。
+ * 状态卡：页面里最先看到的东西。第一行加粗说现象，第二行说原因和要做什么，需要时右边带「重新检查」；
+ * 状态一变读屏会念（polite）；点了「重新检查」当场变「检查中…」点不动，查完结果就在卡里换，不弹窗。
+ * 按钮做不成的原因（复制、打开文件夹没成）也收进卡底部，不另占一块。
+ */
+function StatusCard() {
+  const state = useConnection();
+  const lines = statusLines(state);
+  return (
+    <div
+      className="gb-status"
+      role="status"
+      aria-live="polite"
+      data-testid="gb-status"
+      data-tone={toneOfState(state)}
+    >
+      <span className="gb-dot" aria-hidden="true" />
+      <div className="gb-status-text">
+        <strong className="gb-status-title">{lines.title}</strong>
+        <span className="gb-status-detail">{lines.detail}</span>
+      </div>
+      {canRecheck(state) ? (
+        <button
+          type="button"
+          className="gb-btn gb-recheck"
+          data-testid="gb-recheck"
+          disabled={state.rechecking}
+          aria-busy={state.rechecking}
+          onClick={() => void recheck()}
+        >
+          {state.rechecking ? '检查中…' : '重新检查'}
+        </button>
+      ) : null}
+      {state.error !== '' ? (
+        <p className="gb-error gb-status-error" role="alert" data-testid="gb-error">
+          {state.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** 一个区：小标题加内容；区和区之间隔一大档，区里各项隔一小档。 */
+function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+  const id = useId();
+  return (
+    <section className="gb-section" aria-labelledby={id}>
+      <h3 className="gb-section-title" id={id}>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * 左栏「Gemini 网页版」点进来的整页，分四区（参考包 项目/风/调研/界面参考/Gemini网页版 第 3 节）：
+ * 状态卡（主角，不加小标题）、使用设置、安装扩展、隐私和账号风险。页头「← 回到对话」和页名由外壳的整页外框给。
  * 装扩展四步只在从没连上过时摊开，别的状态收进折叠（还没收到状态时也收着，免得先摊开又塌回去）。
  */
 export function GeminiPage() {
@@ -206,47 +261,30 @@ export function GeminiPage() {
         装上风自带的 Chrome 扩展，就能用你自己的 Gemini
         网页版账号提问、做深度研究并取回答案，不额外花钱，也不用交密码。
       </p>
-      <div
-        className="gb-status"
-        role="status"
-        data-testid="gb-status"
-        data-tone={toneOfState(state)}
-      >
-        <span className="gb-dot" aria-hidden="true" />
-        <span className="gb-status-text">{statusText(state)}</span>
-        {canRecheck(state) ? (
-          <button
-            type="button"
-            className="gb-btn"
-            data-testid="gb-recheck"
-            onClick={() => void recheck()}
-          >
-            重新检查
-          </button>
-        ) : null}
-      </div>
-      <KeepChatsRow />
-      {state.link === 'never' ? (
-        <>
-          <h3 className="gb-subtitle">安装 Chrome 扩展</h3>
+      <StatusCard />
+      <Section title="使用设置">
+        <KeepChatsRow />
+      </Section>
+      <Section title="安装扩展">
+        {state.link === 'never' ? (
           <InstallSteps />
-        </>
-      ) : (
-        <details className="gb-fold">
-          <summary>安装或重装扩展的步骤</summary>
-          <InstallSteps />
-        </details>
-      )}
-      <ClientSetup />
-      {state.error !== '' ? (
-        <p className="gb-error" role="alert" data-testid="gb-error">
-          {state.error}
+        ) : (
+          <details className="gb-fold">
+            <summary>安装或重装扩展的步骤</summary>
+            <InstallSteps />
+          </details>
+        )}
+        <ClientSetup />
+      </Section>
+      <Section title="隐私和账号风险">
+        <p className="gb-note">
+          这个扩展只在 Gemini 网页版（gemini.google.com）和谷歌搜索页（google.com，查谷歌搜索 AI
+          模式的实时网页用）工作，只在你的电脑上和风传消息，不会读取你的其他网页和浏览记录，也不会保存你的谷歌账号密码。
         </p>
-      ) : null}
-      <p className="gb-note">
-        这个扩展只在 Gemini 网页版（gemini.google.com）和谷歌搜索页（google.com，查谷歌搜索 AI
-        模式的实时网页用）工作，只在你的电脑上和风传消息，不会读取你的其他网页和浏览记录，也不会保存你的谷歌账号密码；不过谷歌条款对在网页里替你提问、取回答案这类操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
-      </p>
+        <p className="gb-risk">
+          不过谷歌条款对在网页里替你提问、取回答案这类操作没有明文禁止也没有明文允许，使用存在一定账号风险，请自行权衡。
+        </p>
+      </Section>
     </section>
   );
 }
