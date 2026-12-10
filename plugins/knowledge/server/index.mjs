@@ -1318,15 +1318,20 @@ export default function apply(ctx, resources) {
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
     if (!semanticOn) {
       if (passages.length === 0) {
-        // 搜索绝不等待扫描图：有现成缓存就用，没有就后台预热，本次按空结果回。
-        const ready = graphIfReady(directory);
+        // 索引一条都没命中时才退回扫图找一次（无筛选的普通搜索）；带 dir/heading/tags 的搜索
+        // 全在索引里筛，不靠这里兜底，也就不会等整张扫描图。有现成缓存就直接用。
+        const hasFilters =
+          filters !== null && typeof filters === 'object' && Object.keys(filters).length > 0;
+        const ready = hasFilters
+          ? graphIfReady(directory)
+          : await getKnowledgeGraph(directory, true);
         if (ready !== null) {
           passages = searchPassages(question, {
             graph: ready,
             limit: 20,
             ...(filters ?? {}),
           }).slice(0, wanted);
-        } else {
+        } else if (hasFilters) {
           primeGraphInBackground(directory);
         }
       }
