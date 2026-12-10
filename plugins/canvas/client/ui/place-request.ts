@@ -11,7 +11,7 @@ export const PLACE_IN_CANVAS_EVENT = 'feng-place-in-canvas';
 /** 画布清单是空的时新建的那一张。 */
 export const UNTITLED_CANVAS = '未命名画布';
 
-/** 记最近打开的是哪张画布：换电脑、重开风都还记得。 */
+/** 记最近打开的是哪张画布：存在这台电脑的界面存储里，重开风还记得，换电脑不带过去。 */
 const LAST_OPENED_KEY = 'feng.canvas.lastOpened';
 
 export interface PlaceRequest {

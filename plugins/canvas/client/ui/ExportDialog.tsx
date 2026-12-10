@@ -13,6 +13,16 @@ type Scope = 'selected' | 'all';
 export interface ExportOutcome {
   readonly text: string;
   readonly tone: 'ok' | 'warn';
+  /** 导出成了几张时带上：结果行把文件夹画成能点的路径，后面跟「在文件夹中显示」「发回群聊」。 */
+  readonly exported?: ExportedFiles;
+}
+
+/** 导出写好的那一批：几张、哪个文件夹、每张的完整路径，和后面要补的说明（没有是空串）。 */
+export interface ExportedFiles {
+  readonly count: number;
+  readonly folder: string;
+  readonly written: readonly string[];
+  readonly rest: string;
 }
 
 const HAN = /[一-鿿]/u;
@@ -105,9 +115,15 @@ export function ExportDialog({
           : '',
         clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');
+      const written = Array.isArray(reply.fields['written'])
+        ? reply.fields['written'].filter((item): item is string => typeof item === 'string')
+        : [];
+      const count = files.length - failed;
+      const rest = notes.join('，');
       onClose({
-        text: `已导出 ${files.length - failed} 张到 ${folder}${notes.length > 0 ? `；${notes.join('，')}` : ''}`,
+        text: `已导出 ${count} 张到 ${folder}${rest === '' ? '' : `；${rest}`}`,
         tone: notes.length > 0 ? 'warn' : 'ok',
+        ...(count > 0 && folder !== '' ? { exported: { count, folder, written, rest } } : {}),
       });
     } catch (caught: unknown) {
       host.log.error('导出图片没成', caught);

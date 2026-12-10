@@ -595,3 +595,28 @@
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
 }
+
+/* 导出结果行：路径能点（单击打开那个文件夹），后面两个按钮换行也挨着放。 */
+.cv-exported {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.cv-exported-path {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-info);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cv-exported-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}

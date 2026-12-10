@@ -19,7 +19,7 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Icon, useHost, type PluginHost } from '@host';
+import { Icon, useHost, useService, WORKSPACE, type PluginHost } from '@host';
 import {
   useCallback,
   useEffect,
@@ -43,6 +43,8 @@ import {
 import { CanvasScopeContext, readAsset } from './assets';
 import { listedVersionOf, replyVersionOf, saveFieldsOf } from './save-version';
 import { ExportDialog, type ExportOutcome } from './ExportDialog';
+import { ExportedLine } from './ExportedLine';
+import { sendBackDraft } from './send-back';
 import { IMAGE_NODE_WIDTH, ImageNode, type ImageFlowNode } from './ImageNode';
 import {
   base64Of,
@@ -552,9 +554,9 @@ function Board({
     (text: string) => setNote(text === '' ? null : { text, tone: 'warn' }),
     [],
   );
-  // 放好的提示 4 秒后自己收；没放进来的警告留着，等人点 × 或下一次放图。
+  // 放好的提示 4 秒后自己收；没放进来的警告、带按钮的导出结果留着，等人点 × 或下一次放图。
   useEffect(() => {
-    if (note?.tone !== 'ok') return undefined;
+    if (note?.tone !== 'ok' || note.exported !== undefined) return undefined;
     const timer = window.setTimeout(() => setNote(null), 4000);
     return () => window.clearTimeout(timer);
   }, [note]);
@@ -811,6 +813,23 @@ function Board({
   );
 
   const scope = useMemo(() => ({ host, name }), [host, name]);
+
+  // 导出结果「发回群聊」：挂进中栏正在看的那个对话的输入框草稿，只挂不发；回到对话、光标落进输入框。
+  const workspace = useService(WORKSPACE);
+  const sendBack = useCallback(
+    (written: readonly string[]) => {
+      const problem = sendBackDraft(workspace, written);
+      if (problem !== '') {
+        setNote({ text: problem, tone: 'warn' });
+        return;
+      }
+      host.layout.show('center');
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLTextAreaElement>('textarea[aria-label="消息输入框"]')?.focus();
+      });
+    },
+    [workspace, host],
+  );
   const [exporting, setExporting] = useState(false);
   const images = nodes.filter((node): node is ImageFlowNode => node.type === 'image');
 
@@ -897,7 +916,14 @@ function Board({
             </div>
             {note === null ? null : (
               <p className="cv-toolbar-note" data-tone={note.tone} role="status">
-                <span>{note.text}</span>
+                {note.exported === undefined ? (
+                  <span>{note.text}</span>
+                ) : (
+                  <ExportedLine
+                    exported={note.exported}
+                    onSendBack={() => sendBack(note.exported?.written ?? [])}
+                  />
+                )}
                 <button
                   type="button"
                   className="cv-toolbar-note-close"

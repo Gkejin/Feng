@@ -145,6 +145,7 @@ export {
 export { Dialog, Popover } from '../components/preview/overlay';
 export { DialogCloseX } from '../components/DialogCloseX';
 export { PathLink } from './kit/path-link';
+export { revealLocalPath } from '../components/preview/store';
 export {
   fileSizeText,
   pathForFile,
