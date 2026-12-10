@@ -4,7 +4,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const 插件地址 = fileURLToPath(
   new URL('../../plugins/knowledge/server/index.mjs', import.meta.url),
@@ -228,16 +228,20 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
   it('任务中心 view 一直不返回时，带 dir 的搜索在推断时限内返回，不把整轮拖到管道超时', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
     const 仓库 = 造仓库(临时目录(), '风源码');
+    let 问过视图 = 0;
     const { 服务, patches, 停止 } = await 造插件({
       repoRoot: '',
       values: {},
       tasks: [{ repoPath: 仓库 }],
-      view: () => new Promise(() => undefined),
+      // view 永远不回：搜索能回包就说明它没等 view 放行，不靠比墙钟毫秒。
+      view: () => {
+        问过视图 += 1;
+        return new Promise(() => undefined);
+      },
       repoInferTimeoutMs: 80,
       限制范围: true,
     });
     try {
-      const 起 = Date.now();
       const 结果 = await 服务.mcp({
         type: 'knowledge',
         op: 'search',
@@ -245,7 +249,8 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
         dir: 'docs/机制',
         limit: 10,
       });
-      expect(Date.now() - 起).toBeLessThan(1_000);
+      // 回包时 view 还没 resolve（它根本不回），且插件确实问过任务中心。
+      expect(问过视图).toBeGreaterThan(0);
       expect(Array.isArray(结果.passages)).toBe(true);
       // view 卡住时这一轮什么也没推出来，设置没被写脏。
       expect(patches).toEqual([]);
@@ -257,20 +262,38 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
   it('超时那轮后台接着推完照样写进设置，下次启动按存盘位置直接用', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
     const 仓库 = 造仓库(临时目录(), '风源码');
-    let 放行 = false;
+    // 探 docs/代码结构 那一步卡住不放：搜索照样在推断时限内回包，后台接着把这一轮推完。
+    const fs = 造作用域();
+    const 原list = fs.list.bind(fs);
+    let 探过 = 0;
+    let 第一探在等 = false;
+    let 放行探目录 = (): void => undefined;
+    const 卡住 = new Promise<void>((resolve) => {
+      放行探目录 = () => {
+        resolve();
+      };
+    });
+    fs.list = async (path: string) => {
+      const 路径 = 正斜杠(path);
+      if (路径.startsWith(正斜杠(仓库)) && 路径.endsWith('/docs/代码结构')) {
+        探过 += 1;
+        if (探过 === 1) {
+          第一探在等 = true;
+          await 卡住;
+          第一探在等 = false;
+        }
+      }
+      return 原list(path);
+    };
     const { 服务, patches, 停止 } = await 造插件({
       repoRoot: '',
       values: {},
-      view: () =>
-        new Promise((resolve) => {
-          const 等 = () => (放行 ? resolve({ tasks: [{ repoPath: 仓库 }] }) : setTimeout(等, 20));
-          等();
-        }),
+      fs,
+      tasks: [{ repoPath: 仓库 }],
       repoInferTimeoutMs: 60,
       限制范围: true,
     });
     try {
-      const 起 = Date.now();
       const 第一次 = await 服务.mcp({
         type: 'knowledge',
         op: 'search',
@@ -278,13 +301,20 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
         dir: 'docs/代码结构',
         limit: 5,
       });
-      expect(Date.now() - 起).toBeLessThan(1000);
+      // 回包时第一探还卡在等放行：搜索没等推断做完就先回了，不靠比墙钟毫秒。
+      expect(探过).toBeGreaterThanOrEqual(1);
+      expect(第一探在等).toBe(true);
       expect(Array.isArray(第一次.passages)).toBe(true);
-      放行 = true;
-      for (let i = 0; i < 100 && patches.length === 0; i++)
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(patches).toContainEqual({ 'knowledge.repoRoot': 仓库 });
+      放行探目录();
+      // 后台补推完才写设置：等它写完，给足 10 秒，不数固定轮询次数。
+      await vi.waitFor(
+        () => {
+          expect(patches).toContainEqual({ 'knowledge.repoRoot': 仓库 });
+        },
+        { timeout: 10_000, interval: 50 },
+      );
     } finally {
+      放行探目录();
       停止();
     }
   });
