@@ -652,13 +652,51 @@ export default function apply(ctx, resources) {
     }
   }
 
-  // 本轮插件推断过一次就记住：补不出来时别让每次搜索都把任务中心的 repoPath 重扫一遍。
+  // 推断成功才记死：任务中心往往比资料库晚装载，开机那次搜索推不出来不能永久放弃，
+  // 过一阵子下次搜索照旧再推；补出来一次就一直用，不再反复扫任务中心。
   let repoRootInferSettled = false;
   let repoRootInferred = '';
+  // 一轮搜索里推不出来就别重复探目录（一次搜索会多处调 repoRootOf）；下一轮 findPassages 重置后再推。
+  let repoRootInferFailedThisSearch = false;
+
+  /**
+   * 推断每一步的成败写进插件数据目录 知识日志/仓库推断.jsonl，排查打包版推不出来时看这一份就够。
+   * 读设置、建索引都不等它；日志写失败照旧完成推断，不拖累搜索。
+   */
+  let 仓库推断日志队列 = Promise.resolve();
+  function 记仓库推断(步骤, 成功, 细节) {
+    try {
+      const dir = join(resources?.dataDir ?? '', '知识日志');
+      const file = join(dir, '仓库推断.jsonl');
+      const line = JSON.stringify({
+        at: new Date().toISOString(),
+        步骤,
+        成功: 成功 === true,
+        细节: typeof 细节 === 'string' ? 细节.slice(0, 500) : '',
+      });
+      const fs = ctx.fs({ allow: [dir] });
+      // readText + writeText 追加要串行，否则几行并发写会互相覆盖只剩最后一行。
+      仓库推断日志队列 = 仓库推断日志队列
+        .then(async () => {
+          await fs.mkdir(dir);
+          let old = '';
+          try {
+            old = await fs.readText(file);
+          } catch {
+            // 日志文件还不存在：从空开始写。
+          }
+          await fs.writeText(file, old + line + '\n');
+        })
+        .catch(() => undefined);
+    } catch {
+      // 记日志失败不影响推断。
+    }
+  }
 
   /** 从任务中心现成的服务读派活记录，挑出现过最多、又有 docs/代码结构 的仓库位置；都不成回空串。 */
   async function inferRepoRoot() {
     if (repoRootInferSettled) return repoRootInferred;
+    if (repoRootInferFailedThisSearch) return '';
     let center;
     try {
       // 和 worktrees 一样：先借基座 reflect 按「插件:能力」全名取，取不到再用直挂的 ctx 全名。
@@ -667,14 +705,21 @@ export default function apply(ctx, resources) {
         isRecord(reflect) && typeof reflect['get'] === 'function'
           ? reflect['get'](CENTER_SERVICE)
           : ctx?.[CENTER_SERVICE];
-    } catch {
+    } catch (error) {
       center = null;
+      记仓库推断('取任务中心服务', false, String(error));
     }
+    记仓库推断('取任务中心服务', center != null, center == null ? '任务中心服务不可用' : '已取到');
     const view =
       isRecord(center) && typeof center.view === 'function'
-        ? await Promise.resolve(center.view()).catch(() => null)
+        ? await Promise.resolve(center.view()).catch((error) => {
+            记仓库推断('读任务视图', false, String(error));
+            return null;
+          })
         : null;
+    if (view === null && center != null) 记仓库推断('读任务视图', false, 'view 不可用');
     const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
+    记仓库推断('读任务视图', view !== null, `任务数 ${tasks.length}`);
     // 先把 repoPath 去重记次数：任务中心约 2000 件，一样的路径只探一次目录。
     const counts = new Map();
     for (const task of tasks) {
@@ -685,15 +730,24 @@ export default function apply(ctx, resources) {
     }
     // 出现多的先探，撞到有 docs/代码结构 的就是要补的那个。
     const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    记仓库推断('去重仓库路径', ordered.length > 0, `候选数 ${ordered.length}`);
     let best = '';
     for (const [repoPath] of ordered) {
-      if (await hasCodeDocs(repoPath)) {
+      const ok = await hasCodeDocs(repoPath);
+      记仓库推断('探目录 docs/代码结构', ok, `${repoPath} → ${ok ? '命中' : '无文档'}`);
+      if (ok) {
         best = repoPath;
         break;
       }
     }
+    if (best === '') {
+      repoRootInferFailedThisSearch = true;
+      记仓库推断('推断结束', false, '本轮没推出仓库位置，下次搜索再推');
+      return '';
+    }
     repoRootInferred = best;
     repoRootInferSettled = true;
+    记仓库推断('推断结束', true, `推出 ${best}`);
     return best;
   }
 
@@ -909,6 +963,8 @@ export default function apply(ctx, resources) {
 
   /** 一次搜索先走毫秒级 SQLite 字面加标题索引；命中太少或带 smart 时按需扩词重排，向量仍是选填。 */
   async function findPassages(directory, question, values, limit, filters, options = {}) {
+    // 新一轮搜索：上一轮推不出来记的失败标记清掉，允许再推一次。
+    repoRootInferFailedThisSearch = false;
     const wanted = limit ?? SEARCH_DEFAULT;
     const candidateLimit = Math.max(wanted, LITERAL_HIT_THRESHOLD);
     // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回；超时步记在 timedOut 里。

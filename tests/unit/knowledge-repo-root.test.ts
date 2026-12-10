@@ -216,7 +216,7 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
     }
   });
 
-  it('同一 repoPath 只探一次目录，补不出来时本轮不再重扫', async () => {
+  it('同一 repoPath 一轮只探一次目录；补不出来时下一轮搜索会再推一次', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
     const 别处 = join(临时目录(), '别的项目');
     mkdirSync(别处, { recursive: true });
@@ -235,9 +235,13 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
     });
     try {
       await 服务.search(资料目录, 'watchAlert', 10);
+      expect(patches).toEqual([]);
+      // 50 件都指向同一个 repoPath：一轮内去重，只探一次目录。
+      expect(探目录次数).toBe(1);
+      // 补不出来不再永久记死：下一轮搜索照旧再推一次。
       await 服务.search(资料目录, 'watchAlert', 10);
       expect(patches).toEqual([]);
-      expect(探目录次数).toBe(1);
+      expect(探目录次数).toBe(2);
     } finally {
       停止();
     }
