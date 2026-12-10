@@ -57,7 +57,8 @@ export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deli
 
 /**
  * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照，
- * 外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话）。
+ * 外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话），
+ * 以及「工作统计与导出」那三个按钮要的三份报告全文（report 只读，按 kind 现算，不写库）。
  * 主进程只转这几个，并且不带身份，身份由后端按 role user 卡。
  */
 export const TASK_CENTER_USER_ACTIONS = [
@@ -70,7 +71,13 @@ export const TASK_CENTER_USER_ACTIONS = [
   'reopen',
   'finishedPage',
   'watchDecision',
+  'report',
 ] as const;
+
+/** 工作统计与导出那三个按钮：只读导出三份报告，kind 只认这三种。 */
+export const TASK_CENTER_REPORT_KINDS = ['handoff', 'changes', 'diary'] as const;
+
+export type TaskCenterReportKind = (typeof TASK_CENTER_REPORT_KINDS)[number];
 
 /** 看门狗处置只认这三种；顺延时长和留言不从界面收，跟后台默认。 */
 const WATCH_DECISIONS: readonly string[] = ['continue', 'stop_command', 'stop_session'];
@@ -135,6 +142,12 @@ export function taskCenterUserInput(
       const page = Math.min(pickInt('page', 1), 1000);
       const pageSize = Math.min(pickInt('pageSize', 20), 50);
       return { page, pageSize };
+    }
+    case 'report': {
+      // 只读导出：只收 kind，文件名、保存路径、身份这类字段一律丢掉；不认识的 kind 不带下去，让任务中心回它那句原因。
+      const kind = pickString('kind');
+      const known = TASK_CENTER_REPORT_KINDS.find((each) => each === kind);
+      return known === undefined ? {} : { kind: known };
     }
     default:
       return {};

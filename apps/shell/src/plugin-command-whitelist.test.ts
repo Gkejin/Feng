@@ -14,6 +14,7 @@ import {
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
   taskCenterUserInput,
+  TASK_CENTER_REPORT_KINDS,
   TASK_CENTER_USER_ACTIONS,
   MEMBER_FENG_COMMAND_OPS,
   TASK_BOARD_COMMAND_OPS,
@@ -127,10 +128,37 @@ describe('任务中心命令白名单', () => {
       'reopen',
       'finishedPage',
       'watchDecision',
+      'report',
     ]);
     for (const action of ['edit', 'accept', 'reject', 'claim', 'submit', '']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
     }
+  });
+
+  it('「工作统计与导出」三个按钮发的 report 放行，别的写操作没顺手放进来', () => {
+    expect(isTaskCenterUserAction('report')).toBe(true);
+    // 只放这一种只读导出：任务中心里改任务的写动作仍在外壳这一层就拒掉。
+    for (const action of ['edit', 'accept', 'reject', 'approveProposal', 'requeue', 'submit']) {
+      expect(isTaskCenterUserAction(action)).toBe(false);
+    }
+  });
+
+  it('导出报告的载荷只收 kind，三种之外不带下去，文件名和身份丢掉', () => {
+    for (const kind of TASK_CENTER_REPORT_KINDS) {
+      expect(
+        taskCenterUserInput('report', {
+          kind,
+          filename: '风-全部任务汇总.md',
+          path: 'D:/导出',
+          actor: 'scheduler',
+          role: 'user',
+          memberId: 'm1',
+        }),
+      ).toEqual({ kind });
+    }
+    expect(taskCenterUserInput('report', { kind: 'writeFile' })).toEqual({});
+    expect(taskCenterUserInput('report', {})).toEqual({});
+    expect(taskCenterUserInput('report', 'diary')).toEqual({});
   });
 
   it('资料包导出和交付文件两条命令对界面放行', () => {

@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { isTaskCenterUserAction } from '../../apps/shell/src/plugin-command-whitelist';
 import { listDirEntries, readRepoFile } from './helpers/repo-files';
 
 /**
@@ -180,6 +181,36 @@ function sentOps(channel: Channel): ReadonlyMap<string, ReadonlySet<string>> {
   return sent;
 }
 
+/** 任务中心界面发的动作：center-actions.ts 的 sendCenterAction(host, 'x') 和 new-task.ts 的 op: 'center', action: 'x'。 */
+function centerActionSenders(action: string): readonly string[] {
+  return [...(taskCenterSentActions().get(action) ?? [])];
+}
+
+function taskCenterSentActions(): ReadonlyMap<string, ReadonlySet<string>> {
+  const found = new Map<string, Set<string>>();
+  const add = (name: string, file: string): void => {
+    const senders = found.get(name) ?? new Set<string>();
+    senders.add(file);
+    found.set(name, senders);
+  };
+  const scans: readonly { readonly file: string; readonly call: RegExp }[] = [
+    {
+      file: 'plugins/task-board/client/ui/center-actions.ts',
+      call: /sendCenterAction\(\s*host,\s*'([^']+)'/g,
+    },
+    {
+      file: 'plugins/task-board/client/ui/new-task.ts',
+      call: /op: 'center', action: '([^']+)'/g,
+    },
+  ];
+  for (const scan of scans) {
+    for (const call of readText(scan.file).matchAll(scan.call)) {
+      add(call[1]!, scan.file);
+    }
+  }
+  return found;
+}
+
 describe('界面发给主进程的命令都在外壳放行名单里', () => {
   for (const channel of channels()) {
     it(channel.name + '通道：外壳 allowedOps 收齐界面发的每个 op', () => {
@@ -203,6 +234,27 @@ describe('界面发给主进程的命令都在外壳放行名单里', () => {
       }
     });
   }
+
+  it('任务中心通道：界面发的动作都在外壳 TASK_CENTER_USER_ACTIONS 里，导出三份报告的 report 也在', () => {
+    const sent = taskCenterSentActions();
+    expect([...sent.keys()], '任务中心界面一个动作都没扫到，扫描正则可能失效了').toContain(
+      'report',
+    );
+    // 已知还没放行的两条（另件在办）：界面「接着派」的 release、查已结束详情的 lookup。
+    const pending = new Set(['release', 'lookup']);
+    for (const action of sent.keys()) {
+      if (pending.has(action)) {
+        continue;
+      }
+      expect(
+        isTaskCenterUserAction(action),
+        action +
+          ' 由任务中心界面发（' +
+          centerActionSenders(action).join('、') +
+          '），但外壳白名单里没有',
+      ).toBe(true);
+    }
+  });
 
   it('扫描没落空：每个通道都扫到了该扫的 op，也没把别家通道的收进来', () => {
     const byName = new Map(channels().map((channel) => [channel.name, sentOps(channel)]));

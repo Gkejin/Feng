@@ -29,6 +29,8 @@ export type TaskMcpCommandCheck =
   | { readonly ok: false; readonly reason: TaskMcpCommandRejection; readonly hint: string };
 
 const TASK_BOARD_ACTIONS = new Map<string, readonly string[]>([
+  // 界面（role user）只放只读的 report：任务中心「工作统计与导出」要三份全文，别的一概不放。
+  ['user', ['report']],
   ['executor', ['current', 'stuck', 'renew', 'watchAlert']],
   ['member', ['propose']],
   [
@@ -120,7 +122,7 @@ export function explainTaskMcpCommand(value: unknown): TaskMcpCommandCheck {
         'unknown-role',
         '不认识的角色 ' +
           JSON.stringify(role) +
-          '；可用角色：executor、member、scheduler、dispatcher',
+          '；可用角色：user、executor、member、scheduler、dispatcher',
       );
     }
     if (!allowed.includes(action)) {
