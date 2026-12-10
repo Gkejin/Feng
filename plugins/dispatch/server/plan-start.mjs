@@ -693,6 +693,7 @@ export function createPlanStart(shared) {
         groupId: str(config.groupId),
         memberId,
         taskText: prompt,
+        sessionId: str(config.sessionId),
       });
       return typeof text === 'string' && text !== '' ? text : null;
     } catch {

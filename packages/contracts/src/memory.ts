@@ -8,6 +8,7 @@ export const MEMORY_RULES_READER_SERVICE = 'memory:rules';
 /**
  * 记忆插件给派活用的服务：firstMessage({ groupId, memberId, taskText }) 给新对话第一条拼好的整段
  * （勾了「新对话带上规则」就带规则，再带群记忆、成员私有记忆）；什么都没带上给 null，调用方照发原话。
+ * 派活会话带 sessionId，带了只取通用记忆里「所有会话」和「边界」两节；不带 sessionId 的群聊、主助手对话照旧整份。
  */
 export const MEMORY_COMPOSE_SERVICE = 'memory:compose';
 /** 记忆文件夹（「我的」）最外层那份核心记忆：各家 AI 每次开工前读它，「加载记忆规则」也带它。 */

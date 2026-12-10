@@ -1,14 +1,21 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  MEMORY_COMPOSE_SERVICE,
   MEMORY_RULES_READER_SERVICE,
   type MemoryStateEvent,
 } from '../../packages/contracts/src/memory';
 import { MEMORY_STORE_SERVICE } from '../../packages/store/src/index';
 
 const { default: applyMemoryPlugin } = await import('../../plugins/memory/server/index.mjs');
+const dispatchUrl = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
+const { default: applyDispatch } = (await import(dispatchUrl)) as {
+  default: (ctx: unknown, resources: unknown) => Promise<unknown>;
+};
+const WORKTREE_PATH = fileURLToPath(new URL('../../plugins', import.meta.url));
 
 type State = NonNullable<MemoryStateEvent['state']>;
 const dirs: string[] = [];
@@ -24,6 +31,62 @@ interface Harness {
   firstMessage(input: Record<string, unknown>): string | null;
   compose(option?: Record<string, unknown>): Promise<State>;
   parts(input?: Record<string, unknown>): NonNullable<State['composeParts']>;
+}
+
+interface DispatchHarness {
+  prompts: Record<string, unknown>[];
+  dispatch(taskId: string, sessionId: string): Promise<void>;
+}
+
+async function dispatchHarness(compose: unknown): Promise<DispatchHarness> {
+  const listeners = new Map<
+    string,
+    ((payload: Record<string, unknown>) => void | Promise<void>)[]
+  >();
+  const prompts: Record<string, unknown>[] = [];
+  const ctx: Record<string, unknown> = {
+    emit(event: string, payload: Record<string, unknown>): void {
+      if (event === 'acp/command' && payload['op'] === 'prompt') prompts.push(payload);
+      for (const handler of [...(listeners.get(event) ?? [])]) void handler(payload);
+    },
+    on(event: string, handler: (payload: Record<string, unknown>) => void) {
+      listeners.set(event, [...(listeners.get(event) ?? []), handler]);
+      return () => undefined;
+    },
+    effect(run: () => (() => void) | void) {
+      run();
+      return () => undefined;
+    },
+    'settings:service': { all: () => ({ values: {} as Record<string, unknown> }) },
+    'worktrees:store': {
+      list: () => [],
+      getById: (id: string) => (id === 'wt-1' ? { id, worktreePath: WORKTREE_PATH } : null),
+      getByTask: () => null,
+    },
+    [MEMORY_COMPOSE_SERVICE]: compose,
+  };
+  await applyDispatch(ctx, {
+    dataDir: '/data/dispatch',
+    pluginDir: '/plugins/dispatch',
+    timer: { setInterval: () => ({ dispose: () => undefined }) },
+  });
+  return {
+    prompts,
+    async dispatch(taskId, sessionId) {
+      for (const handler of [...(listeners.get('dispatch/command') ?? [])]) {
+        await handler({
+          op: 'dispatch',
+          taskId,
+          sessionId,
+          memberId: 'm1',
+          title: '整理周报',
+          text: TASK,
+          worktree: 'wt-1',
+        });
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    },
+  };
 }
 
 const TASK = '把本周做完的列出来';
@@ -140,6 +203,26 @@ describe('通用记忆按会话取节', () => {
     expect(h.firstMessage({ groupId: '', memberId: 'feng', taskText: TASK })).toContain(
       '没有分节的规则照样带',
     );
+  });
+
+  it('派活起会话那条路首条只带两节，群聊那条路仍带整份', async () => {
+    const h = await harness(SECTIONED);
+    const dispatched = await dispatchHarness({
+      firstMessage: (input: Record<string, unknown>) => h.firstMessage(input),
+    });
+    await dispatched.dispatch('task-1', 'session-1');
+    const member = dispatched.prompts[0]?.['firstText'];
+    expect(member).toContain('所有会话都要守的第一条');
+    expect(member).toContain('所有会话都要守的边界');
+    expect(member).not.toContain('主助手才看的置顶规则');
+    expect(member).not.toContain('主助手才看的按需规则');
+    expect(member).not.toContain('主助手才看的压缩规则');
+
+    const group = await harness(SECTIONED);
+    const groupFirst = group.firstMessage({ groupId: 'g1', memberId: 'm1', taskText: TASK });
+    expect(groupFirst).toContain('主助手才看的置顶规则');
+    expect(groupFirst).toContain('主助手才看的按需规则');
+    expect(groupFirst).toContain('主助手才看的压缩规则');
   });
 
   it('parts 按实际带的节报行数：派活报两节，主助手对话报整份', async () => {
