@@ -761,6 +761,55 @@ function readPipeTokenFromAddressFile(dataDir: string): string {
 }
 
 /**
+ * 直写桥专用外壳：直写被拒常常是后台在探测和落库之间起来了（t2052/t2058 就是这样），
+ * 这时当场重读地址文件的令牌、经管道重发这条命令；连上就一直用管道，不再直写。
+ * 管道断了走 reconnectingTaskBridge 原有的重连；重连不上（风又关了）才退回直写。
+ */
+function directWithPipeFallback(
+  direct: TaskBridge,
+  dataDir: string,
+  connectPipe: (token: string) => Promise<TaskPipeLink | undefined>,
+): TaskBridge {
+  let current: TaskBridge = direct;
+  let closed = false;
+  return {
+    async sendCommand(command: unknown) {
+      try {
+        return await current.sendCommand(command);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes('风后台在跑，改任务中心走管道') || closed) throw error;
+        // 直写桥本身不用关；管道这一路交给 reconnectingTaskBridge 管断线重连。
+        let link: TaskPipeLink | undefined;
+        try {
+          link = await connectPipe(dataDir === '' ? '' : readPipeTokenFromAddressFile(dataDir));
+        } catch {
+          link = undefined;
+        }
+        if (link === undefined) throw error;
+        current = reconnectingTaskBridge(link, () =>
+          connectPipe(dataDir === '' ? '' : readPipeTokenFromAddressFile(dataDir)),
+        );
+        return await current.sendCommand(command);
+      }
+    },
+    close() {
+      // 换成管道后风又关了：再退回直写，后面的命令仍可离线交到任务库。
+      if (current === direct) {
+        closed = true;
+      } else {
+        try {
+          current.close?.();
+        } catch {
+          // 管道已经断了，关不掉也无妨。
+        }
+        current = direct;
+      }
+    },
+  };
+}
+
+/**
  * 任务中心的桥：风开着就先连它暴露的管道，同一条 task-board/command 经管道发给风的内存任务中心
  * （直写会被风下一次保存盖掉，直写只在风没开时成立）；连不上管道（风没开）才直写任务库。
  * 数据文件夹取 FENG_DATA_DIR；没给管道又没数据文件夹就不挂任务中心，打一行提示照常干活。
@@ -826,7 +875,10 @@ async function openTaskBridge(
     log('没有 FENG_DATA_DIR：这次不挂任务中心，照常干活');
     return undefined;
   }
-  return await (deps.openDirectTaskBridge ?? openDirectTaskBridge)(dir);
+  const direct = await (deps.openDirectTaskBridge ?? openDirectTaskBridge)(dir);
+  if (direct === undefined) return undefined;
+  // 令牌每次都从地址文件重读：开工时文件里的令牌可能已经过期，风后来开了会写入新令牌。
+  return directWithPipeFallback(direct, dir, connectPipe);
 }
 
 /** 最后一条助手回复的正文；还没说过话就是空。 */
