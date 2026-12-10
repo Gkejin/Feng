@@ -1,4 +1,3 @@
-import { readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +5,7 @@ import * as contracts from '../../packages/contracts/src/index';
 import * as store from '../../packages/store/src/index';
 import { describe, expect, it } from 'vitest';
 import { orderByDependencies, scanPluginManifests } from '../../apps/base/src/kernel/loader';
+import { listDirEntries, readRepoFile } from './helpers/repo-files';
 
 /**
  * 插件之间的服务依赖都写进清单：provides 写自己登记的服务名，requires 写要取的服务全名。
@@ -51,7 +51,7 @@ interface Source {
 function sourcesOf(pluginId: string): Source[] {
   const sources: Source[] = [];
   const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of listDirEntries(dir)) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!['node_modules', 'client', 'test', '__tests__'].includes(entry.name)) {
@@ -60,7 +60,7 @@ function sourcesOf(pluginId: string): Source[] {
       } else if (entry.name.endsWith('.mjs') && !entry.name.endsWith('.test.mjs')) {
         sources.push({
           file: relative(ROOT, path).replace(/\\/g, '/'),
-          text: readFileSync(path, 'utf8'),
+          text: readRepoFile(path),
         });
       }
     }
@@ -210,9 +210,9 @@ describe('插件运行时能找到自己导入的东西', () => {
     const problems: string[] = [];
     const knownSeen = new Set<string>();
     for (const manifest of await scanPluginManifests(PLUGINS_DIR)) {
-      const pkg = JSON.parse(
-        readFileSync(join(PLUGINS_DIR, manifest.id, 'package.json'), 'utf8'),
-      ) as { dependencies?: Record<string, string> };
+      const pkg = JSON.parse(readRepoFile(join(PLUGINS_DIR, manifest.id, 'package.json'))) as {
+        dependencies?: Record<string, string>;
+      };
       const declared = Object.keys(pkg.dependencies ?? {});
       for (const { file, text } of sourcesOf(manifest.id)) {
         for (const match of text.matchAll(IMPORT_PATTERN)) {

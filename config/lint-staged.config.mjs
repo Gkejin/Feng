@@ -56,6 +56,12 @@ export function copyAndStaticTests(files) {
     targets.push(SHELL_ALLOWED_OPS);
   }
   if (targets.length > 0) {
+    // 钩子里的四份静态单测只看这次要提交的快照：别的会话没暂存、没提交的越界文件不该挡下提交
+    // （t1956）。函数任务在 lint-staged 主进程执行，这里设的环境变量被它 spawn 的 vitest 子进程
+    // 继承；四份单测由 tests/unit/helpers/repo-files.ts 按这个变量切到 git ls-files + cat-file
+    // 的暂存快照。手动跑 vitest 时没有这个变量，照旧扫工作区。命令字符串不能写 VAR=1 前缀：
+    // lint-staged 用 parseArgsStringToArgv 解析命令，前缀会被当成程序名。
+    globalThis.process.env['FENG_LINT_STAGED_SNAPSHOT'] = '1';
     commands.push(`${VITEST} ${targets.join(' ')}`);
   }
   // 外壳 src 下加了新文件：本体范围检查（scripts/check-shell-scope.mjs）只在 lint 里跑，提交时漏过一次

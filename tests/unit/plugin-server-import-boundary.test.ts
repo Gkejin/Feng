@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { dirExists, listDirEntries, readRepoFile } from './helpers/repo-files';
 import { FORBIDDEN_PLUGIN_IMPORTS } from '../../apps/base/src/kernel/capabilities';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -160,7 +160,7 @@ function toRepoPath(file: string): string {
 
 function listFiles(dir: string, extensions: readonly string[]): string[] {
   const found: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of listDirEntries(dir)) {
     if (entry.name === 'node_modules') {
       continue;
     }
@@ -178,18 +178,18 @@ function listFiles(dir: string, extensions: readonly string[]): string[] {
 
 function collectPluginServerFiles(): string[] {
   const files: string[] = [];
-  for (const plugin of readdirSync(pluginsRoot, { withFileTypes: true })) {
+  for (const plugin of listDirEntries(pluginsRoot)) {
     if (!plugin.isDirectory() || plugin.name === 'node_modules') {
       continue;
     }
     const pluginDir = join(pluginsRoot, plugin.name);
-    for (const entry of readdirSync(pluginDir, { withFileTypes: true })) {
+    for (const entry of listDirEntries(pluginDir)) {
       if (entry.isFile() && entry.name.endsWith('.mjs')) {
         files.push(join(pluginDir, entry.name));
       }
     }
     const serverDir = join(pluginDir, 'server');
-    if (existsSync(serverDir)) {
+    if (dirExists(serverDir)) {
       files.push(...listFiles(serverDir, ['.mjs', '.ts', '.mts', '.cts']));
     }
   }
@@ -228,7 +228,7 @@ function collectViolationKeys(): { readonly keys: Set<string>; readonly violatio
   const violations: string[] = [];
   for (const file of collectPluginServerFiles()) {
     const repoPath = toRepoPath(file);
-    const text = readFileSync(file, 'utf8');
+    const text = readRepoFile(file);
     for (const found of findForbiddenSpecifiers(text)) {
       const line = lineAt(text, found.index);
       const key = `${repoPath}:${line}:${found.specifier}`;

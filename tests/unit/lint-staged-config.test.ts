@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 // @ts-expect-error 钩子配置是 .mjs、没有声明文件，下面按实际签名转成有类型再用
 import * as hookConfig from '../../config/lint-staged.config.mjs';
 type CopyAndStaticTests = (files: readonly string[]) => string[];
@@ -16,6 +16,12 @@ const VITEST = 'npx vitest run --config config/vitest.config.ts';
 const BOUNDARY =
   'tests/unit/plugin-server-import-boundary.test.ts tests/unit/o3-plugin-deps.test.ts tests/unit/plugin-boundaries.test.ts';
 const SHELL = 'tests/unit/shell-allowed-ops.test.ts';
+
+const STAGED_ENV = 'FENG_LINT_STAGED_SNAPSHOT';
+
+afterEach(() => {
+  delete process.env[STAGED_ENV];
+});
 
 describe('提交钩子按暂存的绝对路径挑静态单测', () => {
   it('插件 .mjs 出三份边界单测，文案检查只带上暂存的那一个文件', () => {
@@ -69,5 +75,16 @@ describe('提交钩子按暂存的绝对路径挑静态单测', () => {
     expect(commands.filter((command: string) => command.startsWith(VITEST))).toEqual([
       VITEST + ' ' + BOUNDARY + ' ' + SHELL,
     ]);
+  });
+
+  it('命中静态单测时开暂存快照开关，只跑文案检查时不开', () => {
+    delete process.env[STAGED_ENV];
+    expect(copyAndStaticTests([abs('apps', 'ui', 'src', 'some-panel.ts')])).toEqual([
+      COPY + ' apps/ui/src/some-panel.ts',
+    ]);
+    expect(process.env[STAGED_ENV]).toBeUndefined();
+
+    copyAndStaticTests([abs('plugins', 'task-board', 'center-service.mjs')]);
+    expect(process.env[STAGED_ENV]).toBe('1');
   });
 });

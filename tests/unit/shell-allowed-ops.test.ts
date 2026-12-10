@@ -1,7 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { listDirEntries, readRepoFile } from './helpers/repo-files';
 
 /**
  * 界面发给主进程的命令，逐个对上外壳的放行名单（apps/shell/main.ts 里各命令通道的 allowedOps）。
@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest';
  * 按 preload 的方法名收。以后界面加了命令没在外壳放行，这里当场报。
  */
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-const shellSource = readFileSync(join(repoRoot, 'apps/shell/main.ts'), 'utf8');
-const runtimeSource = readFileSync(join(repoRoot, 'apps/ui/src/host/runtime.ts'), 'utf8');
+const shellSource = readRepoFile(join(repoRoot, 'apps/shell/main.ts'));
+const runtimeSource = readRepoFile(join(repoRoot, 'apps/ui/src/host/runtime.ts'));
 
 function readText(path: string): string {
-  return readFileSync(join(repoRoot, path), 'utf8');
+  return readRepoFile(join(repoRoot, path));
 }
 
 /** runtime.ts 的 BACKEND_CHANNELS：插件后端编号 → 预加载里给它发的命令方法。 */
@@ -65,7 +65,7 @@ function shellAllowedOps(handlerConstant: string): readonly string[] {
 
 function sourceFiles(dir: string): readonly string[] {
   const found: string[] = [];
-  for (const entry of readdirSync(join(repoRoot, dir), { withFileTypes: true })) {
+  for (const entry of listDirEntries(join(repoRoot, dir))) {
     const relative = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name !== 'node_modules') {

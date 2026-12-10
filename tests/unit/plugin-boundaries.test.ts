@@ -1,8 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
+import { listDirEntries, readRepoFile } from './helpers/repo-files';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const PLUGINS_DIR = join(ROOT, 'plugins');
@@ -52,7 +53,7 @@ function toPosix(path: string): string {
 function filesUnder(dir: string, skip: readonly string[], pattern: RegExp): string[] {
   const out: string[] = [];
   const walk = (current: string): void => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
+    for (const entry of listDirEntries(current)) {
       const path = join(current, entry.name);
       if (entry.isDirectory()) {
         if (!skip.includes(entry.name)) walk(path);
@@ -74,7 +75,7 @@ function pluginOf(path: string): string | null {
 describe('插件服务端不直接引用别的插件', () => {
   it('跨插件 import 不超过基线，基线里改掉的要删', () => {
     const found = new Set<string>();
-    for (const entry of readdirSync(PLUGINS_DIR, { withFileTypes: true })) {
+    for (const entry of listDirEntries(PLUGINS_DIR)) {
       if (!entry.isDirectory() || entry.name === '__tests__') continue;
       const owner = entry.name;
       const sources = filesUnder(
@@ -83,7 +84,7 @@ describe('插件服务端不直接引用别的插件', () => {
         /\.(?:mjs|js|ts)$/,
       ).filter((file) => !/\.test\.|\.d\.m?ts$/.test(file));
       for (const file of sources) {
-        for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
+        for (const specifier of specifiersOf(readRepoFile(file))) {
           if (!specifier.startsWith('.')) continue;
           const target = resolve(dirname(file), specifier);
           const targetPlugin = pluginOf(target);
@@ -103,7 +104,7 @@ describe('插件服务端不直接引用别的插件', () => {
 const UI_ALLOWED: ReadonlySet<string> = new Set(['react', '@host']);
 
 function uiPlugins(): { readonly owner: string; readonly dir: string }[] {
-  return readdirSync(PLUGINS_DIR, { withFileTypes: true })
+  return listDirEntries(PLUGINS_DIR)
     .filter((entry) => entry.isDirectory())
     .map((entry) => ({ owner: entry.name, dir: join(PLUGINS_DIR, entry.name, 'client') }))
     .filter((plugin) => existsSync(plugin.dir));
@@ -167,7 +168,7 @@ function clientFiles(): ClientFile[] {
   const files: ClientFile[] = [];
   for (const plugin of uiPlugins()) {
     for (const file of filesUnder(plugin.dir, ['node_modules', 'dist'], /\.(?:ts|tsx|mjs|js)$/)) {
-      files.push({ path: file, text: readFileSync(file, 'utf8') });
+      files.push({ path: file, text: readRepoFile(file) });
     }
   }
   return files;
@@ -222,7 +223,7 @@ describe('界面插件只经宿主跟外界打交道', () => {
     const wrongSrc: string[] = [];
     for (const plugin of uiPlugins()) {
       for (const file of filesUnder(plugin.dir, ['node_modules', 'dist'], /\.html$/)) {
-        const html = readFileSync(file, 'utf8');
+        const html = readRepoFile(file);
         if (/<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(html)) {
           inline.push(toPosix(relative(ROOT, file)));
         }
@@ -251,7 +252,7 @@ describe('界面插件只经宿主跟外界打交道', () => {
       join(ROOT, 'apps', 'ui', 'src'),
       ['node_modules'],
       /\.(?:ts|tsx)$/,
-    ).map((file) => ({ file, text: readFileSync(file, 'utf8') }));
+    ).map((file) => ({ file, text: readRepoFile(file) }));
     // 单测可以跨过去核对约定（比如设置表单对照设置插件的声明），只管宿主运行时代码。
     const imports = hostSources
       .filter(({ file }) => !file.includes('.test.'))
@@ -329,7 +330,7 @@ describe('插件客户端 lint 边界', () => {
   }, 30_000);
 
   it('决策卡现有的 React 输入值设值不触边界规则', async () => {
-    const code = readFileSync(CLIENT_LINT_FILE, 'utf8');
+    const code = readRepoFile(CLIENT_LINT_FILE);
     expect(await clientBoundaryMessages(code)).toEqual([]);
   }, 30_000);
 });
