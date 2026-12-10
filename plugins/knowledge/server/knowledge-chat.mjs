@@ -144,24 +144,59 @@ export function chatRequest(target, instructions, userText) {
   };
 }
 
-/** 取回模型回的第一段文字：Anthropic 的 content 块，OpenAI 兼容的 choices。 */
-export function chatTextFrom(body) {
-  if (!isRecord(body)) return null;
+/** 回包里所有内容块的类型：查解析失败时写进 modelError，不只写「回话里没有文字」。 */
+export function chatBlockTypes(body) {
+  if (!isRecord(body)) return '';
   if (Array.isArray(body['content'])) {
-    const block = body['content'].find((item) => isRecord(item) && item['type'] === 'text');
-    if (isRecord(block) && typeof block['text'] === 'string') return block['text'];
+    return body['content'].map((item) => text(item?.['type']) || 'unknown').join(',');
   }
   const choices = body['choices'];
   if (Array.isArray(choices) && isRecord(choices[0]) && isRecord(choices[0]['message'])) {
     const content = choices[0]['message']['content'];
-    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      return content.map((item) => text(item?.['type']) || 'unknown').join(',');
+    }
+    return content === null || content === undefined ? '' : typeof content;
+  }
+  return '';
+}
+
+/**
+ * 取回模型回的第一段正文，跳过思考块（不关思考，只是不当正文）。
+ * Anthropic 的 content 块（thinking/text）、OpenAI 兼容的 choices 都认；
+ * 考虑过「按 text 块原文返回」，但扩词那半仍要拿到纯正文，按原来的做法继续返回文字。
+ */
+export function chatTextFrom(body) {
+  if (!isRecord(body)) return null;
+  if (Array.isArray(body['content'])) {
+    for (const item of body['content']) {
+      if (isRecord(item) && item['type'] === 'text' && typeof item['text'] === 'string')
+        return item['text'];
+    }
+    return null;
+  }
+  const choices = body['choices'];
+  if (Array.isArray(choices) && isRecord(choices[0]) && isRecord(choices[0]['message'])) {
+    const message = choices[0]['message'];
+    if (typeof message['content'] === 'string') return message['content'];
+    if (Array.isArray(message['content'])) {
+      for (const item of message['content']) {
+        if (isRecord(item) && typeof item['text'] === 'string' && item['type'] !== 'thinking')
+          return item['text'];
+      }
+    }
   }
   return null;
 }
 
-/** 受控调用：带超时与打码；失败只回 null，不带服务商原文、不带密钥。外部可传整段预算的 signal，一并中断。 */
+/** 受控调用：带超时与打码；失败只回 null，回错因（HTTP 码、块类型、原文前 300 字）给 onFailure。不关任何模型的思考。 */
 async function callChat(target, instructions, userText, options = {}) {
-  if (!isRecord(target) || text(target.baseUrl) === '' || text(target.model) === '') return null;
+  const configFault = (reason) => {
+    if (typeof options.onFailure === 'function') options.onFailure(reason);
+    return null;
+  };
+  if (!isRecord(target) || text(target.baseUrl) === '' || text(target.model) === '')
+    return configFault('模型服务没配齐：地址或模型名为空');
   // 失败原因经 onFailure 交给调用方：日志和回包里的说明要写清是 HTTP 几、请求怎么失败，
   // 只写「模型出错」查不出是没开服务、密钥不对还是回话不是数组（2026-12-10 实测日志只有这四个字）。
   const 报告失败 = (reason) => {
@@ -169,7 +204,7 @@ async function callChat(target, instructions, userText, options = {}) {
     return null;
   };
   const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
-  if (typeof fetchImpl !== 'function') return 报告失败('本机没有可用的 fetch');
+  if (typeof fetchImpl !== 'function') return configFault('本机没有可用的 fetch');
   const secrets = [target.apiKey];
   const scrub = (value) => redactSecrets(value, secrets);
   const request = chatRequest(target, instructions, scrub(userText));
@@ -199,13 +234,32 @@ async function callChat(target, instructions, userText, options = {}) {
     });
     if (!response || response.ok !== true) {
       const status = typeof response?.status === 'number' ? response.status : 0;
-      return 报告失败(status > 0 ? 'HTTP ' + String(status) : '模型服务没有回话');
+      let detail = '';
+      if (response && typeof response.text === 'function') {
+        try {
+          detail = '；回包：' + scrub(await response.text()).slice(0, 300);
+        } catch {
+          // 读错误回包失败不影响记状态码。
+        }
+      }
+      return 报告失败((status > 0 ? 'HTTP ' + String(status) : '模型服务没有回话') + detail);
     }
     const body = await response.json();
     const reply = chatTextFrom(body);
-    return reply === null ? 报告失败('回话里没有文字') : scrub(reply);
+    if (reply !== null) return scrub(reply);
+    const types = chatBlockTypes(body);
+    const raw = scrub(JSON.stringify(body));
+    return 报告失败(
+      '回话里没有文字（返回里第一段类型：' +
+        (types === '' ? '无内容块' : types) +
+        '；原文：' +
+        raw.slice(0, 300) +
+        '）',
+    );
   } catch (error) {
-    return 报告失败('请求失败：' + scrub(error instanceof Error ? error.message : String(error)));
+    return 报告失败(
+      '请求失败：' + scrub(error instanceof Error ? error.message : String(error)).slice(0, 300),
+    );
   } finally {
     globalThis.clearTimeout(timer);
     if (external && typeof external.removeEventListener === 'function') {
