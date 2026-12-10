@@ -1157,6 +1157,7 @@ async function main() {
         },
         runTests: ({ dir: target, specs, reportPath }) => {
           // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
+          // Playwright 的 JSON reporter 写相对路径时按 cwd 落，写成绝对路径保证报告落到指定的位置。
           const outcome = spawnSync(
             [
               'npx playwright test --config config/playwright.config.ts --reporter=line,json',
@@ -1167,7 +1168,10 @@ async function main() {
               stdio: 'inherit',
               shell: process.platform === 'win32',
               windowsHide: true,
-              env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath },
+              env: {
+                ...process.env,
+                PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath.replaceAll('\\', '/'),
+              },
             },
           );
           return outcome.status ?? 1;
