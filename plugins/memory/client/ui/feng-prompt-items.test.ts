@@ -6,7 +6,10 @@ import {
   fengPromptTitle,
   fengSectionNote,
   isEditableFengSection,
+  MEMORY_FOLDER_GROUPS,
+  MEMORY_FOLDER_MISSING,
   MEMORY_SIDE_GROUPS,
+  sideGroupsShown,
 } from './feng-prompt-items';
 
 describe('记忆页左栏「风的系统提示词」', () => {
@@ -40,5 +43,12 @@ describe('记忆页左栏「风的系统提示词」', () => {
     expect(fengSectionNote('指挥规矩')).toBe('内置，风当指挥时才带上');
     expect(fengSectionNote(FENG_PROMPT_PREVIEW)).toBe('各段加技能索引，只能看');
     expect(fengSectionNote('认不得的')).toBe('只能看');
+  });
+
+  it('没接记忆文件夹时，五个从文件夹读的分区合成一格说明，排在原来第一格的位置', () => {
+    expect(sideGroupsShown(false)).toEqual(MEMORY_SIDE_GROUPS);
+    const shown = sideGroupsShown(true);
+    expect(shown).toEqual(['便签', '通用记忆', FENG_PROMPT_GROUP, MEMORY_FOLDER_MISSING]);
+    for (const name of MEMORY_FOLDER_GROUPS) expect(shown).not.toContain(name);
   });
 });

@@ -55,3 +55,31 @@ export const MEMORY_SIDE_GROUPS = [
 ] as const;
 
 export type MemorySideGroup = (typeof MEMORY_SIDE_GROUPS)[number];
+
+/** 这五格的内容都从记忆文件夹里读：没接文件夹时它们只剩空标题。 */
+export const MEMORY_FOLDER_GROUPS: readonly MemorySideGroup[] = [
+  MEMORY_RULES_DIR_NAME,
+  MEMORY_EXPERIENCE_DIR_NAME,
+  '技能',
+  '外部工具（MCP）',
+  MEMORY_PROJECTS_DIR_NAME,
+];
+
+/** 没接文件夹时，五格换成的那一格。 */
+export const MEMORY_FOLDER_MISSING = '没接记忆文件夹';
+
+/**
+ * 左栏按什么顺序出哪几格：没接记忆文件夹、这五格也都没东西时，不再一个个出空标题，
+ * 在第一格的位置合成一句说明；接上了照旧逐格出。
+ */
+export function sideGroupsShown(
+  folderMissing: boolean,
+): readonly (MemorySideGroup | typeof MEMORY_FOLDER_MISSING)[] {
+  if (!folderMissing) return MEMORY_SIDE_GROUPS;
+  const first = MEMORY_SIDE_GROUPS.findIndex((name) => MEMORY_FOLDER_GROUPS.includes(name));
+  return [
+    ...MEMORY_SIDE_GROUPS.slice(0, first).filter((name) => !MEMORY_FOLDER_GROUPS.includes(name)),
+    MEMORY_FOLDER_MISSING,
+    ...MEMORY_SIDE_GROUPS.slice(first).filter((name) => !MEMORY_FOLDER_GROUPS.includes(name)),
+  ];
+}

@@ -31,7 +31,8 @@ import {
   fengPromptTitle,
   fengSectionNote,
   isEditableFengSection,
-  MEMORY_SIDE_GROUPS,
+  MEMORY_FOLDER_MISSING,
+  sideGroupsShown,
   type MemorySideGroup,
 } from './feng-prompt-items';
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
@@ -1179,8 +1180,25 @@ export function MemoryPage({
     };
   }, []);
 
-  // 左栏各组：内容在这里写，从上到下的顺序照 MEMORY_SIDE_GROUPS 排。
+  // 左栏各组：内容在这里写，从上到下的顺序照 MEMORY_SIDE_GROUPS 排（没接记忆文件夹时经 sideGroupsShown 合并）。
   // 分类和用户记忆文件夹里的格子同名（用户 2026-12-01：「以用户目录那边为准」）
+  // 没接记忆文件夹、从文件夹读的五格也都没东西：五个空标题合成一句说明。
+  const folderMissing =
+    rulesPath === '' &&
+    skills.length === 0 &&
+    mcp.length === 0 &&
+    files.length === 0 &&
+    rules.every((rule) => sectionOf(rule) === '');
+  const folderMissingSection = (
+    <div className="memory-side-section" data-testid="memory-folder-missing">
+      <p className="memory-empty-line">
+        记忆、经验、技能、外部工具和项目都放在记忆文件夹里，接上以后列在这里。
+        <button type="button" className="link-btn" onClick={() => openSetting('memory.rulesPath')}>
+          去右上角「设置」里选
+        </button>
+      </p>
+    </div>
+  );
   const sideGroups: Record<MemorySideGroup, ReactNode> = {
     便签: (
       <div className="memory-side-section">
@@ -1679,8 +1697,10 @@ export function MemoryPage({
               data-testid="memory-page-search"
             />
           </label>
-          {MEMORY_SIDE_GROUPS.map((name) => (
-            <Fragment key={name}>{sideGroups[name]}</Fragment>
+          {sideGroupsShown(folderMissing).map((name) => (
+            <Fragment key={name}>
+              {name === MEMORY_FOLDER_MISSING ? folderMissingSection : sideGroups[name]}
+            </Fragment>
           ))}
         </aside>
 
