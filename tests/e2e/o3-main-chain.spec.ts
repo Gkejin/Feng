@@ -1,6 +1,6 @@
 // 覆盖：plugins/approvals apps/ui/src/components/status
-import { expect, test, type Page } from '@playwright/test';
-import { launchApp, prepareShot } from './helpers/appWindow';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { launchApp, openTaskCenter, prepareShot } from './helpers/appWindow';
 import { approvals, say } from './helpers/chat';
 
 /**
@@ -37,6 +37,27 @@ async function ready(
   }
 }
 
+/** 「等你处理」「已结束」收进了任务中心整页：打开整页，返回「等你处理」那一组。 */
+async function waitingRegion(page: Page): Promise<Locator> {
+  await openTaskCenter(page);
+  return page.getByRole('region', { name: '等你处理', exact: true });
+}
+
+/** 已结束那组默认收起：打开任务中心、展开这组，批过、拒过、失效、自动放行的记录都在这里。 */
+async function finishedRegion(page: Page): Promise<Locator> {
+  await openTaskCenter(page);
+  const finished = page.getByRole('region', { name: '已结束', exact: true });
+  const fold = finished.locator('button.tc-fold');
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+  return finished;
+}
+
+/** 从任务中心回到对话。 */
+async function backToChat(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '回到对话' }).click();
+  await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
+}
+
 async function newGroup(page: Page, name: string): Promise<void> {
   // 第一次打开已经有「主对话」，新建小组走左栏分区标题「帮手小组」右侧的「新建」。
   await page
@@ -63,8 +84,8 @@ test('O3 成员问你：不替你答，签条说「同意」「不同意」；�
     await expect(slip).toContainText('成员问你');
     await expect(slip).toContainText('要不要接着跑全部测试？');
     await expect(slip.getByRole('textbox', { name: '不同意的理由' })).toBeVisible();
-    const queue = page.getByRole('region', { name: '等你处理', exact: true });
-    await expect(queue).toContainText('问你');
+    await expect(await waitingRegion(page)).toContainText('问你');
+    await backToChat(page);
 
     await slip.getByRole('button', { name: '同意', exact: true }).click();
     await expect(page.locator('section.slip')).toHaveCount(0);
@@ -72,9 +93,7 @@ test('O3 成员问你：不替你答，签条说「同意」「不同意」；�
     await expect(turn).toBeVisible();
     await turn.locator('.work-toggle').click();
     await expect(turn.locator('[data-kind="tool_call"]')).toContainText('你同意了');
-    await expect(page.getByRole('region', { name: '已完成' })).toContainText(
-      '批了：要不要接着跑全部测试？',
-    );
+    await expect(await finishedRegion(page)).toContainText('已批准：要不要接着跑全部测试？');
   } finally {
     await electronApp.close();
   }
@@ -92,12 +111,9 @@ test('O3 成员进程半路退出：挂着的审批卡标成「已失效」，�
 
     // 假成员报完待批的删除，3 秒后自己退出进程；签条留在原处写「已失效」。
     await expect(slip).toContainText('已失效', { timeout: 20_000 });
-    await expect(page.getByRole('region', { name: '等你处理', exact: true })).toContainText(
-      '没有要你处理的事',
-    );
-    await expect(page.getByRole('region', { name: '已完成' })).toContainText(
-      '已失效：删除临时目录 tmp',
-    );
+    await expect(await waitingRegion(page)).toContainText('没有要你处理的事');
+    await expect(await finishedRegion(page)).toContainText('已失效：删除临时目录 tmp');
+    await backToChat(page);
     const turn = page.locator('[data-entry="turn"]').filter({ hasText: '：o3-exit' });
     await turn.locator('.work-toggle').click();
     await expect(turn.locator('[data-kind="tool_call"]')).toContainText('已失效');
@@ -106,7 +122,7 @@ test('O3 成员进程半路退出：挂着的审批卡标成「已失效」，�
   }
 });
 
-test('O3 规则自动放行的也进「已完成」', async () => {
+test('O3 规则自动放行的也进「已结束」', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await ready(page, electronApp);
@@ -133,9 +149,7 @@ test('O3 规则自动放行的也进「已完成」', async () => {
         merge: false,
       },
     });
-    await expect(page.getByRole('region', { name: '已完成' })).toContainText(
-      '自动放行：读 README.md',
-    );
+    await expect(await finishedRegion(page)).toContainText('自动放行：读 README.md');
     await expect(page.getByRole('region', { name: '等你处理', exact: true })).toContainText(
       '没有要你处理的事',
     );

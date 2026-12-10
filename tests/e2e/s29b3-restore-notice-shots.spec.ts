@@ -8,6 +8,7 @@ import { launchShotApp, SHOT_MEMBERS } from './helpers/shotFixture';
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
     dispatchCommand(payload: Record<string, unknown>): Promise<unknown>;
+    dispatchRulesCommand(payload: Record<string, unknown>): Promise<unknown>;
     groupsCommand(payload: Record<string, unknown>): Promise<unknown>;
   };
 };
@@ -76,6 +77,28 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
       try {
         await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
         await prepareShot({ electronApp, page, theme, width });
+        // 386172f 起不在派活名单里的成员不派活：先把截图假成员登记进名单（写法照 510d5be），
+        // 暂停期间派的那件才会排上队，恢复提示才写得出「排队的 1 件」。
+        await page.evaluate(async (memberId) => {
+          await (window as unknown as TestWindow).fengApp.dispatchRulesCommand({
+            op: 'set',
+            data: {
+              members: [
+                {
+                  memberId,
+                  enabled: true,
+                  tags: [],
+                  // 恢复后先跑暂停时排队的那件，只读那件要同时派出去才等得到签条：给两个名额。
+                  maxConcurrent: 2,
+                  keepSession: true,
+                  modelSelectable: true,
+                },
+              ],
+              assignmentRules: [],
+              defaultMemberOrder: [memberId],
+            },
+          });
+        }, shotMember.id);
 
         await page.getByRole('button', { name: '全部暂停', exact: true }).click();
         await expect(page.getByRole('button', { name: '全部继续', exact: true })).toBeVisible();

@@ -224,9 +224,9 @@
     },
     "tests/e2e/m7-approvals.spec.ts": {
       "result": "没过",
-      "fingerprint": "618d0c8fb2c4fa7e",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "472511d4e056dd6b",
+      "at": "2026-12-10T03:20:30.504Z",
+      "commit": "8fae81b9fd10"
     },
     "tests/e2e/m8-chat-header-shots.spec.ts": {
       "result": "过",
@@ -379,10 +379,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/o3-main-chain.spec.ts": {
-      "result": "没过",
-      "fingerprint": "84ae45cc2d368dae",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "9759592e9bbe676d",
+      "at": "2026-12-10T03:20:30.504Z",
+      "commit": "8fae81b9fd10"
     },
     "tests/e2e/o6-portable.spec.ts": {
       "result": "过",
@@ -451,10 +451,10 @@
       "commit": "358f634793a5"
     },
     "tests/e2e/s29b3-restore-notice-shots.spec.ts": {
-      "result": "没过",
-      "fingerprint": "5d58abac52fac5ed",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "d7043a8037d57c0f",
+      "at": "2026-12-10T03:20:30.504Z",
+      "commit": "8fae81b9fd10"
     },
     "tests/e2e/s34-member-registry.spec.ts": {
       "result": "过",
@@ -667,6 +667,66 @@
       "证据": "设置页改成2后派活任务板同时只有2件在跑",
       "at": "2026-12-10T02:58:10.565Z",
       "commit": "f41e501b04ae"
+    },
+    "M-查已结束的件": {
+      "说明": "换上测试版 4fafcda 后，另起新代码的 feng MCP，按已完成列任务、按编号查已通过的 t1946，都拿到了",
+      "覆盖": [
+        "plugins/dispatch/mcp/core.mjs",
+        "plugins/task-board/server/index.mjs"
+      ],
+      "fingerprint": "607db69a6d2a97b3",
+      "结果": "过",
+      "证据": "2026-12-10 10:20 实测：task_list 已完成 3049 毫秒回两件；query_task t1946 880 毫秒回全卡",
+      "at": "2026-12-10T03:05:29.458Z",
+      "commit": "8fae81b9fd10"
+    },
+    "M-换版": {
+      "说明": "出测试版后跑 风.exe --更新，换成新版本、后台重起",
+      "覆盖": [
+        "apps/启动器/启动器.cs",
+        "scripts/build-launcher.mjs"
+      ],
+      "fingerprint": "684e2fbde78812eb",
+      "结果": "过",
+      "证据": "2026-12-10 10:11 换 4fafcda：启动器日志「更新成功」，程序/版本.json 是 4fafcda，后台 10:11 起",
+      "at": "2026-12-10T03:05:29.928Z",
+      "commit": "8fae81b9fd10"
+    },
+    "M-派活给Marvis": {
+      "说明": "经 dispatch_task 派给 Marvis 一件截图活，进任务中心、Marvis 接下、按时交回，交回的图对",
+      "覆盖": [
+        "plugins/member-marvis"
+      ],
+      "fingerprint": "02adf6f86d20763a",
+      "结果": "过",
+      "证据": "2026-12-10 08:24 派、08:45 交回，测试版 34111b2；六张截图收进记忆仓库 20577f5",
+      "at": "2026-12-10T03:05:30.382Z",
+      "commit": "8fae81b9fd10"
+    },
+    "M-派活给Antigravity": {
+      "说明": "经 dispatch_task 派给 Antigravity 谷歌池一件文案挑刺活，看进不进任务中心、起不起会话、用不用谷歌模型",
+      "覆盖": [
+        "plugins/member-registry/registry.mjs",
+        "plugins/acp-driver"
+      ],
+      "fingerprint": "7fe59c89fee38afc",
+      "结果": "没过",
+      "证据": "2026-12-10 08:24 测试版 34111b2：排队五分钟没起进程（t1963 修了闸门写原因）；根因是谷歌池跟着 agy 默认模型烧 Claude 池（t1968），4089110 改成切 Gemini 4 Neon 高档（t1971），换版后重测",
+      "at": "2026-12-10T03:05:40.377Z",
+      "commit": "8fae81b9fd10"
+    },
+    "M-资料库搜索": {
+      "说明": "经 feng MCP 的 knowledge_search 用整句问、限定 docs/测试状态 目录问，看搜得到、多快回",
+      "覆盖": [
+        "plugins/knowledge",
+        "apps/知识库/src",
+        "plugins/dispatch/mcp/knowledge-direct.mjs"
+      ],
+      "fingerprint": "160fab4b44d69cf6",
+      "结果": "没过",
+      "证据": "2026-12-10 10:16-10:27 测试版 4fafcda：派活卡怎么写能搜到；docs/测试状态 一条没有（t1974 已修，ce00f51、f41e501）；经 MCP 一次 50 到 90 秒（t1975 在查），换版后重测",
+      "at": "2026-12-10T03:05:40.838Z",
+      "commit": "8fae81b9fd10"
     }
   }
 }

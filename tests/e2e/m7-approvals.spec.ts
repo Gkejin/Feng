@@ -535,8 +535,9 @@ test('M7 审批签条：影响范围、删除二次确认、改一步三选项�
     // 没点名时按派活配置的默认成员派活（44094c7），这里等来的是「风」，不再是群里的假成员
     await expect(first.locator('.slip-why')).toHaveText('风要删除旧的构建目录 build');
     await expect(first.locator('.slip-note')).toHaveCount(1);
+    // 不批会怎样和替代做法各占一行、带行首小标题（915a4ec）。
     await expect(first.locator('.slip-note')).toHaveText(
-      '不允许的话，成员会换个做法或停下来问你。',
+      '不批会怎样：不允许的话，成员会换个做法或停下来问你。',
     );
     await expect(first.getByRole('textbox', { name: '不允许的理由' })).toHaveAttribute(
       'placeholder',
