@@ -780,6 +780,13 @@ export default function apply(ctx, resources) {
     // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回；超时步记在 timedOut 里。
     const timings = { indexMs: 0, literalMs: 0, modelMs: 0, timedOut: [] };
     let modelNote = '';
+    // 模型那半失败的具体原因：HTTP 几、请求怎么失败、回话哪里不对，写进说明和调用日志。
+    let modelFailure = '';
+    const 记模型失败 = (reason) => {
+      if (modelFailure !== '') return;
+      const 文字 = typeof reason === 'string' ? reason.trim() : '';
+      if (文字 !== '') modelFailure = 文字;
+    };
     const timeoutNotes = [];
     // 整次搜索封顶：每一步的时限按剩余预算收紧，预算用完就不再等这步。
     const budgetEnd = Date.now() + searchBudgetMs();
@@ -848,6 +855,7 @@ export default function apply(ctx, resources) {
             fetch: chatFetch(),
             timeoutMs: chatTimeoutMs(),
             signal: controller.signal,
+            onFailure: 记模型失败,
           }),
           budgetOf(chatTimeoutMs()),
         );
@@ -885,6 +893,7 @@ export default function apply(ctx, resources) {
             timeoutMs: chatTimeoutMs(),
             topN: wanted,
             signal: controller.signal,
+            onFailure: 记模型失败,
           }),
           budgetOf(chatTimeoutMs()),
         );
@@ -894,6 +903,8 @@ export default function apply(ctx, resources) {
         } else if (rankedWait?.ok === true) {
           passages = rankedWait.passages;
           usedChat = true;
+        } else if (typeof rankedWait?.reason === 'string') {
+          记模型失败(rankedWait.reason);
         }
       } catch {
         // 模型那半绝不往外抛；这里兜底，命中照字面结果来。
@@ -901,6 +912,7 @@ export default function apply(ctx, resources) {
         globalThis.clearTimeout(budgetTimer);
         timings.modelMs = Date.now() - modelStart;
       }
+      // 界面说明保持原来的短句；具体原因走 modelError 字段写进日志，查错时能看清是哪一步失败。
       if (!usedChat) {
         modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
       }
@@ -928,6 +940,7 @@ export default function apply(ctx, resources) {
         semantic: { state: 'off' },
         mode: usedChat ? MODE_CHAT : MODE_LITERAL,
         timings,
+        ...(modelFailure === '' ? {} : { modelError: modelFailure }),
         ...(noteOf() === '' ? {} : { note: noteOf() }),
       };
     }
@@ -960,6 +973,7 @@ export default function apply(ctx, resources) {
       semantic: semantic.status,
       mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
       timings,
+      ...(modelFailure === '' ? {} : { modelError: modelFailure }),
       ...(noteOf() === '' ? {} : { note: noteOf() }),
     };
   }
@@ -1085,6 +1099,8 @@ export default function apply(ctx, resources) {
   function mcp(command) {
     // 搜索原始回包里的 timings（含超时步）留给日志用；MCP 回包只透出毫秒字段。
     let rawTimings = null;
+    // 模型那半失败的具体原因也留给日志。
+    let rawModelError = '';
     const handled = handleKnowledgeMcp(command, {
       directory: async () => {
         const { values } = await getSettings();
@@ -1102,6 +1118,7 @@ export default function apply(ctx, resources) {
           options,
         );
         rawTimings = isRecord(found?.timings) ? found.timings : null;
+        rawModelError = typeof found?.modelError === 'string' ? found.modelError : '';
         return found;
       },
       validate: async (directory, node) => {
@@ -1152,6 +1169,7 @@ export default function apply(ctx, resources) {
             ...(typeof result?.note === 'string' && result.note !== ''
               ? { note: result.note }
               : {}),
+            ...(rawModelError === '' ? {} : { modelError: rawModelError }),
           })}\n`,
         );
         return result;

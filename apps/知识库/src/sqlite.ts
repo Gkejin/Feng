@@ -355,12 +355,17 @@ export function 写入索引状态(db: DatabaseSync, 键: string, 值: string): 
 
 export function 读取文件记录(
   db: DatabaseSync,
-): Map<string, { 修改时间毫秒: number; 大小: number }> {
-  const 结果 = new Map<string, { 修改时间毫秒: number; 大小: number }>();
-  for (const 行 of db.prepare('SELECT 路径, 修改时间毫秒, 大小 FROM 文件').all()) {
+): Map<string, { 修改时间毫秒: number; 大小: number; 范围: string; 相对路径: string }> {
+  const 结果 = new Map<
+    string,
+    { 修改时间毫秒: number; 大小: number; 范围: string; 相对路径: string }
+  >();
+  for (const 行 of db.prepare('SELECT 路径, 修改时间毫秒, 大小, 范围, 相对路径 FROM 文件').all()) {
     结果.set(String(行['路径']), {
       修改时间毫秒: Number(行['修改时间毫秒']),
       大小: Number(行['大小']),
+      范围: String(行['范围']),
+      相对路径: String(行['相对路径']),
     });
   }
   return 结果;
@@ -551,10 +556,12 @@ export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛�
   if (词表.length === 0) return [];
   const 用模糊 = 词表.some((词) => [...词].length < 3);
   if (用模糊) {
-    const 条件 = 词表.map(() => '(标题 LIKE ? OR 内容 LIKE ?)').join(' AND ');
+    // 用 instr 不用 LIKE：FTS5 的 trigram 分词器会把 LIKE '%词%' 优化成一次索引查找，
+    // 词长到三字以上时命中与否取决于索引里的 trigram，语义不再是「包含」。
+    const 条件 = 词表.map(() => '(instr(标题, ?) > 0 OR instr(内容, ?) > 0)').join(' AND ');
     const 参数: string[] = [];
     for (const 词 of 词表) {
-      参数.push('%' + 词 + '%', '%' + 词 + '%');
+      参数.push(词, 词);
     }
     const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件;
     const 行数组 = db.prepare(语句).all(...参数);
@@ -564,7 +571,10 @@ export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛�
       上限,
     );
   }
-  return 查询关键词(db, 查询词, 上限, 筛选);
+  const 精确 = 查询关键词(db, 查询词, 上限, 筛选);
+  // trigram 的短语查询要求问句原文在块里连续出现：「派活卡怎么写」这种整句中文问句一条都命不中。
+  // 短语一条没有时按二字窗口再找一遍，按窗口稀有度和出现位置（标题、路径）排序。
+  return 精确.length > 0 ? 精确 : 搜索问句窗口(db, 查询词, 上限, 筛选);
 }
 
 // 文件名或标题含查询词的块，作为 RRF 的第三路：让机制文档这类只靠文件名命中的块不被正文淹没。
@@ -576,10 +586,12 @@ export function 搜索文件名标题命中(
 ): 索引行[] {
   const 词表 = 查询词.trim().split(/\s+/u).filter(Boolean);
   if (词表.length === 0) return [];
-  const 条件 = 词表.map(() => '(标题 LIKE ? OR 相对路径 LIKE ?)').join(' AND ');
+  // 相对路径是 UNINDEXED 列：LIKE '%三字以上%' 会被 trigram 优化漏成 0 条（实测路径里有 290 条，
+  // LIKE 回 0 条、instr 回 290 条），这一路要按「包含」找，只能用 instr。
+  const 条件 = 词表.map(() => '(instr(标题, ?) > 0 OR instr(相对路径, ?) > 0)').join(' AND ');
   const 参数: string[] = [];
   for (const 词 of 词表) {
-    参数.push('%' + 词 + '%', '%' + 词 + '%');
+    参数.push(词, 词);
   }
   const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件;
   const 行数组 = db.prepare(语句).all(...参数);
@@ -588,6 +600,115 @@ export function 搜索文件名标题命中(
     筛选,
     上限,
   );
+}
+
+/** 问句里的套话：拆窗口前先去掉，剩下的才是要在资料里找到的词。 */
+// 长的套话排前面：「怎么样」先拆，「怎么」才不会把它拆成半截「样」，
+// 问句里的整词（「测试状态」）才留得下来。
+const 问句套话 = [
+  '怎么样',
+  '怎么写',
+  '如何',
+  '是什么',
+  '为什么',
+  '哪些',
+  '哪个',
+  '怎样',
+  '怎么',
+  '什么',
+  '多少',
+];
+const 问句标点 = /[，。？、！：；,.?!:;]/gu;
+
+/** 问句里的套话：拆窗口前先去掉，剩下的才是要在资料里找到的词。 */
+function 清洗问句(查询词: string): string {
+  let 文本 = 查询词.replace(问句标点, ' ');
+  for (const 套话 of 问句套话) 文本 = 文本.split(套话).join(' ');
+  return 文本.trim();
+}
+
+/** 整句中文问句拆成二字窗口；单字词保留自身。 */
+function 问句窗口(查询词: string): string[] {
+  const 干净 = 清洗问句(查询词);
+  const 窗口 = new Set<string>();
+  for (const 词 of 干净.trim().split(/\s+/u)) {
+    const 字 = [...词];
+    if (字.length === 0) continue;
+    if (字.length === 1) {
+      窗口.add(词);
+      continue;
+    }
+    for (let 起 = 0; 起 + 2 <= 字.length; 起 += 1) 窗口.add(字.slice(起, 起 + 2).join(''));
+  }
+  return [...窗口];
+}
+
+/**
+ * 字面短语一条都没命中时的兜底：按二字窗口找候选块，再按窗口的稀有度（越少见越重）
+ * 和出现位置（标题、相对路径加倍）打分。分数取负存进分值，沿用「分值小的排前面」那套排序。
+ */
+function 搜索问句窗口(db: DatabaseSync, 查询词: string, 上限: number, 筛选: 筛选条件): 索引行[] {
+  const 词表 = 清洗问句(查询词).split(/\s+/u).filter(Boolean);
+  const 窗组 = 词表.map(问句窗口);
+  // 去掉套话后的第一段是主词（「派活卡怎么写」的「派活卡」）：它命中与否是这次检索的主信号，
+  // 后面几段的窗口只作微调。否则拆窗口拆出的伪词（如「活卡」）靠稀有度抢到前面去。
+  const 窗口 = [...new Set(窗组.flat())];
+  if (窗口.length === 0) return [];
+  // 主信号取每个词的第一个二字窗口：「派活卡」只认「派活」，不认拆出来的「活卡」；
+  // 否则伪窗口靠稀有度把正文文档挤到后面。各词后面的窗口只用来捞候选。
+  const 主窗 = new Set(窗组.flatMap((组) => 组.slice(0, 1)));
+  // 问句里整段出现的词（「测试状态」就在问句里）：落在标题或相对路径上是最硬的命中。
+  // 问「哪些功能测过了，测试状态怎么样」时，目录名「测试状态」那份要排到只在正文反复出现「测试」的调研记录前面。
+  const 整词 = 词表.filter((词) => [...词].length >= 2);
+  const 总行 = db.prepare('SELECT count(*) AS 数量 FROM 块').get();
+  const 总数 = 总行 === undefined ? 0 : Number(总行['数量']);
+  if (总数 === 0) return [];
+  const 稀有度 = new Map<string, number>();
+  for (const 词 of 窗口) {
+    const 行 = db
+      .prepare(
+        'SELECT count(*) AS 数量 FROM 块 WHERE instr(内容, ?) > 0 OR instr(标题, ?) > 0 OR instr(相对路径, ?) > 0',
+      )
+      .get(词, 词, 词);
+    const 数量 = 行 === undefined ? 0 : Number(行['数量']);
+    稀有度.set(词, Math.log(1 + 总数 / Math.max(1, 数量)));
+  }
+  const 条件 = 窗口
+    .map(() => '(instr(内容, ?) > 0 OR instr(标题, ?) > 0 OR instr(相对路径, ?) > 0)')
+    .join(' OR ');
+  const 参数: string[] = [];
+  for (const 词 of 窗口) 参数.push(词, 词, 词);
+  const 行数组 = db.prepare('SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件).all(...参数);
+  const 打分 = 行数组.map((行) => {
+    const 记录 = 转行(行);
+    let 分 = 0;
+    for (const 词 of 窗口) {
+      const 在标题 = 记录.标题.includes(词);
+      // 路径里落在目录段上（如「方案/派活/任务中心.md」里的「派活」）是最硬的命中：
+      // 问句主词当目录名的，正是讲这件事的正文，排到只把词当文件名一部分的调研记录前面。
+      const 目录段 = 记录.相对路径
+        .split('/')
+        .slice(0, -1)
+        .some((段) => 段.includes(词));
+      const 在路径 = 记录.相对路径.includes(词);
+      if (!记录.内容.includes(词) && !在标题 && !在路径) continue;
+      // 只算主词那一段的分：后面几段的窗口只用来把候选捞出来，不参与排序，
+      // 否则拆窗口拆出的伪词（「派活卡」里的「活卡」）靠稀有度抢在正文文档前面。
+      if (!主窗.has(词)) continue;
+      // 内容里出现得越多分越高，但封顶：正文讲这件事的文档，主词往往反复出现。
+      const 次数 = Math.min(记录.内容.split(词).length - 1, 8);
+      const 位置 =
+        次数 / 8 + 0.5 * Number(在标题) + 2 * Number(目录段) + (在路径 && !目录段 ? 1 : 0);
+      分 += (稀有度.get(词) ?? 0) * 位置;
+    }
+    // 强信号给足分：窗口分最高约二十，这里每命中一个整词加四十，
+    // 标题或路径里有「测试状态」的那份一定排在只是正文重复「测试」的块前面。
+    for (const 词 of 整词) {
+      if (记录.标题.includes(词) || 记录.相对路径.includes(词)) 分 += 40;
+    }
+    return { ...记录, 分值: -分 };
+  });
+  return 筛选命中(打分, 筛选, 上限);
 }
 
 export function 按块标识取行(db: DatabaseSync, 标识表: string[], 筛选: 筛选条件 = {}): 索引行[] {

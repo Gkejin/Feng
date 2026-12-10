@@ -162,8 +162,14 @@ export function chatTextFrom(body) {
 /** 受控调用：带超时与打码；失败只回 null，不带服务商原文、不带密钥。外部可传整段预算的 signal，一并中断。 */
 async function callChat(target, instructions, userText, options = {}) {
   if (!isRecord(target) || text(target.baseUrl) === '' || text(target.model) === '') return null;
+  // 失败原因经 onFailure 交给调用方：日志和回包里的说明要写清是 HTTP 几、请求怎么失败，
+  // 只写「模型出错」查不出是没开服务、密钥不对还是回话不是数组（2026-12-10 实测日志只有这四个字）。
+  const 报告失败 = (reason) => {
+    if (typeof options.onFailure === 'function') options.onFailure(reason);
+    return null;
+  };
   const fetchImpl = typeof options.fetch === 'function' ? options.fetch : globalThis.fetch;
-  if (typeof fetchImpl !== 'function') return null;
+  if (typeof fetchImpl !== 'function') return 报告失败('本机没有可用的 fetch');
   const secrets = [target.apiKey];
   const scrub = (value) => redactSecrets(value, secrets);
   const request = chatRequest(target, instructions, scrub(userText));
@@ -184,19 +190,22 @@ async function callChat(target, instructions, userText, options = {}) {
   }
   try {
     // 信号已经中断（外部预算用完或本机超时先到）：不必再发请求，直接回 null。
-    if (controller.signal.aborted) return null;
+    if (controller.signal.aborted) return 报告失败('请求在发出前就被中断');
     const response = await fetchImpl(request.url, {
       method: 'POST',
       headers: request.headers,
       body: request.body,
       signal: controller.signal,
     });
-    if (!response || response.ok !== true) return null;
+    if (!response || response.ok !== true) {
+      const status = typeof response?.status === 'number' ? response.status : 0;
+      return 报告失败(status > 0 ? 'HTTP ' + String(status) : '模型服务没有回话');
+    }
     const body = await response.json();
     const reply = chatTextFrom(body);
-    return reply === null ? null : scrub(reply);
-  } catch {
-    return null;
+    return reply === null ? 报告失败('回话里没有文字') : scrub(reply);
+  } catch (error) {
+    return 报告失败('请求失败：' + scrub(error instanceof Error ? error.message : String(error)));
   } finally {
     globalThis.clearTimeout(timer);
     if (external && typeof external.removeEventListener === 'function') {
@@ -283,7 +292,9 @@ export async function rerankPassages(passages, question, target, options = {}) {
     picked.push(index);
     if (picked.length >= topN) break;
   }
-  if (picked.length === 0) return { ok: false, passages: fallback };
+  if (picked.length === 0) {
+    return { ok: false, passages: fallback, reason: '回话里没有能用的段号' };
+  }
   return { ok: true, passages: picked.map((index) => list[index - 1]) };
 }
 
