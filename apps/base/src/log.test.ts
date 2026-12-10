@@ -1,6 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLog, redactSecrets, writeLogLine } from './log';
@@ -23,6 +31,24 @@ function sourceFiles(dir: string): string[] {
     }
     return entry.name.endsWith('.ts') || entry.name.endsWith('.mjs') ? [path] : [];
   });
+}
+
+// 单测文件里为了造测试数据会写 'console.log(1);' 这类字符串，不算直接写日志。
+const NOT_SOURCE = /[\\/]dist[\\/]|[\\/]tests[\\/]|\.test\.ts$|\.test\.mjs$|\.spec\.ts$/;
+
+function consoleOffenders(dirs: string[]): string[] {
+  const files = dirs.flatMap((dir) => sourceFiles(dir)).filter((path) => !NOT_SOURCE.test(path));
+  const offenders: string[] = [];
+  for (const file of files) {
+    // 日志模块自己要用 console 兜底，单独放过。
+    if (file.endsWith(`${'\\'}log.ts`) || file.endsWith(`${'/'}log.ts`)) {
+      continue;
+    }
+    if (/console\.(log|info|warn|error)\(/.test(readFileSync(file, 'utf8'))) {
+      offenders.push(file);
+    }
+  }
+  return offenders;
 }
 
 describe('统一日志出口与脱敏', () => {
@@ -79,25 +105,38 @@ describe('统一日志出口与脱敏', () => {
 
   it('基座与插件源码不再直接使用 console 写日志', () => {
     const root = fileURLToPath(new URL('.', import.meta.url));
-    const files = [
-      ...sourceFiles(join(root, '..', '..', 'base', 'src')),
-      ...sourceFiles(join(root, '..', '..', '..', 'plugins')),
-    ].filter(
-      (path) =>
-        !path.endsWith(`${'log'}.test.ts`) &&
-        !path.includes(`${'\\'}dist${'\\'}`) &&
-        !path.includes(`${'/'}dist${'/'}`),
-    );
-    const offenders: string[] = [];
-    for (const file of files) {
-      if (file.endsWith(`${'\\'}log.ts`) || file.endsWith(`${'/'}log.ts`)) {
-        continue;
-      }
-      if (/console\.(log|info|warn|error)\(/.test(readFileSync(file, 'utf8'))) {
-        offenders.push(file);
-      }
-    }
-    expect(offenders).toEqual([]);
+    expect(
+      consoleOffenders([
+        join(root, '..', '..', 'base', 'src'),
+        join(root, '..', '..', '..', 'plugins'),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('console 扫描只认源码', () => {
+  let root = '';
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'feng-console-scan-'));
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('单测文件里的 console 字符串不算，源码里的照旧拦', () => {
+    mkdirSync(join(root, 'src'), { recursive: true });
+    mkdirSync(join(root, 'plugin', 'tests'), { recursive: true });
+    writeFileSync(join(root, 'src', 'main.ts'), 'console.log("真源码");\n');
+    writeFileSync(join(root, 'src', 'main.test.ts'), 'console.log("单测造数据");\n');
+    writeFileSync(join(root, 'src', 'main.test.mjs'), 'console.log("单测造数据");\n');
+    writeFileSync(join(root, 'src', 'view.spec.ts'), 'console.log("单测造数据");\n');
+    writeFileSync(join(root, 'plugin', 'tests', 'helper.ts'), 'console.log("单测造数据");\n');
+
+    expect(consoleOffenders([root]).map((path) => relative(root, path))).toEqual([
+      join('src', 'main.ts'),
+    ]);
   });
 });
 
