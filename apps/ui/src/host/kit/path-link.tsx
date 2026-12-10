@@ -8,6 +8,8 @@ import {
   previewKindOf,
   revealLocalPath,
 } from '../../components/preview/store';
+import { useOptionalRuntime } from '../react';
+import { createStore, useStore, type StoreApi } from './store';
 
 const STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
 
@@ -29,7 +31,7 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {
 /** 相对路径点不开的原因，悬停时写在路径下面。 */
 export const RELATIVE_HINT = '不知道相对哪个文件夹，点不开';
 
-/** 「放进画布」发的窗口事件：画布插件接住（plugins/canvas/client/ui/place-request.ts 同一个字）；画布没开就没人接。 */
+/** 「放进画布」发的窗口事件：画布插件接住（plugins/canvas/client/ui/place-request.ts 同一个字）；画布关着时菜单里不出这一项。 */
 export const PLACE_IN_CANVAS_EVENT = 'feng-place-in-canvas';
 
 /** 画布认的图片扩展名，和外壳 canvas-import.ts 同一份。 */
@@ -38,6 +40,24 @@ const CANVAS_IMAGE = /\.(?:png|jpe?g|webp|gif|svg)$/iu;
 /** 路径是不是能放进画布的图片。 */
 export function canPlaceInCanvas(path: string): boolean {
   return CANVAS_IMAGE.test(path.trim());
+}
+
+/** 菜单里出不出「放进画布」：是图片、画布插件开着才出；关着点了没人接，不能一声不响。 */
+export function placeItemShown(path: string, canvasOn: boolean): boolean {
+  return canvasOn && canPlaceInCanvas(path);
+}
+
+interface PluginStatusView {
+  readonly status: Readonly<Record<string, string>>;
+}
+
+/** 没有宿主运行时（单测里单独画）时当作插件都没开：不出「放进画布」。 */
+const NO_RUNTIME: StoreApi<PluginStatusView> = createStore(() => ({ status: {} }));
+
+/** 画布插件开着没：读宿主运行时里现成的插件状态（插件中心开关、左栏入口用的同一份），不另存。 */
+export function useCanvasPluginOn(): boolean {
+  const store: StoreApi<PluginStatusView> = useOptionalRuntime()?.store ?? NO_RUNTIME;
+  return useStore(store, (state) => state.status['canvas'] === 'active');
 }
 
 function placeInCanvas(path: string): void {
@@ -58,6 +78,7 @@ export function PathLink({
   children: ReactNode;
 }) {
   const [menu, setMenu] = useState(false);
+  const canvasOn = useCanvasPluginOn();
   if (!isAbsoluteLocalPath(path)) {
     return (
       <span
@@ -119,7 +140,7 @@ ${RELATIVE_HINT}`}
               在预览里看
             </button>
           )}
-          {canPlaceInCanvas(path) && (
+          {placeItemShown(path, canvasOn) && (
             <button
               type="button"
               role="menuitem"

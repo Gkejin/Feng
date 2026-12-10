@@ -43,6 +43,11 @@ export function useRuntime(): HostRuntime {
   return runtime;
 }
 
+/** 拿得到运行时就给，拿不到（单测里单独画的部件）返回 null，不抛错。 */
+export function useOptionalRuntime(): HostRuntime | null {
+  return useContext(RuntimeContext);
+}
+
 export function useRuntimeState<T>(selector: (state: RuntimeState) => T): T {
   return useStore(useRuntime().store, selector);
 }

@@ -103,3 +103,61 @@ test('对话里的图放进画布：正文路径能点，右键「放进画布�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('画布插件关着时，图片路径的菜单里不出「放进画布」', async () => {
+  test.setTimeout(180_000);
+  const dir = mkdtempSync(join(tmpdir(), 'feng-canvas-off-'));
+  const png = join(dir, 'red.png').replaceAll('\\', '/');
+  writeFileSync(png, RED_PNG);
+  const { electronApp, page, dataDir } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await control(page, 'groupsCommand', 'createGroup', {
+      id: 'g-canvas-off',
+      name: '画布关着',
+      members: [FAKE],
+    });
+    await control(page, 'groupsCommand', 'switchGroup', { groupId: 'g-canvas-off' });
+    await expect(page.getByRole('heading', { name: '画布关着' })).toBeVisible();
+    await control(page, 'acpCommand', 'start', {
+      sessionId: 'canvas-off-session',
+      logFile: join(dataDir ?? '', 'm6-fake-agent.log'),
+    });
+    const composer = page.getByRole('textbox', { name: '消息输入框' });
+    await composer.fill(`图在 ${png} 请看`);
+    await composer.press('Enter');
+    const link = page.locator('button.md-path', { hasText: 'red.png' }).last();
+    await expect(link).toBeVisible();
+    const menu = page.getByRole('menu', { name: png });
+
+    /** 到插件中心拨画布的开关，再回到对话。 */
+    const flipCanvas = async (on: boolean): Promise<void> => {
+      await page.getByTestId('open-plugin-center').click();
+      await expect(page.getByTestId('plugin-center-page')).toBeVisible();
+      await expect(page.locator('.plugin-center-row').first()).toBeVisible();
+      const toggle = page.getByTestId('plugin-center-switch-canvas');
+      await toggle.scrollIntoViewIfNeeded();
+      await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-checked', on ? 'true' : 'false');
+      await page.getByTestId('plugin-page-back').click();
+      await expect(link).toBeVisible();
+    };
+
+    await flipCanvas(false);
+    await link.click({ button: 'right' });
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      '在预览里看',
+      '打开',
+      '在文件夹中显示',
+      '复制位置',
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    // 「开回来又有」这半截先不测：关掉的插件回到插件中心时整行不见了（/plugin-catalog 只列装着的），
+    // 开不回来；那处修好后在这里补上 flipCanvas(true) 和「放进画布」又出现的断言。
+  } finally {
+    await electronApp.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

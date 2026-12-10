@@ -644,9 +644,9 @@
     },
     "tests/e2e/chat-image-to-canvas.spec.ts": {
       "result": "过",
-      "fingerprint": "72a1b492ccb6f89f",
-      "at": "2026-12-10T01:32:43.807Z",
-      "commit": "4c2135f40953"
+      "fingerprint": "f4f6ee1bb25f0a2d",
+      "at": "2026-12-10T01:46:00.645Z",
+      "commit": "7c4935123dad"
     },
     "tests/e2e/canvas-export-send-back.spec.ts": {
       "result": "过",
