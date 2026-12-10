@@ -1,12 +1,15 @@
 /**
  * 出发布：npx pnpm pack:发布。
- * 清掉旧产物从头编 → electron-builder 出程序 → 编启动器放进「程序/启动器」→ 写版本文件 → 打包验收 → 整轮检查全过 →
+ * 在仓库同级的出包目录（git worktree，独立装依赖）里编、验、打，产物写回主仓的「发布」。
+ * 主仓里没提交的改动不进包，出包期间主仓随便提交也不影响这棵树（scripts/build-dir.mjs）。
+ * 清掉旧产物从头编 → electron-builder 出程序 → 编启动器放进「程序/启动器」→ 写版本文件 → 打包验收 → 整轮检查 →
  * 完整包、差量包、更新清单放进源码的「发布」。完整包第一层是「风」文件夹（「风/风.exe」「风/程序/…」），差量包不加这一层。
  * 包先出、先验，包的毛病几分钟就暴露；整轮检查放在后面，只跑这次改动影响到的（scripts/affected-checks.mjs）。没出成退出码是 1。
- * 只往 dist 和「发布」写，不碰任何使用目录：使用目录只有更新程序动。
- * 带 --跳过检查 只出包、不跑整轮检查，调打包本身时用。
+ * 只往出包目录的 dist 和主仓的「发布」写，不碰任何使用目录：使用目录只有更新程序动。
+ * 带 --跳过检查 只出包、不跑正式版的整轮检查，调打包本身时用。
  * 带 --测试版（npx pnpm 出测试版）：给本机体验的测试版，采用增量编译（不清空旧产物），检查只跑类型、规范、改到的单测和 5 个冒烟端到端，
  *   版本文件和更新说明标上「测试版」；若「发布」里已有上一版更新清单则只出差量包、跳过重压完整包，本机的风用同一个更新程序换上。用户说「推送」才出正式版。
+ * 带 --提交 <号> 指定出哪个提交（默认主仓 HEAD）；带 --只备出包目录 只建/切提交并装依赖，不编译、不出包，验收时用。
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -26,14 +29,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireBuildLock, unpackedDirOf } from './build-output.mjs';
 import { buildLauncher, LAUNCHER_MAX_BYTES } from './build-launcher.mjs';
 import { sourceChangesDuring, sourceSnapshot } from './build-source-guard.mjs';
+import { ensureBuildDir, versionInfoOf } from './build-dir.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/u, '');
 const publishDir = join(root, '发布');
-const unpacked = unpackedDirOf(root);
 const skipChecks = process.argv.includes('--跳过检查');
 const testBuild = process.argv.includes('--测试版');
 /** 测试版也重压完整包：现装的版本和差量包底版对不上、旧版更新程序又只认底版时用。 */
 const forceFull = process.argv.includes('--完整包');
+/** 指定出哪个提交；默认主仓 HEAD，出的永远是出包目录里那个提交。 */
+const at = process.argv.indexOf('--提交');
+const requestedCommit = at > 0 ? (process.argv[at + 1] ?? '') : '';
+if (at > 0 && requestedCommit === '') throw new Error('--提交 后面要跟提交号');
+/** 只建/切出包目录并装依赖，不编译不出包：给验收用。 */
+const prepareOnly = process.argv.includes('--只备出包目录');
 const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const version = rootManifest.version;
 // 新出的文件头一次运行会被本机安全软件扫描（2026-12-09 实测头一次 113 秒、第二次 1.8 秒），90 秒不够。
@@ -94,26 +103,25 @@ function step(title) {
   console.log(`\n== ${title}`);
 }
 
-/** 用跑这个脚本的同一个 pnpm 跑项目脚本；直接用 node 跑时退回 npx pnpm。 */
-function runScript(name) {
+/** 编译、检查、打包都在出包目录里跑；dir 是工作树，不是主仓。 */
+function runScriptIn(dir, name) {
   const execPath = process.env['npm_execpath'];
   const viaPnpm = execPath !== undefined && /pnpm/iu.test(execPath);
-  // pnpm 有的版本给的是 JS 入口（用 node 跑），新版给的是独立的 pnpm.exe（直接跑，用 node 跑会报不认识 .exe）。
   const result = !viaPnpm
-    ? spawnSync('npx', ['pnpm', 'run', name], { cwd: root, stdio: 'inherit', shell: true })
+    ? spawnSync('npx', ['pnpm', 'run', name], { cwd: dir, stdio: 'inherit', shell: true })
     : /\.(?:exe|cmd)$/iu.test(execPath)
       ? spawnSync(execPath, ['run', name], {
-          cwd: root,
+          cwd: dir,
           stdio: 'inherit',
           shell: /\.cmd$/iu.test(execPath),
         })
-      : spawnSync(process.execPath, [execPath, 'run', name], { cwd: root, stdio: 'inherit' });
+      : spawnSync(process.execPath, [execPath, 'run', name], { cwd: dir, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`${name} 没过，不出发布`);
 }
 
-function runNode(script, args = []) {
-  const result = spawnSync(process.execPath, [join(root, 'scripts', script), ...args], {
-    cwd: root,
+function runNodeIn(dir, script, args = []) {
+  const result = spawnSync(process.execPath, [join(dir, 'scripts', script), ...args], {
+    cwd: dir,
     stdio: 'inherit',
   });
   if (result.status !== 0) throw new Error(`${script} 没过，不出发布`);
@@ -157,10 +165,10 @@ async function withBusyRetry(action) {
   }
 }
 
-function git(args) {
+function git(args, cwd = root) {
   try {
     return execFileSync('git', args, {
-      cwd: root,
+      cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
@@ -174,10 +182,10 @@ function git(args) {
  * 整段 trim 会把行首状态位吃掉，路径就切歪了；统一带 -c core.quotepath=false，
  * 换台机器中文路径（docs/测试状态/…）不会被引号转义，取状态行和 diff 文件名都用它。
  */
-function gitGuard(args) {
+function gitGuard(args, cwd = root) {
   try {
     return execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
-      cwd: root,
+      cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     }).replace(/\r?\n$/u, '');
@@ -201,23 +209,23 @@ const BUILD_OUTPUTS = [
  * 出发布从头编：先清掉产物和增量编译记录，只清产物不清记录的话，tsc 以为都是新的，一个文件都不写。
  * 2026-11-30 查到壳和基座的产物里还留着删了源码的旧文件（不做了的朗读模块、改名前的握手模块），照旧会进包。
  */
-function cleanBuildOutputs() {
+function cleanBuildOutputs(dir) {
   for (const rel of [...BUILD_OUTPUTS, '.cache/tsbuildinfo']) {
-    rmSync(join(root, rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    rmSync(join(dir, rel), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
 /** 管家服务端 import @feng/agent-core，这个包只发 TS 源码，Node 不在 node_modules 下剥类型：出包时临时编成 JS。 */
-async function withAgentCoreBuilt(action) {
-  const pkgPath = join(root, 'packages', 'agent-core', 'package.json');
-  const distDir = join(root, 'packages', 'agent-core', 'dist');
+async function withAgentCoreBuilt(dir, action) {
+  const pkgPath = join(dir, 'packages', 'agent-core', 'package.json');
+  const distDir = join(dir, 'packages', 'agent-core', 'dist');
   let original = readFileSync(pkgPath, 'utf8');
   // 上一次出包被中途结束时 finally 没跑到，包入口还指着 dist：先按提交版还原，免得把改过的当原样留下，
   // 源码态跑的风成员也会因为找不到 dist 一起来就退（2026-12-09 中途结束出包后两次踩到）。
   if (original.includes('"./dist/index.js"')) {
     try {
       original = execFileSync('git', ['show', 'HEAD:packages/agent-core/package.json'], {
-        cwd: root,
+        cwd: dir,
         encoding: 'utf8',
       });
       writeFileSync(pkgPath, original);
@@ -230,13 +238,13 @@ async function withAgentCoreBuilt(action) {
     execFileSync(
       process.execPath,
       [
-        join(root, 'node_modules', 'typescript', 'bin', 'tsc'),
+        join(dir, 'node_modules', 'typescript', 'bin', 'tsc'),
         '-p',
-        join(root, 'packages', 'agent-core', 'tsconfig.json'),
+        join(dir, 'packages', 'agent-core', 'tsconfig.json'),
         '--noEmit',
         'false',
         '--rootDir',
-        join(root, 'packages', 'agent-core', 'src'),
+        join(dir, 'packages', 'agent-core', 'src'),
         '--outDir',
         distDir,
         '--rewriteRelativeImportExtensions',
@@ -286,7 +294,7 @@ export function removeDebugLogs(dir) {
 }
 
 /** 包里不能带本机的私人路径：仓库位置、用户目录。查 asar 外的文本文件和 asar 里的文本文件。 */
-function assertNoPrivatePaths() {
+function assertNoPrivatePaths(unpackedDir) {
   const needles = [root, homedir()]
     .flatMap((path) => [path, path.replaceAll('\\', '/'), path.replaceAll('\\', '\\\\')])
     .filter((needle) => needle.length > 3)
@@ -304,14 +312,14 @@ function assertNoPrivatePaths() {
         TEXT_EXTENSIONS.has(extname(entry.name).toLowerCase()) &&
         statSync(full).size <= 2 * 1024 * 1024
       ) {
-        check(relative(unpacked, full), readFileSync(full, 'utf8'));
+        check(relative(unpackedDir, full), readFileSync(full, 'utf8'));
       }
     }
   };
-  walk(unpacked);
+  walk(unpackedDir);
   const builderRequire = createRequire(createRequire(import.meta.url).resolve('electron-builder'));
   const asar = builderRequire('@electron/asar');
-  const archive = join(unpacked, 'resources', 'app.asar');
+  const archive = join(unpackedDir, 'resources', 'app.asar');
   for (const file of asar.listPackage(archive)) {
     const name = file.replace(/^[\\/]/u, '');
     if (!TEXT_EXTENSIONS.has(extname(name).toLowerCase())) continue;
@@ -377,9 +385,9 @@ async function smokeStart(exe) {
 }
 
 /** 更新说明：上一版以来的提交标题；有没提交的改动也写一句。 */
-function releaseNotes(previousCommit, dirty) {
-  const range = previousCommit === '' ? ['-n', '10'] : [`${previousCommit}..HEAD`];
-  const subjects = git(['log', '--format=%s', ...range])
+function releaseNotes(previousCommit, dirty, head, gitFn = git) {
+  const range = previousCommit === '' ? ['-n', '10'] : [`${previousCommit}..${head}`];
+  const subjects = gitFn(['log', '--format=%s', ...range])
     .split(/\r?\n/u)
     .filter(Boolean);
   const lines = subjects.slice(0, 30).map((subject) => `- ${subject}`);
@@ -392,15 +400,71 @@ async function main() {
   const lock = await acquireBuildLock(root);
   let failed = false;
   try {
-    // 出包途中源码被改就让这一包作废：先记起点状态，版本文件的 dirty 也按这一刻算。
+    // 出包目录：主仓同级的 detach 工作树，独立装依赖。主仓的脏文件和出包期间的提交都进不来。
+    step('准备出包目录（建/切提交、装依赖）');
+    const prepared = await ensureBuildDir({
+      root,
+      commit: requestedCommit,
+      deps: {
+        git: (args, cwd) => {
+          const result = spawnSync('git', ['-c', 'core.quotepath=false', ...args], {
+            cwd,
+            encoding: 'utf8',
+            windowsHide: true,
+          });
+          if (result.status !== 0)
+            throw new Error(
+              'git ' + args.join(' ') + ' 失败：' + String(result.stderr ?? '').trim(),
+            );
+          return String(result.stdout ?? '').trim();
+        },
+        install: (dir) => {
+          const execPath = process.env['npm_execpath'];
+          const viaPnpm = execPath !== undefined && /pnpm/iu.test(execPath);
+          const args = viaPnpm
+            ? ['install', '--frozen-lockfile', '--prefer-offline']
+            : ['pnpm', 'install', '--frozen-lockfile', '--prefer-offline'];
+          const result = !viaPnpm
+            ? spawnSync('npx', args, { cwd: dir, stdio: 'inherit', shell: true, windowsHide: true })
+            : /\.(?:exe|cmd)$/iu.test(execPath)
+              ? spawnSync(execPath, args, {
+                  cwd: dir,
+                  stdio: 'inherit',
+                  shell: /\.cmd$/iu.test(execPath),
+                  windowsHide: true,
+                })
+              : spawnSync(process.execPath, [execPath, ...args], {
+                  cwd: dir,
+                  stdio: 'inherit',
+                  windowsHide: true,
+                });
+          if (result.status !== 0) throw new Error('出包目录装依赖失败');
+        },
+        log: (message) => console.log('  ' + message),
+      },
+    });
+    const dir = prepared.dir;
+    const unpacked = unpackedDirOf(dir);
+    step(
+      '出包目录就绪：' +
+        dir +
+        '（提交 ' +
+        prepared.commit.slice(0, 12) +
+        '，用时 ' +
+        prepared.elapsedMs +
+        ' 毫秒）',
+    );
+    if (prepareOnly) return;
+
+    // 源码守卫改为盯出包目录：这里才是真正编译打包的源码，主仓的脏文件和提交与包无关。
     const guardDeps = {
-      git: gitGuard,
-      readFile: (path) => readFileSync(join(root, path)),
+      git: (args) => gitGuard(args, dir),
+      readFile: (path) => readFileSync(join(dir, path)),
     };
     const before = sourceSnapshot(guardDeps);
 
     // 正式版出包前必须有当前版本的更新日志条目；测试版只在缺的时候提一句，不拦。
-    const changelog = checkChangelogEntry(join(root, 'CHANGELOG.md'), version);
+    const changelog = checkChangelogEntry(join(dir, 'CHANGELOG.md'), version);
     if (!changelog.ok) {
       if (testBuild) console.warn(`\n提示：${changelog.message}`);
       else throw new Error(changelog.message);
@@ -408,29 +472,29 @@ async function main() {
 
     if (testBuild) {
       step('增量编译（测试版不清空旧产物）');
-      runScript('build');
+      runScriptIn(dir, 'build');
     } else {
       step('清掉旧产物，从头编一遍');
-      cleanBuildOutputs();
-      runScript('build');
+      cleanBuildOutputs(dir);
+      runScriptIn(dir, 'build');
     }
 
     // 基座和插件服务端打成单文件要等源码编译完再打，且必须在 electron-builder 出程序之前：
     // 打好的 build/bundle 会随 build.files 进 asar，打包版基座按 FENG_BUNDLE_ROOT 装这些产物。
     step('打单文件：基座与插件服务端');
-    runNode('build-servers.mjs');
+    runNodeIn(dir, 'build-servers.mjs');
 
     step('预生成 Node 编译缓存');
-    runNode('build-compile-cache.mjs', ['--out', join(root, 'build', 'compile-cache')]);
+    runNodeIn(dir, 'build-compile-cache.mjs', ['--out', join(dir, 'build', 'compile-cache')]);
 
     // 先出程序、验包，再跑整轮检查：包本身的毛病（熔丝、缺文件、私人路径、起不来）几分钟就暴露，
     // 不用等整轮检查跑完才知道。整轮检查没过照样不写进「发布」。
     step('electron-builder 出程序');
-    await withAgentCoreBuilt(async () => {
+    await withAgentCoreBuilt(dir, async () => {
       const builderRequire = createRequire(import.meta.url);
       const { build } = builderRequire('electron-builder');
       await withBusyRetry(() =>
-        build({ dir: true, x64: true, config: { directories: { output: join(root, 'dist') } } }),
+        build({ dir: true, x64: true, config: { directories: { output: join(dir, 'dist') } } }),
       );
     });
     step('打包后清理：删掉 electron 带进来的 debug.log');
@@ -444,7 +508,7 @@ async function main() {
     const changedBetween =
       after.head === before.head
         ? []
-        : gitGuard(['diff', '--name-only', `${before.head}..${after.head}`])
+        : gitGuard(['diff', '--name-only', `${before.head}..${after.head}`], dir)
             .split(/\r?\n/u)
             .filter(Boolean);
     const changedDuringBuild = sourceChangesDuring(before, after, changedBetween);
@@ -455,16 +519,19 @@ async function main() {
     }
 
     step('出包后核对：熔丝、插件文件、预加载');
-    runNode('check-fuses.mjs', ['--app', mainExe]);
-    runNode('check-packaged-plugins.mjs');
-    runNode('check-preload-requires.mjs', [join(root, 'apps', 'shell', 'dist', 'preload.js')]);
+    runNodeIn(dir, 'check-fuses.mjs', ['--app', mainExe]);
+    runNodeIn(dir, 'check-packaged-plugins.mjs');
+    runNodeIn(dir, 'check-preload-requires.mjs', [
+      join(dir, 'apps', 'shell', 'dist', 'preload.js'),
+    ]);
 
     step('编启动器、写版本文件');
     const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;
     if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
     const builtAt = new Date().toISOString();
-    const commit = git(['rev-parse', '--short=12', 'HEAD']);
-    const dirty = before.status !== '';
+    const versionInfo = versionInfoOf(prepared.commit, before.status);
+    const commit = versionInfo.commit;
+    const dirty = versionInfo.dirty;
     writeFileSync(
       join(unpacked, '版本.json'),
       `${JSON.stringify({ product: '风', version, builtAt, commit, dirty, ...(testBuild ? { testBuild: true } : {}) }, null, 2)}\n`,
@@ -472,15 +539,15 @@ async function main() {
 
     step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
     if (existsSync(join(unpacked, '数据'))) throw new Error('程序文件夹里有「数据」，不能进包');
-    assertNoPrivatePaths();
+    assertNoPrivatePaths(unpacked);
     await smokeStart(mainExe);
 
     if (testBuild) {
       step('测试版检查：类型、规范、改到的单测、5 个冒烟端到端');
-      runNode('affected-checks.mjs', ['--测试版']);
+      runNodeIn(dir, 'affected-checks.mjs', ['--测试版']);
     } else if (!skipChecks) {
       step('整轮检查：类型、规范、编译，受影响的单测和端到端');
-      runScript('verify:发布');
+      runScriptIn(dir, 'verify:发布');
     }
 
     step('写进「发布」');
@@ -499,7 +566,8 @@ async function main() {
       publishDir,
       info: { version, builtAt, commit, dirty },
       notes:
-        (testBuild ? '测试版：本机体验用，没对外发布\n' : '') + releaseNotes(previousCommit, dirty),
+        (testBuild ? '测试版：本机体验用，没对外发布\n' : '') +
+        releaseNotes(previousCommit, dirty, prepared.commit, (args) => git(args, dir)),
       deltaOnly: testBuild && !forceFull && hasPreviousManifest,
     });
     const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
