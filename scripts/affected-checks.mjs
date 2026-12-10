@@ -572,6 +572,13 @@ export function changedForTestBuild(base, deps = {}) {
   return { source: '找不到上一次出发布且工作区干净，改为检查最近一次提交', files: latest };
 }
 
+/** 提交钩子跑静态单测时设的快照标记：四份边界单测据此读暂存索引，索引坏掉时自己回退读工作区。
+ *  放在这里让钩子的验收和脚本共用同一份开关定义，避免两边写歪标记名。
+ */
+export function lintStagedSnapshotEnv(base = process.env) {
+  return { ...base, FENG_LINT_STAGED_SNAPSHOT: '1' };
+}
+
 function envWithLocalBin() {
   const binDir = join(ROOT, 'node_modules', '.bin');
   const env = { ...process.env };

@@ -3,9 +3,48 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
-import { listDirEntries, readRepoFile } from './helpers/repo-files';
+import {
+  listDirEntries as rawListDirEntries,
+  readRepoFile as rawReadRepoFile,
+  repoFiles,
+  STAGED_ENV,
+} from './helpers/repo-files';
+import { lintStagedSnapshotEnv } from '../../scripts/affected-checks.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+
+/** 钩子快照读到一半的索引时，写清哪个路径读到了什么，再改读工作区，别误拦提交。 */
+const snapshotFallbackMessages: string[] = [];
+
+function fallbackFromSnapshot(label: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (process.env[STAGED_ENV] !== '1') throw error;
+  const message = '提交钩子快照读不到 ' + label + '：' + reason + '；改读工作区，避免误拦提交';
+  snapshotFallbackMessages.push(message);
+  console.warn(message);
+  delete process.env[STAGED_ENV];
+  delete process.env['GIT_INDEX_FILE'];
+  repoFiles.clearCache();
+}
+
+function listDirEntries(dir: string) {
+  try {
+    return rawListDirEntries(dir);
+  } catch (error) {
+    fallbackFromSnapshot('目录 ' + dir, error);
+    return rawListDirEntries(dir);
+  }
+}
+
+function readRepoFile(file: string): string {
+  try {
+    return rawReadRepoFile(file);
+  } catch (error) {
+    fallbackFromSnapshot(file, error);
+    return rawReadRepoFile(file);
+  }
+}
+
 const PLUGINS_DIR = join(ROOT, 'plugins');
 const CLIENT_LINT_FILE = join(ROOT, 'plugins/task-board/client/ui/DecisionCard.tsx');
 const eslint = new ESLint({
@@ -333,4 +372,27 @@ describe('插件客户端 lint 边界', () => {
     const code = readRepoFile(CLIENT_LINT_FILE);
     expect(await clientBoundaryMessages(code)).toEqual([]);
   }, 30_000);
+
+  it('快照索引坏掉时读工作区，并写明读不到哪个文件、读到了什么', () => {
+    const previousSnapshot = process.env[STAGED_ENV];
+    const previousIndex = process.env['GIT_INDEX_FILE'];
+    const badIndex = join(ROOT, '__不存在的钩子索引__');
+    Object.assign(process.env, lintStagedSnapshotEnv(process.env));
+    process.env['GIT_INDEX_FILE'] = badIndex;
+    repoFiles.clearCache();
+    snapshotFallbackMessages.length = 0;
+    try {
+      expect(readRepoFile(join(ROOT, 'package.json'))).toContain('"name"');
+      expect(process.env[STAGED_ENV]).toBeUndefined();
+      const diagnostic = snapshotFallbackMessages.join(String.fromCharCode(10));
+      expect(diagnostic).toContain('package.json');
+      expect(diagnostic).toContain('暂存快照里没有文件');
+    } finally {
+      if (previousSnapshot === undefined) delete process.env[STAGED_ENV];
+      else process.env[STAGED_ENV] = previousSnapshot;
+      if (previousIndex === undefined) delete process.env['GIT_INDEX_FILE'];
+      else process.env['GIT_INDEX_FILE'] = previousIndex;
+      repoFiles.clearCache();
+    }
+  });
 });

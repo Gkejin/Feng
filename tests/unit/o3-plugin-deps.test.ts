@@ -5,7 +5,13 @@ import * as contracts from '../../packages/contracts/src/index';
 import * as store from '../../packages/store/src/index';
 import { describe, expect, it } from 'vitest';
 import { orderByDependencies, scanPluginManifests } from '../../apps/base/src/kernel/loader';
-import { listDirEntries, readRepoFile } from './helpers/repo-files';
+import {
+  listDirEntries as rawListDirEntries,
+  readRepoFile as rawReadRepoFile,
+  repoFiles,
+  STAGED_ENV,
+} from './helpers/repo-files';
+import { lintStagedSnapshotEnv } from '../../scripts/affected-checks.mjs';
 
 /**
  * 插件之间的服务依赖都写进清单：provides 写自己登记的服务名，requires 写要取的服务全名。
@@ -14,6 +20,38 @@ import { listDirEntries, readRepoFile } from './helpers/repo-files';
  */
 const PLUGINS_DIR = fileURLToPath(new URL('../../plugins/', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+
+/** 钩子快照读到一半的索引时，写清哪个路径读到了什么，再改读工作区，别误拦提交。 */
+const snapshotFallbackMessages: string[] = [];
+
+function fallbackFromSnapshot(label: string, error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (process.env[STAGED_ENV] !== '1') throw error;
+  const message = '提交钩子快照读不到 ' + label + '：' + reason + '；改读工作区，避免误拦提交';
+  snapshotFallbackMessages.push(message);
+  console.warn(message);
+  delete process.env[STAGED_ENV];
+  delete process.env['GIT_INDEX_FILE'];
+  repoFiles.clearCache();
+}
+
+function listDirEntries(dir: string) {
+  try {
+    return rawListDirEntries(dir);
+  } catch (error) {
+    fallbackFromSnapshot('目录 ' + dir, error);
+    return rawListDirEntries(dir);
+  }
+}
+
+function readRepoFile(file: string): string {
+  try {
+    return rawReadRepoFile(file);
+  } catch (error) {
+    fallbackFromSnapshot(file, error);
+    return rawReadRepoFile(file);
+  }
+}
 
 /**
  * 可选依赖：提供方没装也照常跑，写进 requires 反而会让提供方没装时自己也起不来。
@@ -304,5 +342,28 @@ describe('成员名单变了就报', () => {
     sent.length = 0;
     registry.register('o3-acp-member-2', { label: 'O3 成员二', command: 'node', args: [] });
     expect(sent).toEqual([]);
+  });
+
+  it('快照索引坏掉时读工作区，并写明读不到哪个文件、读到了什么', () => {
+    const previousSnapshot = process.env[STAGED_ENV];
+    const previousIndex = process.env['GIT_INDEX_FILE'];
+    const badIndex = join(ROOT, '__不存在的钩子索引__');
+    Object.assign(process.env, lintStagedSnapshotEnv(process.env));
+    process.env['GIT_INDEX_FILE'] = badIndex;
+    repoFiles.clearCache();
+    snapshotFallbackMessages.length = 0;
+    try {
+      expect(readRepoFile(join(ROOT, 'package.json'))).toContain('"name"');
+      expect(process.env[STAGED_ENV]).toBeUndefined();
+      const diagnostic = snapshotFallbackMessages.join(String.fromCharCode(10));
+      expect(diagnostic).toContain('package.json');
+      expect(diagnostic).toContain('暂存快照里没有文件');
+    } finally {
+      if (previousSnapshot === undefined) delete process.env[STAGED_ENV];
+      else process.env[STAGED_ENV] = previousSnapshot;
+      if (previousIndex === undefined) delete process.env['GIT_INDEX_FILE'];
+      else process.env['GIT_INDEX_FILE'] = previousIndex;
+      repoFiles.clearCache();
+    }
   });
 });

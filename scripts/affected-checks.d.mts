@@ -61,6 +61,10 @@ export interface SmokeRetryOutcome {
   lines: string[];
 }
 
+export function lintStagedSnapshotEnv(
+  base?: Record<string, string | undefined>,
+): Record<string, string | undefined>;
+
 export function smokeRunEnv(
   base?: Record<string, string | undefined>,
 ): Record<string, string | undefined>;
