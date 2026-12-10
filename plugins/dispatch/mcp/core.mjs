@@ -1331,7 +1331,10 @@ async function boardOutcome(reply, taskId, lookUp = null) {
         ...(inCenter
           ? {
               status: String(task.status ?? ''),
-              result: task.review?.note ?? task.submission?.summary ?? '已完成',
+              // 排队中、进行中的件没有验收意见和交回摘要：给状态中文名，别让人以为做完了。
+              result: ['accepted', 'submitted'].includes(String(task.status))
+                ? (task.review?.note ?? task.submission?.summary ?? statusText(String(task.status)))
+                : statusText(String(task.status)),
               events: events
                 .filter(
                   (item) =>

@@ -4,6 +4,7 @@
  */
 
 import { STATUS, STATUS_LABELS, LEASE_MS, TITLE_MAX } from './constants.mjs';
+import { settled } from './blocking.mjs';
 import { sharedScopeHit, scopesOverlap } from './scope.mjs';
 import { dependsReaches, makesCycle } from './graph.mjs';
 import {
@@ -574,7 +575,19 @@ export function edit(center, actor, input, now) {
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  if (FINAL.has(task.status)) return fail(`这件已经${STATUS_LABELS[task.status]}，不能再改`);
+  // 「还有下一轮」的分组可能被旧版本在内存里误标成通过、却没落库；库里仍是 open。
+  // 这时只放它把 moreRounds 改回 false：改完由 settleFrom 按真状态重判，库内存一起收口。
+  // 「还有下一轮」的分组可能被旧版本在内存里误标成通过、却没落库；库里仍是 open。
+  // 只在下级真都结了、改动也并回了时放它把 moreRounds 改回 false；挡住把没做完的分组强收。
+  const strandedMoreRounds =
+    task.moreRounds === true &&
+    isRecord(record.changes) &&
+    record.changes.moreRounds === false &&
+    !childrenOf(center, task.id).some(
+      (child) => child.status !== STATUS.cancelled && !settled(center, child),
+    );
+  if (FINAL.has(task.status) && !strandedMoreRounds)
+    return fail(`这件已经${STATUS_LABELS[task.status]}，不能再改`);
   // 待验收却没领取记录：退回那一步会拼出缺 memberId 的残缺 claim，先拦住让调度放回队里。
   if (task.status === STATUS.submitted && task.claim == null) {
     return fail('这件待验收但没有领取记录，先放回队里再改');
