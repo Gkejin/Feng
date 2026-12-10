@@ -58,10 +58,10 @@
     },
     "tests/e2e/command-failure.spec.ts": {
       "result": "过",
-      "ownFingerprint": "06cd5716868a8636",
-      "coreFingerprint": "2c1f13eb3379bc91",
-      "at": "2026-12-10T17:37:45.347Z",
-      "commit": "650e1b094c4a"
+      "ownFingerprint": "3118a3402fb04442",
+      "coreFingerprint": "c7a444f559298213",
+      "at": "2026-12-10T23:46:41.425Z",
+      "commit": "b7e2a62f8947"
     },
     "tests/e2e/dark-palette-shot.spec.ts": {
       "result": "过",
@@ -798,17 +798,17 @@
       "commit": "8fae81b9fd10"
     },
     "M-换版": {
-      "说明": "出测试版后跑 风.exe --更新，换成新版本、后台重起",
+      "说明": "出测试版后先退出风、重开等更新就绪、跑 风.exe --更新，换成新版本、后台重起",
       "覆盖": [
         "apps/启动器/启动器.cs",
         "scripts/build-launcher.mjs",
         "apps/shell/src/portable-update.ts"
       ],
-      "fingerprint": "b7b97120dd3e0ec2",
+      "fingerprint": "1428e249af3fd169",
       "结果": "过",
-      "证据": "12-11 05:11 换到 57af7f4：风.exe --退出 15 秒退净，重开 55 秒备好 程序.新，风.exe --更新 10 秒后 程序/版本.json 提交号是 57af7f4，风重新起来、任务中心管道照常应答",
-      "at": "2026-12-10T21:10:05.906Z",
-      "commit": "af17acc56c5a"
+      "证据": "12-11 07:43-07:47：57af7f4 换成 7c0a218，退出 6 秒、更新就绪 48 秒，新进程 07:44:34 起，换版后 MCP 派活、资料库搜索都正常",
+      "at": "2026-12-10T23:51:17.692Z",
+      "commit": "5bbbe923e0d4"
     },
     "M-派活给Marvis": {
       "说明": "经 dispatch_task 派给 Marvis 一件截图活，进任务中心、Marvis 接下、按时交回，交回的图对",
@@ -822,31 +822,34 @@
       "commit": "8fae81b9fd10"
     },
     "M-派活给Antigravity": {
-      "说明": "经 dispatch_task 派给 Antigravity 谷歌池一件只读复审活，看进不进任务中心、起不起会话、用不用谷歌模型",
+      "说明": "换上 7c0a218 后经 dispatch_task 派给 Antigravity 一件只读复审，看会话建没建起来、首条送没送到、基座日志有没有起会话和发首条",
       "覆盖": [
         "plugins/member-registry/registry.mjs",
         "plugins/acp-driver",
         "plugins/dispatch/server/plan-start.mjs",
-        "plugins/dispatch/server/center-followup.mjs"
+        "plugins/dispatch/server/center-followup.mjs",
+        "plugins/dispatch/server/run-commands.mjs",
+        "plugins/dispatch/server/index.mjs",
+        "plugins/dispatch/session-registry.mjs"
       ],
-      "fingerprint": "41d65c1c61f4506d",
+      "fingerprint": "d073f6dd454e84cb",
       "结果": "过",
-      "证据": "2026-12-11 01:13 测试版 8ac7d04：t2056 派出即被 antigravity 领走，会话 m9-t2056 用 gemini-4-neon 高档，9 分钟交回 5 条复审结论（任务中心待验收）；修复见 e3f4136、aef7ae1",
-      "at": "2026-12-10T17:26:34.955Z",
-      "commit": "f5f9d145d617"
+      "证据": "12-11 07:47：t2116 派出 8 秒内 sessions 表有 m9-t2116、消息 3 条，基座日志记「派活起会话」「派活发首条」；同一条路 05:26 的 t2105 因名额被上一件占死从没起来（t2112 已修）",
+      "at": "2026-12-10T23:51:17.988Z",
+      "commit": "5bbbe923e0d4"
     },
     "M-资料库搜索": {
-      "说明": "换上 57af7f4 后经 feng MCP 的 knowledge_search 用整句问、限定目录问（docs/机制），看搜得到、多快回",
+      "说明": "换上 7c0a218 后经 feng MCP 的 knowledge_search 不带目录问三句、带目录问四句（docs/测试状态、docs/机制、记忆/验收、docs/代码结构），knowledge_read 按行号读机制手册",
       "覆盖": [
         "plugins/knowledge",
         "apps/知识库/src",
         "plugins/dispatch/mcp/knowledge-direct.mjs"
       ],
-      "fingerprint": "bd64ec042bf4e124",
+      "fingerprint": "1604275edd69fdd6",
       "结果": "过",
-      "证据": "12-11 05:15：整句「风换版时风没开怎么办，风.exe --更新 的步骤和要等多久」前五条含 记忆/验收/测试与挑刺.md「什么时候测、什么时候打包」；dir=docs/机制「任务中心怎么派活 机制」返回 5 段 docs/机制/任务中心/状态机.md（改前 0 条）。耗时：建索引 0.8 秒、字面 0.7 秒、模型扩词重排 15 到 18 秒。返回的 dir 带「开源项目/Feng/」前缀，t2098 在修",
-      "at": "2026-12-10T21:09:48.584Z",
-      "commit": "87ab146af4db"
+      "证据": "12-11 07:50：带目录四句都有命中，字面加模型各 6.6 到 9.8 秒；七次扩词重排没有一次报模型出错；换版问句前五条含 记忆/验收/测试与挑刺.md；重启后第一问建索引 16.7 秒。装机版不含 2c9d73b（推仓库根超时分支），那处只有单测",
+      "at": "2026-12-10T23:51:17.402Z",
+      "commit": "5bbbe923e0d4"
     },
     "M-出包目录出测试版": {
       "说明": "主仓有别人没提交的改动时跑 FENG_E2E_WORKERS=1 npx pnpm 出测试版，在 Feng-build 里按主仓 HEAD 出包、写进主仓「发布」，版本文件 dirty 为假",
