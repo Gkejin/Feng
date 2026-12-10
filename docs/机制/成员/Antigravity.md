@@ -26,7 +26,7 @@
   - tests/e2e/s34-member-registry.spec.ts
   - packages/contracts/src/dispatch-quota.test.ts
   - packages/contracts/src/error-guidance.test.ts
-最后核对: 2026-12-07 26a8669
+最后核对: 2026-12-10 4089110
 ---
 
 # Antigravity 的两个额度池
