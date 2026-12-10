@@ -1,13 +1,21 @@
 // 覆盖：apps/ui/src/components/side-panel plugins/task-board/client plugins/worktrees plugins/acp-driver
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { openStore } from '../../packages/store/src/db';
+import { createTaskCenterStore } from '../../packages/store/src/task-center';
 import { launchApp, prepareShot, setWindowWidth } from './helpers/appWindow';
 
 /**
  * 右栏三组（测试计划合套 A）：1440 宽右栏常驻，一次验完「工作环境」「改动文件」「生成文件」。
- * - 工作环境：假成员真回一句话，驱动报上它的文件夹和权限档；另开一段空白对话来回切，不串。
+ * - 工作环境：假成员真回一句话，驱动报上它的文件夹、模型和权限档（假成员按环境变量报 acceptEdits 和模型名）；
+ *   另开一段空白对话来回切，不串。
  * - 改动文件：往界面推一份 worktrees/state（两条本段对话可撤回、一条已合并、一条别的对话），
  *   点一行开撤回中心；再推一次「撤回了」的结果，那行灰着留痕后消失、计数跟着变。
- * - 生成文件：往任务中心推一份状态（一件带 2 份产物、一件已作废也带产物），再推一份 9 份产物的看截断。
+ * - 生成文件：隔离库里先放一件待验收的真任务和一份真文件，点开走外壳校验、调起系统打开（换成记下调用）；
+ *   再往任务中心推一份状态（一件带 2 份产物、一件已作废也带产物），再推一份 9 份产物的看截断。
  */
 
 type TestWindow = Window & {
@@ -17,6 +25,38 @@ type TestWindow = Window & {
 };
 
 const GROUP = 'g-side';
+const MODEL = 'fake-model-side';
+const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
+
+/** 设置库里放一件待验收的任务，交付里带一份工作目录里真有的文件：后端认得它，点开能走真校验。 */
+function seedRealOutput(dataDir: string, repoDir: string): void {
+  mkdirSync(join(repoDir, 'out'), { recursive: true });
+  writeFileSync(join(repoDir, 'out', '真产物.md'), '# 真产物\n', 'utf8');
+  const now = Date.now();
+  const store = openStore(join(dataDir, 'settings.db'), migrationsDir);
+  const result = createTaskCenterStore(store).save(
+    [
+      {
+        id: 't-real-out',
+        title: '真交付的那件',
+        goal: '右栏点开存在的生成文件',
+        status: 'submitted',
+        repoPath: repoDir,
+        writeScope: ['out'],
+        createdAt: now,
+        updatedAt: now,
+        submission: {
+          summary: '产物在 out 下',
+          changedFiles: [],
+          artifacts: [{ path: 'out/真产物.md', description: '真产物' }],
+        },
+      },
+    ],
+    null,
+  );
+  store.close();
+  if (!result.ok) throw new Error(`任务没写进设置库：${result.conflicts.join('、')}`);
+}
 const SESSION = 's-side';
 const BLANK = 's-side-blank';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
@@ -98,7 +138,20 @@ async function seedBoard(page: Page, tasks: readonly Record<string, unknown>[]):
 
 test('右栏工作环境、改动文件、生成文件：按当前对话列、点得开、作废和别的对话不混进来', async () => {
   test.setTimeout(240_000);
-  const { electronApp, page } = await launchApp({ useTempDataDir: true });
+  // 自己建的数据目录：启动前往设置库里放真任务；收尾时删掉。
+  const root = mkdtempSync(join(tmpdir(), 'pa-e2e-side-'));
+  const dataDir = join(root, 'data');
+  const repoDir = join(root, 'repo');
+  mkdirSync(dataDir, { recursive: true });
+  seedRealOutput(dataDir, repoDir);
+  const { electronApp, page } = await launchApp({
+    useTempDataDir: false,
+    env: {
+      FENG_DATA_DIR: dataDir,
+      FAKE_AGENT_MODEL: MODEL,
+      FAKE_AGENT_PERMISSION_MODE: 'acceptEdits',
+    },
+  });
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await setWindowWidth(electronApp, 1520);
@@ -130,6 +183,10 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     const permission = card.locator('.side-env-row', { hasText: '权限' }).locator('dd');
     await expect(permission).not.toHaveText('');
     await expect(permission).not.toHaveText(/^(auto|ask|acceptEdits|default|plan)$/);
+    await expect(permission).toHaveText('自动改文件，跑命令还问');
+    await expect(card.locator('.side-env-row', { hasText: '模型' }).locator('dd')).toHaveText(
+      MODEL,
+    );
     // 切到空白对话再切回来：不串对话。
     await page.getByRole('button', { name: /^空白对话/ }).click();
     await expect(env).toContainText('这次对话还没有成员报告在哪个文件夹干活');
@@ -204,6 +261,26 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     await expect(changes.locator('.side-head')).toContainText('1');
     await expect(changes.locator('li[data-state="undone"]')).toHaveCount(0, { timeout: 10_000 });
 
+    // 生成文件：先点后端认得的那件真产物，外壳校验过后调起系统打开（换成记下调用，不真开窗口）。
+    await electronApp.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      (globalThis as unknown as { __opened: string[] }).__opened = opened;
+      shell.openPath = (path: string) => {
+        opened.push(path);
+        return Promise.resolve('');
+      };
+    });
+    const realOutputs = side.locator('section[data-kind="side-outputs"]');
+    const realRow = realOutputs.locator('button.side-change', { hasText: '真产物.md' });
+    await expect(realRow).toBeVisible({ timeout: 30_000 });
+    await realRow.click();
+    await expect
+      .poll(() =>
+        electronApp.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened),
+      )
+      .toEqual([expect.stringMatching(/[\\/]repo[\\/]out[\\/]真产物\.md$/)]);
+    await expect(realOutputs.getByRole('status')).toHaveCount(0);
+
     // 生成文件：作废那件的产物不出现；角标是总数；悬停写相对路径和说明；打不开的那行下面原地说原因。
     const now = Date.now();
     const outTasks = [
@@ -258,5 +335,7 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     await expect(outputs).toContainText('另有 3 份，在任务中心各项任务的「详细要求和改动」里');
   } finally {
     await electronApp.close();
+    // 测试自建的临时目录收尾时删掉。
+    rmSync(root, { recursive: true, force: true });
   }
 });

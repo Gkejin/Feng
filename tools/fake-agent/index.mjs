@@ -6,9 +6,33 @@ import { dirname } from 'node:path';
 
 let nextRequestId = 1;
 const writeMarkers = new Set();
-let permissionMode = 'auto';
+/** 起始权限档：FAKE_AGENT_PERMISSION_MODE 给了就用它（右栏工作环境的端到端用），默认 auto。 */
+let permissionMode = process.env['FAKE_AGENT_PERMISSION_MODE'] || 'auto';
+/** 报给风的模型 id：FAKE_AGENT_MODEL 给了才多报一项 model，默认不报。 */
+const reportedModel = process.env['FAKE_AGENT_MODEL'] ?? '';
 const pendingRequests = new Map();
 let turn = 0;
+
+/** 会话的设置项：权限档一项；起始档不是 auto/ask 时把它也列进选项；给了模型再多一项 model。 */
+function configOptionsNow() {
+  const options = [
+    { id: 'auto', value: 'auto', name: '不问就动手' },
+    { id: 'ask', value: 'ask', name: '每次都问' },
+  ];
+  if (!options.some((option) => option.value === permissionMode)) {
+    options.push({ id: permissionMode, value: permissionMode, name: permissionMode });
+  }
+  const list = [{ id: 'mode', type: 'select', value: permissionMode, options }];
+  if (reportedModel !== '') {
+    list.push({
+      id: 'model',
+      type: 'select',
+      value: reportedModel,
+      options: [{ id: reportedModel, value: reportedModel, name: reportedModel }],
+    });
+  }
+  return list;
+}
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -494,17 +518,7 @@ async function handleMessage(message) {
           ...(process.env['FAKE_AGENT_NO_MODE'] === '1'
             ? {}
             : {
-                configOptions: [
-                  {
-                    id: 'mode',
-                    type: 'select',
-                    value: permissionMode,
-                    options: [
-                      { id: 'auto', value: 'auto', name: '不问就动手' },
-                      { id: 'ask', value: 'ask', name: '每次都问' },
-                    ],
-                  },
-                ],
+                configOptions: configOptionsNow(),
               }),
         });
         return;
@@ -520,17 +534,7 @@ async function handleMessage(message) {
           });
         }
         reply(id, {
-          configOptions: [
-            {
-              id: 'mode',
-              type: 'select',
-              value: permissionMode,
-              options: [
-                { id: 'auto', value: 'auto', name: '不问就动手' },
-                { id: 'ask', value: 'ask', name: '每次都问' },
-              ],
-            },
-          ],
+          configOptions: configOptionsNow(),
         });
         return;
       case 'session/resume':
@@ -540,17 +544,7 @@ async function handleMessage(message) {
           ...(process.env['FAKE_AGENT_NO_MODE'] === '1'
             ? {}
             : {
-                configOptions: [
-                  {
-                    id: 'mode',
-                    type: 'select',
-                    value: permissionMode,
-                    options: [
-                      { id: 'auto', value: 'auto', name: '不问就动手' },
-                      { id: 'ask', value: 'ask', name: '每次都问' },
-                    ],
-                  },
-                ],
+                configOptions: configOptionsNow(),
               }),
         });
         return;
