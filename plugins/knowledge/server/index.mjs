@@ -257,10 +257,14 @@ export default function apply(ctx, resources) {
     return { values: isRecord(view) && isRecord(view.values) ? view.values : {} };
   }
 
+  /**
+   * 取模型服务密钥的明文。基座给插件的管家密钥服务只给 take、不给 reveal，
+   * 非管家插件本来就拿不到明文：这里回 { ok:false, reason }，让搜索照字面结果、不整次抛错。
+   */
   async function revealSecret(secretRef) {
     const service = resolveSecretService();
     if (!isRecord(service) || typeof service.reveal !== 'function') {
-      throw new Error('管家密钥服务不可用');
+      return { ok: false, reason: '按意思找要用的密钥还取不到，这次只按字面找' };
     }
     return service.reveal({ secretRef });
   }
@@ -492,20 +496,25 @@ export default function apply(ctx, resources) {
     if (chosen === null) {
       return { passages: [], status: { state: 'off' } };
     }
-    const revealed = await revealSecret(chosen.service.secretRef);
-    if (!revealed.ok) {
-      return {
-        passages: [],
-        status: {
-          state: 'failed',
-          reason: '这个服务的密钥没保存好，到设置的「模型服务」里重新保存一次',
-        },
-      };
+    // 免密服务（密钥编号 0）不取密钥，直接空密钥发；要密钥的取不到就只按字面找。
+    let apiKey = '';
+    if (chosen.service.secretRef > 0) {
+      const revealed = await revealSecret(chosen.service.secretRef);
+      if (!isRecord(revealed) || revealed.ok !== true) {
+        return {
+          passages: [],
+          status: {
+            state: 'failed',
+            reason: '按意思找要用的密钥还取不到，这次只按字面找',
+          },
+        };
+      }
+      apiKey = typeof revealed.plaintext === 'string' ? revealed.plaintext : '';
     }
     const target = {
       baseUrl: chosen.service.baseUrl,
       model: chosen.model,
-      apiKey: revealed.plaintext,
+      apiKey,
     };
     let keyed = passageKeysCache.get(graph);
     if (keyed === undefined) {
