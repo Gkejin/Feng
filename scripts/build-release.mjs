@@ -101,6 +101,14 @@ function step(title) {
   console.log(`\n== ${title}`);
 }
 
+/**
+ * 写进「更新清单」的版本文件和差量包提交：都写主仓当前 HEAD，和任务卡、验收看的那份提交一致。
+ * 出包目录是 detach 工作树，里面看到的是同一提交；只在出包目录里跑时给出它的 cwd，单测可注入 git。
+ */
+export function releaseCommitOf(git, dir = root) {
+  return String(git(['rev-parse', 'HEAD'], dir) ?? '').trim();
+}
+
 /** 受影响检查跑在出包目录，主仓「发布」的位置从主仓根算：只在出包目录里跑时传过去。 */
 export function releaseDirArgOf(root, buildDir) {
   if (buildDir === undefined || buildDir === root) return [];
@@ -573,6 +581,8 @@ async function main() {
     }
 
     step('写进「发布」');
+    // 版本文件和差量包都标主仓 HEAD：出包目录里能看到同一提交，但验收按主仓 HEAD 对。
+    const releaseCommit = releaseCommitOf(git, root);
     const { writeRelease } = await import('./release-files.mjs');
     const previousManifestPath = join(publishDir, 'feng-update.json');
     const hasPreviousManifest = existsSync(previousManifestPath);
@@ -586,7 +596,7 @@ async function main() {
     const manifest = await writeRelease({
       programDir: unpacked,
       publishDir,
-      info: { version, builtAt, commit, dirty },
+      info: { version, builtAt, commit: releaseCommit, dirty },
       notes:
         (testBuild ? '测试版：本机体验用，没对外发布\n' : '') +
         releaseNotes(previousCommit, dirty, prepared.commit, (args) => git(args, dir)),

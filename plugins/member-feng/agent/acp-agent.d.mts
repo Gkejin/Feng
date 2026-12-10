@@ -3,6 +3,9 @@ export const MCP_SERVERS_ENV: 'FENG_MCP_SERVERS';
 export const READ_ONLY_TOOLS: readonly string[];
 export const MODES: readonly { readonly id: string; readonly name: string }[];
 
+/** 风的命令行入口：打包版按 FENG_BUNDLE_ROOT（或兼容的 FENG_PLUGINS_ROOT）找 cli.mjs，开发版为源码 cli.ts。 */
+export function resolveFengCli(env?: Record<string, string | undefined>): string;
+
 export function readUserMcpDir(dir: unknown): import('@feng/contracts').UserMcpEntry[];
 export function fengSessionIdOf(id: string): string;
 

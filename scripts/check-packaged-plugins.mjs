@@ -62,7 +62,7 @@ const BUNDLE_ENTRY_RE = /^build\/bundle\/plugins\/[^/]+\/server\/index\.(?:mjs|j
 /** 产物里按自身位置定位随包资源的写法。 */
 const BUNDLE_URL_RE = /new URL\(\s*(['"])([^'"\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
 
-/** 同一句里先看环境变量（FENG_PLUGINS_ROOT、FENG_HOME 这类）、算不出来才回落到这种写法的，不算落空。 */
+/** 同一句里先看环境变量（FENG_PLUGINS_ROOT、FENG_BUNDLE_ROOT、FENG_HOME 这类）、算不出来才回落到这种写法的，不算落空。 */
 const ENV_FIRST_RE =
   /process\.env(?:\[[^\]]+\]|\.[A-Za-z_$][\w$]*)\s*(?:\?\?|\|\|)\s*(?:[A-Za-z_$][\w$]*\(\s*)*$/;
 
@@ -221,11 +221,16 @@ function unescapeLiteral(literal) {
   );
 }
 
-/** 看这一处前面同一句里有没有「process.env.X ?? …(」这样的环境变量优先回落。 */
+/** 看这一处前面同一句里有没有环境变量优先的回落，包括打包后换行压掉、门控提前一句的写法。 */
 function envFirstBefore(source, index) {
   let start = Math.max(0, index - BUNDLE_LOOKBACK);
   for (const stop of [';', '{', '}']) start = Math.max(start, source.lastIndexOf(stop, index) + 1);
-  return ENV_FIRST_RE.test(source.slice(start, index));
+  const sameStatement = source.slice(start, index);
+  if (ENV_FIRST_RE.test(sameStatement)) return true;
+  // 打包后 new URL 独自占一条 return，前面的 env 门控和另一条 return 被 esbuild 压进同一片。
+  // 这段里出现 FENG_* 环境变量、且已经有过一次 return 变量，说明这一句只是兜底，不算落空。
+  const before = source.slice(Math.max(0, index - BUNDLE_LOOKBACK), index);
+  return /FENG_[A-Z_]+/u.test(before) && /return\s+[A-Za-z_$][\w$]*\s*;/u.test(before);
 }
 
 /**

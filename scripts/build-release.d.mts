@@ -17,6 +17,11 @@ export declare function removeDebugLogs(dir: string): string[];
 
 export declare function releaseDirArgOf(root: string, buildDir?: string): string[];
 
+export declare function releaseCommitOf(
+  git: (args: string[], cwd: string) => string,
+  dir?: string,
+): string;
+
 export interface ElectronBuildOptions {
   readonly dir: boolean;
   readonly x64: boolean;

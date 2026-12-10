@@ -196,6 +196,23 @@ describe('出包插件完整性检查', () => {
     ]);
   });
 
+  // 真实打包片段：esbuild 把 if (existsSync(built)) return built; 压在一行，且前面有环境变量门控。
+  it('打包后多行改单行的环境变量门控回落放行', () => {
+    const bundleSources = {
+      'build/bundle/plugins/member-feng/server/index.mjs':
+        'function resolveFengCli(env = process.env) {\n' +
+        '  const bundleRoot = env["FENG_BUNDLE_ROOT"];\n' +
+        '  if (bundleRoot !== "") { const built = join(bundleRoot, "apps", "\\u98CE", "cli.mjs"); if (existsSync(built)) return built; }\n' +
+        '  return fileURLToPath(new URL("../../../apps/\\u98CE/src/cli.ts", import.meta.url));\n' +
+        '}',
+    };
+    expect(
+      findMissingBundleResources(bundleSources, [
+        'build/bundle/plugins/member-feng/server/index.mjs',
+      ]),
+    ).toEqual([]);
+  });
+
   it('先看 FENG_PLUGINS_ROOT 再回落的写法放行', () => {
     const bundleSources = {
       'build/bundle/plugins/member-feng/server/index.mjs':

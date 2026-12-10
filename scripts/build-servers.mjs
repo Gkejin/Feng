@@ -88,6 +88,14 @@ const CLI_HOME_FILES = [
   ['apps/风/设置.json', 'build/bundle/apps/设置.json'],
 ];
 
+/**
+ * 出包目录是干净的 detach 工作树：build/bundle/apps/风/src/cli.ts 这份旧残留不会进包。
+ * acp-agent 打包后留在最后的 new URL 回落只用于开发版；打包版由外壳的 FENG_BUNDLE_ROOT 指向上面打出的 cli.mjs。
+ * 出包前把回落会算到的位置也放一份产物，检查脚本按真实产物布局核对时既不误报，
+ * 万一环境变量没传进子进程，这条回落还能直接起单文件（无需再带 Node 源码加载参数）。
+ */
+const CLI_FALLBACK_FILES = [['build/bundle/apps/风/cli.mjs', 'build/bundle/apps/风/src/cli.ts']];
+
 const targets = [
   {
     name: 'base',
@@ -147,7 +155,7 @@ for (const target of targets) {
   });
 }
 
-for (const [from, to] of [...INLINED_RESOURCES, ...CLI_HOME_FILES]) {
+for (const [from, to] of [...INLINED_RESOURCES, ...CLI_HOME_FILES, ...CLI_FALLBACK_FILES]) {
   const dest = join(root, to);
   mkdirSync(dirname(dest), { recursive: true });
   copyFileSync(join(root, from), dest);

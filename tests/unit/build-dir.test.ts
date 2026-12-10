@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 interface BuildReleaseModule {
   releaseDirArgOf: (root: string, publishDir?: string) => string[];
+  releaseCommitOf: (git: (args: string[], cwd: string) => string, dir?: string) => string;
   electronBuildOptionsOf: (dir: string) => {
     dir: boolean;
     x64: boolean;
@@ -47,7 +48,7 @@ interface BuildDirModule {
 const scriptUrl = new URL('../../scripts/build-dir.mjs', import.meta.url).href;
 const { buildDirOf, ensureBuildDir, versionInfoOf } = (await import(scriptUrl)) as BuildDirModule;
 const releaseScriptUrl = new URL('../../scripts/build-release.mjs', import.meta.url).href;
-const { releaseDirArgOf, electronBuildOptionsOf } = (await import(
+const { releaseDirArgOf, releaseCommitOf, electronBuildOptionsOf } = (await import(
   releaseScriptUrl
 )) as BuildReleaseModule;
 
@@ -164,6 +165,16 @@ describe('出包目录按提交建工作树、独立装依赖', () => {
     expect(options.config.directories.output).toBe(join(buildDir, 'dist'));
     expect(options.dir).toBe(true);
     expect(options.x64).toBe(true);
+  });
+
+  it('版本文件和差量包的提交号写主仓 HEAD，不指出包目录', () => {
+    const calls: string[][] = [];
+    const commit = releaseCommitOf((args, cwd) => {
+      calls.push([cwd, ...args]);
+      return 'a1ceb7f0d9c8\n';
+    }, 'D:/repo/Feng');
+    expect(commit).toBe('a1ceb7f0d9c8');
+    expect(calls).toEqual([['D:/repo/Feng', 'rev-parse', 'HEAD']]);
   });
 
   it('版本文件按实际提交写 12 位，dirty 只看出包目录', () => {

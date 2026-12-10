@@ -27,11 +27,19 @@ import {
 import { createTurnState, translateFengEvent } from './feng-events.mjs';
 
 /**
- * 找风的命令行入口：打包版跑构建后的单文件 cli.mjs，它在插件根旁边（build/bundle/plugins 旁边的
- * build/bundle/apps/风/cli.mjs），按 FENG_PLUGINS_ROOT 拼过去找；没设这个变量、或那份产物不在（开发版）
- * 时退回按本模块自身位置拼的源码 cli.ts，Node 直接跑 .ts。
+ * 找风的命令行入口：打包版跑 build-servers 打出的单文件 cli.mjs。外壳把产物根写进 FENG_BUNDLE_ROOT，
+ * 单文件就在 <bundleRoot>/apps/风/cli.mjs；旧版按 FENG_PLUGINS_ROOT 拼出的 cli.mjs 仍在（兼容老的启动方式），
+ * 这两份产物都不在（开发版）时退回按本模块自身位置拼的源码 cli.ts，Node 直接跑 .ts。
+ * 打包版绝不能只靠最后的 new URL 回落：单文件里按自身位置算出的 build/bundle/apps/风/src/cli.ts
+ * 只在主仓的旧残留里有，干净出包目录里没有，出包后核对也会把它判成落空。
  */
-function resolveFengCli(env = process.env) {
+export function resolveFengCli(env = process.env) {
+  const bundleRoot =
+    typeof env['FENG_BUNDLE_ROOT'] === 'string' ? env['FENG_BUNDLE_ROOT'].trim() : '';
+  if (bundleRoot !== '') {
+    const built = join(bundleRoot, 'apps', '风', 'cli.mjs');
+    if (existsSync(built)) return built;
+  }
   const root = typeof env['FENG_PLUGINS_ROOT'] === 'string' ? env['FENG_PLUGINS_ROOT'].trim() : '';
   if (root !== '') {
     const built = join(root, '..', 'apps', '风', 'cli.mjs');
