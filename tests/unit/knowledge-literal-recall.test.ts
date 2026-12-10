@@ -50,6 +50,23 @@ describe('资料库长问句字面检索（SQLite 索引层）', () => {
       const rows = sqlite.搜索块(db, '风换版时风没开怎么办，风.exe --更新 的步骤和要等多久', 5);
       expect(rows.length).toBeGreaterThan(0);
       expect(rows[0]?.块标识).toBe('目标');
+      // 按词兜底召回的命中要带弱标记，插件扩词只数强命中。
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.弱命中 === true)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('短语原样命中是强命中，不带弱标记', () => {
+    const db = 索引([
+      { id: '中', path: '甲.md', title: '任务中心', text: '任务中心派活机制写在任务中心这一节' },
+      { id: '不中', path: '乙.md', title: '无关', text: '这里是别的内容' },
+    ]);
+    try {
+      const rows = sqlite.搜索块(db, '任务中心', 5);
+      expect(rows.map((row) => row.块标识)).toEqual(['中']);
+      expect(rows[0]?.弱命中).not.toBe(true);
     } finally {
       db.close();
     }

@@ -1056,6 +1056,8 @@ export default function apply(ctx, resources) {
           endLine: Number(hit['结束行'] ?? 0),
           text: String(hit['内容'] ?? ''),
           deprecated: sqlite.是否降权(hit),
+          // 按词兜底召回的命中带弱标记；决定要不要扩词补搜时只数强命中。
+          弱命中: hit['弱命中'] === true,
           score: Number(hit['分值'] ?? 0),
         });
       });
@@ -1209,10 +1211,12 @@ export default function apply(ctx, resources) {
     if (isDeadline(targetWait)) noteTimeout('取对话模型', targetWait.waitedMs);
 
     const semanticOn = semanticChoice(values) !== null;
+    // 兜底召回只沾零星字窗的弱命中不算数：口语问句照样要走扩词补搜和重排。
+    const 强命中数 = indexed === null ? 0 : indexed.filter((item) => item.弱命中 !== true).length;
     const needChat =
       chatTarget !== null &&
       indexed !== null &&
-      (options.smart === true || indexed.length < LITERAL_HIT_THRESHOLD);
+      (options.smart === true || 强命中数 < LITERAL_HIT_THRESHOLD);
     let passages = [];
     let usedChat = false;
     let modelTimedOut = false;

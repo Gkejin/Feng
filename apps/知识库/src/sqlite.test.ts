@@ -68,6 +68,7 @@ describe('SQLite FTS5 trigram', () => {
       const 命中 = 查询关键词(db, '知识库');
       expect(命中).toHaveLength(1);
       expect(命中[0]?.内容).toContain('知识库');
+      expect(命中[0]?.弱命中).not.toBe(true);
     } finally {
       db.close();
     }
@@ -230,6 +231,8 @@ describe('SQLite FTS5 trigram', () => {
       const 命中 = 搜索块(db, '风换版时风没开怎么办，风.exe --更新 的步骤和要等多久', 5);
       expect(命中.length).toBeGreaterThan(0);
       expect(命中.map((行) => 行.块标识)).toContain('换版');
+      // 兜底召回的命中带弱标记，和短语原样命中的强命中区分开。
+      expect(命中.every((行) => 行.弱命中 === true)).toBe(true);
     } finally {
       db.close();
     }
