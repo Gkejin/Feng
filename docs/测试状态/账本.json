@@ -732,11 +732,11 @@
         "apps/启动器/启动器.cs",
         "scripts/build-launcher.mjs"
       ],
-      "fingerprint": "684e2fbde78812eb",
+      "fingerprint": "4363091fb823ed68",
       "结果": "过",
-      "证据": "2026-12-10 10:11 换 4fafcda：启动器日志「更新成功」，程序/版本.json 是 4fafcda，后台 10:11 起",
-      "at": "2026-12-10T03:05:29.928Z",
-      "commit": "8fae81b9fd10"
+      "证据": "2026-12-10 17:41 换 a1ceb7f 测试版：程序/版本.json 是 a1ceb7f、builtAt 09:37:33Z，后台 17:41 重起；版本文件 dirty 为真是出包起点有别的件没提交的测试和账本，包里核过没混进源码改动",
+      "at": "2026-12-10T09:58:30.567Z",
+      "commit": "eb08594c41a7"
     },
     "M-派活给Marvis": {
       "说明": "经 dispatch_task 派给 Marvis 一件截图活，进任务中心、Marvis 接下、按时交回，交回的图对",
@@ -762,17 +762,17 @@
       "commit": "8fae81b9fd10"
     },
     "M-资料库搜索": {
-      "说明": "经 feng MCP 的 knowledge_search 用整句问、限定 docs/测试状态 目录问，看搜得到、多快回",
+      "说明": "经 feng MCP 的 knowledge_search 用整句问、限定目录问（docs/机制、docs/测试状态），看搜得到、多快回",
       "覆盖": [
         "plugins/knowledge",
         "apps/知识库/src",
         "plugins/dispatch/mcp/knowledge-direct.mjs"
       ],
-      "fingerprint": "160fab4b44d69cf6",
+      "fingerprint": "71fe6ca03d3d9f8e",
       "结果": "没过",
-      "证据": "2026-12-10 10:16-10:27 测试版 4fafcda：派活卡怎么写能搜到；docs/测试状态 一条没有（t1974 已修，ce00f51、f41e501）；经 MCP 一次 50 到 90 秒（t1975 在查），换版后重测",
-      "at": "2026-12-10T03:05:40.838Z",
-      "commit": "8fae81b9fd10"
+      "证据": "2026-12-10 17:50-17:56 测试版 a1ceb7f（含 t1994 e076a76）：不限目录问「派活卡怎么写」6 秒回、搜得到；限定 docs/机制 连着两次等满 2 分钟管道超时，比修之前（很快回空）还糟，t2030 在修",
+      "at": "2026-12-10T09:58:30.006Z",
+      "commit": "eb08594c41a7"
     }
   }
 }
