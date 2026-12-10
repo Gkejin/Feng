@@ -1,10 +1,20 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   jsonReportEnv,
+  ledgerJsonlPath,
+  playwrightArgs,
   readLedger,
   runCopy,
   runE2eGroup,
@@ -220,6 +230,107 @@ describe('副本跑端到端', () => {
     expect(joined).toContain('第 11 行');
     expect(joined).not.toContain('第 10 行\n');
   });
+  it('台账起 Playwright 不带 --reporter，reporter 全交给配置', () => {
+    const args = playwrightArgs(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts']);
+    expect(args.join(' ')).toBe(
+      'npx playwright test --config config/playwright.config.ts tests/e2e/a.spec.ts tests/e2e/b.spec.ts',
+    );
+    expect(args.some((arg) => arg.includes('--reporter'))).toBe(false);
+  });
+
+  it('配置设了 PLAYWRIGHT_JSON_OUTPUT_FILE 就产出 json reporter，outputFile 是那个绝对路径', async () => {
+    const path = 'D:/repo/.cache/e2e-报告-1.json';
+    const jsonl = 'D:/repo/.cache/e2e-报告-1.jsonl';
+    try {
+      vi.stubEnv('PLAYWRIGHT_JSON_OUTPUT_FILE', path);
+      vi.stubEnv('FENG_E2E_LEDGER_JSONL', jsonl);
+      vi.resetModules();
+      const ledgerRun = await import('../../config/playwright.config');
+      expect((ledgerRun.default as { reporter: unknown }).reporter).toEqual([
+        ['line'],
+        ['json', { outputFile: path }],
+        ['../tests/e2e/helpers/ledger-reporter.mjs'],
+      ]);
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      const plain = await import('../../config/playwright.config');
+      expect((plain.default as { reporter: unknown }).reporter).toEqual([['line']]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
+  it('逐条结果和 JSON 报告都有时以逐条为准', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'feng-e2e-group-jsonl-')), '报告.json');
+    temps.push(dirname(path));
+    const specs = ['tests/e2e/a.spec.ts'];
+    const runE2e = runE2eGroup({
+      deps: {
+        runTests: ({ reportPath }: { reportPath: string }) => {
+          writeFileSync(
+            reportPath,
+            JSON.stringify({
+              suites: [
+                {
+                  file: 'a.spec.ts',
+                  specs: [{ file: 'a.spec.ts', tests: [{ results: [{ status: 'passed' }] }] }],
+                },
+              ],
+            }),
+          );
+          writeFileSync(
+            ledgerJsonlPath(reportPath),
+            JSON.stringify({ file: specs[0], status: 'failed' }) + '\n',
+          );
+          return 0;
+        },
+      },
+      dir: path,
+      specs,
+      reportPath: path,
+      label: '这次',
+    });
+    expect(runE2e.source).toBe('逐条');
+    expect(runE2e.byFile.get(specs[0]!)?.failed).toBe(true);
+  });
+
+  it('JSON 报告没写出来时以逐条结果为准，这组照样并回主仓账本', async () => {
+    const { root, dir, specs } = makeRepo(2);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const logs: string[] = [];
+    const result = await runCopy({
+      root,
+      dir,
+      deps: {
+        ...depsOf(calls),
+        log: (msg: string) => logs.push(msg),
+        // 收尾报错、JSON 报告没写出来，只剩逐条结果。
+        runTests: ({ specs: group, reportPath }: { specs: string[]; reportPath: string }) => {
+          const file = ledgerJsonlPath(reportPath);
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(
+            file,
+            group.map((spec) => JSON.stringify({ file: spec, status: 'passed' }) + '\n').join(''),
+          );
+          return { status: 1, tail: '[e2e 收尾] 1 个临时目录删不掉' };
+        },
+      },
+    });
+    expect(result.recorded).toEqual(specs);
+    expect(Object.keys(readLedger(root).specs).sort()).toEqual([...specs].sort());
+    expect(logs.join('\n')).not.toContain('读不到测试报告');
+    // 报告和逐条结果跑完就收掉，不留到下一轮。
+    expect(readdirSync(join(dir, '.cache')).filter((name) => name.startsWith('e2e-报告'))).toEqual(
+      [],
+    );
+  });
+
   it('JSON 报告用 OUTPUT_FILE 传完整路径，不塞进 OUTPUT_NAME', () => {
     const path = 'D:/x/.cache/e2e-报告.json';
     expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_FILE']).toBe(path);

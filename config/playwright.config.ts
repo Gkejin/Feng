@@ -1,10 +1,24 @@
 import { defineConfig } from '@playwright/test';
+import type { ReporterDescription } from '@playwright/test';
 
 // 每个 worker 起一个 Electron 实例；不设上限时 Playwright 按逻辑核数开，同一台机器上两套 e2e 并行就把处理器占满。
 // 默认 2 个 worker；要临时加压设 FENG_E2E_WORKERS。
 // 视觉基线绑时序：出现零星红点先把这个值降到 1，再查真实抖动。
 const DEFAULT_WORKERS = 2;
 const workers = Number(process.env['FENG_E2E_WORKERS'] ?? DEFAULT_WORKERS) || DEFAULT_WORKERS;
+
+// 台账跑把 JSON 报告的完整路径和逐条结果文件放进环境变量；没设就只打 line。
+const jsonReportPath = process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'];
+const ledgerJsonlPath = process.env['FENG_E2E_LEDGER_JSONL'];
+
+// reporter 只能从这里给：命令行传 --reporter 会整片替掉这个数组，json 和 outputFile 就没了。
+// 逐条 reporter 每个用例跑完同步追加一行，收尾报错、工作进程崩了也丢不了已跑完的结果，台账以它为准。
+function reporterOf(): ReporterDescription[] {
+  const list: ReporterDescription[] = [['line']];
+  if (jsonReportPath) list.push(['json', { outputFile: jsonReportPath }]);
+  if (ledgerJsonlPath) list.push(['../tests/e2e/helpers/ledger-reporter.mjs']);
+  return list;
+}
 
 export default defineConfig({
   testDir: '../tests/e2e',
@@ -40,9 +54,7 @@ export default defineConfig({
   // 报「does not provide an export named」。单跑永远绿，全量按 worker 分配时才红（2026-11-30 复现并确认）。
   build: { external: ['**/dist/**'] },
   // 台账跑把 JSON 报告的完整路径放进环境变量；写盘交给 reporter，收尾出错也不能让报告缺一份。
-  reporter: process.env['PLAYWRIGHT_JSON_OUTPUT_FILE']
-    ? [['line'], ['json', { outputFile: process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'] }]]
-    : 'line',
+  reporter: reporterOf(),
   globalSetup: '../tests/e2e/helpers/e2eGlobalSetup.mjs',
   globalTeardown: '../tests/e2e/helpers/e2eGlobalTeardown.mjs',
 });

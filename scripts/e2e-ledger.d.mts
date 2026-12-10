@@ -90,6 +90,15 @@ export function pending(
 ): string[];
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function jsonReportEnv(reportPath: string): Record<string, string>;
+export function ledgerJsonlPath(reportPath: string): string;
+export function ledgerReporterEnv(reportPath: string): Record<string, string>;
+export function resultsFromJsonl(text: string): Map<string, { failed: boolean; count: number }>;
+export function mergeResults(
+  jsonl: ReadonlyMap<string, { failed: boolean; count: number }>,
+  report: ReadonlyMap<string, { failed: boolean; count: number }>,
+): Map<string, { failed: boolean; count: number }>;
+export function playwrightArgs(specs: readonly string[]): string[];
+export function clearReports(reportPath: string): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
 export function summaryMarkdown(
   ledger: Ledger,
@@ -211,6 +220,8 @@ export interface E2eGroupResult {
   readonly tail: string;
   readonly report: string;
   readonly byFile: Map<string, { failed: boolean; count: number }>;
+  /** 结果从哪来的：'逐条'（JSONL，优先）/'JSON'（报告）/''（两处都没有）。 */
+  readonly source: string;
   readonly retried: boolean;
   readonly workersSeen: string[];
   readonly crashedSpecs?: string[];

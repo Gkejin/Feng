@@ -566,6 +566,64 @@ export function jsonReportEnv(reportPath) {
   };
 }
 
+/** 台账跑的逐条结果文件：和 JSON 报告同目录同前缀，后缀 .jsonl。 */
+export function ledgerJsonlPath(reportPath) {
+  const path = resolve(reportPath);
+  return path.endsWith('.json') ? `${path.slice(0, -5)}.jsonl` : `${path}.jsonl`;
+}
+
+/** 挂逐条 reporter 的环境变量：配置里设了它才加 tests/e2e/helpers/ledger-reporter.mjs。
+ * reporter 里 appendFileSync 写盘，正斜杠的盘符路径在 Windows 上照常认。
+ */
+export function ledgerReporterEnv(reportPath) {
+  return { FENG_E2E_LEDGER_JSONL: ledgerJsonlPath(reportPath).replaceAll('\\', '/') };
+}
+
+/** 逐条 JSONL 归成和 JSON 报告一样的 { failed, count }：每行是 { file, status }。
+ * 收尾报错、工作进程崩了都只丢没跑完的那些，跑完的一条不丢。
+ */
+export function resultsFromJsonl(text) {
+  const byFile = new Map();
+  for (const line of String(text ?? '').split('\n')) {
+    if (line.trim() === '') continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const file = String(entry?.file ?? '');
+    if (file === '') continue;
+    const status = String(entry?.status ?? '');
+    const prev = byFile.get(file) ?? { failed: false, count: 0 };
+    byFile.set(file, {
+      failed: prev.failed || (status !== 'passed' && status !== 'skipped'),
+      count: prev.count + 1,
+    });
+  }
+  return byFile;
+}
+
+/** 逐条结果和 JSON 报告合起来：同一个文件两处都有时以逐条为准（收尾出错也写全了）。 */
+export function mergeResults(jsonl, report) {
+  const merged = new Map(report);
+  for (const [file, got] of jsonl) merged.set(file, got);
+  return merged;
+}
+
+/** 台账起 Playwright 的命令行：reporter 全交给配置，命令行一个 --reporter 都不传——
+ * 命令行给了 --reporter 会整片替掉配置里的 reporter 数组，配置里的 json 和 outputFile 就没了。
+ */
+export function playwrightArgs(specs) {
+  return ['npx playwright test --config config/playwright.config.ts', ...specs];
+}
+
+/** 报告和逐条结果一起清，免得上一轮的残留被当成本轮。 */
+export function clearReports(reportPath) {
+  rmSync(reportPath, { force: true });
+  rmSync(ledgerJsonlPath(reportPath), { force: true });
+}
+
 /** 从 Playwright 的 JSON 报告里按测试文件归出过没过：文件里有一条失败或超时就算没过。 */
 export function resultsFromReport(report) {
   const byFile = new Map();
@@ -672,15 +730,26 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
     status: typeof outcome === 'number' ? outcome : (outcome.status ?? 1),
     tail: typeof outcome === 'number' ? '' : (outcome.tail ?? ''),
   });
-  const readReport = () => {
+  const readJsonl = () => {
     try {
-      const text = readFileSync(reportPath, 'utf8');
-      return { text, byFile: resultsFromReport(JSON.parse(text)) };
-    } catch (error) {
-      return { text: '', byFile: new Map(), error };
+      return resultsFromJsonl(readFileSync(ledgerJsonlPath(reportPath), 'utf8'));
+    } catch {
+      return new Map();
     }
   };
-  rmSync(reportPath, { force: true });
+  const readReport = () => {
+    const fromJsonl = readJsonl();
+    try {
+      const text = readFileSync(reportPath, 'utf8');
+      const byFile = mergeResults(fromJsonl, resultsFromReport(JSON.parse(text)));
+      return { text, byFile, source: fromJsonl.size > 0 ? '逐条' : 'JSON' };
+    } catch (error) {
+      // JSON 报告写不出来（收尾报错、工作进程崩了）时，逐条结果里跑完的那些照旧算数。
+      if (fromJsonl.size > 0) return { text: '', byFile: fromJsonl, source: '逐条' };
+      return { text: '', byFile: new Map(), error, source: '' };
+    }
+  };
+  clearReports(reportPath);
   const first = outcomeOf(run());
   let report = readReport();
   const retry = needsSingleWorkerRetry({
@@ -689,7 +758,14 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
     byFile: report.byFile,
     group: specs,
   });
-  if (!retry.retry) return { ...first, report: report.text, byFile: report.byFile, retried: false };
+  if (!retry.retry)
+    return {
+      ...first,
+      report: report.text,
+      byFile: report.byFile,
+      source: report.source,
+      retried: false,
+    };
   const crashed =
     retry.crashed.length > 0
       ? retry.crashed
@@ -706,7 +782,7 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
       lastLines(first.tail, 20),
   );
   log(label + '用 1 个工作进程重跑一次：' + specs.join(' '));
-  rmSync(reportPath, { force: true });
+  clearReports(reportPath);
   const second = outcomeOf(run(1));
   report = readReport();
   const stillMissing = specs.filter((spec) => {
@@ -733,6 +809,7 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
     tail: brokenAgain ? first.tail + '\n' + second.tail : second.tail,
     report: report.text,
     byFile: report.byFile,
+    source: report.source,
     retried: true,
     workersSeen: seenWorkers,
     crashedSpecs: crashed,
@@ -869,12 +946,16 @@ export async function runCopy({
     });
     const status = ran.status;
     const byFile = ran.byFile;
-    const reportMissing = ran.report === '';
+    // 报告和逐条结果都空才算读不到：逐条那条路在收尾报错时也留得住跑完的。
+    const reportMissing = byFile.size === 0;
     if (reportMissing) {
-      log(`第 ${index + 1} 组读不到测试报告，这组照旧留在待测`);
+      log(
+        `第 ${index + 1} 组读不到测试报告（Playwright 退出码 ${status}），这组照旧留在待测；最后 20 行输出：\n` +
+          lastLines(ran.tail, 20),
+      );
       exitCode = 1;
     }
-    rmSync(reportPath, { force: true });
+    clearReports(reportPath);
     const results = {};
     const at = new Date().toISOString();
     for (const spec of group) {
@@ -1347,26 +1428,21 @@ async function main() {
         runTests: ({ dir: target, specs, reportPath, workers }) => {
           // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
           // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
-          // 台账跑的 json reporter 和 outputFile 在配置里；命令行只传 line，避免同名 reporter 覆盖掉 outputFile。
+          // reporter 全在配置里（line + json + 逐条），命令行不传 --reporter：传了会整片替掉配置里的数组。
           // 工作进程崩过就单 worker 重跑，和主仓「跑」同一条兜底路。
           const env = {
             ...process.env,
             ...jsonReportEnv(reportPath),
+            ...ledgerReporterEnv(reportPath),
             ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
           };
-          const outcome = spawnSync(
-            [
-              'npx playwright test --config config/playwright.config.ts --reporter=line',
-              ...specs,
-            ].join(' '),
-            {
-              cwd: target,
-              stdio: ['ignore', 'pipe', 'pipe'],
-              shell: process.platform === 'win32',
-              windowsHide: true,
-              env,
-            },
-          );
+          const outcome = spawnSync(playwrightArgs(specs).join(' '), {
+            cwd: target,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            shell: process.platform === 'win32',
+            windowsHide: true,
+            env,
+          });
           const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
           process.stdout.write(tail);
           return { status: outcome.status ?? 1, tail };
@@ -1514,24 +1590,23 @@ async function main() {
       deps: {
         env: process.env,
         runTests: ({ specs, reportPath: path, workers }) => {
+          // reporter 全在配置里（line + json + 逐条），命令行不传 --reporter：传了会整片替掉配置里的数组。
+          // 输出先接住再打出来：读不到报告时要带出退出码和最后 20 行。
           const env = {
             ...process.env,
             ...jsonReportEnv(path),
+            ...ledgerReporterEnv(path),
             ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
           };
-          const outcome = spawnSync(
-            [
-              'npx playwright test --config config/playwright.config.ts --reporter=line',
-              ...specs,
-            ].join(' '),
-            {
-              cwd: root,
-              stdio: 'inherit',
-              shell: process.platform === 'win32',
-              env,
-            },
-          );
-          return { status: outcome.status ?? 1 };
+          const outcome = spawnSync(playwrightArgs(specs).join(' '), {
+            cwd: root,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            shell: process.platform === 'win32',
+            env,
+          });
+          const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
+          process.stdout.write(tail);
+          return { status: outcome.status ?? 1, tail };
         },
       },
       dir: root,
@@ -1541,8 +1616,13 @@ async function main() {
       log: console.log,
     });
     const byFile = run.byFile;
-    if (run.report === '') console.error('读不到这次的测试报告，账本不记；这套照旧留在待测');
-    rmSync(reportPath, { force: true });
+    if (byFile.size === 0) {
+      console.error(
+        `读不到这次的测试报告（Playwright 退出码 ${run.status}），账本不记；这些套照旧留在待测。最后 20 行输出：\n` +
+          lastLines(run.tail, 20),
+      );
+    }
+    clearReports(reportPath);
     const at = new Date().toISOString();
     const commit = commitOf(root);
     const results = {};
