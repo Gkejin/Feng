@@ -1063,7 +1063,35 @@ export default async function apply(ctx, resources) {
    * 新对话的第一条：勾了「新对话带上规则」就带规则文本，再带各小组共用便签、这个群的群记忆、这位成员的私有记忆，最后是任务正文。
    * 设置每次现读：第一次打开时「我的」是插件起来之后才接进设置的，读激活那一刻的就一直是空的。
    */
-  function composeFor({ groupId, memberId, taskText }) {
+  /**
+   * 派活起的成员会话带会话编号 sessionId（同一条会话只在头一件活带首条）；主助手对话和记忆页没有这一项。
+   * 这些会话只守所有会话都守的两节：通用记忆里有「## 所有会话」这一节才按二级标题切，只留「所有会话」「边界」；
+   * 没有这一节就整份照旧带，别的用户不受影响。
+   */
+  function isDispatchedSession(input) {
+    return isRecord(input) && str(input['sessionId']) !== '';
+  }
+
+  function rulesForFirstMessage(text, isMemberTask) {
+    const value = str(text);
+    if (!isMemberTask) return value;
+    // 只认恰好两个 # 的二级标题，正文里的 ### 三级不当分节边界。
+    const heading = /^##(?!#)[ \t]*([^\r\n]+?)[ \t]*$/gm;
+    const sections = [...value.matchAll(heading)];
+    if (!sections.some((section) => section[1].trim() === '所有会话')) return value;
+    const keep = new Set(['所有会话', '边界']);
+    return sections
+      .map((section, index) => ({
+        text: value.slice(section.index, sections[index + 1]?.index ?? value.length).trim(),
+        title: section[1].trim(),
+      }))
+      .filter((section) => keep.has(section.title))
+      .map((section) => section.text)
+      .join('\n\n');
+  }
+
+  function composeFor({ groupId, memberId, taskText, dispatched }) {
+    const memberTask = dispatched === true;
     const current = latestValues();
     const groupKey = memoryStorageGroupId('group', groupId, current);
     const memberKey = memoryStorageGroupId('member', groupId, current);
@@ -1106,17 +1134,19 @@ export default async function apply(ctx, resources) {
         rulesText = str(result);
       }
     }
+    // 派活成员会话只带所有会话都守的两节；没有「所有会话」节的整份照旧。parts 也报这份实际带的。
+    const rulesForMessage = rulesForFirstMessage(rulesText, memberTask);
     return {
       composition: composeFirstMessage({
         settings: current,
-        rulesText,
+        rulesText: rulesForMessage,
         rulesProblem,
         groupBlocks,
         memberBlocks,
         taskText,
       }),
       carried:
-        rulesText.trim() !== '' ||
+        rulesForMessage.trim() !== '' ||
         rulesProblem !== '' ||
         groupBlocks.length > 0 ||
         memberBlocks.length > 0,
@@ -1126,9 +1156,9 @@ export default async function apply(ctx, resources) {
           loaded: rulesLoaded,
           path: rulesPath,
           lines:
-            rulesText === ''
+            rulesForMessage === ''
               ? 0
-              : rulesText.replace(/(\r\n|\n|\r)$/, '').split(/\r\n|\n|\r/).length,
+              : rulesForMessage.replace(/(\r\n|\n|\r)$/, '').split(/\r\n|\n|\r/).length,
           problem: rulesProblem,
         },
         groupNotes: groupBlocks.map((block) => ({ id: str(block.id), label: str(block.label) })),
@@ -1156,8 +1186,22 @@ export default async function apply(ctx, resources) {
               groupId: str(record['groupId']),
               memberId: str(record['memberId']),
               taskText: str(record['taskText']),
+              dispatched: isDispatchedSession(record),
             });
             return result.carried ? result.composition : null;
+          },
+          /**
+           * 给派活侧报「下次新对话会带上」用的清单，按这条会话实际带的规则取节。
+           * 不传会话就是主助手对话的整份，跟记忆页看到的报告一致。
+           */
+          parts(input) {
+            const record = isRecord(input) ? input : {};
+            return composeFor({
+              groupId: str(record['groupId']),
+              memberId: str(record['memberId']),
+              taskText: '',
+              dispatched: isDispatchedSession(record),
+            }).parts;
           },
         })
       : null;

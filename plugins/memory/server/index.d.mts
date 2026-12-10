@@ -1,4 +1,4 @@
-/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用；新命令含 fileHistory / fileVersion / restoreFileVersion，撤回记录另有 kind: 'file' 的文件条目。 */
+/** M11 记忆插件服务端 apply 的最小声明，只供单测动态 import 使用；新命令含 fileHistory / fileVersion / restoreFileVersion，撤回记录另有 kind: 'file' 的文件条目。compose 服务带 sessionId 时按派活成员会话只取「所有会话」「边界」两节。 */
 export interface MemoryPluginContext {
   readonly [service: string]: unknown;
   /**
