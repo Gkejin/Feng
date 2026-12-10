@@ -108,5 +108,8 @@ export declare function createAcpDriver(
 
 export declare function defaultAgentArgs(): readonly string[];
 
+/** 派活起的会话号（m9-mcp-…、center-…）：只是派活编号，不是成员的旧会话，起会话不走续接。 */
+export declare function isDispatchNewSessionId(sessionId: unknown): boolean;
+
 /** 没指定工作目录的会话站在哪：数据文件夹，拿不到就是系统临时目录，绝不回落到 process.cwd()。 */
 export declare function defaultSessionCwd(dataDir?: unknown): string;

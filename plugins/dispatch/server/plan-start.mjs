@@ -595,6 +595,8 @@ export function createPlanStart(shared) {
     shared.worktrees.checkpointBeforePrompt(config);
     shared.emitAcp('start', {
       sessionId: config.sessionId,
+      // 派活刚起的会话，会话号是派活的编号，不是成员的旧会话：直接新建，别先 load/resume 卡住。
+      createNewSession: true,
       memberId,
       allowSubSessions: config.allowSubSessions === true,
       logFile,

@@ -120,7 +120,12 @@ export default async function apply(ctx, resources, options = {}) {
     return handleTrafficCommand(record);
   });
   return async () => {
-    stopFailedStart?.();
+    // 不同宿主给的 ctx.on 返回值不一样：有的是函数，有的是带 dispose 的句柄，两种都要释放。
+    if (typeof stopFailedStart === 'function') {
+      stopFailedStart();
+    } else {
+      stopFailedStart?.dispose?.();
+    }
     failedStarts.clear();
     await driver.dispose();
   };

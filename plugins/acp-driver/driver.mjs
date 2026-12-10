@@ -16,6 +16,8 @@ import {
 import { createTrafficRecorder } from './traffic.mjs';
 
 const ACP_COMMAND_EVENT = 'acp/command';
+/** 派活起新会话时带 true：会话号只是派活的编号，不是成员的旧会话，不能走续接。 */
+const NEW_SESSION_FLAG = 'createNewSession';
 
 const MEMBER_UPDATE_EVENT = 'member/update';
 const MEMBER_ATTENTION_EVENT = 'member/attention';
@@ -109,6 +111,27 @@ function sessionCwdIn(dataDir, sessionId) {
 
 function asRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : {};
+}
+
+/**
+ * 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。
+ * 应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。
+ * 群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。
+ */
+export function isDispatchNewSessionId(sessionId) {
+  return (
+    typeof sessionId === 'string' &&
+    (sessionId.startsWith('m9-mcp-') || sessionId.startsWith('center-'))
+  );
+}
+
+/** 命令是否要接着成员的旧会话：显式新会话标志和派活编号都不算续接。 */
+function shouldResumeSession(payload) {
+  if (payload?.[NEW_SESSION_FLAG] === true) return false;
+  const requested =
+    typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
+  if (requested === null) return false;
+  return !isDispatchNewSessionId(requested);
 }
 
 function configOverridesFrom(value) {
@@ -1802,9 +1825,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
       if (payload[REPLAY] !== true) queueWhilePaused({ ...payload, memberId });
       return null;
     }
-    const requestedSessionId =
-      typeof payload?.sessionId === 'string' && payload.sessionId !== '' ? payload.sessionId : null;
-    const sessionId = requestedSessionId ?? `${memberId}@未命名`;
+    const hasSessionId = typeof payload?.sessionId === 'string' && payload.sessionId !== '';
+    const requestedSessionId = shouldResumeSession(payload) ? payload.sessionId : null;
+    // 派活新会话仍用派活的编号当对外会话号，只是不拿它去 members 续接；
+    // 驱动重启后这个编号已经不在 sessions 里，真续接仍走老路。
+    const sessionId = hasSessionId ? payload.sessionId : `${memberId}@未命名`;
     sessionOwner.set(sessionId, memberId);
     // 同一会话快速连发两次启动：不覆盖正在起的那一个，等它出结果，不另起进程。
     const inFlight = starting.get(sessionId);
@@ -2068,7 +2093,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
       }
       const createdRecord = asRecord(created);
       session.acpSessionId = String(createdRecord['sessionId'] ?? session.acpSessionId);
-      session.sessionId = requestedSessionId ?? session.acpSessionId;
+      // 派活新会话虽然不续接，对外仍用派活给的编号，派活和界面才找得到这条会话。
+      session.sessionId = hasSessionId ? sessionId : session.acpSessionId;
       // 成员没给会话号时，对外真正用的是它自己报的号；这里补齐归属，稍后只带会话号的命令才判得准。
       sessionOwner.set(session.sessionId, memberId);
       if (Array.isArray(createdRecord['configOptions'])) {
