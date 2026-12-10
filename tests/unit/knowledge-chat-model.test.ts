@@ -166,6 +166,11 @@ describe('资料库主力模型的思考块与错因', () => {
       expect(result.mode).toBe('索引加对话模型扩词重排');
       expect(result.passages.some((passage) => passage.text.includes('独有的词甲'))).toBe(true);
       expect(result.note).toBeUndefined();
+      expect(h.calls.length).toBeGreaterThan(0);
+      for (const requestBody of h.calls) {
+        const parsed = JSON.parse(requestBody) as { max_tokens: number };
+        expect(parsed.max_tokens).toBe(4096);
+      }
     } finally {
       h.dispose();
     }
@@ -195,6 +200,30 @@ describe('资料库主力模型的思考块与错因', () => {
       expect(last['modelError']).toContain('回话里没有文字');
       expect(String(last['modelError'])).toContain('thinking');
       expect(String(last['modelError'])).toContain('想了半天没说');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('只有思考且 stop_reason=max_tokens 时错因写明令牌用完', async () => {
+    const exhausted = {
+      content: [{ type: 'thinking', thinking: '想了半天还没写出正文' }],
+      stop_reason: 'max_tokens',
+    };
+    const fetchImpl: FetchImpl = () =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve(exhausted) });
+    const h = setup(fetchImpl);
+    try {
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '独有的词甲',
+        limit: 1,
+      });
+      expect(result.mode).toBe('字面与标题索引');
+      const lines = (await import('node:fs')).readFileSync(h.logFile, 'utf8').trim().split('\n');
+      const last = JSON.parse(lines[lines.length - 1]!) as Record<string, unknown>;
+      expect(String(last['modelError'])).toContain('思考用完了令牌上限');
     } finally {
       h.dispose();
     }

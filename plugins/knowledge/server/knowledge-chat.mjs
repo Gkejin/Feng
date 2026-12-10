@@ -11,7 +11,7 @@ import {
 } from '@feng/contracts';
 
 /** 一次扩词、挑段或问答最多等这么久，超时就退回字面结果。 */
-export const CHAT_TIMEOUT_MS = 15_000;
+export const CHAT_TIMEOUT_MS = 30_000;
 /** 扩词和挑段给的候选关键词条数。 */
 export const EXPAND_MIN = 3;
 export const EXPAND_MAX = 6;
@@ -121,7 +121,7 @@ export function chatRequest(target, instructions, userText) {
       },
       body: JSON.stringify({
         model: target.model,
-        max_tokens: 1024,
+        max_tokens: 4096,
         system: instructions,
         messages: [{ role: 'user', content: userText }],
       }),
@@ -135,7 +135,7 @@ export function chatRequest(target, instructions, userText) {
     },
     body: JSON.stringify({
       model: target.model,
-      max_tokens: 1024,
+      max_tokens: 4096,
       messages: [
         { role: 'system', content: instructions },
         { role: 'user', content: userText },
@@ -247,6 +247,11 @@ async function callChat(target, instructions, userText, options = {}) {
     const body = await response.json();
     const reply = chatTextFrom(body);
     if (reply !== null) return scrub(reply);
+    // 上游把令牌全花在思考上、还没出正文就截断时，写明是令牌用完，不再只说「没有文字」。
+    const stop = text(body?.['stop_reason']) || text(body?.['finish_reason']);
+    if (stop === 'max_tokens') {
+      return 报告失败('思考用完了令牌上限（回话里没有文字，stop_reason=max_tokens）');
+    }
     const types = chatBlockTypes(body);
     const raw = scrub(JSON.stringify(body));
     return 报告失败(

@@ -59,7 +59,7 @@ const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
 const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
 /** 知识库主力对话模型一次请求最多等这么久；超时就退回字面结果。 */
-const KNOWLEDGE_CHAT_TIMEOUT_MS = 15_000;
+const KNOWLEDGE_CHAT_TIMEOUT_MS = 30_000;
 /** 搜索等在途建库的上限：等不到照读老库，在途那次继续在后台跑，不拖住搜索。 */
 const KNOWLEDGE_INDEX_WAIT_MS = 10_000;
 /** 在途建库的最长寿命：超过这么久还没落地就放掉，下次搜索重新建。 */
