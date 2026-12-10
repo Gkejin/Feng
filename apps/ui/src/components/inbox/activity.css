@@ -418,24 +418,65 @@
      滚到底时最后一条消息露在提示条上面；scroll-padding 让「滚到这条」也停在提示条上面。 */
   padding-bottom: var(--notice-stack-space);
   scroll-padding-bottom: var(--notice-stack-space);
+  /* 两边都留滚动条的位置：内容多到出滚动条时正文不往左挪，和输入框（同样两边留位）对齐。 */
+  scrollbar-gutter: stable both-edges;
+}
+
+/* 字号随窗口分档放大（design-manual 02 2.9）：1440 起大一档，1920 起再大一档。
+   整行和输入框都按这个字号算 em，所以行宽（--reading-measure）换算出的字数不变、正文列跟着变宽。 */
+@media (min-width: 1440px) {
+  .col-center {
+    --text-flow: var(--text-lg);
+  }
+}
+
+@media (min-width: 1920px) {
+  .col-center {
+    --text-flow: var(--text-xl);
+  }
 }
 
 .col-center .flow > * {
   max-width: calc(var(--reading-measure) + 160px);
   margin-inline: auto;
+  font-size: var(--text-flow);
 }
 
+.col-center .flow .entry-text,
+.col-center .composer-field {
+  font-size: var(--text-flow);
+}
+
+/* 输入框和消息同一套栅格：整个输入框区铺满中栏（左右内边距、两边滚动条位都和消息流一样），
+   里面一条和消息整行同宽、同中线的轨道（阅读宽度 + 160）；框子和提示让出名字槽 64 + 间距 16，
+   落在正文那一栏、最宽阅读宽度。窄窗、宽窗、出不出滚动条，都和正文同一条左右边线。 */
 .col-center .composer {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(var(--reading-measure) + 2 * var(--space-8));
-  margin-inline: auto;
-  /* chat.css 里输入框左边留一格对着名字栏，那样输入框会比正文往右偏；中栏里不留，和正文同宽同中线。 */
-  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--text-flow);
+  grid-template-columns: minmax(0, calc(var(--reading-measure) + 160px));
+  justify-content: center;
+  /* 输入框里的弹出层都走门户，不会被裁。 */
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable both-edges;
 }
 
 .col-center .composer > * {
   grid-column: 1;
+  max-width: var(--reading-measure);
+  margin-left: var(--entry-fold-indent);
+}
+
+/* 表格单元格里不把一个英文词拆成两行（正文那层是 overflow-wrap: anywhere）；放不下时表格整块横向滚。 */
+.col-center .flow .md :is(th, td) {
+  overflow-wrap: normal;
+}
+
+/* 「展开全文」和正文同一条左边线：去掉链接按钮自己的左右内边距，不跟着整行撑开。 */
+.col-center .flow .link-btn.entry-fold {
+  align-self: flex-start;
+  padding-inline: 0;
 }
 
 /*

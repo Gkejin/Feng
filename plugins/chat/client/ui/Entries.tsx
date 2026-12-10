@@ -65,7 +65,12 @@ function Foldable({ text, markdown }: { readonly text: string; readonly markdown
   const long = shouldFold(text);
   return (
     <>
-      <div className={'entry-text' + (long && !open ? ' is-folded' : '')} data-kind="message">
+      <div
+        className={
+          'entry-text' + (markdown ? '' : ' is-plain') + (long && !open ? ' is-folded' : '')
+        }
+        data-kind="message"
+      >
         {markdown ? <Markdown source={text} /> : text}
       </div>
       {long && (

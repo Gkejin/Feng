@@ -199,9 +199,11 @@ function updateNoticeSpace(stack: HTMLElement): void {
 function placeStack(stack: HTMLElement): void {
   const composer = document.querySelector('.col-center .composer');
   const composerRect = rectOf(composer);
+  // 横向对齐输入框的框子（它和正文同一栏、同一条左右边线）；量不到框子才按整个中栏居中。
   const placement = noticePlacement(
     composerRect,
-    rectOf(document.querySelector('.col-center')),
+    rectOf(document.querySelector('.col-center .composer-box')) ??
+      rectOf(document.querySelector('.col-center')),
     window.innerHeight,
     composer !== null && composerRect !== null && composerVisible(composer, composerRect, stack),
   );

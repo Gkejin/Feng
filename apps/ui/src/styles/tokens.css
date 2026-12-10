@@ -36,6 +36,9 @@
   --reading-leading: 1.7;
   /* 默认行宽 680 像素 ÷ 15 ≈ 每行最多 45 字；阅读设置里改了由 reading.ts 覆盖。 */
   --reading-measure: calc(680em / 15);
+  /* 对话阅读区的正文字号：窄窗用正文档，宽窗分档放大（activity.css 按窗口宽改写）；
+     行宽按 em 算，字号放大时每行字数不变、正文列跟着变宽。 */
+  --text-flow: var(--text-base);
   --reading-focus: 0;
   --leading-reading: var(--reading-leading);
   --text-reading: calc(var(--text-root) * var(--reading-scale));

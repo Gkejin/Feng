@@ -30,12 +30,25 @@ describe('对话流居中限宽', () => {
     expect(rule).toContain('margin-inline: auto');
   });
 
-  it('输入框和正文同宽同中线：去掉左边对着名字栏的那一格', () => {
+  it('输入框和正文共用左右边：和整行同宽同中线的轨道，框子让出名字槽落在正文那一栏', () => {
     const rule = block('.col-center .composer');
-    expect(rule).toContain('max-width: calc(var(--reading-measure) + 2 * var(--space-8))');
-    expect(rule).toContain('grid-template-columns: minmax(0, 1fr)');
-    expect(rule).toContain('margin-inline: auto');
-    expect(block('.col-center .composer > *')).toContain('grid-column: 1');
+    expect(rule).toContain(
+      'grid-template-columns: minmax(0, calc(var(--reading-measure) + 160px))',
+    );
+    expect(rule).toContain('justify-content: center');
+    // 两边和消息流一样留出滚动条位，出不出滚动条都对得上
+    expect(rule).toContain('scrollbar-gutter: stable both-edges');
+    expect(block('.col-center .flow')).toContain('scrollbar-gutter: stable both-edges');
+    const inner = block('.col-center .composer > *');
+    expect(inner).toContain('max-width: var(--reading-measure)');
+    expect(inner).toContain('margin-left: var(--entry-fold-indent)');
+  });
+
+  it('整行和输入框按同一档字号算行宽，字号随窗口分档放大', () => {
+    expect(block('.col-center .flow > *')).toContain('font-size: var(--text-flow)');
+    expect(block('.col-center .composer')).toContain('font-size: var(--text-flow)');
+    expect(css).toContain('@media (min-width: 1440px)');
+    expect(css).toContain('@media (min-width: 1920px)');
   });
 
   it('表格和代码块以正文为中心对称放宽，不伸出主区', () => {
@@ -89,9 +102,15 @@ describe('行宽只认设置里的值', () => {
     }
   });
 
-  it('提示条最宽和正文一样', () => {
-    expect(read('apps/ui/src/styles/workspace.css')).toContain(
-      'max-width: min(var(--reading-measure), calc(100% - 32px));',
+  it('提示条和正文、输入框共用左右边：栈按输入框框子量位置，每条撑满这一栏', () => {
+    const workspace = read('apps/ui/src/styles/workspace.css');
+    const start = workspace.indexOf(".notice-stack[data-anchor='composer'] > .app-notice {");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const rule = workspace.slice(start, workspace.indexOf('}', start));
+    expect(rule).toContain('width: 100%');
+    expect(rule).toContain('max-width: 100%');
+    expect(read('apps/ui/src/components/status/NoticeStack.tsx')).toContain(
+      "rectOf(document.querySelector('.col-center .composer-box'))",
     );
   });
 });
