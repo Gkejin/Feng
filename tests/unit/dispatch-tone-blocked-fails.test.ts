@@ -166,10 +166,10 @@ describe('派活没发出去时当场记失败并通知等这件的人', () => {
       op: 'dispatch',
       taskId,
       sessionId: 's-duty',
-      memberId: 'feng',
+      memberId: 'antigravity',
       title: '整理旧日志',
       text: '把旧日志归档到一处',
-      duty: { feng: false },
+      duty: { antigravity: false },
     });
 
     const state = latestDispatchState(harness.events);
@@ -178,8 +178,8 @@ describe('派活没发出去时当场记失败并通知等这件的人', () => {
 
     const notice = notices(harness.events).find((item) => item.kind === 'duty_blocked');
     expect(notice?.taskId).toBe(taskId);
-    expect(notice?.message).toContain('不在岗');
-    expect(notice?.message).toContain('装好');
+    expect(notice?.message).toContain('Antigravity 命令行（agy）不在岗（命令行没装或没登录）');
+    expect(notice?.message).toContain('装好命令行');
     expect(startedSessions(harness.events)).not.toContain('s-duty');
   });
 

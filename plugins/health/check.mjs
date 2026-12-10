@@ -48,17 +48,19 @@ const HEALTH_TARGETS = {
   },
   antigravity: {
     command: 'agy',
-    // 只按 PATH 找文件；版本、登录、额度在 Antigravity 自己的窗口里看。
+    displayLabel: 'Antigravity 命令行（agy）',
+    // 只按 PATH 找文件；桌面版不在体检范围，版本、登录、额度在 Antigravity 自己的窗口里看。
     versionUncheckable: true,
     versionDetail: '没法查：版本要在 Antigravity 自己的窗口里看',
     installFix: '按官方命令行安装页装好后重开风：https://antigravity.google/docs/cli/acp',
     installPage: 'https://antigravity.google/docs/cli/acp',
     loginDetail: '没法查：登录在 Antigravity 自己的窗口里看',
     quotaDetail: '没法查：额度在 Antigravity 自己的窗口里看',
-    installedLine: 'Antigravity 装了；登录和额度在它自己的窗口里看',
+    installedLine: 'Antigravity 命令行（agy）装了；登录和额度在 Antigravity 桌面版窗口里看',
   },
   codex: {
     command: 'codex',
+    displayLabel: 'Codex 命令行（codex）',
     versionArgv: ['codex', '--version'],
     // 未核实：素材里没找到 codex --version 的官方出处，跑不通只记「查不了」。
     versionUnverified: true,
@@ -678,17 +680,25 @@ function cannotWork() {
   return '现在用不了它';
 }
 
+/** 体检行里显示的成员名：命令行工具和同名桌面软件分开，没单独指定时沿用注册表 label。 */
+function memberHealthLabel(target, fallbackLabel) {
+  return typeof target.displayLabel === 'string' && target.displayLabel !== ''
+    ? target.displayLabel
+    : fallbackLabel;
+}
+
 /** 规格「句子写法」：一句话说清现在什么情况、所以能不能干活；名字在前，不写「名：状态」。 */
 function memberLine(id, target, label, installed, version, login) {
+  const gap = /[\u4e00-\u9fff）]$/u.test(label) ? '' : ' ';
   if (installed.status === STATUS_PROBLEM) return `这台电脑上还没装 ${label}，装完就能一起干活`;
-  if (installed.status !== STATUS_OK) return `${label} 装没装这次没法查`;
-  if (version.timedOut || login.timedOut) return `${label} 这次没查完，重新检查试试`;
+  if (installed.status !== STATUS_OK) return `${label}${gap}装没装这次没法查`;
+  if (version.timedOut || login.timedOut) return `${label}${gap}这次没查完，重新检查试试`;
   if (target.builtin === true && typeof target.installedLine === 'string')
     return target.installedLine;
-  if (version.status === STATUS_PROBLEM) return `${label} 装了，但跑不起来，${cannotWork()}`;
-  if (login.status === STATUS_PROBLEM) return `${label} 装了，但还没登录，${cannotWork()}`;
-  if (login.status === STATUS_OK) return `${label} 装了，也登录了，能接活`;
-  return `${label} 装了；登没登录要在它自己的窗口里看`;
+  if (version.status === STATUS_PROBLEM) return `${label}${gap}装了，但跑不起来，${cannotWork()}`;
+  if (login.status === STATUS_PROBLEM) return `${label}${gap}装了，但还没登录，${cannotWork()}`;
+  if (login.status === STATUS_OK) return `${label}${gap}装了，也登录了，能接活`;
+  return `${label}${gap}装了；登没登录要在它自己的窗口里看`;
 }
 
 /**
@@ -726,16 +736,17 @@ async function checkMember(member, target, dependencies) {
       : login.status === STATUS_UNKNOWN
         ? [installed, version]
         : [installed, version, login];
-  const row = buildRow(member.id, member.label, [installed, version, login, quota], counted);
+  const label = memberHealthLabel(target, member.label);
+  const row = buildRow(member.id, label, [installed, version, login, quota], counted);
   if (member.id !== 'antigravity') {
-    return { ...row, line: memberLine(member.id, target, member.label, installed, version, login) };
+    return { ...row, line: memberLine(member.id, target, label, installed, version, login) };
   }
   const line =
     installed.status === STATUS_OK
       ? target.installedLine
       : installed.status === STATUS_PROBLEM
-        ? '这台电脑上还没装 Antigravity，装完就能一起干活'
-        : 'Antigravity 装没装这次没法查';
+        ? '这台电脑上还没装 Antigravity 命令行（agy），装好命令行就能一起干活；桌面版另算'
+        : `${label}装没装这次没法查`;
   return { ...row, line };
 }
 

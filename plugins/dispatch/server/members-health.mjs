@@ -347,12 +347,29 @@ export function createMembersHealth(shared) {
     timer.unref?.();
     magpieRetryTimer = timer;
   }
+  const CLI_HEALTH_LABELS = {
+    codex: 'Codex 命令行（codex）',
+    antigravity: 'Antigravity 命令行（agy）',
+    'antigravity-claude': 'Antigravity 命令行（Claude 池，agy）',
+  };
   /** 成员显示名：注册表登记的名字优先；风、Marvis 没登记时也叫得出名字。 */
   function memberLabel(memberId) {
     const label = shared.registry()?.get?.(memberId)?.label;
     if (typeof label === 'string' && label !== '') return label;
     if (memberId === FENG_MEMBER_ID) return FENG_LABEL;
     return memberId === 'marvis' ? 'Marvis' : String(memberId ?? '');
+  }
+  /** 体检和在不在岗提示里用的成员名：把命令行和同名桌面软件分开，不改注册表原 label。 */
+  function memberHealthLabel(memberId) {
+    if (typeof memberId === 'string' && Object.hasOwn(CLI_HEALTH_LABELS, memberId)) {
+      return CLI_HEALTH_LABELS[memberId];
+    }
+    const label = memberLabel(memberId);
+    if (memberId === FENG_MEMBER_ID || memberId === 'marvis' || memberId === 'claude') {
+      return label;
+    }
+    if (label === '' || label.includes('命令行')) return label;
+    return shared.registry()?.get?.(memberId) !== undefined ? `${label}的命令行` : label;
   }
 
   function hasRunningSessionFor(memberId) {
@@ -513,8 +530,9 @@ export function createMembersHealth(shared) {
     magpieAddressFor,
     magpieDown,
     scheduleMagpieRetry,
-    // 成员：叫法、在跑数、名额快照与空着原因。
+    // 成员：叫法、体检命令行名、在跑数、名额快照与空着原因。
     memberLabel,
+    memberHealthLabel,
     hasRunningSessionFor,
     runningCountsByMember,
     memberCapacity,

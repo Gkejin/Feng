@@ -587,7 +587,7 @@ export const TOOLS = [
   {
     name: 'butler_health_check',
     title: '跑体检',
-    description: '把风的体检跑一遍：每个成员装没装、登没登录、能不能干活，结果逐条给。',
+    description: '把风的体检跑一遍：每个成员的命令行装没装、登没登录、能不能干活，结果逐条给。',
     inputSchema: { type: 'object', properties: {} },
   },
   {

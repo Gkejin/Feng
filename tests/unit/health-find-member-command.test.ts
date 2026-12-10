@@ -102,8 +102,11 @@ describe('体检预热的成员命令清单', () => {
     const report = await runHealthCheck(dependencies);
 
     const antigravity = rowOf(report, 'antigravity');
+    expect(antigravity.label).toBe('Antigravity 命令行（agy）');
     expect(installedStatus(antigravity)).toBe(STATUS_OK);
-    expect(antigravity.line).toBe('Antigravity 装了；登录和额度在它自己的窗口里看');
+    expect(antigravity.line).toBe(
+      'Antigravity 命令行（agy）装了；登录和额度在 Antigravity 桌面版窗口里看',
+    );
 
     // Git 是预热清单里额外补的，同样要在缓存里，这一行也判成已装。
     expect(installedStatus(rowOf(report, 'git'))).toBe(STATUS_OK);

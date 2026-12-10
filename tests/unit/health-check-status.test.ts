@@ -101,8 +101,9 @@ describe('登录检查：先认未登录文案，再按退出码分类', () => {
     expect(login.status).toBe(STATUS_PROBLEM);
     expect(login.detail).toBe('还没登录');
     expect(login.fix).toContain('codex login');
+    expect(row.label).toBe('Codex 命令行（codex）');
     expect(row.status).toBe(STATUS_PROBLEM);
-    expect(row.line).toBe('Codex 装了，但还没登录，现在用不了它');
+    expect(row.line).toBe('Codex 命令行（codex）装了，但还没登录，现在用不了它');
   });
 
   it('未登录文案写在标准输出、退出码为 0 时同样记「没登录」', async () => {

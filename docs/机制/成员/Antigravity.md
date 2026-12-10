@@ -81,8 +81,8 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 
 | 情况 | 怎么处理 | 用户看到什么 | 文件:行 |
 | --- | --- | --- | --- |
-| 正常 | agy acp 正常拉起 ACP 会话；体检只按 PATH 找到 agy 判装没装 | 体检行「Antigravity 装了；登录和额度在它自己的窗口里看」 | `plugins/health/check.mjs:56`、`:613-620` |
-| 没装 | 体检 installed 记「有问题」，行文案「这台电脑上还没装 Antigravity，装完就能一起干活」；派活点名它时 spawn 失败抛错 | 成员页看怎么装（installFix 指向官方安装页）；任务中心那件记失败 | `plugins/health/check.mjs:613-620`；`plugins/acp-driver/driver.mjs:1727-1739` |
+| 正常 | agy acp 正常拉起 ACP 会话；体检只按 PATH 找到 agy 判命令行装没装 | 体检行「Antigravity 命令行（agy）装了；登录和额度在 Antigravity 桌面版窗口里看」 | `plugins/health/check.mjs:59`、`:741-750` |
+| 没装 | 体检 installed 记「有问题」，行文案「这台电脑上还没装 Antigravity 命令行（agy），装好命令行就能一起干活；桌面版另算」；派活点名它时 spawn 失败抛错 | 成员页看怎么装（installFix 指向官方安装页）；任务中心那件记失败 | `plugins/health/check.mjs:741-750`；`plugins/acp-driver/driver.mjs:1727-1739` |
 | 额度拿不到 | 体检额度行恒报「查不了」（`target.quotaDetail`），且不参与定行状态（counted 只剩 installed/version/login） | 设置里额度行显示「查不了：额度在 Antigravity 自己的窗口里看」 | `plugins/health/check.mjs:47-57`、`:610-611` |
 | 会话中途进程退出 | 会话标记为失效，再命中就报「成员进程已退出，会话已失效」并打 `sessionUnavailable` | 派活把卡放回队列重排 | `plugins/acp-driver/driver.mjs:1611-1616`、`:1159` |
 | 点名池并发满 / 休息 / 不在岗 | 排进 `deferredDispatches`，每拍重试；分别发 concurrency / rest / duty 通知 | 任务中心显示排队原因 | `plugins/dispatch/server/index.mjs:2277-2321` |
@@ -91,18 +91,18 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 
 ## 边界
 
-- 只按 PATH 找 `agy` 判装没装，不跑版本、登录、额度命令（`plugins/health/check.mjs:47-57`）——官方没给命令行查法，不编。
+- 只按 PATH 找 `agy` 判命令行装没装，桌面版不在体检范围；不跑版本、登录、额度命令（`plugins/health/check.mjs:49-60`）——官方没给命令行查法，不编。
 - 不碰 agy 的登录与设置：启动只传 `agy acp` 加会话配置，两池的默认模型都只经 ACP 会话覆盖下发（`plugins/member-registry/registry.mjs:219-220`、`:223`、`:231`）；账号摘要只读 `app_storage.json` 的一个字段（`plugins/dispatch/quota-account.mjs:35-39`）。
 - 两池不共享并发名额：各自一个编号、各自一个 limit（`plugins/member-registry/registry.mjs:212`；`plugins/dispatch/server/index.mjs:2267-2272`）。
 - 只删 `workspace` 正好等于本次会话文件夹的记录，用户自己平时开项目留下的对话一概不碰（`plugins/member-antigravity/history.mjs:46-62`、`:90-96`）。
-- `antigravity-claude` 不参与体检、不在设置成员列表、派活规则也不点名它（`plugins/health/check.mjs:47`；`apps/ui/src/components/settings/member-registry.ts:40`；`plugins/dispatch-rules/server/index.mjs:147` 只列 antigravity）；它只能被派活点名用到，头像按前缀认成 Antigravity（`apps/ui/src/host/kit/member-icons.ts:12-13`）。
+- 两个池共用一个命令行（`agy`）；`antigravity-claude` 不参与体检、不在设置成员列表、派活规则也不点名它（`plugins/health/check.mjs:49`；`apps/ui/src/components/settings/member-registry.ts:60`；`plugins/dispatch-rules/server/index.mjs:147` 只列 antigravity）；它只能被派活点名用到，头像按前缀认成 Antigravity（`apps/ui/src/host/kit/member-icons.ts:12-13`）。
 
 ## 怎么验
 
 - 单测：`npx vitest run --config config/vitest.config.ts tests/unit/member-registry.test.ts tests/unit/dispatch-member-quota.test.ts tests/unit/dispatch-rules-server.test.ts tests/unit/member-icons.test.ts --coverage=false`
 - 契约：`npx vitest run --config config/vitest.config.ts packages/contracts/src/dispatch-quota.test.ts packages/contracts/src/error-guidance.test.ts --coverage=false`
 - 端到端：`npx playwright test --config config/playwright.config.ts tests/e2e/s34-member-registry.spec.ts`
-- 手查：设置页成员区看 Antigravity 行是「装了；登录和额度在它自己的窗口里看」；群里分别点名 `antigravity` 和 `antigravity-claude` 各起一次会话，确认两条会话独立排队、互不挤占名额；把 `<数据文件夹>/会话/<编号>` 删掉，确认 `<家目录>/.gemini/antigravity-cli` 里该会话的 `conversations/<编号>.db` 和 `brain/<编号>` 被删、用户自己项目的记录还在。
+- 手查：设置页成员区看 Antigravity 行是「Antigravity 命令行（agy）装了；登录和额度在 Antigravity 桌面版窗口里看」；群里分别点名 `antigravity` 和 `antigravity-claude` 各起一次会话，确认两条会话独立排队、互不挤占名额；把 `<数据文件夹>/会话/<编号>` 删掉，确认 `<家目录>/.gemini/antigravity-cli` 里该会话的 `conversations/<编号>.db` 和 `brain/<编号>` 被删、用户自己项目的记录还在。
 
 ## 已知问题和改进候选
 

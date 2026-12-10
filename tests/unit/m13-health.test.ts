@@ -298,10 +298,11 @@ describe('M13 体检插件', () => {
     const loginB = itemOf(rowB, 'login');
     expect(loginB.status).toBe(STATUS_PROBLEM);
     expect(loginB.fix).toContain('codex login');
+    expect(rowB.label).toBe('Codex 命令行（codex）');
     expect(rowB.status).toBe(STATUS_PROBLEM);
-    expect(rowB.line).toBe('Codex 装了，但还没登录，现在用不了它');
+    expect(rowB.line).toBe('Codex 命令行（codex）装了，但还没登录，现在用不了它');
     expect(rowB.fix).toContain('codex login');
-    expect(rowOf(reportA, 'codex').line).toBe('Codex 装了，也登录了，能接活');
+    expect(rowOf(reportA, 'codex').line).toBe('Codex 命令行（codex）装了，也登录了，能接活');
     // 额度查不了是常态，写着「能接活」的行要是正常，不能拖成查不了
     expect(rowOf(reportA, 'codex').status).toBe(STATUS_OK);
   });
@@ -592,7 +593,8 @@ describe('S36 后端补齐', () => {
     expect(itemOf(row, 'login').status).toBe(STATUS_UNKNOWN);
     expect(itemOf(row, 'login').detail).toContain('在 Antigravity 自己的窗口里看');
     expect(itemOf(row, 'quota').detail).toContain('在 Antigravity 自己的窗口里看');
-    expect(row.line).toBe('Antigravity 装了；登录和额度在它自己的窗口里看');
+    expect(row.label).toBe('Antigravity 命令行（agy）');
+    expect(row.line).toBe('Antigravity 命令行（agy）装了；登录和额度在 Antigravity 桌面版窗口里看');
     expect(harness.calls.some((call) => call.argv[0] === 'agy')).toBe(false);
   });
 
@@ -609,7 +611,10 @@ describe('S36 后端补齐', () => {
     const row = rowOf(report, 'antigravity');
     expect(itemOf(row, 'installed').status).toBe(STATUS_PROBLEM);
     expect(row.fix).toContain('https://antigravity.google/docs/cli/acp');
-    expect(row.line).toContain('还没装 Antigravity');
+    expect(row.label).toBe('Antigravity 命令行（agy）');
+    expect(row.line).toBe(
+      '这台电脑上还没装 Antigravity 命令行（agy），装好命令行就能一起干活；桌面版另算',
+    );
     expect(harness.calls.some((call) => call.argv[0] === 'agy')).toBe(false);
   });
 

@@ -488,7 +488,7 @@ export function createRunCommands(shared) {
         memberId: plannedMemberId,
         ruleId: rulePlan === null ? '' : rulePlan.ruleId,
         kind: 'duty_blocked',
-        reason: `${shared.membersHealth.memberLabel(plannedMemberId)}不在岗（体检说没装或没登录），这件先排着没起会话：把它装好、或用 task_edit 换人派`,
+        reason: `${shared.membersHealth.memberHealthLabel(plannedMemberId)}不在岗（命令行没装或没登录），这件先排着没起会话：装好命令行或用 task_edit 换人派`,
         queued: true,
       });
     }
