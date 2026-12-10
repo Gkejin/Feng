@@ -997,14 +997,19 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
 
 test('S34g：两个应用实例同时启动都能连上基座', async () => {
   test.setTimeout(180_000);
-  const launched = await Promise.all([launchApp(), launchApp()]);
+  // 一个起不来时另一个照样关掉：allSettled 等两个都有结果，再逐个关起成功的那个。
+  const settled = await Promise.allSettled([launchApp(), launchApp()]);
+  const launched = settled.flatMap((item) => (item.status === 'fulfilled' ? [item.value] : []));
   try {
+    for (const item of settled) {
+      if (item.status === 'rejected') throw item.reason;
+    }
     for (const { page } of launched) {
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     }
   } finally {
     for (const { electronApp } of launched) {
-      await electronApp.close();
+      await electronApp.close().catch(() => undefined);
     }
   }
 });
