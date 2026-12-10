@@ -99,10 +99,16 @@ export default async function apply(ctx, resources, options = {}) {
   }
 
   // 起会话当场失败的那条会话：派活已把任务放回队里，后面排队的 prompt 不许再拉起一条进程空转。
+  // 只认两类明确信号：派活放回时发来的 mark-failed-start（专门原因 cannot_start），
+  // 以及驱动自己播报的「ACP 命令失败」——标题写明是命令失败，不是暂停/叫停那条 aborted。
+  // 暂停、全部暂停、用户叫停发的都是「成员已暂停 / 已停下」的 aborted，绝不记，
+  // 否则恢复后排队的 prompt 会被当成空转丢掉（e3f4136 就是拿裸 aborted 误记才吞了话）。
   const failedStarts = new Set();
   const stopFailedStart = ctx.on('member/attention', (payload) => {
     const record = isRecord(payload) ? payload : {};
-    if (record['reason'] !== 'aborted') return;
+    // 派活已用 mark-failed-start 明说，这里只兜住不是派活管的会话（比如群里直接发的 start）。
+    if (record['reason'] !== 'aborted' || record['title'] !== 'ACP 命令失败') return;
+    if (record['memberId'] === 'antigravity') return;
     const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
     if (sessionId !== '') failedStarts.add(sessionId);
   });
@@ -110,12 +116,17 @@ export default async function apply(ctx, resources, options = {}) {
   // 基座和壳都从这个事件发命令，改名要两头一起改。
   driver.apply(ACP_COMMAND_EVENT, (payload) => {
     const record = isRecord(payload) ? payload : {};
-    if (record['op'] === 'start') {
-      const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
-      failedStarts.delete(sessionId);
-    } else if (record['op'] === 'prompt') {
-      const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
-      if (failedStarts.has(sessionId)) return true;
+    const op = record['op'];
+    const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
+    if (op === 'mark-failed-start') {
+      // 派活放回队里时带专门原因发来的：这条会话没起来，记下它挡住后续 prompt，不进 ACP 命令队列。
+      if (sessionId !== '' && record['reason'] === 'cannot_start') failedStarts.add(sessionId);
+      return true;
+    }
+    if (op === 'start') {
+      if (sessionId !== '') failedStarts.delete(sessionId);
+    } else if (op === 'prompt' && failedStarts.has(sessionId)) {
+      return true;
     }
     return handleTrafficCommand(record);
   });

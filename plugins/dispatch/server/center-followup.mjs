@@ -174,6 +174,9 @@ export function createCenterFollowup(shared) {
       message: `派给 ${memberId} 的会话 ${sessionId} 没起来，放回队里：${reason}`,
     });
     shared.emitAcp('kill-parent', { sessionId, memberId });
+    // 派活已把任务放回队里：发一条带专门原因的命令，让 acp-driver 只挡这条会话后续排队的 prompt。
+    // 不复用 member/attention 的 aborted——暂停/叫停也是 aborted，复用会把恢复后的话吞掉。
+    shared.emitAcp('mark-failed-start', { sessionId, memberId, reason: 'cannot_start' });
     if (mirror !== undefined) {
       shared.centerMirror.delete(sessionId);
       // 派活方也告诉一声：这件没起来、已经放回队里，别让它以为派出去了在等。
