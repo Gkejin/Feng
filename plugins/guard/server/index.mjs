@@ -16,6 +16,33 @@ function str(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
 }
 
+function settingValues(settings) {
+  if (isRecord(settings) && isRecord(settings.values)) {
+    return settings.values;
+  }
+  if (typeof settings?.all === 'function') {
+    const view = settings.all();
+    if (isRecord(view) && isRecord(view.values)) {
+      return view.values;
+    }
+  }
+  return isRecord(settings) ? settings : {};
+}
+
+/** 每次拦动作前现读设置；读不到按开着算，宁可多拦。 */
+function securityModeOn(ctx) {
+  try {
+    const settings = ctx?.['settings:service'];
+    const value =
+      typeof settings?.get === 'function'
+        ? settings.get('security.mode')
+        : settingValues(settings)['security.mode'];
+    return value !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 let seq = 0;
 function nextHitId() {
   seq += 1;
@@ -87,7 +114,7 @@ export default async function apply(ctx) {
 
   ctx.effect(() => {
     const stopUpdate = ctx.on(MEMBER_UPDATE_EVENT, (payload) => {
-      if (!state.enabled) {
+      if (!state.enabled || !securityModeOn(ctx)) {
         return;
       }
       const action = parseMemberUpdate(payload);

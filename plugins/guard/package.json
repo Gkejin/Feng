@@ -11,7 +11,9 @@
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],
-    "requires": [],
+    "requires": [
+      "settings:service"
+    ],
     "slots": [],
     "permissions": []
   },
