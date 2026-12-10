@@ -188,10 +188,10 @@
     },
     "tests/e2e/m19-schedules.spec.ts": {
       "result": "过",
-      "ownFingerprint": "63ec21185c8aad4c",
-      "coreFingerprint": "4a792610eea6ee19",
-      "at": "2026-12-10T08:53:07.382Z",
-      "commit": "262ad75f5ea4"
+      "ownFingerprint": "200787686cbcb63e",
+      "coreFingerprint": "66a710cbe3c9fd97",
+      "at": "2026-12-10T10:46:47.922Z",
+      "commit": "2ada27287df5"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
@@ -516,10 +516,10 @@
     },
     "tests/e2e/schedule-center.spec.ts": {
       "result": "过",
-      "ownFingerprint": "34baf2fdecbd5a9a",
-      "coreFingerprint": "72d351aba2fa5a6b",
-      "at": "2026-12-10T09:36:10.809Z",
-      "commit": "04229101a402"
+      "ownFingerprint": "1d6a45beb563d41b",
+      "coreFingerprint": "66a710cbe3c9fd97",
+      "at": "2026-12-10T10:37:38.555Z",
+      "commit": "2ada27287df5"
     },
     "tests/e2e/screenshots.spec.ts": {
       "result": "过",
