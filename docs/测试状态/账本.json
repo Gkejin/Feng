@@ -617,11 +617,11 @@
       "commit": "650e1b094c4a"
     },
     "tests/e2e/settings.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "0288ee05ae60ad0d",
-      "coreFingerprint": "2c1f13eb3379bc91",
-      "at": "2026-12-10T18:13:58.073Z",
-      "commit": "650e1b094c4a"
+      "result": "过",
+      "ownFingerprint": "1a4f56a14cd00a59",
+      "coreFingerprint": "a6e9bef5f54a7819",
+      "at": "2026-12-10T21:20:32.805Z",
+      "commit": "26a3e44a2867"
     },
     "tests/e2e/single-instance.spec.ts": {
       "result": "过",
