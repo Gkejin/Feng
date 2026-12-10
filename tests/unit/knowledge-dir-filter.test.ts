@@ -16,6 +16,17 @@ const userDirOf = searchModule['userDirOf'] as (
   path: string,
   wanted: string,
 ) => string;
+const filterKnowledgePassages = searchModule['filterKnowledgePassages'] as (
+  passages: Record<string, unknown>[],
+  filters: Record<string, unknown>,
+) => Record<string, unknown>[];
+const mcpUrl = new URL('../../plugins/knowledge/server/knowledge-mcp.mjs', import.meta.url).href;
+const { handleKnowledgeMcp } = (await import(mcpUrl)) as unknown as {
+  handleKnowledgeMcp: (
+    command: Record<string, unknown>,
+    deps: Record<string, unknown>,
+  ) => Promise<{ passages: { dir: string; file: string }[] }>;
+};
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities.ts';
 import { 建立索引 } from '../../apps/知识库/src/索引.ts';
 
@@ -34,7 +45,9 @@ function 临时目录(): string {
 }
 
 interface 服务 {
-  mcp(command: Record<string, unknown>): Promise<{ passages: { file: string; text: string }[] }>;
+  mcp(
+    command: Record<string, unknown>,
+  ): Promise<{ passages: { file: string; text: string; dir?: string }[] }>;
 }
 
 /** 起真索引：docs/代码结构 作为独立范围，库里「相对目录」只记插件，用户 dir 却带 docs/代码结构。 */
@@ -143,7 +156,23 @@ describe('资料库带筛选的搜索', () => {
       const 用时 = Date.now() - 起;
       expect(结果.passages.length).toBeGreaterThan(0);
       expect(结果.passages.some((p) => 正斜杠(p.file).includes('/docs/代码结构/插件/'))).toBe(true);
+      // docs 范围根的命中 dir 是范围根内相对路径，不带宿主上层路径。
+      expect(结果.passages.find((p) => 正斜杠(p.file).includes('/docs/代码结构/插件/'))?.dir).toBe(
+        '插件',
+      );
       expect(用时).toBeLessThan(2_000);
+      const 带仓库前缀 = await host.服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '看门狗',
+        dir: 'docs/代码结构',
+        limit: 5,
+      });
+      const 文档命中 = 带仓库前缀.passages.find((p) =>
+        正斜杠(p.file).includes('/docs/代码结构/插件/'),
+      );
+      // 带 docs 前缀时命中 dir 是仓库内相对路径，不是宿主上层路径也不是空串。
+      expect(文档命中?.dir).toBe('docs/代码结构/插件');
     } finally {
       host.停止();
     }
@@ -227,5 +256,70 @@ describe('目录写法归一化', () => {
   it('大小写不同的锚点路径一样能命中', () => {
     const 大写锚点 = knowledgeDirAnchorsOf([['D:', '示例', '我的'].join(gap)]);
     expect(userDirOf(大写锚点, 文件, '项目/风/方案/派活')).toBe('项目/风/方案/派活');
+  });
+
+  it('锚点不往上爬：dir 填风或数据这类上层目录名不整库命中', () => {
+    const 锚点 = knowledgeDirAnchorsOf(范围根);
+    expect(锚点).not.toContain(['D:', '示例'].join(gap).split(gap).join('/'));
+    expect(锚点).not.toContain('D:');
+    for (const wanted of ['风', '数据']) {
+      const dir = userDirOf(锚点, 文件, wanted);
+      expect(dir).not.toBe('');
+      expect(dir).not.toBe(wanted);
+      expect(filterKnowledgePassages([{ dir, path: 文件 }], { dir: wanted })).toEqual([]);
+    }
+  });
+
+  it('MCP 不拿单个目录重算覆盖检索按全部范围根算好的 dir', async () => {
+    const result = await handleKnowledgeMcp(
+      { op: 'search', question: '看门狗', dir: '项目/风/方案/派活' },
+      {
+        directory: () => Promise.resolve(根),
+        graph: () => Promise.resolve({ nodes: [], links: [] }),
+        search: () =>
+          Promise.resolve({
+            passages: [
+              {
+                path: 文件,
+                dir: '项目/风/方案/派活',
+                title: '任务中心',
+                heading: '看门狗',
+                text: '看门狗只报警不擅杀。',
+              },
+            ],
+            semantic: { state: 'off' },
+          }),
+      },
+    );
+    expect(result.passages[0]?.dir).toBe('项目/风/方案/派活');
+    expect(正斜杠(result.passages[0]?.file ?? '')).toBe('项目/风/方案/派活/任务中心.md');
+  });
+
+  it('仓库根口径：记忆仓库自己就是根，docs 只还原到仓库根和 docs，不往上爬', () => {
+    const 记忆 = ['D:', '工作库', 'Ai项目', '风', '数据', '我的'].join(gap);
+    const 仓库 = ['D:', '工作库', 'Ai项目', '开源项目', 'Feng'].join(gap);
+    const 锚点 = knowledgeDirAnchorsOf([
+      记忆,
+      join(仓库, 'docs', '代码结构'),
+      join(仓库, 'docs', '机制'),
+    ]).map(正斜杠);
+    expect(锚点).toContain(正斜杠(记忆));
+    expect(锚点).toContain(正斜杠(仓库));
+    expect(锚点).toContain(正斜杠(仓库) + '/docs');
+    // 「风」「数据」「工作库」这些上层目录都不是锚点。
+    expect(锚点).not.toContain(正斜杠(['D:', '工作库', 'Ai项目', '风'].join(gap)));
+    expect(锚点).not.toContain(正斜杠(['D:', '工作库', 'Ai项目', '风', '数据'].join(gap)));
+    const 记忆笔记 = join(记忆, '记忆', '规则', '某条.md');
+    const 经验笔记 = join(记忆, '经验', '工具', '某条.md');
+    const 文档笔记 = join(仓库, 'docs', '机制', '派活', '某条.md');
+    // 记忆、经验、docs/机制 这些目录照旧命中。
+    expect(userDirOf(锚点, 记忆笔记, '记忆')).toBe('记忆/规则');
+    expect(userDirOf(锚点, 经验笔记, '经验')).toBe('经验/工具');
+    expect(userDirOf(锚点, 文档笔记, 'docs/机制')).toBe('docs/机制/派活');
+    expect(userDirOf(锚点, 文档笔记, '机制')).toBe('机制/派活');
+    for (const wanted of ['风', '数据', '工作库']) {
+      const dir = userDirOf(锚点, 记忆笔记, wanted);
+      expect(filterKnowledgePassages([{ dir, path: 记忆笔记 }], { dir: wanted })).toEqual([]);
+    }
   });
 });

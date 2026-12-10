@@ -26,22 +26,34 @@ function inside(root, candidate) {
 function portable(path) {
   return path.split(sep).join('/');
 }
+
 /**
- * 目录锚点：每个索引范围根以及它的各级父目录。用户给的 dir 是相对这些顶层锚点说的，
- * 不是相对范围根（docs/代码结构 范围里只记「插件」，用户却写 docs/代码结构）。
- * 长的先试，先匹配到最贴切的那一层。
+ * 目录锚点：只收各范围根和它所在的仓库根，不往上爬十层父目录。
+ * 仓库根按风的目录约定还原：docs/代码结构、docs/机制、docs/测试状态 三份文档范围往上只到
+ * 仓库根的 docs 一层就停；记忆仓库（…/数据/我的）自己就是仓库根，不再往上还原上层路径，
+ * 否则「风」「数据」这类上层目录名会成锚点，dir 填它们就整库命中。
+ * 插件服务端不许直接引 node:fs 探测 .git，这里按约定还原，不起 git 进程；调用方有真实
+ * 仓库根时经 repoRootList 显式传入（优先采用）。同一范围根下同名目录（我的/插件 与
+ * docs/代码结构/插件）按锚点长度从长到短试，先匹配最贴切的一层；要不要带仓库前缀由
+ * 用户给的 dir 决定，不额外改字。
  */
-export function knowledgeDirAnchorsOf(rootList) {
+export function knowledgeDirAnchorsOf(rootList, repoRootList = []) {
   const set = new Set();
   for (const root of Array.isArray(rootList) ? rootList : []) {
     if (typeof root !== 'string' || root === '') continue;
-    let abs = resolve(root);
-    set.add(portable(abs));
-    for (let up = 0; up < 10; up += 1) {
-      const parent = dirname(abs);
-      if (parent === abs) break;
-      abs = parent;
-      set.add(portable(abs));
+    const abs = portable(resolve(root)).replace(/\/+$/u, '');
+    set.add(abs);
+    // 文档范围在仓库根的 docs/ 下：仓库根和 docs 目录都收作锚点，找到这层就停，不再往上。
+    const docs = /^(.*)\/docs\/(代码结构|机制|测试状态)$/iu.exec(abs);
+    if (docs?.[1]) {
+      set.add(docs[1]);
+      set.add(docs[1] + '/docs');
+    }
+    // 记忆仓库自己就是仓库根：不按 /数据/我的 裁上层，避免「风」「数据」成锚点。
+  }
+  for (const root of Array.isArray(repoRootList) ? repoRootList : []) {
+    if (typeof root === 'string' && root !== '') {
+      set.add(portable(resolve(root)).replace(/\/+$/u, ''));
     }
   }
   return [...set].sort((a, b) => b.length - a.length);
