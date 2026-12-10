@@ -329,8 +329,8 @@
 
 .slip-edit-hint {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -422,8 +422,8 @@ button.board-item:hover {
 
 .board-empty {
   padding: var(--space-3) var(--space-1);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -459,14 +459,20 @@ button.board-item:hover {
 
 .slip-field-optional,
 .slip-field-note {
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-weight: 400;
   color: var(--c-fg-muted);
 }
 
 .slip-field-note {
   margin: 0;
+}
+
+/* 「（可不答）」是标签，留最小档；说明那行要读，用小号正文。 */
+.slip-field-optional {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
 }
 
 .slip-options {
@@ -514,8 +520,8 @@ button.board-item:hover {
 }
 
 .slip-option-note {
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-muted);
 }
 
