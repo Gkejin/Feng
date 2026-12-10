@@ -514,11 +514,11 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/schedule-center.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "7c228b88af837902",
-      "coreFingerprint": "4a792610eea6ee19",
-      "at": "2026-12-10T08:54:38.999Z",
-      "commit": "262ad75f5ea4"
+      "result": "过",
+      "ownFingerprint": "34baf2fdecbd5a9a",
+      "coreFingerprint": "72d351aba2fa5a6b",
+      "at": "2026-12-10T09:36:10.809Z",
+      "commit": "04229101a402"
     },
     "tests/e2e/screenshots.spec.ts": {
       "result": "过",
