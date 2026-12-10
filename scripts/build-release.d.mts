@@ -16,3 +16,12 @@ export declare function checkChangelogEntry(
 export declare function removeDebugLogs(dir: string): string[];
 
 export declare function releaseDirArgOf(root: string, buildDir?: string): string[];
+
+export interface ElectronBuildOptions {
+  readonly dir: boolean;
+  readonly x64: boolean;
+  readonly projectDir: string;
+  readonly config: { readonly directories: { readonly output: string } };
+}
+
+export declare function electronBuildOptionsOf(dir: string): ElectronBuildOptions;

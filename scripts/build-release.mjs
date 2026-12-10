@@ -43,8 +43,6 @@ const requestedCommit = at > 0 ? (process.argv[at + 1] ?? '') : '';
 if (at > 0 && requestedCommit === '') throw new Error('--提交 后面要跟提交号');
 /** 只建/切出包目录并装依赖，不编译不出包：给验收用。 */
 const prepareOnly = process.argv.includes('--只备出包目录');
-const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const version = rootManifest.version;
 // 新出的文件头一次运行会被本机安全软件扫描（2026-12-09 实测头一次 113 秒、第二次 1.8 秒），90 秒不够。
 const SMOKE_TIMEOUT_MS = 300_000;
 const BUSY_RETRY_TIMES = 3;
@@ -107,6 +105,20 @@ function step(title) {
 export function releaseDirArgOf(root, buildDir) {
   if (buildDir === undefined || buildDir === root) return [];
   return ['--清单位置', join(root, '发布')];
+}
+
+/**
+ * electron-builder 的选项：projectDir 指到出包目录，electron 本体、node_modules 和各应用 dist 都从
+ * 出包目录取；只给 directories.output 的话 builder 默认按主仓打，和出包目录编出来的产物对不上（t1984）。
+ * 单独导出纯函数，单测直接断言传出去的选项。
+ */
+export function electronBuildOptionsOf(dir) {
+  return {
+    dir: true,
+    x64: true,
+    projectDir: dir,
+    config: { directories: { output: join(dir, 'dist') } },
+  };
 }
 
 /** 编译、检查、打包都在出包目录里跑；dir 是工作树，不是主仓。 */
@@ -300,9 +312,9 @@ export function removeDebugLogs(dir) {
   return removed;
 }
 
-/** 包里不能带本机的私人路径：仓库位置、用户目录。查 asar 外的文本文件和 asar 里的文本文件。 */
-function assertNoPrivatePaths(unpackedDir) {
-  const needles = [root, homedir()]
+/** 包里不能带本机的私人路径：出包目录位置、用户目录。查 asar 外的文本文件和 asar 里的文本文件。 */
+function assertNoPrivatePaths(unpackedDir, sourceDir) {
+  const needles = [sourceDir, homedir()]
     .flatMap((path) => [path, path.replaceAll('\\', '/'), path.replaceAll('\\', '\\\\')])
     .filter((needle) => needle.length > 3)
     .map((needle) => needle.toLowerCase());
@@ -451,6 +463,9 @@ async function main() {
       },
     });
     const dir = prepared.dir;
+    // 版本、产品名都按出包目录那份 package.json 读：主仓没提交的改动和出包期间的提交都不进包。
+    const buildManifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    const version = buildManifest.version;
     const unpacked = unpackedDirOf(dir);
     step(
       '出包目录就绪：' +
@@ -500,14 +515,12 @@ async function main() {
     await withAgentCoreBuilt(dir, async () => {
       const builderRequire = createRequire(import.meta.url);
       const { build } = builderRequire('electron-builder');
-      await withBusyRetry(() =>
-        build({ dir: true, x64: true, config: { directories: { output: join(dir, 'dist') } } }),
-      );
+      await withBusyRetry(() => build(electronBuildOptionsOf(dir)));
     });
     step('打包后清理：删掉 electron 带进来的 debug.log');
     const removedDebugLogs = removeDebugLogs(unpacked);
     if (removedDebugLogs.length > 0) console.log(`  删掉 ${removedDebugLogs.length} 个 debug.log`);
-    const mainExe = join(unpacked, `${rootManifest.build.productName}.exe`);
+    const mainExe = join(unpacked, `${buildManifest.build.productName}.exe`);
 
     // electron-builder 出完程序、出包后核对之前再拍一次：前端会话在出包途中新建或改源码时，
     // 包里会混着改了一半的代码，出包后核对看着像缺文件，真原因是源码变了，这一包作废。
@@ -546,7 +559,7 @@ async function main() {
 
     step('打包验收：没有数据文件夹、没有私人路径、出好的程序能起');
     if (existsSync(join(unpacked, '数据'))) throw new Error('程序文件夹里有「数据」，不能进包');
-    assertNoPrivatePaths(unpacked);
+    assertNoPrivatePaths(unpacked, dir);
     await smokeStart(mainExe);
 
     if (testBuild) {

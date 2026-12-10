@@ -14,6 +14,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 interface BuildReleaseModule {
   releaseDirArgOf: (root: string, publishDir?: string) => string[];
+  electronBuildOptionsOf: (dir: string) => {
+    dir: boolean;
+    x64: boolean;
+    projectDir: string;
+    config: { directories: { output: string } };
+  };
 }
 
 interface BuildDirModule {
@@ -41,7 +47,9 @@ interface BuildDirModule {
 const scriptUrl = new URL('../../scripts/build-dir.mjs', import.meta.url).href;
 const { buildDirOf, ensureBuildDir, versionInfoOf } = (await import(scriptUrl)) as BuildDirModule;
 const releaseScriptUrl = new URL('../../scripts/build-release.mjs', import.meta.url).href;
-const { releaseDirArgOf } = (await import(releaseScriptUrl)) as BuildReleaseModule;
+const { releaseDirArgOf, electronBuildOptionsOf } = (await import(
+  releaseScriptUrl
+)) as BuildReleaseModule;
 
 const temps: string[] = [];
 afterEach(() => {
@@ -147,6 +155,15 @@ describe('出包目录按提交建工作树、独立装依赖', () => {
     const publishDir = join(root, '发布');
     expect(releaseDirArgOf(root, publishDir)).toEqual(['--清单位置', publishDir]);
     expect(releaseDirArgOf(root)).toEqual([]);
+  });
+
+  it('electron-builder 的 projectDir 指向出包目录，输出也落在出包目录的 dist', () => {
+    const buildDir = join(tmpdir(), 'Feng-build');
+    const options = electronBuildOptionsOf(buildDir);
+    expect(options.projectDir).toBe(buildDir);
+    expect(options.config.directories.output).toBe(join(buildDir, 'dist'));
+    expect(options.dir).toBe(true);
+    expect(options.x64).toBe(true);
   });
 
   it('版本文件按实际提交写 12 位，dirty 只看出包目录', () => {
