@@ -62,6 +62,28 @@ export function widthBesideDrawer(left: number, width: number, drawer: BoxRect |
   return Math.max(0, Math.floor(drawer.left - left));
 }
 
+/**
+ * 左右两边的抽屉都让开（窄档左栏、中窄档右栏都是浮出来的抽屉）：左边收到左抽屉右边缘，
+ * 右边收到右抽屉左边缘。没开的抽屉给 null。返回让开后的左边和宽度，宽度不会小于 0。
+ */
+export function spanBesideDrawers(
+  left: number,
+  width: number,
+  drawers: { readonly left: BoxRect | null; readonly right: BoxRect | null },
+): { readonly left: number; readonly width: number } {
+  let start = left;
+  let span = width;
+  const leftDrawer = drawers.left;
+  if (leftDrawer !== null && leftDrawer.width > 0 && leftDrawer.height > 0) {
+    const edge = Math.ceil(leftDrawer.left + leftDrawer.width);
+    if (edge > start) {
+      span = Math.max(0, span - (edge - start));
+      start = edge;
+    }
+  }
+  return { left: start, width: widthBesideDrawer(start, span, drawers.right) };
+}
+
 function overlaps(a: BoxRect, b: BoxRect): boolean {
   return (
     a.left < b.left + b.width &&

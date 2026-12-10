@@ -810,6 +810,8 @@
   position: static;
   transform: none;
   pointer-events: auto;
+  /* 进栈后按栈宽算：抽屉开着栈被收窄时，条也跟着收，不从两边伸出去（和审批汇总条一样两边各留 space-4） */
+  max-width: min(480px, calc(100% - 2 * var(--space-4)));
 }
 
 /* 栈贴着输入框区时左边和宽度就是输入框框子的（NoticeStack 量出来写在行内样式上），

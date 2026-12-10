@@ -5,7 +5,7 @@ import {
   liftAboveObstacles,
   MODAL_OVERLAY_SELECTOR,
   noticePlacement,
-  widthBesideDrawer,
+  spanBesideDrawers,
   type BoxRect,
 } from './notice-placement';
 
@@ -152,11 +152,11 @@ function composerVisible(composer: Element, rect: BoxRect, stack: Element): bool
 }
 
 /**
- * 开着的右栏抽屉的框：中档、窄档的右栏是固定定位、从右边滑出来的抽屉；宽档右栏是普通一栏、
- * 抽屉关着时右栏藏起来，这两种都返回 null。
+ * 开着的抽屉的框：中档、窄档的右栏和窄档的左栏是固定定位、从边上滑出来的抽屉；宽档的栏是普通一栏、
+ * 抽屉关着时那栏藏起来，这两种都返回 null。
  */
-function openDrawerRect(): BoxRect | null {
-  const drawer = document.querySelector('.col-right');
+function openDrawerRect(selector: '.col-left' | '.col-right'): BoxRect | null {
+  const drawer = document.querySelector(selector);
   if (drawer === null) return null;
   const style = getComputedStyle(drawer);
   if (style.position !== 'fixed' || style.visibility === 'hidden') return null;
@@ -242,19 +242,21 @@ function placeStack(stack: HTMLElement): void {
     window.innerHeight,
     composer !== null && composerRect !== null && composerVisible(composer, composerRect, stack),
   );
-  const drawer = openDrawerRect();
+  const drawers = { left: openDrawerRect('.col-left'), right: openDrawerRect('.col-right') };
   stack.style.removeProperty('bottom');
   if (placement === null) {
-    stack.style.removeProperty('left');
     stack.style.removeProperty('width');
-    // 退回整窗居中时，抽屉开着就只在抽屉左边那块里居中。
-    if (drawer === null) stack.style.removeProperty('right');
-    else stack.style.right = `${Math.max(0, Math.ceil(window.innerWidth - drawer.left))}px`;
+    // 退回整窗居中时，抽屉开着就只在抽屉以外那块里居中。
+    if (drawers.left === null) stack.style.removeProperty('left');
+    else stack.style.left = `${Math.ceil(drawers.left.left + drawers.left.width)}px`;
+    if (drawers.right === null) stack.style.removeProperty('right');
+    else stack.style.right = `${Math.max(0, Math.ceil(window.innerWidth - drawers.right.left))}px`;
     stack.removeAttribute('data-anchor');
   } else {
-    stack.style.left = `${placement.left}px`;
+    const span = spanBesideDrawers(placement.left, placement.width, drawers);
+    stack.style.left = `${span.left}px`;
     stack.style.right = 'auto';
-    stack.style.width = `${widthBesideDrawer(placement.left, placement.width, drawer)}px`;
+    stack.style.width = `${span.width}px`;
     stack.style.bottom = `${placement.bottom}px`;
     stack.setAttribute('data-anchor', 'composer');
   }
@@ -308,7 +310,7 @@ export function NoticeStack() {
     // 弹窗经门户挂在 body 下：开关弹窗时 body 的直接子元素会增减，关上那一刻当场重摆。
     const portals = new MutationObserver(schedule);
     portals.observe(document.body, { childList: true });
-    // 右栏抽屉开关（.app 的 data-drawer、窄档的 data-tab）和滑动结束时重摆：栈的右边跟着抽屉让开、关上恢复。
+    // 抽屉开关（.app 的 data-drawer、窄档的 data-tab）和滑动结束时重摆：栈的两边跟着左右抽屉让开、关上恢复。
     const drawerState = new MutationObserver(() => {
       if (stack.childElementCount > 0) schedule();
     });
@@ -321,7 +323,11 @@ export function NoticeStack() {
     }
     const onDrawerSlid = (event: TransitionEvent): void => {
       const target = event.target;
-      if (target instanceof Element && target.matches('.col-right') && stack.childElementCount > 0)
+      if (
+        target instanceof Element &&
+        target.matches('.col-left, .col-right') &&
+        stack.childElementCount > 0
+      )
         schedule();
     };
     document.addEventListener('transitionend', onDrawerSlid, true);
