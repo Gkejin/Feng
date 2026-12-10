@@ -18,6 +18,12 @@
   color: var(--c-fg-subtle);
 }
 
+/* 提示是要读的话用小号正文；快捷键那行是图注，留最小档。 */
+.tc-compose-hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 .tc-compose-field {
   display: flex;
   flex-direction: column;

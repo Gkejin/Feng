@@ -44,8 +44,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--space-2);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -60,8 +60,8 @@
 
 .tc-note {
   margin: var(--space-1) var(--space-1) 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-muted);
 }
 
@@ -230,8 +230,8 @@
 .tc-why,
 .tc-idle {
   margin: var(--space-2) var(--space-1) 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -298,8 +298,8 @@
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-3) var(--space-1) 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -315,8 +315,8 @@
   align-items: flex-start;
   gap: var(--space-2);
   margin: var(--space-2) var(--space-1) 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 

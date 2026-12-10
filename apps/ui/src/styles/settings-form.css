@@ -66,15 +66,15 @@
 .settings-field-description {
   margin: var(--space-1) 0 0;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-field-error {
   margin: var(--space-1) 0 0;
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-field-control {
@@ -276,13 +276,13 @@
 .settings-field-startup {
   margin: var(--space-1) 0 0;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-file-problem {
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
 }
 
 /* 组底「高级」：收起时只占一行，和各行左对齐。 */

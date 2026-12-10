@@ -357,7 +357,7 @@
   border-radius: var(--radius-sm);
   background: var(--c-info-soft);
   color: var(--c-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -372,7 +372,7 @@
 .settings-member-remove-confirm p {
   margin: 0;
   color: var(--c-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -387,7 +387,7 @@
 .settings-member-install-help {
   margin: var(--space-1) 0 0;
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -411,7 +411,7 @@
 .settings-member-limit-warning {
   margin: 0;
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -463,7 +463,7 @@
 .settings-member-candidate small {
   margin-top: var(--space-1);
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -471,14 +471,14 @@
   margin: 0;
   padding: var(--space-2);
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
 .settings-member-save-error {
   /* 排在成员说明下面，和说明同样上留 4px */
   margin: var(--space-1) 0 0;
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -597,8 +597,8 @@
   gap: var(--space-1);
   margin: var(--space-1) 0 0;
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-modified-toggle {
@@ -632,8 +632,8 @@
   border-radius: var(--radius-md);
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-restore-bar {
@@ -666,8 +666,8 @@
 .settings-danger-note {
   margin: var(--space-1) 0 var(--space-3);
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* 平时描边，悬停才换实心：危险按钮不抢眼，真要按时看得清 */
@@ -755,8 +755,8 @@
 .settings-quiet-error {
   display: block;
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* S13 通知：三段选择、试发按钮与底部提示条。 */
@@ -818,16 +818,16 @@
 
 .settings-notify-result {
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-notify-warning {
   flex: 1 1 100%;
   margin: 0;
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .settings-try-toast {
@@ -882,7 +882,7 @@
 .settings-plugin-confirm p {
   margin: 0;
   color: var(--c-fg);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
 }
 
@@ -944,8 +944,8 @@
   margin: var(--space-1) 0 0;
   padding: 0;
   list-style: none;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-danger-fg);
 }
 
@@ -1139,8 +1139,8 @@
   display: block;
   margin-top: var(--space-1);
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   overflow-wrap: anywhere;
 }
 
