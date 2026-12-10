@@ -266,7 +266,6 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     const layout = await notice.evaluate((bar) => {
       const text = bar.querySelector('.app-notice-text')!;
       const button = bar.querySelector('button')!;
-      const barStyle = getComputedStyle(bar);
       const textStyle = getComputedStyle(text);
       const bodyRect = text.getBoundingClientRect();
       const buttonRect = button.getBoundingClientRect();
@@ -286,8 +285,9 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
         wordBreak: textStyle.wordBreak,
         overflowWrap: textStyle.overflowWrap,
         lineBreak: textStyle.lineBreak,
-        position: barStyle.position,
-        maxWidth: barStyle.maxWidth,
+        // 提示条进了提示条栈（NoticeStack）后自己不再固定定位，由栈固定在状态栏或输入框区上方。
+        position: getComputedStyle(bar.closest('.notice-stack') ?? bar).position,
+        width: bar.getBoundingClientRect().width,
         keeps,
       };
     });
@@ -304,7 +304,8 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     expect(layout.overflowWrap).toBe('normal');
     expect(layout.lineBreak).toBe('strict');
     expect(layout.position).toBe('fixed');
-    expect(layout.maxWidth).toBe('480px');
+    // 宽度上限 480px（贴输入框区时还不超过中栏宽减 32）。
+    expect(layout.width).toBeLessThanOrEqual(480);
     // 「1 分钟」「1 条」整体不拆行：包住它们的元素只占一行。
     expect(layout.keeps.find((keep) => keep.text.includes('分钟'))?.lines).toBe(1);
     expect(layout.keeps.find((keep) => keep.text.includes('条'))?.lines).toBe(1);

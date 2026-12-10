@@ -331,16 +331,16 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m9-member-pause-shots.spec.ts": {
-      "result": "没过",
-      "fingerprint": "8f5701820ccc6897",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "6b67122927696a4c",
+      "at": "2026-12-10T03:25:30.918Z",
+      "commit": "864c92ac1907"
     },
     "tests/e2e/m9-member-pause.spec.ts": {
-      "result": "没过",
-      "fingerprint": "6925696ff92dd41b",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "edaf8fdf825a7e5d",
+      "at": "2026-12-10T03:28:09.314Z",
+      "commit": "864c92ac1907"
     },
     "tests/e2e/m9-session-jump.spec.ts": {
       "result": "没过",
