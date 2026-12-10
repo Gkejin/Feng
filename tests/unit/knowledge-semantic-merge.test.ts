@@ -74,25 +74,40 @@ function setup(withModel: boolean) {
       },
     };
   };
-  if (withModel) {
-    const body = (texts: string[]) => ({
-      data: texts.map((text, index) => ({
-        index,
-        // 查询和乙同向，甲虽然字面命中但意思上离得远。
-        embedding: text === '猫在窗边' || text.includes('小路和树荫') ? [1, 0] : [0, 1],
-      })),
+  // 带密钥的服务插件拿不到明文：嵌入请求一律经注入的假代办走外壳代发，直连一次都不该发。
+  const directRequests: string[] = [];
+  globalThis.fetch = (input: string | URL | Request) => {
+    directRequests.push(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+    );
+    return Promise.resolve(new Response('{}', { status: 500 }));
+  };
+  const hostCalls: { serviceId: string; path: string }[] = [];
+  const askHost = (op: string, args: Record<string, unknown>) => {
+    if (op !== 'modelServicesCall') throw new Error('资料库不该要这项代办：' + op);
+    const path = typeof args['path'] === 'string' ? args['path'] : '';
+    hostCalls.push({
+      serviceId: typeof args['serviceId'] === 'string' ? args['serviceId'] : '',
+      path,
     });
-    globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
-      embeddingCalls += 1;
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      expect(url).toBe('https://embed.example.com/v1/embeddings');
-      const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-        input: string[] | string;
-      };
-      const texts = Array.isArray(parsed.input) ? parsed.input : [parsed.input];
-      return Promise.resolve(new Response(JSON.stringify(body(texts)), { status: 200 }));
-    };
-  }
+    if (path !== '/embeddings') {
+      return Promise.resolve({ ok: false, reason: '假代办只认嵌入接口' });
+    }
+    embeddingCalls += 1;
+    const parsed = (args['body'] ?? {}) as { input?: string[] | string };
+    const texts = Array.isArray(parsed.input) ? parsed.input : [String(parsed.input ?? '')];
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      body: {
+        data: texts.map((text, index) => ({
+          index,
+          // 查询和乙同向，甲虽然字面命中但意思上离得远。
+          embedding: text === '猫在窗边' || text.includes('小路和树荫') ? [1, 0] : [0, 1],
+        })),
+      },
+    });
+  };
 
   const values: Record<string, unknown> = { 'knowledge.directory': notes };
   if (withModel) {
@@ -116,7 +131,8 @@ function setup(withModel: boolean) {
     'settings:service': { all: () => Promise.resolve({ values }) },
     ...(withModel
       ? {
-          'butler:secret': { reveal: () => ({ ok: true, plaintext: 'test-key' }) },
+          // 基座给非管家插件的密钥服务只有 take：资料库取不到明文，只能请外壳代发。
+          'butler:secret': { take: () => ({ ok: false, reason: '非管家插件取不到明文' }) },
           'model-services:service': {
             list: () => ({
               services: [],
@@ -138,6 +154,7 @@ function setup(withModel: boolean) {
     // 索引已经建好，搜索时别再刷库，免得被算进「有没有扫资料文件夹」。
     indexRefreshIntervalMs: 600_000,
     knowledgeScope: () => Promise.resolve({ directory: notes, roots: [notes] }),
+    askHost,
     provide: (name: string, value: unknown) => {
       if (name === 'service') service = value as KnowledgeService;
       return { dispose: () => undefined };
@@ -152,6 +169,8 @@ function setup(withModel: boolean) {
     乙,
     mdReads: () => mdReads,
     embeddingCalls: () => embeddingCalls,
+    hostCalls: () => hostCalls,
+    directRequests: () => directRequests,
   };
 }
 
@@ -169,7 +188,13 @@ describe('选了按意思找的模型时字面和语义命中合并', () => {
       const paths = result?.passages.map((passage) => resolve(passage.path)) ?? [];
       expect(paths).toContain(resolve(plugin.甲));
       expect(paths).toContain(resolve(plugin.乙));
+      // 嵌入是请外壳按服务编号代发的，插件手里没有地址也没有明文密钥。
       expect(plugin.embeddingCalls()).toBeGreaterThan(0);
+      for (const call of plugin.hostCalls()) {
+        expect(call.serviceId).toBe('embed');
+        expect(call.path).toBe('/embeddings');
+      }
+      expect(plugin.directRequests()).toHaveLength(0);
     } finally {
       plugin.dispose();
     }
@@ -185,6 +210,8 @@ describe('选了按意思找的模型时字面和语义命中合并', () => {
       expect(result.semantic).toEqual({ state: 'off' });
       expect(plugin.mdReads()).toBe(0);
       expect(plugin.embeddingCalls()).toBe(0);
+      expect(plugin.hostCalls()).toHaveLength(0);
+      expect(plugin.directRequests()).toHaveLength(0);
     } finally {
       plugin.dispose();
     }

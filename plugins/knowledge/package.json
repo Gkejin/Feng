@@ -25,7 +25,8 @@
     ],
     "slots": [],
     "permissions": [
-      "host:analyzeImage"
+      "host:analyzeImage",
+      "host:modelServicesCall"
     ]
   },
   "dependencies": {

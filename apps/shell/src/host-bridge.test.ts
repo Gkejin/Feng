@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { HOST_CAPABILITIES, hostPermissionOf } from '@feng/contracts';
 import type { CanvasImportResult, HostAskRequest, ModelService } from '@feng/contracts';
 import { handleHostRequest, safeFileName, type HostBridgeDeps } from './host-bridge';
 
@@ -331,6 +332,153 @@ describe('本体替插件代办', () => {
     );
     expect(String(unknownOp.replies[0]?.payload['error'])).toContain('不认识');
     expect(unknownOp.modelService).not.toHaveBeenCalled();
+  });
+
+  it('模型服务代发：只发到设置里那项的地址和白名单接口，鉴权头由外壳补，回包没有明文', async () => {
+    const openaiFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ data: [{ index: 0, embedding: [0.1, 0.2] }] }),
+      }),
+    );
+    const serviceLookup = vi.fn((serviceId: string) =>
+      Promise.resolve(
+        serviceId === 'svc-b'
+          ? {
+              id: 'svc-b',
+              name: '设置里的 OpenAI 兼容',
+              type: 'openai-compatible' as const,
+              baseUrl: 'https://openai.setting.example.com/v1',
+              models: ['bge-m3'],
+              secretRef: 3,
+              enabled: true,
+            }
+          : null,
+      ),
+    );
+    const openai = deps({
+      modelService: serviceLookup,
+      fetch: openaiFetch as unknown as typeof fetch,
+    });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-b',
+        path: '/embeddings',
+        // 插件夹带地址、密钥编号，一律不该用上。
+        baseUrl: 'https://evil.example.com',
+        secretRef: 99,
+        body: { model: 'bge-m3', input: ['猫在窗边'] },
+      }),
+      openai.base,
+    );
+    expect(serviceLookup).toHaveBeenCalledWith('svc-b');
+    expect(openai.secretReveal).toHaveBeenCalledWith({ secretRef: 3 });
+    expect(openaiFetch).toHaveBeenCalledTimes(1);
+    const [url, init] = openaiFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://openai.setting.example.com/v1/embeddings');
+    expect(init.method).toBe('POST');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['authorization']).toBe('Bearer sk-明文密钥-abc123');
+    expect(JSON.parse(init.body as string)).toEqual({ model: 'bge-m3', input: ['猫在窗边'] });
+    expect(openai.replies[0]?.payload['result']).toEqual({
+      ok: true,
+      status: 200,
+      body: { data: [{ index: 0, embedding: [0.1, 0.2] }] },
+    });
+    expect(JSON.stringify(openai.replies[0])).not.toContain('sk-明文密钥-abc123');
+
+    // Anthropic 走 x-api-key 加版本头，地址仍是设置里那项。
+    const anthropicFetch = vi.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ content: [{ type: 'text', text: '好' }] }),
+      }),
+    );
+    const anthropic = deps({ fetch: anthropicFetch as unknown as typeof fetch });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/messages',
+        body: { model: 'claude-x', messages: [{ role: 'user', content: '在吗' }] },
+      }),
+      anthropic.base,
+    );
+    const [anthropicUrl, anthropicInit] = anthropicFetch.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(anthropicUrl).toBe('https://api.setting.example.com/messages');
+    const anthropicHeaders = anthropicInit.headers as Record<string, string>;
+    expect(anthropicHeaders['x-api-key']).toBe('sk-明文密钥-abc123');
+    expect(anthropicHeaders['anthropic-version']).toBe('2023-06-01');
+    expect(JSON.stringify(anthropic.replies[0])).not.toContain('sk-明文密钥-abc123');
+  });
+
+  it('模型服务代发：白名单以外的路径、没密钥、服务商报错都回人话，不发请求', async () => {
+    const offPath = deps();
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/v1/models',
+        body: {},
+      }),
+      offPath.base,
+    );
+    expect(offPath.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '只许请求这三个模型接口：/embeddings、/chat/completions、/messages',
+    });
+    expect(offPath.secretReveal).not.toHaveBeenCalled();
+    expect(offPath.fetchMock).not.toHaveBeenCalled();
+
+    const noBody = deps();
+    await handleHostRequest(
+      request('modelServicesCall', { serviceId: 'svc-a', path: '/messages' }),
+      noBody.base,
+    );
+    expect(noBody.replies[0]?.payload['result']).toEqual({ ok: false, reason: '请求内容不对' });
+    expect(noBody.fetchMock).not.toHaveBeenCalled();
+
+    const noKey = deps({
+      secretReveal: () => Promise.resolve({ ok: false as const, state: 'unconfigured' as const }),
+    });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/messages',
+        body: { model: 'claude-x' },
+      }),
+      noKey.base,
+    );
+    expect(noKey.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '还没存这个服务的密钥，先存好密钥再试',
+    });
+    expect(noKey.fetchMock).not.toHaveBeenCalled();
+
+    const broken = deps({
+      fetch: (() => Promise.reject(new Error('网络断了'))) as unknown as typeof fetch,
+    });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/messages',
+        body: { model: 'claude-x' },
+      }),
+      broken.base,
+    );
+    expect(broken.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '连不上这个服务，检查网络或服务地址',
+    });
+  });
+
+  it('模型服务代发只认声明了 host:modelServicesCall 的插件：能力名与清单权限对得上', () => {
+    // 基座照清单核这一项，没写的插件在基座就被拒，本体这边收不到请求。
+    expect(HOST_CAPABILITIES.modelServicesCall).toBe('modelServicesCall');
+    expect(hostPermissionOf('modelServicesCall')).toBe('host:modelServicesCall');
   });
 });
 

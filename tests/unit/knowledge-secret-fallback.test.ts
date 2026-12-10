@@ -42,7 +42,8 @@ interface Options {
 
 /**
  * 造一个已经建好字面索引的资料文件夹，密钥服务照基座给插件的样子只给 take、不给 reveal：
- * 非管家插件拿不到明文，任何一路取密钥都只会失败，搜索本身不能跟着整次抛错。
+ * 非管家插件拿不到明文，带密钥的模型服务只能请外壳代发。这里的外壳一律拒（例如清单里没写
+ * host:modelServicesCall），搜索本身不能跟着整次抛错，要照字面结果并说明原因。
  */
 function setup(options: Options) {
   const root = mkdtempSync(join(tmpdir(), 'feng-knowledge-secret-fallback-'));
@@ -70,6 +71,7 @@ function setup(options: Options) {
 
   const caps = createPluginCapabilities('knowledge', { pluginDir: data, dataDir: pluginData });
   const requests: { url: string; headers: Record<string, string> }[] = [];
+  const hostCalls: { op: string; args: Record<string, unknown> }[] = [];
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const headers: Record<string, string> = {};
@@ -151,30 +153,53 @@ function setup(options: Options) {
     knowledgeIndexFile: indexFile,
     indexRefreshIntervalMs: 600_000,
     knowledgeScope: () => Promise.resolve({ directory: notes, roots: [notes] }),
+    // 外壳这一轮不替资料库代发：回一句人话原因，插件要照字面结果、不整次抛错。
+    askHost: (op: string, args: Record<string, unknown>) => {
+      hostCalls.push({ op, args });
+      return Promise.reject(
+        new Error('插件「knowledge」的清单里没写 host:modelServicesCall，风的本体不替它办'),
+      );
+    },
     provide: (name: string, value: unknown) => {
       if (name === 'service') service = value as KnowledgeService;
       return { dispose: () => undefined };
     },
   });
   if (service === undefined) throw new Error('资料库插件没有提供服务');
-  return { service, dispose, notes, 甲, 乙, requests: () => requests };
+  return {
+    service,
+    dispose,
+    notes,
+    甲,
+    乙,
+    requests: () => requests,
+    hostCalls: () => hostCalls,
+  };
 }
 
 describe('管家密钥服务只给 take 时搜索照字面结果', () => {
   it('选了要密钥的嵌入模型：搜索不抛，字面段照回，语义那一路记 failed 并说明只按字面找', async () => {
     const plugin = setup({ embedding: 'keyed' });
     try {
-      // 先拿一次扫描图，语义那一路才会真去取密钥（否则只记「扫描图还在后台更新」）。
+      // 先拿一次扫描图，语义那一路才会真去请外壳代发（否则只记「扫描图还在后台更新」）。
       await plugin.service.graph(plugin.notes);
-      const result = await plugin.service.search(plugin.notes, '猫在窗边', 5);
-      const paths = result.passages.map((passage) => resolve(passage.path));
+      // 建库是后台跑的：等这一轮算完，才看得到失败原因。
+      let result: SearchResult | undefined;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        result = await plugin.service.search(plugin.notes, '猫在窗边', 5);
+        if (result.semantic.state !== 'indexing') break;
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      const paths = result?.passages.map((passage) => resolve(passage.path)) ?? [];
       expect(paths).toContain(resolve(plugin.甲));
-      expect(result.semantic).toEqual({
+      expect(result?.semantic).toEqual({
         state: 'failed',
-        reason: '按意思找要用的密钥还取不到，这次只按字面找',
+        reason:
+          '带密钥的服务要外壳代为请求，这次没成：插件「knowledge」的清单里没写 host:modelServicesCall，风的本体不替它办',
       });
-      // 取不到密钥就不该去发嵌入请求。
+      // 带密钥的服务只请外壳代发，插件自己一次都不直连。
       expect(plugin.requests()).toHaveLength(0);
+      expect(plugin.hostCalls().some((call) => call.args['path'] === '/embeddings')).toBe(true);
     } finally {
       plugin.dispose();
     }
@@ -213,8 +238,11 @@ describe('管家密钥服务只给 take 时搜索照字面结果', () => {
       const paths = result.passages.map((passage) => resolve(passage.path));
       expect(paths).toContain(resolve(plugin.甲));
       expect(result.semantic).toEqual({ state: 'off' });
-      // 主力对话模型没配上，不该去调模型。
+      // 主力对话模型改请外壳代发：代发不成也不直连，搜索照字面结果。
       expect(plugin.requests()).toHaveLength(0);
+      expect(plugin.hostCalls().some((call) => call.args['path'] === '/chat/completions')).toBe(
+        true,
+      );
     } finally {
       plugin.dispose();
     }

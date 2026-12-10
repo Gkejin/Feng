@@ -23,6 +23,13 @@ function missingFs(name) {
     throw new Error(`资料库还没接上文件读写能力（${name}）：要读写的部分留到下一轮经 ctx.fs 走。`);
   };
 }
+function isRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/** 带密钥的服务（记了服务编号）插件拿不到明文，请求要请外壳代发。 */
+function keyedServiceId(target) {
+  return typeof target?.serviceId === 'string' ? target.serviceId : '';
+}
 export function passageKey(text) {
   return createHash('sha1').update(text).digest('hex');
 }
@@ -36,14 +43,40 @@ function normalize(vector) {
   const length = Math.sqrt(sum) || 1;
   return Float32Array.from(vector, (value) => value / length);
 }
-/** 一批段落算向量；失败给人话原因，不回显服务商原文。 */
-export async function embedTexts(target, texts, fetchImpl, timeoutMs = 30_000) {
-  const request = embeddingRequest(
-    target.baseUrl,
-    target.apiKey,
-    target.model,
-    texts.map((text) => redact(text)),
-  );
+/**
+ * 一批段落算向量；失败给人话原因，不回显服务商原文。
+ * 免密服务由插件自己发；带密钥的服务插件拿不到明文，改经 hostCall 请外壳补鉴权头代发。
+ */
+export async function embedTexts(target, texts, fetchImpl, timeoutMs = 30_000, hostCall = null) {
+  const inputs = texts.map((text) => redact(text));
+  const serviceId = keyedServiceId(target);
+  if (serviceId !== '') {
+    if (typeof hostCall !== 'function') {
+      return { ok: false, reason: '按意思找要用带密钥的服务，外壳没接上代为请求' };
+    }
+    const outcome = await hostCall(serviceId, '/embeddings', {
+      model: target.model,
+      input: inputs,
+      encoding_format: 'float',
+    });
+    if (!isRecord(outcome) || outcome.ok !== true) {
+      return {
+        ok: false,
+        reason:
+          '带密钥的服务要外壳代为请求，这次没成：' +
+          (isRecord(outcome) && typeof outcome.reason === 'string' ? outcome.reason : '没回话'),
+      };
+    }
+    const rows = embeddingsFrom(outcome.body, texts.length);
+    if (rows === null) {
+      return {
+        ok: false,
+        reason: '服务商返回的结果不对，到设置的「模型服务」换一个「资料库按意思找用的模型」试试',
+      };
+    }
+    return { ok: true, vectors: rows.map(normalize) };
+  }
+  const request = embeddingRequest(target.baseUrl, target.apiKey, target.model, inputs);
   try {
     const response = await fetchImpl(request.url, {
       method: 'POST',
@@ -116,15 +149,20 @@ export function createKnowledgeIndexer(deps) {
     let queue = missing;
     let cursor = 0;
     let dropped = false;
+    let failed = false;
     while (cursor < queue.length) {
       const batch = queue.slice(cursor, cursor + EMBEDDING_BATCH_SIZE);
       const result = await embedTexts(
         target,
         batch.map((item) => item.text),
         deps.fetch,
+        undefined,
+        deps.hostCall,
       );
       if (!result.ok) {
         lastFailure = { identity, reason: result.reason };
+        // 一批都没算成就不落盘：目录可能已经没了，也没新向量可存。
+        failed = true;
         break;
       }
       const dims = result.vectors[0]?.length ?? 0;
@@ -161,7 +199,7 @@ export function createKnowledgeIndexer(deps) {
       if (batches % saveEvery === 0) await saveIndex(fs, deps.dir, identity, index);
       cursor += EMBEDDING_BATCH_SIZE;
     }
-    await saveIndex(fs, deps.dir, identity, index);
+    if (!failed) await saveIndex(fs, deps.dir, identity, index);
   }
   return {
     async ensure(passages, target) {
@@ -210,7 +248,7 @@ export function createKnowledgeIndexer(deps) {
       const identity = identityOf(target);
       const index = await indexFor(identity);
       if (index.keys.length === 0) return { ok: true, hits: [] };
-      const result = await embedTexts(target, [question], deps.fetch);
+      const result = await embedTexts(target, [question], deps.fetch, undefined, deps.hostCall);
       if (!result.ok) return result;
       const query = result.vectors[0];
       if (query.length !== index.dims)

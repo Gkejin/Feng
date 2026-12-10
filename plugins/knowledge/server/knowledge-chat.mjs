@@ -82,7 +82,9 @@ function parseFengConfig(value) {
     ),
     model,
     apiKey,
-    secretRef: 0,
+    // 设置文件里带来的明文只给免密直发用；带密钥的服务只留服务编号，请求走外壳代发。
+    secretRef: typeof value['secretRef'] === 'number' ? value['secretRef'] : 0,
+    serviceId: typeof value['serviceId'] === 'string' ? value['serviceId'] : '',
   };
 }
 
@@ -105,6 +107,28 @@ export function resolveChatTarget(rawChoice, deps = {}) {
     model: chosen.model,
     apiKey: '',
     secretRef: chosen.service.secretRef,
+    // 带密钥的服务插件拿不到明文：只记服务编号，请求请外壳代发。
+    serviceId: chosen.service.secretRef > 0 ? chosen.service.id : '',
+  };
+}
+
+/** 两家的对话请求体各一份；请外壳代发时只交这一份，鉴权头由外壳补。 */
+export function chatBody(target, instructions, userText) {
+  if (target?.api === 'anthropic-messages') {
+    return {
+      model: target.model,
+      max_tokens: 4096,
+      system: instructions,
+      messages: [{ role: 'user', content: userText }],
+    };
+  }
+  return {
+    model: target.model,
+    max_tokens: 4096,
+    messages: [
+      { role: 'system', content: instructions },
+      { role: 'user', content: userText },
+    ],
   };
 }
 
@@ -119,12 +143,7 @@ export function chatRequest(target, instructions, userText) {
         'anthropic-version': '2023-06-01',
         ...(apiKey === '' ? {} : { 'x-api-key': apiKey }),
       },
-      body: JSON.stringify({
-        model: target.model,
-        max_tokens: 4096,
-        system: instructions,
-        messages: [{ role: 'user', content: userText }],
-      }),
+      body: JSON.stringify(chatBody(target, instructions, userText)),
     };
   }
   return {
@@ -133,14 +152,7 @@ export function chatRequest(target, instructions, userText) {
       'content-type': 'application/json',
       ...(apiKey === '' ? {} : { Authorization: 'Bearer ' + apiKey }),
     },
-    body: JSON.stringify({
-      model: target.model,
-      max_tokens: 4096,
-      messages: [
-        { role: 'system', content: instructions },
-        { role: 'user', content: userText },
-      ],
-    }),
+    body: JSON.stringify(chatBody(target, instructions, userText)),
   };
 }
 
@@ -207,7 +219,6 @@ async function callChat(target, instructions, userText, options = {}) {
   if (typeof fetchImpl !== 'function') return configFault('本机没有可用的 fetch');
   const secrets = [target.apiKey];
   const scrub = (value) => redactSecrets(value, secrets);
-  const request = chatRequest(target, instructions, scrub(userText));
   const timeoutMs =
     typeof options.timeoutMs === 'number' &&
     Number.isFinite(options.timeoutMs) &&
@@ -226,25 +237,47 @@ async function callChat(target, instructions, userText, options = {}) {
   try {
     // 信号已经中断（外部预算用完或本机超时先到）：不必再发请求，直接回 null。
     if (controller.signal.aborted) return 报告失败('请求在发出前就被中断');
-    const response = await fetchImpl(request.url, {
-      method: 'POST',
-      headers: request.headers,
-      body: request.body,
-      signal: controller.signal,
-    });
-    if (!response || response.ok !== true) {
-      const status = typeof response?.status === 'number' ? response.status : 0;
-      let detail = '';
-      if (response && typeof response.text === 'function') {
-        try {
-          detail = '；回包：' + scrub(await response.text()).slice(0, 300);
-        } catch {
-          // 读错误回包失败不影响记状态码。
-        }
+    const serviceId = typeof target.serviceId === 'string' ? target.serviceId : '';
+    let body;
+    if (serviceId !== '') {
+      // 带密钥的服务插件拿不到明文：只交服务编号、接口路径和请求体，鉴权头由外壳补。
+      if (typeof options.hostCall !== 'function') {
+        return 报告失败('带密钥的对话模型要外壳代为请求，外壳没接上');
       }
-      return 报告失败((status > 0 ? 'HTTP ' + String(status) : '模型服务没有回话') + detail);
+      const outcome = await options.hostCall(
+        serviceId,
+        target.api === 'anthropic-messages' ? '/messages' : '/chat/completions',
+        chatBody(target, instructions, scrub(userText)),
+      );
+      if (!isRecord(outcome) || outcome.ok !== true) {
+        return 报告失败(
+          '外壳没代为请求成功：' +
+            (isRecord(outcome) && typeof outcome.reason === 'string' ? outcome.reason : '没回话'),
+        );
+      }
+      body = outcome.body;
+    } else {
+      const request = chatRequest(target, instructions, scrub(userText));
+      const response = await fetchImpl(request.url, {
+        method: 'POST',
+        headers: request.headers,
+        body: request.body,
+        signal: controller.signal,
+      });
+      if (!response || response.ok !== true) {
+        const status = typeof response?.status === 'number' ? response.status : 0;
+        let detail = '';
+        if (response && typeof response.text === 'function') {
+          try {
+            detail = '；回包：' + scrub(await response.text()).slice(0, 300);
+          } catch {
+            // 读错误回包失败不影响记状态码。
+          }
+        }
+        return 报告失败((status > 0 ? 'HTTP ' + String(status) : '模型服务没有回话') + detail);
+      }
+      body = await response.json();
     }
-    const body = await response.json();
     const reply = chatTextFrom(body);
     if (reply !== null) return scrub(reply);
     // 上游把令牌全花在思考上、还没出正文就截断时，写明是令牌用完，不再只说「没有文字」。

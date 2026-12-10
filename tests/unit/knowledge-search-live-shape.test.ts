@@ -89,9 +89,15 @@ const 测试踩坑正文 = [
   '每次测试都先看测试跑没跑、测试报没报错。',
 ].join('\n');
 
+interface HostCall {
+  readonly op: string;
+  readonly args: Record<string, unknown>;
+}
+
 interface SetupOptions {
   chatModel?: string;
-  chatFetch?: () => Promise<unknown>;
+  /** 假代办回包：带密钥的对话服务由外壳代发，外壳照这个回。 */
+  hostReply?: (path: string) => unknown;
 }
 
 /**
@@ -154,10 +160,12 @@ function 起资料库(options: SetupOptions = {}) {
     pluginDir: join(root, '数据'),
     dataDir: pluginData,
   });
+  const hostCalls: HostCall[] = [];
   const ctx: Record<string, unknown> = {
     fs: (scope?: Parameters<typeof caps.fs>[0]) => caps.fs(scope ?? {}),
     'settings:service': { all: () => Promise.resolve({ values }) },
-    'butler:secret': { reveal: () => Promise.resolve({ ok: true, plaintext: 'test-key' }) },
+    // 基座给非管家插件的密钥服务只有 take：资料库本来就取不到明文。
+    'butler:secret': { take: () => ({ ok: false, reason: '非管家插件取不到明文' }) },
     'model-services:service': { list: () => ({ services: [], problems: [] }) },
   };
   let service: Service | undefined;
@@ -168,7 +176,17 @@ function 起资料库(options: SetupOptions = {}) {
     knowledgeScope: () => Promise.resolve({ directory: notes, roots: [notes, docsDir] }),
     // 间隔给 0：每次搜索都试一次刷新，用来证明第二次起不再整库重建。
     indexRefreshIntervalMs: 0,
-    chatFetch: options.chatFetch ?? (() => new Promise(() => undefined)),
+    // 免密服务才由插件自己直发；带密钥的一律请外壳代发，直连这次永不落地。
+    chatFetch: () => new Promise(() => undefined),
+    // 带密钥的服务插件拿不到明文：只交服务编号、接口路径和请求体，由外壳补鉴权头代发。
+    askHost: (op: string, args: Record<string, unknown>) => {
+      hostCalls.push({ op, args });
+      if (op !== 'modelServicesCall') throw new Error('资料库不该要这项代办：' + op);
+      const path = typeof args['path'] === 'string' ? args['path'] : '';
+      return Promise.resolve(
+        options.hostReply?.(path) ?? { ok: false, reason: '测试没给代发回包' },
+      );
+    },
     chatTimeoutMs: 500,
     indexWaitMs: 10_000,
     literalWaitMs: 15_000,
@@ -181,7 +199,7 @@ function 起资料库(options: SetupOptions = {}) {
   };
   const dispose = apply(ctx, resources);
   if (service === undefined) throw new Error('资料库插件没有提供服务');
-  return { service, dispose, notes, docsDir, dataDir: pluginData, indexFile, 首次 };
+  return { service, dispose, notes, docsDir, dataDir: pluginData, indexFile, 首次, hostCalls };
 }
 
 /** 读插件数据目录里那份调用日志。 */
@@ -261,7 +279,8 @@ describe('资料库模型出错写明具体原因', () => {
   it('请求失败：说明和调用日志都记下失败原因', async () => {
     const h = 起资料库({
       chatModel: 'svc/chat-model',
-      chatFetch: () => Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:3425')),
+      // 带密钥的服务由外壳代发：外壳连不上服务时回这句人话原因。
+      hostReply: () => ({ ok: false, reason: '连不上这个服务，检查网络或服务地址' }),
     });
     try {
       // 走 MCP 那条线：只有它把每次搜索记进调用日志。
@@ -274,7 +293,15 @@ describe('资料库模型出错写明具体原因', () => {
       expect(result.note).toContain('模型出错');
       const last = 日志行(h.dataDir).at(-1);
       expect(last?.question).toBe('独有的词丁');
-      expect(last?.modelError).toContain('请求失败：connect ECONNREFUSED 127.0.0.1:3425');
+      // 外壳回的失败原因照旧写进调用日志，不只写「模型出错」。
+      expect(last?.modelError).toContain('连不上这个服务，检查网络或服务地址');
+      // 请求只请外壳代发：插件只交服务编号和接口路径，地址和密钥都不在插件手里。
+      expect(h.hostCalls.length).toBeGreaterThan(0);
+      for (const call of h.hostCalls) {
+        expect(call.op).toBe('modelServicesCall');
+        expect(call.args['serviceId']).toBe('svc');
+        expect(call.args['path']).toBe('/chat/completions');
+      }
     } finally {
       h.dispose();
     }
@@ -283,7 +310,8 @@ describe('资料库模型出错写明具体原因', () => {
   it('模型服务回 HTTP 401：说明里写明状态码', async () => {
     const h = 起资料库({
       chatModel: 'svc/chat-model',
-      chatFetch: () => Promise.resolve({ ok: false, status: 401 }),
+      // 外壳代发时服务商回 401：外壳把状态码写进原因回给插件。
+      hostReply: () => ({ ok: false, reason: '服务商返回了 401，没取到回话' }),
     });
     try {
       const result = await h.service.mcp({
@@ -293,7 +321,9 @@ describe('资料库模型出错写明具体原因', () => {
         limit: 5,
       });
       expect(result.note).toContain('模型出错');
-      expect(日志行(h.dataDir).at(-1)?.modelError).toBe('HTTP 401');
+      // 调用日志写明状态码，不只写「模型出错」。
+      expect(日志行(h.dataDir).at(-1)?.modelError).toContain('401');
+      expect(h.hostCalls.length).toBeGreaterThan(0);
     } finally {
       h.dispose();
     }

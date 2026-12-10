@@ -28,6 +28,12 @@ export const HOST_CAPABILITIES = {
    */
   modelServicesSecret: 'modelServicesSecret',
   /**
+   * 模型服务代发：插件拿不到密钥明文，带密钥的服务由外壳按服务编号从设置里取地址、类型、
+   * 密钥编号，在主进程解出明文、补鉴权头，只 POST 到该服务自己地址下的白名单接口；
+   * 只回状态码和回包，明文不回插件、不进日志。免密服务插件自己直发，不走这里。
+   */
+  modelServicesCall: 'modelServicesCall',
+  /**
    * 任务资料包：外壳弹目录选择并给一次性 token；写盘、读会话状态、处理交付文件都凭这个 token，
    * 插件自己给不了绝对目标路径。四项权限名与 op 同名，清单里写 host:<同名>。
    */
@@ -130,6 +136,21 @@ export function askHost(
     ctx.emit(HOST_REQUEST_EVENT, { type: HOST_REQUEST_EVENT, requestId, op, args });
   });
 }
+
+/** 外壳代发模型请求只许打这三个接口，都在该服务自己的 baseUrl 下面。 */
+export const MODEL_SERVICES_CALL_PATHS = ['/embeddings', '/chat/completions', '/messages'] as const;
+export type ModelServicesCallPath = (typeof MODEL_SERVICES_CALL_PATHS)[number];
+
+/** modelServicesCall：只给设置里那项服务的编号、接口路径和请求体，地址与鉴权头由外壳补。 */
+export interface ModelServicesCallArgs {
+  readonly serviceId: string;
+  readonly path: ModelServicesCallPath;
+  readonly body: Readonly<Record<string, unknown>>;
+}
+/** 办成了回状态码和回包；办不成回人话原因，里面绝没有密钥明文。 */
+export type ModelServicesCallResult =
+  | { readonly ok: true; readonly status: number; readonly body: unknown }
+  | { readonly ok: false; readonly reason: string };
 
 /** taskHandoffFolder：选交接资料包根目录，可给对话框一个标题。 */
 export interface TaskHandoffFolderArgs {

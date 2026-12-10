@@ -1,7 +1,8 @@
 /**
  * 「资料库」插件入口：第 2 轮接上插件服务适配层。
- * 搜索、向量、MCP 答复组装的实现在同目录 .mjs 里；这里从 ctx 取设置、密钥、
- * 模型服务，文件读写一律接 ctx.fs()，把第 1 轮搬进来的纯逻辑接成外壳可调用的 service。
+ * 搜索、向量、MCP 答复组装的实现在同目录 .mjs 里；这里从 ctx 取设置、模型服务，
+ * 文件读写一律接 ctx.fs()，把第 1 轮搬进来的纯逻辑接成外壳可调用的 service。
+ * 带密钥的模型服务插件拿不到明文，请求一律请外壳代发（host:modelServicesCall）。
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
 import { Buffer } from 'node:buffer';
@@ -9,7 +10,6 @@ import { join, dirname, relative, resolve, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   askHost,
-  BUTLER_SECRET_SERVICE,
   FENG_MODEL_SETTING_KEY,
   KNOWLEDGE_CHAT_REUSE_FENG,
   KNOWLEDGE_CHAT_SETTING_KEY,
@@ -66,7 +66,7 @@ const KNOWLEDGE_INDEX_WAIT_MS = 10_000;
 const KNOWLEDGE_INDEX_STALE_MS = 5 * 60_000;
 /** 字面检索（SQLite 索引库）一步最多等这么久。 */
 const KNOWLEDGE_LITERAL_WAIT_MS = 15_000;
-/** 取对话模型（含管家密钥服务解密钥）一步最多等这么久。 */
+/** 取对话模型一步最多等这么久。 */
 const KNOWLEDGE_CHAT_TARGET_WAIT_MS = 5_000;
 /** 一轮仓库位置推断的总时限：任务视图、逐个候选目录、写日志全算在里面，到点就当这轮推不出来。 */
 const KNOWLEDGE_REPO_INFER_TIMEOUT_MS = 5_000;
@@ -161,6 +161,29 @@ function hostImageAnalyzer(ctx, resources) {
 }
 
 /**
+ * 带密钥的模型服务由外壳代发：插件拿不到明文，只交设置里那项服务的编号、接口路径和请求体，
+ * 地址和鉴权头由外壳补，回包里只有状态码和回包内容。
+ * 单测经 resources.askHost 注入假代办；真实运行用契约里的 askHost 走 host/request。
+ */
+function hostModelCaller(ctx, resources) {
+  const hostAsk =
+    isRecord(resources) && typeof resources.askHost === 'function'
+      ? resources.askHost
+      : (op, args) => askHost(ctx, op, args);
+  return async (serviceId, path, body) => {
+    try {
+      const result = await hostAsk('modelServicesCall', { serviceId, path, body });
+      return isRecord(result) ? result : { ok: false, reason: '外壳没回话' };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
+}
+
+/**
  * 把 ctx.fs() 下发的受限 ScopedFs 适配成第 1 轮纯逻辑需要的 fs/promises 风格接口。
  * ScopedFs 只给 list / readText / readBytes / writeText / writeBytes / size / modifiedAt /
  * mkdir / rename / realpath，没有 readdir / readFile / stat，所以目录类型用 size 试探，
@@ -226,19 +249,14 @@ export default function apply(ctx, resources) {
     return isRecord(injected) ? injected : isRecord(fromCtx) ? fromCtx : null;
   }
 
-  /** 从 ctx 取管家密钥服务。 */
-  function resolveSecretService() {
-    const fromCtx = ctx?.[BUTLER_SECRET_SERVICE];
-    const injected = resources?.secretService ?? resources?.butlerSecretService;
-    return isRecord(injected) ? injected : isRecord(fromCtx) ? fromCtx : null;
-  }
-
   /** 从 ctx 取模型服务；按意思找要先接上它，缺了就只按词找。 */
   function resolveModelService() {
     return isRecord(ctx?.['model-services:service']) ? ctx['model-services:service'] : null;
   }
 
   const modelService = resolveModelService();
+  /** 带密钥的模型服务一律请外壳代发；免密服务仍由插件自己直发。 */
+  const hostModelCall = hostModelCaller(ctx, resources);
 
   /** 这次设置里选的按意思找模型：没选、选的不能用都当只按字面找。 */
   function semanticChoice(values) {
@@ -255,18 +273,6 @@ export default function apply(ctx, resources) {
     }
     const view = await service.all();
     return { values: isRecord(view) && isRecord(view.values) ? view.values : {} };
-  }
-
-  /**
-   * 取模型服务密钥的明文。基座给插件的管家密钥服务只给 take、不给 reveal，
-   * 非管家插件本来就拿不到明文：这里回 { ok:false, reason }，让搜索照字面结果、不整次抛错。
-   */
-  async function revealSecret(secretRef) {
-    const service = resolveSecretService();
-    if (!isRecord(service) || typeof service.reveal !== 'function') {
-      return { ok: false, reason: '按意思找要用的密钥还取不到，这次只按字面找' };
-    }
-    return service.reveal({ secretRef });
   }
 
   /** 注入或默认的 fetch：单测用它挡掉真实网络。 */
@@ -342,11 +348,8 @@ export default function apply(ctx, resources) {
         apiKey: '',
         secretRef: chosen.service.secretRef,
       };
-      if (target.secretRef > 0) {
-        const revealed = await revealSecret(target.secretRef);
-        if (!isRecord(revealed) || revealed.ok !== true) return null;
-        target.apiKey = revealed.plaintext;
-      }
+      // 带密钥的服务插件拿不到明文：只记服务编号，请求请外壳代发。
+      if (target.secretRef > 0) target.serviceId = chosen.service.id;
       return target;
     }
     const dataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
@@ -372,11 +375,7 @@ export default function apply(ctx, resources) {
     const fengConfig = raw === KNOWLEDGE_CHAT_REUSE_FENG ? await fengChatConfig(values) : null;
     const target = resolveChatTarget(raw, { services, fengConfig });
     if (target === null) return null;
-    if (target.secretRef > 0) {
-      const revealed = await revealSecret(target.secretRef);
-      if (!isRecord(revealed) || revealed.ok !== true) return null;
-      return { ...target, apiKey: revealed.plaintext };
-    }
+    // 带密钥的服务只记服务编号（resolveChatTarget 已填好），请求请外壳代发。
     return target;
   }
 
@@ -392,6 +391,7 @@ export default function apply(ctx, resources) {
       : createKnowledgeIndexer({
           dir: vectorDir,
           fetch: globalThis.fetch,
+          hostCall: hostModelCall,
           readFile: vectorFs.readFile,
           writeFile: vectorFs.writeFile,
           mkdir: vectorFs.mkdir,
@@ -496,25 +496,12 @@ export default function apply(ctx, resources) {
     if (chosen === null) {
       return { passages: [], status: { state: 'off' } };
     }
-    // 免密服务（密钥编号 0）不取密钥，直接空密钥发；要密钥的取不到就只按字面找。
-    let apiKey = '';
-    if (chosen.service.secretRef > 0) {
-      const revealed = await revealSecret(chosen.service.secretRef);
-      if (!isRecord(revealed) || revealed.ok !== true) {
-        return {
-          passages: [],
-          status: {
-            state: 'failed',
-            reason: '按意思找要用的密钥还取不到，这次只按字面找',
-          },
-        };
-      }
-      apiKey = typeof revealed.plaintext === 'string' ? revealed.plaintext : '';
-    }
+    // 免密服务（密钥编号 0）直接空密钥发；要密钥的插件拿不到明文，只记服务编号请外壳代发。
     const target = {
       baseUrl: chosen.service.baseUrl,
       model: chosen.model,
-      apiKey,
+      apiKey: '',
+      serviceId: chosen.service.secretRef > 0 ? chosen.service.id : '',
     };
     let keyed = passageKeysCache.get(graph);
     if (keyed === undefined) {
@@ -531,9 +518,12 @@ export default function apply(ctx, resources) {
     if (status.state === 'indexing') {
       activeIndexing = { state: 'indexing', done: status.done, total: status.total };
       const token = ++indexingToken;
-      void knowledgeIndexer.idle().then(() => {
-        if (token === indexingToken) activeIndexing = null;
-      });
+      void knowledgeIndexer
+        .idle()
+        .catch(() => undefined)
+        .then(() => {
+          if (token === indexingToken) activeIndexing = null;
+        });
     } else {
       indexingToken += 1;
       activeIndexing = null;
@@ -1243,6 +1233,7 @@ export default function apply(ctx, resources) {
           '模型调用',
           expandQuery(question, chatTarget, {
             fetch: chatFetch(),
+            hostCall: hostModelCall,
             timeoutMs: chatTimeoutMs(),
             signal: controller.signal,
             onFailure: 记模型失败,
@@ -1280,6 +1271,7 @@ export default function apply(ctx, resources) {
           '模型调用',
           rerankPassages(pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES), question, chatTarget, {
             fetch: chatFetch(),
+            hostCall: hostModelCall,
             timeoutMs: chatTimeoutMs(),
             topN: wanted,
             signal: controller.signal,
@@ -1618,6 +1610,7 @@ export default function apply(ctx, resources) {
         : [];
       return answerQuestion(question, clean, target, {
         fetch: chatFetch(),
+        hostCall: hostModelCall,
         timeoutMs: chatTimeoutMs(),
       });
     });

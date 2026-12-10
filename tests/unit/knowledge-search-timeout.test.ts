@@ -64,7 +64,6 @@ afterEach(() => {
 interface SetupOptions {
   chatModel?: string;
   hangBuild?: boolean;
-  hangSecret?: boolean;
   brokenSettings?: boolean;
   indexRefreshIntervalMs?: number;
   indexWaitMs?: number;
@@ -114,6 +113,8 @@ function setup(options: SetupOptions = {}) {
     ]),
   };
   if (options.chatModel !== undefined) values[KNOWLEDGE_CHAT_SETTING_KEY] = options.chatModel;
+  // 插件拿不到密钥明文，也不该再找管家解密钥：真调了就记下来，用例末尾断言是 0。
+  const secretCalls = { count: 0 };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataRoot, dataDir: pluginData });
   const ctx: Record<string, unknown> = {
     fs: (scope?: Parameters<typeof caps.fs>[0]) => caps.fs(scope ?? {}),
@@ -122,10 +123,10 @@ function setup(options: SetupOptions = {}) {
         options.brokenSettings === true ? Promise.resolve({}) : Promise.resolve({ values }),
     },
     'butler:secret': {
-      reveal: () =>
-        options.hangSecret === true
-          ? new Promise(() => undefined)
-          : Promise.resolve({ ok: true, plaintext: 'test-key' }),
+      reveal: () => {
+        secretCalls.count += 1;
+        return Promise.resolve({ ok: true, plaintext: 'test-key' });
+      },
     },
     'model-services:service': { list: () => ({ services: [], problems: [] }) },
   };
@@ -138,6 +139,8 @@ function setup(options: SetupOptions = {}) {
     indexRefreshIntervalMs: options.indexRefreshIntervalMs ?? 600_000,
     // 默认模型请求永不落地、不响应中断：只有带时限的小函数能截住它。
     chatFetch: () => new Promise(() => undefined),
+    // 带密钥的服务一律请外壳代发；假代办也永不落地、不响应中断。
+    askHost: () => new Promise(() => undefined),
     chatTimeoutMs: options.chatTimeoutMs ?? 500,
     indexWaitMs: options.indexWaitMs ?? 10_000,
     chatTargetWaitMs: options.chatTargetWaitMs ?? 5_000,
@@ -160,7 +163,7 @@ function setup(options: SetupOptions = {}) {
   const dispose = apply(ctx, resources);
   if (service === undefined) throw new Error('资料库插件没有提供服务');
   // 日志写在插件数据目录（resources.dataDir）下，测试照同一处读。
-  return { service, dispose, notes, dataDir: pluginData, buildCalls };
+  return { service, dispose, notes, dataDir: pluginData, buildCalls, secretCalls };
 }
 
 /** 读插件数据目录里那份调用日志，解析成行。 */
@@ -202,22 +205,25 @@ describe('资料库搜索每一步带时限', () => {
     }
   });
 
-  it('解密钥永不落地：取对话模型超时，退回字面结果并写明说明', async () => {
-    const h = setup({ chatModel: 'svc/chat-model', hangSecret: true, chatTargetWaitMs: 50 });
+  it('外壳代发一直不回：搜索按时退回字面，不再找管家解密钥', async () => {
+    const h = setup({ chatModel: 'svc/chat-model' });
     try {
       const started = Date.now();
       const result = await h.service.search(h.notes, '独有的词丁', 5);
       const elapsed = Date.now() - started;
+      // 外壳代发永不落地也不拖住搜索：带时限的小函数到点就退回字面。
       expect(elapsed).toBeLessThan(5000);
       expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
-      expect(result.note).toContain('取对话模型超时，按字面结果');
-      expect(result.timings?.timedOut.some((item) => item.step === '取对话模型')).toBe(true);
+      expect(result.note).toContain('模型超时，按字面结果');
+      expect(result.timings?.timedOut.some((item) => item.step === '模型调用')).toBe(true);
+      // 带密钥的服务不再找管家解密钥：这条走不通的路已经删掉。
+      expect(h.secretCalls.count).toBe(0);
     } finally {
       h.dispose();
     }
   });
 
-  it('模型请求永不落地：模型调用超时退回字面结果，timings 记下这一步', async () => {
+  it('外壳代发一直不回也不拖住搜索：小预算内退回字面并记下这一步', async () => {
     const h = setup({ chatModel: 'svc/chat-model', chatTimeoutMs: 50 });
     try {
       const started = Date.now();
@@ -228,6 +234,7 @@ describe('资料库搜索每一步带时限', () => {
       expect(result.note).toBe('模型超时，按字面结果');
       expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
       expect(result.timings?.timedOut.some((item) => item.step === '模型调用')).toBe(true);
+      expect(h.secretCalls.count).toBe(0);
     } finally {
       h.dispose();
     }

@@ -25,8 +25,9 @@ interface FsStats {
   binWrites: number;
 }
 
-interface FetchStats {
+interface HostStats {
   indexRequests: number;
+  calls: string[];
 }
 
 const originalFetch = globalThis.fetch;
@@ -63,13 +64,18 @@ function makeFs(caps: ReturnType<typeof createPluginCapabilities>, stats: FsStat
   };
 }
 
-function embeddingFetch(stats: FetchStats): typeof fetch {
-  return (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    expect(url).toBe('https://embed.example.com/v1/embeddings');
-    const body: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
-    const rawInput =
-      typeof body === 'object' && body !== null && 'input' in body ? body.input : undefined;
+/** 带密钥的服务插件拿不到明文：嵌入一律经假代办走外壳代发，记下每次要了哪个接口。 */
+function embeddingHost(stats: HostStats) {
+  return (op: string, args: Record<string, unknown>): Promise<unknown> => {
+    if (op !== 'modelServicesCall') throw new Error('资料库不该要这项代办：' + op);
+    const path = typeof args['path'] === 'string' ? args['path'] : '';
+    const serviceId = typeof args['serviceId'] === 'string' ? args['serviceId'] : '';
+    stats.calls.push(serviceId + ':' + path);
+    if (path !== '/embeddings') {
+      return Promise.resolve({ ok: false, reason: '假代办只认嵌入接口' });
+    }
+    const body = (args['body'] ?? {}) as { input?: unknown };
+    const rawInput = body.input;
     const texts = Array.isArray(rawInput)
       ? rawInput.filter((item): item is string => typeof item === 'string')
       : typeof rawInput === 'string'
@@ -84,7 +90,7 @@ function embeddingFetch(stats: FetchStats): typeof fetch {
         text.includes('索引段落') ? 1 : 2,
       ],
     }));
-    return Promise.resolve(new Response(JSON.stringify({ data }), { status: 200 }));
+    return Promise.resolve({ ok: true, status: 200, body: { data } });
   };
 }
 
@@ -92,6 +98,7 @@ function applyPlugin(
   knowledgeDir: string,
   dataDir: string,
   stats: FsStats,
+  hostStats: HostStats,
 ): { dispose: () => void; service: KnowledgeService } {
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataDir, dataDir });
   let service: KnowledgeService | undefined;
@@ -119,8 +126,9 @@ function applyPlugin(
           },
         }),
       },
+      // 基座给非管家插件的密钥服务只有 take：资料库取不到明文，只能请外壳代发。
       'butler:secret': {
-        reveal: () => ({ ok: true, plaintext: 'test-key' }),
+        take: () => ({ ok: false, reason: '非管家插件取不到明文' }),
       },
       'model-services:service': {
         list: () => ({
@@ -136,6 +144,7 @@ function applyPlugin(
     {
       dataDir,
       knowledgeIndexFile: join(dataDir, 'no-such-knowledge-index.sqlite'),
+      askHost: embeddingHost(hostStats),
       provide: (name: string, value: unknown) => {
         if (name === 'service') service = value as KnowledgeService;
         return { dispose: () => undefined };
@@ -188,14 +197,24 @@ describe('按意思找的向量文件按二进制读写', () => {
     );
 
     const firstStats: FsStats = { binReads: 0, binWrites: 0 };
-    const firstRequests: FetchStats = { indexRequests: 0 };
-    globalThis.fetch = embeddingFetch(firstRequests);
-    const first = applyPlugin(knowledgeDir, dataDir, firstStats);
+    const firstRequests: HostStats = { indexRequests: 0, calls: [] };
+    const directRequests: string[] = [];
+    // 带密钥的服务一律请外壳代发：真走了直连就记下来，用例末尾断言是 0。
+    globalThis.fetch = (input: string | URL | Request) => {
+      directRequests.push(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      return Promise.resolve(new Response('{}', { status: 500 }));
+    };
+    const first = applyPlugin(knowledgeDir, dataDir, firstStats, firstRequests);
     try {
       const result = await waitReady(first.service, knowledgeDir);
       expect(result.semantic.state).toBe('ready');
       expect(firstRequests.indexRequests).toBeGreaterThan(0);
       expect(firstStats.binWrites).toBeGreaterThan(0);
+      // 每次嵌入都只交服务编号和嵌入接口，地址和密钥都不在插件手里。
+      expect(firstRequests.calls.length).toBeGreaterThan(0);
+      expect(firstRequests.calls.every((call) => call === 'embed:/embeddings')).toBe(true);
     } finally {
       first.dispose();
     }
@@ -205,13 +224,14 @@ describe('按意思找的向量文件按二进制读写', () => {
     expect(before.byteLength % 4).toBe(0);
 
     const secondStats: FsStats = { binReads: 0, binWrites: 0 };
-    const secondRequests: FetchStats = { indexRequests: 0 };
-    globalThis.fetch = embeddingFetch(secondRequests);
-    const second = applyPlugin(knowledgeDir, dataDir, secondStats);
+    const secondRequests: HostStats = { indexRequests: 0, calls: [] };
+    const second = applyPlugin(knowledgeDir, dataDir, secondStats, secondRequests);
     try {
       const result = await waitReady(second.service, knowledgeDir);
       expect(result.semantic.state).toBe('ready');
       expect(secondRequests.indexRequests).toBe(0);
+      expect(secondRequests.calls.every((call) => call === 'embed:/embeddings')).toBe(true);
+      expect(directRequests).toHaveLength(0);
       expect(secondStats.binReads).toBeGreaterThan(0);
       expect(secondStats.binWrites).toBe(0);
       expect(readFileSync(path).equals(before)).toBe(true);

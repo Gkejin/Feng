@@ -46,6 +46,10 @@ interface FetchCall {
   url: string;
   body: Record<string, unknown>;
 }
+interface HostCall {
+  op: string;
+  args: Record<string, unknown>;
+}
 type FetchImpl = (input: string | URL | Request, init?: RequestInit) => Promise<unknown>;
 
 const chatUrl = new URL('../../plugins/knowledge/server/knowledge-chat.mjs', import.meta.url).href;
@@ -116,6 +120,10 @@ interface SetupOptions {
   fengModel?: string;
   fengSettings?: Record<string, unknown>;
   timeoutMs?: number;
+  /** 假代办回包：给接口路径和请求体，回 { ok, status, body } 或 { ok:false, reason }。 */
+  hostReply?: (path: string, body: Record<string, unknown>) => unknown;
+  /** 外壳代发一直不回：用来验预算一到就退回字面。 */
+  hangHost?: boolean;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -179,11 +187,23 @@ function setup(options: SetupOptions = {}) {
   };
   if (options.chatModel !== undefined) values[KNOWLEDGE_CHAT_SETTING_KEY] = options.chatModel;
   if (options.fengModel !== undefined) values[FENG_MODEL_SETTING_KEY] = options.fengModel;
+  // 带密钥的服务插件拿不到明文：请求一律经注入的假代办走外壳代发，记下每次代办。
+  const hostCalls: HostCall[] = [];
+  const askHost = (op: string, args: Record<string, unknown>) => {
+    hostCalls.push({ op, args });
+    if (op !== 'modelServicesCall') {
+      return Promise.reject(new Error('资料库不该要这项代办：' + op));
+    }
+    if (options.hangHost === true) return new Promise(() => undefined);
+    const path = typeof args['path'] === 'string' ? args['path'] : '';
+    const body = (args['body'] ?? {}) as Record<string, unknown>;
+    if (options.hostReply !== undefined) return Promise.resolve(options.hostReply(path, body));
+    return Promise.resolve({ ok: true, status: 200, body: smartReply(body) });
+  };
   const caps = createPluginCapabilities('knowledge', { pluginDir: dataRoot, dataDir: pluginData });
   const ctx: Record<string, unknown> = {
     fs: (scope?: Parameters<typeof caps.fs>[0]) => caps.fs(scope ?? {}),
     'settings:service': { all: () => Promise.resolve({ values }) },
-    'butler:secret': { reveal: () => ({ ok: true, plaintext: 'test-key' }) },
     'model-services:service': { list: () => ({ services: [], problems: [] }) },
   };
   let service: Service | undefined;
@@ -195,6 +215,7 @@ function setup(options: SetupOptions = {}) {
     indexRefreshIntervalMs: 600_000,
     chatFetch: fetchImpl,
     chatTimeoutMs: options.timeoutMs ?? 500,
+    askHost,
     provide: (name: string, value: unknown) => {
       if (name === 'service') service = value as Service;
       return { dispose: () => undefined };
@@ -202,7 +223,7 @@ function setup(options: SetupOptions = {}) {
   };
   const dispose = apply(ctx, resources);
   if (service === undefined) throw new Error('资料库插件没有提供服务');
-  return { service, dispose, calls, notes };
+  return { service, dispose, calls, hostCalls, notes };
 }
 
 describe('知识库主力对话模型', () => {
@@ -324,8 +345,18 @@ describe('知识库主力对话模型', () => {
         question: '口语里的说法怎么整',
         limit: 2,
       });
-      expect(h.calls).toHaveLength(2);
-      expect(h.calls[0]?.url).toContain('/chat/completions');
+      // 带密钥的服务只交服务编号和请求体：扩词与挑段各一次，都由外壳代发。
+      expect(h.hostCalls).toHaveLength(2);
+      expect(h.hostCalls.map((call) => call.args['path'])).toEqual([
+        '/chat/completions',
+        '/chat/completions',
+      ]);
+      expect(h.hostCalls[0]?.args['serviceId']).toBe('svc');
+      // 插件拿不到明文，也不会把服务地址夹带进来。
+      expect(JSON.stringify(h.hostCalls)).not.toContain('test-key');
+      expect(JSON.stringify(h.hostCalls)).not.toContain('127.0.0.1:19999');
+      // 直连一次都没发：带密钥的服务一律走外壳。
+      expect(h.calls).toHaveLength(0);
       expect(result.mode).toBe('索引加对话模型扩词重排');
       expect(result.passages.map((passage) => markerOf(passage.text))).toEqual(
         literalOrder.reverse().slice(0, 2),
@@ -345,7 +376,9 @@ describe('知识库主力对话模型', () => {
         smart: true,
         limit: 2,
       });
-      expect(h.calls).toHaveLength(2);
+      // 字面命中够多也照样请模型，扩词与挑段两次都由外壳代发，直连一次没发。
+      expect(h.hostCalls).toHaveLength(2);
+      expect(h.calls).toHaveLength(0);
       expect(result.mode).toBe('索引加对话模型扩词重排');
     } finally {
       h.dispose();
@@ -361,8 +394,11 @@ describe('知识库主力对话模型', () => {
         question: '口语里的说法怎么整',
         limit: 2,
       });
-      expect(h.calls[0]?.url).toBe('http://127.0.0.1:19999/v1/chat/completions');
-      expect(h.calls[0]?.body['model']).toBe('chat-model');
+      // feng 选中的是带密钥的服务：只交服务编号和请求体，地址与鉴权头由外壳补。
+      expect(h.hostCalls.length).toBeGreaterThan(0);
+      for (const call of h.hostCalls) expect(call.args['serviceId']).toBe('svc');
+      expect((h.hostCalls[0]?.args['body'] as Record<string, unknown>)['model']).toBe('chat-model');
+      expect(h.calls).toHaveLength(0);
       expect(JSON.stringify(result)).not.toContain('test-key');
     } finally {
       h.dispose();
@@ -383,16 +419,21 @@ describe('知识库主力对话模型', () => {
         question: '口语里的说法怎么整',
         limit: 2,
       });
+      // 设置文件里带明文密钥（密钥编号 0）的服务是免密直发，照旧由插件自己发。
       expect(f.calls[0]?.url).toBe('http://192.0.2.11:8888/v1/messages');
       expect(f.calls[0]?.body['model']).toBe('json-chat');
+      expect(f.hostCalls).toHaveLength(0);
     } finally {
       f.dispose();
     }
   });
 
   it('模型报错或超时自动降级为字面结果，不抛错，回包写明说明', async () => {
-    const boom: FetchImpl = () => Promise.reject(new Error('服务挂了'));
-    const h = setup({ chatModel: 'svc/chat-model', fetchImpl: boom });
+    // 外壳代发回失败：模型那半照旧退回字面，不往外抛。
+    const h = setup({
+      chatModel: 'svc/chat-model',
+      hostReply: () => ({ ok: false, reason: '服务挂了' }),
+    });
     try {
       const result = await h.service.mcp({
         type: 'knowledge',
@@ -406,11 +447,8 @@ describe('知识库主力对话模型', () => {
     } finally {
       h.dispose();
     }
-    const hang: FetchImpl = (_url, init) =>
-      new Promise((_resolve, reject) =>
-        init?.signal?.addEventListener('abort', () => reject(new Error('超时'))),
-      );
-    const t = setup({ chatModel: 'svc/chat-model', fetchImpl: hang, timeoutMs: 15 });
+    // 外壳代发一直不回：预算一到就退回字面，不跟着挂住。
+    const t = setup({ chatModel: 'svc/chat-model', hangHost: true, timeoutMs: 15 });
     try {
       const result = await t.service.mcp({
         type: 'knowledge',
@@ -427,11 +465,8 @@ describe('知识库主力对话模型', () => {
   });
 
   it('慢模型在预算内退回字面结果，回包带各步耗时', async () => {
-    const hang: FetchImpl = (_url, init) =>
-      new Promise((_resolve, reject) =>
-        init?.signal?.addEventListener('abort', () => reject(new Error('超时'))),
-      );
-    const h = setup({ chatModel: 'svc/chat-model', fetchImpl: hang, timeoutMs: 20 });
+    // 外壳代发一直不回：带时限的小函数到点就退回字面，不等满管道超时。
+    const h = setup({ chatModel: 'svc/chat-model', hangHost: true, timeoutMs: 20 });
     try {
       const started = Date.now();
       const result = await h.service.mcp({

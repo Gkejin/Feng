@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import {
   HOST_REPLY_EVENT,
+  MODEL_SERVICES_CALL_PATHS,
   type ButlerSecretClearResult,
   type CanvasImportArgs,
   type CanvasImportCanceled,
@@ -13,6 +14,7 @@ import {
   type ButlerSecretStatus,
   type HostAskRequest,
   type ModelService,
+  type ModelServicesCallResult,
 } from '@feng/contracts';
 import * as electron from 'electron';
 import { analyzeImage as analyzeImageWithNative, type ImageAnalysis } from './image-analyze';
@@ -79,6 +81,8 @@ export interface HostBridgeDeps {
 /** 图片代办的入参上限和超时：别让一张大图或坏图把外壳拖死。 */
 const MAX_ANALYZE_BYTES = 10 * 1024 * 1024;
 const ANALYZE_TIMEOUT_MS = 10 * 1000;
+/** 代发模型请求的等待上限：一次问答、一批向量都不该让插件干等。 */
+const MODEL_SERVICES_CALL_TIMEOUT_MS = 30 * 1000;
 
 function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() !== '' ? value : fallback;
@@ -228,8 +232,84 @@ async function runModelServicesSecret(
   throw new Error('模型服务代办不认识这个操作');
 }
 
+/**
+ * 模型服务代发：插件只给设置里那项服务的编号、接口路径和请求体，地址、类型、密钥编号
+ * 都由外壳按编号查；带密钥的服务在主进程解出明文、按类型补鉴权头，只 POST 到该服务自己
+ * baseUrl 下这三个接口之一。回包只有状态码和回包内容，明文不回插件、不进日志。
+ */
+async function runModelServicesCall(
+  args: Readonly<Record<string, unknown>>,
+  deps: HostBridgeDeps,
+): Promise<ModelServicesCallResult> {
+  const service = await modelServiceOf(args, deps);
+  const rawPath = args['path'];
+  const path = typeof rawPath === 'string' ? rawPath.trim() : '';
+  if (!(MODEL_SERVICES_CALL_PATHS as readonly string[]).includes(path)) {
+    return {
+      ok: false,
+      reason: '只许请求这三个模型接口：/embeddings、/chat/completions、/messages',
+    };
+  }
+  const body = args['body'];
+  if (!isRecord(body)) return { ok: false, reason: '请求内容不对' };
+  let apiKey = '';
+  if (service.secretRef > 0) {
+    const revealed = await deps.secretReveal({ secretRef: service.secretRef });
+    if (!revealed.ok) {
+      return {
+        ok: false,
+        reason:
+          revealed.state === 'unconfigured'
+            ? '还没存这个服务的密钥，先存好密钥再试'
+            : '密钥解不开：可能换过系统或口令，重新存一次密钥再试',
+      };
+    }
+    apiKey = revealed.plaintext;
+  }
+  // 地址只用设置里那一项：插件夹带 baseUrl 一律不认，也不会发到别处去。
+  const url = service.baseUrl.replace(/\/+$/u, '') + path;
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (apiKey !== '') {
+    if (service.type === 'anthropic') {
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else {
+      headers['authorization'] = `Bearer ${apiKey}`;
+    }
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MODEL_SERVICES_CALL_TIMEOUT_MS);
+  (timer as { unref?: () => void }).unref?.();
+  try {
+    const response = await deps.fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, reason: `服务商返回了 ${response.status}，没取到回话` };
+    }
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      // 回包不是 JSON：状态码照回，内容当没有。
+      parsed = null;
+    }
+    return { ok: true, status: response.status, body: parsed };
+  } catch {
+    return { ok: false, reason: '连不上这个服务，检查网络或服务地址' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function run(request: HostAskRequest, deps: HostBridgeDeps): Promise<unknown> {
   const { args } = request;
+  if (request.op === 'modelServicesCall') {
+    return runModelServicesCall(args, deps);
+  }
   if (request.op === 'modelServicesSecret') {
     return runModelServicesSecret(args, deps);
   }
