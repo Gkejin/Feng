@@ -164,6 +164,28 @@ function faultRects(stack: HTMLElement): BoxRect[] {
   return rects;
 }
 
+/** 中栏时间线底部要给提示条留的空：提示条上沿再往上 8 到时间线底边这一段，没有提示条或量不到时是 0。 */
+export function noticeStackSpace(items: BoxRect | null, flow: BoxRect | null): number {
+  if (items === null || flow === null) return 0;
+  return Math.max(0, Math.ceil(flow.top + flow.height - items.top + NOTICE_GAP));
+}
+
+/** 提示条和它下面那条消息之间留的空，和栈里条与条的间距一样是 8。 */
+const NOTICE_GAP = 8;
+
+/** 写给时间线用的变量：activity.css 里 .col-center .flow 的底部留白跟着它走，最后一条消息能滚到提示条上面。 */
+export const NOTICE_SPACE_VAR = '--notice-stack-space';
+
+function writeNoticeSpace(px: number): void {
+  document.documentElement.style.setProperty(NOTICE_SPACE_VAR, `${px}px`);
+}
+
+/** 量提示条那一摞盖住时间线多高，写进变量；没有提示条时写 0。 */
+function updateNoticeSpace(stack: HTMLElement): void {
+  const items = stack.childElementCount > 0 ? itemsRect(stack) : null;
+  writeNoticeSpace(noticeStackSpace(items, rectOf(document.querySelector('.col-center .flow'))));
+}
+
 /**
  * 量一次输入框区和中栏，把栈摆到输入框区上方；量不到就清掉，退回 CSS 默认位置。
  * 摆好后再看有没有盖住插件出错条，盖住了就往上抬到出错条上方 8。
@@ -223,6 +245,8 @@ export function NoticeStack() {
         if (composer !== null) sizes?.observe(composer);
         // 没有提示条时不用量；来了第一条再摆，免得空栈白量。
         if (stack.childElementCount > 0) placeStack(stack);
+        // 摆好以后再量这一摞盖住时间线多高，给时间线底部留空；提示条走光了留空归 0。
+        updateNoticeSpace(stack);
       });
     };
     const children = new MutationObserver(schedule);
@@ -242,6 +266,8 @@ export function NoticeStack() {
       document.querySelector('.col-center .composer'),
     ];
     for (const element of watched) if (element !== null) sizes?.observe(element);
+    // 提示条换行变高、窗口变窄折成两行时，栈的高度会变：跟着重量留空。
+    sizes?.observe(stack);
     window.addEventListener('resize', schedule);
     schedule();
     return () => {
@@ -251,6 +277,7 @@ export function NoticeStack() {
       document.removeEventListener('scroll', onScroll, true);
       sizes?.disconnect();
       window.removeEventListener('resize', schedule);
+      document.documentElement.style.removeProperty(NOTICE_SPACE_VAR);
     };
   }, [stack]);
   return <div ref={ref} className="notice-stack" data-testid="notice-stack" />;

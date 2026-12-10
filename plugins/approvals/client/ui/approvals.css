@@ -143,9 +143,16 @@
 .slip-actions {
   align-self: stretch;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-1);
+}
+
+/* 一行放不下时整颗按钮换到下一行，按钮里的字不折行（1024 宽时「改一步再批准」被挤成竖着断字）。 */
+.slip-actions > button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .slip-reason {

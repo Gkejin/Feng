@@ -413,6 +413,10 @@
  */
 .col-center .flow {
   container-type: inline-size;
+  /* 提示条贴在输入框上方、盖着时间线底部：留出它那一摞的高度（NoticeStack 量好写进变量），
+     滚到底时最后一条消息露在提示条上面；scroll-padding 让「滚到这条」也停在提示条上面。 */
+  padding-bottom: var(--notice-stack-space);
+  scroll-padding-bottom: var(--notice-stack-space);
 }
 
 .col-center .flow > * {
