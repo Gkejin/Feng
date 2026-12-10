@@ -227,7 +227,52 @@ async function buildLinks(nodes, root, io) {
 }
 
 /** 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 */
+/** 后台增量图缓存：按 dependencies 对象挂，长驻调用方复用同一份，一次性测试互不干扰。 */
+const graphScanCache = new WeakMap();
+/** 同一份目录 30 秒内只扫一次，过期后台按修改时间和大小增量更新，搜索不等。 */
+const GRAPH_SCAN_TTL_MS = 30_000;
+
+/** 后台增量刷新：旧图不重写，在途只跑一份，失败兜底旧图。 */
+function refreshGraphInBackground(cache, directory, dependencies, previous) {
+  if (cache.inFlight !== null) return cache.inFlight;
+  const running = refreshKnowledgeGraph(directory, previous, dependencies)
+    .then((graph) => {
+      cache.graph = graph;
+      cache.at = Date.now();
+      return graph;
+    })
+    .catch(() => cache.graph)
+    .finally(() => {
+      cache.inFlight = null;
+    });
+  cache.inFlight = running;
+  return running;
+}
+
 export async function scanKnowledgeGraph(directory, dependencies = {}) {
+  if (dependencies !== null && typeof dependencies === 'object') {
+    let cache = graphScanCache.get(dependencies);
+    if (cache === undefined) {
+      cache = new Map();
+      graphScanCache.set(dependencies, cache);
+    }
+    const key = resolve(directory);
+    const entry = cache.get(key);
+    if (entry !== undefined) {
+      if (Date.now() - entry.at < GRAPH_SCAN_TTL_MS) return entry.graph;
+      if (entry.inFlight === null)
+        refreshGraphInBackground(entry, directory, dependencies, entry.graph);
+      return entry.graph;
+    }
+    const graph = await scanGraphOnce(directory, dependencies);
+    cache.set(key, { graph, at: Date.now(), inFlight: null });
+    return graph;
+  }
+  return scanGraphOnce(directory, dependencies);
+}
+
+/** 真扫一遍的实现，首次或一次性调用时用。 */
+async function scanGraphOnce(directory, dependencies) {
   const readdir = dependencies.readdir ?? missingFs('readdir');
   const readFile = dependencies.readFile ?? missingFs('readFile');
   const realpath = dependencies.realpath ?? missingFs('realpath');
@@ -587,7 +632,9 @@ function splitLongPassage(node, raw, meta) {
 }
 /** 段落筛选要用的笔记元信息；手搭的扫描图没带新字段时也能从 id 和原文补出来。 */
 function nodeMeta(node) {
-  const id = portable(typeof node.id === 'string' ? node.id : basename(String(node.path ?? '')));
+  // 多根合图时会给 id 加 "0:" 前缀，目录筛选按相对路径算，这里先剥掉。
+  const rawId = typeof node.id === 'string' ? node.id : basename(String(node.path ?? ''));
+  const id = portable(rawId).replace(/^\d+:/u, '');
   const parent = portable(dirname(id));
   const title = typeof node.title === 'string' ? node.title : '';
   return {

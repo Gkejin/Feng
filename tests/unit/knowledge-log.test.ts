@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { 建立索引 } from '../../apps/知识库/src/索引.ts';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
@@ -105,8 +106,21 @@ function applyPlugin(
     },
     ...ctxOverrides,
   };
+  // 预建真索引：搜索走 SQLite 索引，不等扫描图；笔记在临时目录，默认范围收不到。
+  const indexFile = join(dataDir, '缓存', '知识库', 'knowledge.sqlite');
+  建立索引({
+    数据库路径: indexFile,
+    配置: {
+      索引范围: [{ 名称: '资料', 根目录: knowledgeDir, 遍历: '递归' }],
+      排除目录名: [],
+      文件扩展名: ['.md'],
+      单块最多字数: 800,
+      嵌入模型: '',
+    },
+  });
   const resources = {
     dataDir,
+    knowledgeIndexFile: indexFile,
     provide(name: string, value: unknown) {
       provided.set(name, value);
       return {
