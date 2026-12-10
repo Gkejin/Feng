@@ -1342,7 +1342,9 @@ export function createCenterDispatcher(deps) {
   }
 
   /** 在做却没有会话跟着的（应用重启过、会话被关掉），放回队里重派，不算谁失败。 */
+  /** 放回真改了状态才让调用方重取视图：返回这一趟有没有动过任务。 */
   function requeueOrphans(center, view) {
+    let changed = false;
     for (const task of view.tasks) {
       if (task.status !== 'claimed' || starting.has(task.id) || proposals.has(task.id)) continue;
       // 主会话自己接的没有成员会话，不算孤儿。
@@ -1355,7 +1357,9 @@ export function createCenterDispatcher(deps) {
       if (task.workspace?.path !== undefined && task.workspace?.path !== '') {
         dirtyWorktrees.add(task.id);
       }
+      changed = true;
     }
+    return changed;
   }
 
   /** 叫停超过 PAUSED_LEASE_MS 的会话不再当它在做：这么久没人接手，当它失联。 */
@@ -1388,8 +1392,10 @@ export function createCenterDispatcher(deps) {
    * 叫停超期、等批准/回答超 2 小时、租约到期：只报 watchAlert 请上级定夺，
    * 不关会话、不放回队里、不标失败、不把工作副本加进脏表——现场原样保留。
    */
+  /** 报了失联预警才算动过：返回这一趟有没有真改状态，供调用方决定是否重取视图。 */
   function reclaimLost(center, view) {
     const now = deps.now();
+    let changed = false;
     for (const [sessionId, entry] of [...sessions]) {
       if (starting.has(entry.taskId) || proposals.has(entry.taskId)) continue;
       const task = view.tasks.find((item) => item.id === entry.taskId);
@@ -1412,9 +1418,11 @@ export function createCenterDispatcher(deps) {
           detail,
           since: now,
         });
+        changed = true;
       }
       void sessionId;
     }
+    return changed;
   }
 
   /** 有能领的、成员有空位就派；派的过程中状态变了就再来一轮。 */
@@ -1454,6 +1462,10 @@ export function createCenterDispatcher(deps) {
     ticking = true;
     // 上一轮没走到末尾就退出（暂停、中心不在）：攒着的跳过原因不带进这一轮。
     pendingSkips = [];
+    // 一拍只整份取一次视图、状态真变了才重取：几千件时反复深拷贝会把事件循环占满，派活管道跟着超时。
+    // 暂停时只做不依赖整份表的那几步（失联预警），不深拷贝；冷却表和孤儿放回等恢复后下一拍再做。
+    let view = null;
+    let viewDirty = true;
     try {
       // 作废件的工作副本删不掉：每一拍再试一次，删掉的出队；删副本不等派活，暂停时也试。
       const retryCenter = service();
@@ -1464,8 +1476,21 @@ export function createCenterDispatcher(deps) {
         rounds += 1;
         const center = service();
         if (center === null) return;
-        // 冷却表的清理：任务没了（做完、作废、并回）就不必再记着它。
-        const liveIds = new Set(center.view().tasks.map((task) => task.id));
+        if (deps.paused()) {
+          // 暂停时不取整份视图：只续租、只按编号/状态报失联预警（会话和现场都留着，只报上级）。
+          // 孤儿放回需要带会话信息的完整视图，暂停时不做，恢复后下一拍照常做。
+          const lean = typeof center.lightView === 'function' ? center.lightView() : null;
+          const scan = lean === null ? center.view() : { tasks: lean };
+          renewPaused(center);
+          reclaimLost(center, scan);
+          return;
+        }
+        if (view === null || viewDirty) {
+          view = center.view();
+          viewDirty = false;
+        }
+        // 冷却表的清理：任务没了（做完、作废、并回）就不必再记着它。编号从这一份视图里取，不另取。
+        const liveIds = new Set(view.tasks.map((task) => task.id));
         for (const taskId of [...startCooldowns.keys()]) {
           if (!liveIds.has(taskId)) startCooldowns.delete(taskId);
         }
@@ -1474,16 +1499,16 @@ export function createCenterDispatcher(deps) {
         }
         // 空交回的记号：件没了（通过、作废、并回）或改了版就清掉，改版后重新从第一次算。
         for (const [taskId, seenVersion] of [...emptyReturnRetried]) {
-          const live = center.view().tasks.find((task) => task.id === taskId);
+          const live = view.tasks.find((task) => task.id === taskId);
           if (live === undefined || Number(live.version ?? 0) !== seenVersion) {
             emptyReturnRetried.delete(taskId);
           }
         }
         renewPaused(center);
-        reclaimLost(center, center.view());
+        // 这两步只在真改了状态时重取视图：多数轮次一件都不动，视图跨轮复用。
+        if (reclaimLost(center, view)) view = center.view();
         if (deps.paused()) return;
-        requeueOrphans(center, center.view());
-        const view = center.view();
+        if (requeueOrphans(center, view)) view = center.view();
         if (view.paused) return;
         // 这一轮从这开始算：有能派的件（排队里待派的，不含要拆分的）；暂停（自动派关着、全部暂停）在前面直接退了，不进窗口。
         round = { hasWork: false, dispatched: 0, counts: new Map(), staggered: false };
@@ -1604,6 +1629,8 @@ export function createCenterDispatcher(deps) {
             break;
           }
           if (await startOne(center, task)) {
+            // 起了会话就改了任务状态：下一轮重取整份视图，别拿旧快照再判一次。
+            viewDirty = true;
             // 记下这次起会话的时刻：这一拍后面还能不能起，按它算。
             lastStartAt = deps.now();
             // 真起来了：这件上一回的失败不再算，往后再失败从头退避。
@@ -1618,7 +1645,7 @@ export function createCenterDispatcher(deps) {
         }
         flushSkips();
         endRound();
-        followReturns(center, center.view());
+        followReturns(center, view);
       } while (again && rounds < MAX_TICK_ROUNDS);
     } finally {
       ticking = false;

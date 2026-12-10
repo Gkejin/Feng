@@ -451,17 +451,23 @@ export function isFinishedTask(task) {
   return mergeStatus !== 'pending' && mergeStatus !== 'blocked';
 }
 
-/** 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 */
-export function viewCenter(center, now) {
+/** 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。
+ *  已结束的件是终态、不会再改，默认浅拷贝就够（几千件时省掉整表 JSON 深拷贝）；
+ *  未结束的件照旧深拷贝，派活拿去判能不能派、租约、写范围一个不少。字段和值跟深拷贝时一样，
+ *  界面和工具看到的不变；确要逐件深拷贝传 { deepFinished: true }。 */
+export function viewCenter(center, now, options = {}) {
   // 下级和计数一遍建好，下面每件只查表：别再一件件扫全表。
   const viewIndex = indexForView(center);
+  const deepFinished = options?.deepFinished === true;
   const tasks = [...center.tasks.values()]
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
     .map((task) => {
       const open = task.status === STATUS.open;
       const detail = open ? blockedDetail(center, task, '', viewIndex) : { kind: '', refs: [] };
+      // 已结束件（作废、通过且改动已并回）是终态：浅拷贝即可，不必每件都 JSON.parse(JSON.stringify)。
+      const base = !deepFinished && isFinishedTask(task) ? { ...task } : clone(task);
       return {
-        ...clone(task),
+        ...base,
         needsSplit: task.needsSplit === true,
         // 停下放回的件：右栏这一行给「接着派」，别处不领。
         held: task.held === true,
