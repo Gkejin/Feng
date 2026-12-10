@@ -229,6 +229,37 @@ describe('资料库主力模型的思考块与错因', () => {
     }
   });
 
+  it('OpenAI 兼容回包 choices[0].finish_reason=length 也认作令牌用完', async () => {
+    const exhausted = {
+      choices: [
+        {
+          message: { content: null, reasoning_content: '想了半天还没写出正文' },
+          finish_reason: 'length',
+        },
+      ],
+    };
+    expect(chat.chatTextFrom(exhausted)).toBeNull();
+    const fetchImpl: FetchImpl = () =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve(exhausted) });
+    const h = setup(fetchImpl);
+    try {
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '独有的词甲',
+        limit: 1,
+      });
+      expect(result.mode).toBe('字面与标题索引');
+      expect(result.passages.some((passage) => passage.text.includes('独有的词甲'))).toBe(true);
+      const lines = (await import('node:fs')).readFileSync(h.logFile, 'utf8').trim().split('\n');
+      const last = JSON.parse(lines[lines.length - 1]!) as Record<string, unknown>;
+      expect(String(last['modelError'])).toContain('思考用完了令牌上限');
+      expect(String(last['modelError'])).toContain('length');
+    } finally {
+      h.dispose();
+    }
+  });
+
   it('HTTP 出错时 modelError 记状态码与错误原文前 300 字', async () => {
     let seq = 0;
     const fetchImpl: FetchImpl = () => {

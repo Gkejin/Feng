@@ -159,9 +159,20 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
     await expect(done).rejects.toThrow('笔记不在扫描结果里');
   });
 
-  it('始终没有回执时报人话，不悬着', async () => {
+  it('始终没有回执时报搜得太久，不报插件没开', async () => {
     const h = harness();
     const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
-    await expect(done).rejects.toThrow('资料库插件没开：在设置的插件里打开它');
+    await expect(done).rejects.toThrow('资料库这次搜得太久，没等到结果');
+    await expect(done).rejects.not.toThrow('资料库插件没开：在设置的插件里打开它');
+  });
+
+  it('命令根本发不出去时仍报插件没开，和等太久分开', async () => {
+    const forward = createKnowledgeForward(
+      () => Promise.reject(new Error('插件「knowledge」不在清单里，命令没执行。')),
+      200,
+    );
+    await expect(forward.forward('graph', { directory: KB })).rejects.toThrow(
+      '资料库插件没开：在设置的插件里打开它',
+    );
   });
 });

@@ -281,9 +281,15 @@ async function callChat(target, instructions, userText, options = {}) {
     const reply = chatTextFrom(body);
     if (reply !== null) return scrub(reply);
     // 上游把令牌全花在思考上、还没出正文就截断时，写明是令牌用完，不再只说「没有文字」。
-    const stop = text(body?.['stop_reason']) || text(body?.['finish_reason']);
-    if (stop === 'max_tokens') {
-      return 报告失败('思考用完了令牌上限（回话里没有文字，stop_reason=max_tokens）');
+    // Anthropic 把截断原因放顶层 stop_reason=max_tokens，OpenAI 兼容接口放 choices[0].finish_reason=length；
+    // 两种都认，令牌花在思考上被截断时才说得清是令牌用完。
+    const choices = body?.['choices'];
+    const stop =
+      text(body?.['stop_reason']) ||
+      text(body?.['finish_reason']) ||
+      text(Array.isArray(choices) && isRecord(choices[0]) ? choices[0]['finish_reason'] : '');
+    if (stop === 'max_tokens' || stop === 'length') {
+      return 报告失败('思考用完了令牌上限（回话里没有文字，stop_reason=' + stop + '）');
     }
     const types = chatBlockTypes(body);
     const raw = scrub(JSON.stringify(body));

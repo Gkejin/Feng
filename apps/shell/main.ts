@@ -187,7 +187,7 @@ import {
   stat as statAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
-import { createKnowledgeForward } from './src/knowledge-ipc-forward';
+import { createKnowledgeForward, KNOWLEDGE_FORWARD_TIMEOUT_MS } from './src/knowledge-ipc-forward';
 import { createTaskDeliveryFileValidator } from './src/task-delivery-file-validator';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
@@ -1034,13 +1034,17 @@ const modelServicesForward = createModelServicesForward((command) => {
   }
   return controller.sendCommandWithState(command, 30_000);
 });
-/** 资料库命令的回执 state 随后才到，按 requestId 认领，别拿上一次图谱的旧状态当答案。 */
+/**
+ * 资料库命令的回执 state 随后才到，按 requestId 认领，别拿上一次图谱的旧状态当答案。
+ * 插件里整次搜索的模型预算有 60 秒，这里等得比它长：模型一慢也不会先到点报错、
+ * 把字面结果的兜底回执挡在外面。
+ */
 const knowledgeForward = createKnowledgeForward((command) => {
   const controller = baseEvents;
   if (controller === null) {
     throw new Error('风的后台服务还没连上，资料库暂时不可用');
   }
-  return controller.sendCommandWithState(command, 30_000);
+  return controller.sendCommandWithState(command, KNOWLEDGE_FORWARD_TIMEOUT_MS);
 });
 let mainWindow: BrowserWindow | null = null;
 /** S26 预览窗格：整台应用只有一个控制器、一个原生视图，关掉预览只是藏起来。 */

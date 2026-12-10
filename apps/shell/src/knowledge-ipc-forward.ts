@@ -10,6 +10,12 @@ import type { ShellCommand } from './base-events';
 
 const PLUGIN_ID = 'knowledge';
 const NOT_ENABLED = '资料库插件没开：在设置的插件里打开它';
+/**
+ * 插件里整次搜索的模型预算有 60 秒（KNOWLEDGE_SEARCH_BUDGET_MS）：外壳要等得比它长，
+ * 否则模型一慢外壳先到点，插件随后送来的字面结果兜底收不到，还错报成插件没开。
+ */
+export const KNOWLEDGE_FORWARD_TIMEOUT_MS = 75_000;
+const TIMED_OUT = '资料库这次搜得太久，没等到结果';
 
 export type KnowledgeIpcOp = 'graph' | 'images' | 'recommend' | 'passages';
 
@@ -96,7 +102,10 @@ export interface KnowledgeForward {
  * 而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。
  * 因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。
  */
-export function createKnowledgeForward(send: KnowledgeSend, timeoutMs = 30_000): KnowledgeForward {
+export function createKnowledgeForward(
+  send: KnowledgeSend,
+  timeoutMs = KNOWLEDGE_FORWARD_TIMEOUT_MS,
+): KnowledgeForward {
   const waiters = new Map<string, Waiter>();
 
   function acceptEvent(event: unknown): boolean {
@@ -116,7 +125,8 @@ export function createKnowledgeForward(send: KnowledgeSend, timeoutMs = 30_000):
     const receipt = new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
         waiters.delete(requestId);
-        reject(new Error(NOT_ENABLED));
+        // 等回执等到超时是「太慢」，不是「插件没开」：两者分开报，界面才不会指错路。
+        reject(new Error(TIMED_OUT));
       }, timeoutMs);
       waiters.set(requestId, { resolve, reject, timer });
     });
