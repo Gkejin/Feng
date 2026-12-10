@@ -94,7 +94,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 9 | 群：左栏的群列表和成员、新建群和群设置两个对话框；把群工作区作为服务给对话和审批插件用。 |
+| `default` | 默认导出 | 13 | 群：左栏的群列表和成员、新建群和群设置两个对话框、消息流末尾的停滞提醒；把群工作区作为服务给对话和审批插件用。 |
 
 ### `client/ui/parse.ts`
 
@@ -134,39 +134,60 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GroupDialog` | 类型 | 35 |  |
-| `GroupError` | 接口 | 38 | 群管理命令被后端拒了：原因原样留着；编号每来一次加一，同一句话连着被拒也认得出是新的一次。 |
-| `UiState` | 接口 | 43 |  |
-| `FORK_FAILED` | 常量 | 76 | 后端没分出新对话时的说法：调用方接在「没能…：」「没问出去：」后面。 |
-| `waitForSession(store, sessionId, timeoutMs)` | 函数 | 79 | 等后端回来的状态里出现这个对话；已经有就马上回 true，等到期限还没有回 false。 |
-| `restoreAvailable(data)` | 函数 | 102 | 命令面板里「恢复正在看的已归档对话」出不出：正看着一个对话，而且它确实已归档。 |
-| `newId(prefix)` | 函数 | 107 |  |
-| `useWorkspace()` | 函数 | 111 |  |
-| `useWorkspace(selector)` | 函数 | 112 |  |
-| `useWorkspace(selector)` | 函数 | 113 |  |
-| `useWorkspaceService()` | 函数 | 118 |  |
-| `useUi(selector)` | 函数 | 122 |  |
-| `useLookOf()` | 函数 | 126 |  |
-| `usePendingCards()` | 函数 | 131 | 审批插件装着时的待批卡（新来的在上）；没装就是空的。 |
-| `switchGroup(groupId)` | 函数 | 141 | 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的对话不带过去。 |
-| `createGroup(name, members)` | 函数 | 154 |  |
-| `manageGroup(payload)` | 函数 | 169 | 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。 |
-| `lastGroupError()` | 函数 | 179 | 最近一次被后端拒的群管理命令原因，没有就是 null。 |
-| `leaveDeletedGroup()` | 函数 | 184 | 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 |
-| `setRoles(groupId, roles)` | 函数 | 188 |  |
-| `startGroups(host)` | 函数 | 193 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
-| `openSession(sessionId)` | 函数 | 467 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
-| `jumpToSession(sessionId)` | 函数 | 483 | 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 |
-| `startNewSession()` | 函数 | 508 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
-| `renameSession(sessionId, title)` | 函数 | 517 |  |
-| `restoreSession(sessionId)` | 函数 | 521 |  |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 539 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
-| `untrashSession(sessionId)` | 函数 | 546 | 从「最近删除」拿回来。 |
-| `purgeSession(sessionId)` | 函数 | 551 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
-| `emptyTrash()` | 函数 | 556 | 清空「最近删除」。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 565 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
-| `searchSessions(keyword)` | 函数 | 588 |  |
-| `clearSearch()` | 函数 | 597 |  |
+| `GroupDialog` | 类型 | 42 |  |
+| `GroupError` | 接口 | 45 | 群管理命令被后端拒了：原因原样留着；编号每来一次加一，同一句话连着被拒也认得出是新的一次。 |
+| `UiState` | 接口 | 50 |  |
+| `FORK_FAILED` | 常量 | 86 | 后端没分出新对话时的说法：调用方接在「没能…：」「没问出去：」后面。 |
+| `waitForSession(store, sessionId, timeoutMs)` | 函数 | 89 | 等后端回来的状态里出现这个对话；已经有就马上回 true，等到期限还没有回 false。 |
+| `restoreAvailable(data)` | 函数 | 112 | 命令面板里「恢复正在看的已归档对话」出不出：正看着一个对话，而且它确实已归档。 |
+| `newId(prefix)` | 函数 | 117 |  |
+| `useWorkspace()` | 函数 | 121 |  |
+| `useWorkspace(selector)` | 函数 | 122 |  |
+| `useWorkspace(selector)` | 函数 | 123 |  |
+| `useWorkspaceService()` | 函数 | 128 |  |
+| `useUi(selector)` | 函数 | 132 |  |
+| `useLookOf()` | 函数 | 136 |  |
+| `usePendingCards()` | 函数 | 141 | 审批插件装着时的待批卡（新来的在上）；没装就是空的。 |
+| `switchGroup(groupId)` | 函数 | 151 | 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的对话不带过去。 |
+| `createGroup(name, members)` | 函数 | 164 |  |
+| `manageGroup(payload)` | 函数 | 179 | 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。 |
+| `lastGroupError()` | 函数 | 189 | 最近一次被后端拒的群管理命令原因，没有就是 null。 |
+| `leaveDeletedGroup()` | 函数 | 194 | 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 |
+| `setRoles(groupId, roles)` | 函数 | 198 |  |
+| `startGroups(host)` | 函数 | 203 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
+| `openSession(sessionId)` | 函数 | 491 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
+| `jumpToSession(sessionId)` | 函数 | 507 | 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 |
+| `startNewSession()` | 函数 | 532 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
+| `renameSession(sessionId, title)` | 函数 | 541 |  |
+| `restoreSession(sessionId)` | 函数 | 545 |  |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 563 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 570 | 从「最近删除」拿回来。 |
+| `purgeSession(sessionId)` | 函数 | 575 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash()` | 函数 | 580 | 清空「最近删除」。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 589 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `searchSessions(keyword)` | 函数 | 612 |  |
+| `clearSearch()` | 函数 | 621 |  |
+
+### `client/ui/stale-alert.ts`
+
+群聊停滞提醒：会话在回话却几分钟没有新事件时，后台发 groups/running-stale-alert（只提醒、不中止）。这里认事件、记在哪条对话上；有新事件、点了停止、或那条对话不在回话了就收起。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `RUNNING_STALE_ALERT_EVENT` | 常量 | 8 |  |
+| `StaleAlert` | 接口 | 10 |  |
+| `StaleAlerts` | 类型 | 15 |  |
+| `parseStaleAlert(event)` | 函数 | 22 | 认出一条停滞提醒：带对话编号的才算，回 [对话编号, 提醒]；认不出回 null。 |
+| `withStaleAlert(alerts, sessionId, alert)` | 函数 | 38 | 记上一条；同一条对话后来的盖掉先来的。 |
+| `withoutStaleAlert(alerts, sessionId)` | 函数 | 47 | 收起一条对话的提醒；本来没有原样返回，免得白白重画。 |
+| `staleAlertText(alert, name)` | 函数 | 55 | 窄条上那句：「风 3 分钟没有新进展，还在跑」；名字没有就说「成员」。 |
+
+### `client/ui/StaleBar.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `runningIn(running, sessionId)` | 函数 | 12 | 这个对话里正在回话的成员；没在跑时是同一个固定空数组。 |
+| `StaleBar()` | 函数 | 20 | 群聊停滞窄条：当前对话在回话却几分钟没新进展时，挂在消息流末尾、贴着输入框上方。「停止」就是输入框那个停止（同一条 cancel），不另造一条停的路；不给「继续等」：什么都不点就是在等。 |
 
 ### `client/ui/status.tsx`
 

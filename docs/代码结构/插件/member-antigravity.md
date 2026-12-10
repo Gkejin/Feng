@@ -12,7 +12,7 @@ Antigravity 成员：会话彻底删掉后清掉它为用户目录里这个会�
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | Antigravity 成员 |
+| 名称 | Antigravity 命令行成员 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | 无 |
 | 提供的服务 | `service` |

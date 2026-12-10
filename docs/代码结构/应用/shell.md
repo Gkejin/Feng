@@ -90,13 +90,17 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `safeAssetName(name)` | 函数 | 69 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
 | `CanvasImportOpenResult` | 接口 | 80 |  |
 | `CanvasImportDialog` | 接口 | 85 |  |
-| `CanvasImportFs` | 接口 | 93 |  |
-| `CanvasImportNativeImage` | 接口 | 104 |  |
-| `CanvasImportHostDeps` | 接口 | 110 |  |
-| `CanvasPutAssetFile` | 接口 | 120 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
-| `CanvasPutAssetResult` | 接口 | 127 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
-| `CanvasImportHost` | 接口 | 132 |  |
-| `createCanvasImportHost(deps)` | 函数 | 190 |  |
+| `CanvasImportFs` | 接口 | 95 |  |
+| `CanvasImportNativeImage` | 接口 | 106 |  |
+| `CanvasImportHostDeps` | 接口 | 112 |  |
+| `CanvasPutAssetFile` | 接口 | 122 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
+| `CanvasPutAssetResult` | 接口 | 129 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
+| `CanvasImportHost` | 接口 | 134 |  |
+| `PICK_MEMORY_FILE` | 常量 | 148 | 选图窗起始目录记在画布根目录旁边这份文件里：picked 是上次选图的文件夹，placed 是上次放进画布那张图的文件夹。 |
+| `PICK_DIALOG_TITLE` | 常量 | 151 | 选图窗标题：说清只收图片，网页和文档要先导出。 |
+| `isCanvasImagePath(path)` | 函数 | 154 | 扩展名是不是画布认的图片。 |
+| `pickStartDir(memory)` | 函数 | 168 | 选图窗起始目录：上次选过图的文件夹 → 最近一次放进画布那张图的文件夹 → 不给（系统默认）。 |
+| `createCanvasImportHost(deps)` | 函数 | 221 |  |
 
 ### `src/daemon.ts`
 
@@ -265,9 +269,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HostBridgeDeps` | 接口 | 32 | 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。弹窗、写文件、在资源管理器里选中都由外壳注入，单测用假的。 |
-| `safeFileName(name, fallback, maxChars)` | 函数 | 153 | 文件名里 Windows 不认的字符换成空格，太长截短；什么都不剩就用备用名。 |
-| `handleHostRequest(request, deps)` | 函数 | 313 | 办一件代办并把结果回给发请求的插件；办不成也回，插件那边不会一直等。 |
+| `HostBridgeDeps` | 接口 | 34 | 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。弹窗、写文件、在资源管理器里选中都由外壳注入，单测用假的。 |
+| `safeFileName(name, fallback, maxChars)` | 函数 | 157 | 文件名里 Windows 不认的字符换成空格，太长截短；什么都不剩就用备用名。 |
+| `handleHostRequest(request, deps)` | 函数 | 393 | 办一件代办并把结果回给发请求的插件；办不成也回，插件那边不会一直等。 |
 
 ### `src/host-status.ts`
 
@@ -301,11 +305,12 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `KnowledgeIpcOp` | 类型 | 14 |  |
-| `KnowledgeSend` | 类型 | 16 |  |
-| `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 51 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
-| `KnowledgeForward` | 接口 | 87 |  |
-| `createKnowledgeForward(send, timeoutMs)` | 函数 | 99 | 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。 |
+| `KNOWLEDGE_FORWARD_TIMEOUT_MS` | 常量 | 17 | 插件里整次搜索的模型预算有 60 秒（KNOWLEDGE_SEARCH_BUDGET_MS）：外壳要等得比它长，否则模型一慢外壳先到点，插件随后送来的字面结果兜底收不到，还错报成插件没开。 |
+| `KnowledgeIpcOp` | 类型 | 20 |  |
+| `KnowledgeSend` | 类型 | 22 |  |
+| `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 57 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
+| `KnowledgeForward` | 接口 | 93 |  |
+| `createKnowledgeForward(send, timeoutMs)` | 函数 | 105 | 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。 |
 
 ### `src/knowledge-mcp-forward.ts`
 
@@ -453,21 +458,21 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HealthCommandOp` | 类型 | 46 |  |
 | `isHealthCommandOp(value)` | 函数 | 48 |  |
 | `TASK_BOARD_COMMAND_OPS` | 常量 | 56 | 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。 |
-| `TASK_CENTER_USER_ACTIONS` | 常量 | 62 | 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照。主进程只转这几个，并且不带身份，身份由后端按 role user 卡。 |
-| `TaskCenterUserAction` | 类型 | 73 |  |
-| `isTaskCenterUserAction(value)` | 函数 | 75 |  |
-| `taskCenterUserInput(action, input)` | 函数 | 80 | 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 |
-| `TaskBoardCommandOp` | 类型 | 128 |  |
-| `isTaskBoardCommandOp(value)` | 函数 | 130 |  |
-| `BUTLER_COMMAND_OPS` | 常量 | 135 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |
-| `ButlerCommandOp` | 类型 | 137 |  |
-| `isButlerCommandOp(value)` | 函数 | 139 |  |
-| `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | 144 | Gemini 桥接：界面只问一次连接状态；问话与回执只给任务中心 MCP，不对界面开放。 |
-| `GeminiBridgeCommandOp` | 类型 | 146 |  |
-| `isGeminiBridgeCommandOp(value)` | 函数 | 148 |  |
-| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 157 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。 |
-| `ModelServicesCommandOp` | 类型 | 168 |  |
-| `isModelServicesCommandOp(value)` | 函数 | 170 |  |
+| `TASK_CENTER_USER_ACTIONS` | 常量 | 63 | 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照，外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话）。主进程只转这几个，并且不带身份，身份由后端按 role user 卡。 |
+| `TaskCenterUserAction` | 类型 | 78 |  |
+| `isTaskCenterUserAction(value)` | 函数 | 80 |  |
+| `taskCenterUserInput(action, input)` | 函数 | 85 | 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 |
+| `TaskBoardCommandOp` | 类型 | 144 |  |
+| `isTaskBoardCommandOp(value)` | 函数 | 146 |  |
+| `BUTLER_COMMAND_OPS` | 常量 | 151 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |
+| `ButlerCommandOp` | 类型 | 153 |  |
+| `isButlerCommandOp(value)` | 函数 | 155 |  |
+| `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | 160 | Gemini 桥接：界面问连接状态、改「用完删掉会话」开关；问话与回执只给任务中心 MCP，不对界面开放。 |
+| `GeminiBridgeCommandOp` | 类型 | 162 |  |
+| `isGeminiBridgeCommandOp(value)` | 函数 | 164 |  |
+| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 173 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。 |
+| `ModelServicesCommandOp` | 类型 | 184 |  |
+| `isModelServicesCommandOp(value)` | 函数 | 186 |  |
 
 ### `src/plugin-control-input.ts`
 
@@ -508,9 +513,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `resolveUpdateSource(raw)` | 函数 | 75 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
 | `BaseShutdownOptions` | 接口 | 126 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
 | `PortableUpdateDeps` | 接口 | 143 |  |
-| `PortableUpdateService` | 接口 | 168 |  |
-| `createPortableUpdateService(deps)` | 函数 | 265 |  |
-| `refreshLauncher(portableRoot, programRoot)` | 函数 | 989 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
+| `PortableUpdateService` | 接口 | 170 |  |
+| `createPortableUpdateService(deps)` | 函数 | 267 |  |
+| `refreshLauncher(portableRoot, programRoot)` | 函数 | 996 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
 
 ### `src/portable.ts`
 

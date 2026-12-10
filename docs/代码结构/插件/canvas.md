@@ -74,7 +74,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CanvasPage()` | 函数 | 163 |  |
+| `CanvasPage()` | 函数 | 177 |  |
 
 ### `client/ui/crop.ts`
 
@@ -111,8 +111,18 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `ExportOutcome` | 接口 | 13 |  |
-| `exportFailureText(raw)` | 函数 | 44 | 导出没成的那句：原因里已经说了怎么办（再试、稍后、重启、换个…）就不再补，没说就请人再点一次。 |
-| `ExportDialog({…})` | 函数 | 51 |  |
+| `ExportedFiles` | 接口 | 21 | 导出写好的那一批：几张、哪个文件夹、每张的完整路径，和后面要补的说明（没有是空串）。 |
+| `exportFailureText(raw)` | 函数 | 54 | 导出没成的那句：原因里已经说了怎么办（再试、稍后、重启、换个…）就不再补，没说就请人再点一次。 |
+| `exportedPath(folder, name)` | 函数 | 65 | 外壳回的 written 只有文件名（canvas-export.ts 写进 folder 下的那个名字）：拼回完整路径，「在文件夹中显示」「发回群聊」都要完整路径。分隔符跟着文件夹路径走。 |
+| `COPY_ONE_ONLY` | 常量 | 72 | 复制到剪贴板只收一张：多张时按钮灰着，悬停说这一句。 |
+| `copyState(count)` | 函数 | 75 | 复制按钮能不能点、悬停写什么：只导一张时能点。 |
+| `ExportDialog({…})` | 函数 | 87 |  |
+
+### `client/ui/ExportedLine.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ExportedLine({…})` | 函数 | 5 | 导出结果那一行：「已导出 N 张到」+ 能点的文件夹路径 + 在文件夹中显示 + 发回群聊。 |
 
 ### `client/ui/ImageNode.tsx`
 
@@ -121,13 +131,22 @@
 | `ImageNodeData` | 接口 | 20 |  |
 | `ImageFlowNode` | 类型 | 24 |  |
 | `IMAGE_NODE_WIDTH` | 常量 | 27 | 新放进来的图默认宽 320，高按原图比例。 |
-| `ImageNode({…})` | 函数 | 41 |  |
+| `UNDO_HINT` | 常量 | 30 | 撤销不存历史：悬停说清只在这次有效、要回原图去哪儿。 |
+| `ImageNode({…})` | 函数 | 44 |  |
 
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 6 | 画布：左栏底部一个入口，打开是一整页无限画布；第一版放文字块，后面几轮加图片、导出、生成。 |
+| `default` | 默认导出 | 7 | 画布：左栏底部一个入口，打开是一整页无限画布；第一版放文字块，后面几轮加图片、导出、生成。 |
+
+### `client/ui/list-error.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ListError` | 接口 | 5 | 画布清单读不出来时给人看的话（t2008）。目录不存在是第一次用的正常情况，当成还没有画布；别的错换成人话，后台原文和路径只放进可展开的详情，不直接贴在左栏。 |
+| `reasonOf(raw)` | 函数 | 26 | 后台原文换成人话：认得的英文报错换说法；纯中文、不带路径的照写；别的不贴原文。 |
+| `listErrorOf(raw)` | 函数 | 37 | 目录不存在返回 null，按还没有画布处理；别的错给人话加原文。 |
 
 ### `client/ui/name-keys.ts`
 
@@ -147,6 +166,22 @@
 | `base64Of(file)` | 函数 | 54 |  |
 | `isEditable(target)` | 函数 | 65 | 焦点在输入框、文字块里时粘贴的文字归它，画布不抢；剪贴板里是图片时画布照接（文字框放不了图）。 |
 
+### `client/ui/place-request.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PLACE_IN_CANVAS_EVENT` | 常量 | 9 | 路径菜单发的窗口事件名；和 apps/ui/src/host/kit/path-link.tsx 的 PLACE_IN_CANVAS_EVENT 同一个字（单测核对）。 |
+| `UNTITLED_CANVAS` | 常量 | 12 | 画布清单是空的时新建的那一张。 |
+| `PlaceRequest` | 接口 | 17 |  |
+| `subscribePlace(listener)` | 函数 | 31 |  |
+| `pendingPlace()` | 函数 | 38 |  |
+| `requestPlace(path)` | 函数 | 43 | 记下一件要放的图；只留最新的一件，前一件还没放就被替掉。 |
+| `finishPlace(done)` | 函数 | 51 | 放完（或放不了）把这件收掉；已经换成新的一件就不动。 |
+| `readLastOpened()` | 函数 | 57 |  |
+| `writeLastOpened(name)` | 函数 | 65 |  |
+| `placeTarget(names, lastOpened)` | 函数 | 74 | 放进哪张：最近打开的那张还在就是它，否则清单第一张，清单空了返回空串（要新建）。 |
+| `listenPlaceRequests(host)` | 函数 | 80 | 插件装上时接路径菜单的窗口事件和别的插件的跳转请求；都是记一件待放的事再打开画布整页。 |
+
 ### `client/ui/save-version.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -155,6 +190,15 @@
 | `replyVersionOf(fields)` | 函数 | 22 | 回执里 canvas.updatedAt 那一段（存盘成功时后端回整份新画布）；没有给 null。 |
 | `listedVersionOf(list, name)` | 函数 | 28 | 画布清单里这张画布的 updatedAt；清单里没有给 null。 |
 | `saveFieldsOf(name, canvas, base)` | 函数 | 34 | 存盘命令的参数：基线已知才带 baseUpdatedAt，不知道就照旧整份存。 |
+
+### `client/ui/send-back.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `exportedAttachments(written)` | 函数 | 15 | 导出写好的文件路径换成附件芯片：名字取文件名。 |
+| `draftWithFiles(existing, files)` | 函数 | 22 | 原来的草稿留着（字和已挂的附件都不动），新的附件接在后面；同一个文件不挂两次。 |
+| `sendBackKey(data)` | 函数 | 36 | 发回哪个对话的草稿：中栏正在看的那个；还没发第一句的新对话按群存；一个群都没有返回空串。 |
+| `sendBackDraft(workspace, written)` | 函数 | 43 | 把导出的文件挂进草稿：只调 saveDraft，不发。挂上了返回空串；群聊没开或还没有对话时返回给人看的原因。 |
 
 ### `client/ui/switch-lock.ts`
 

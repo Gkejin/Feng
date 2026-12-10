@@ -19,7 +19,7 @@
 | 要用的服务 | `dispatch:service`、`dispatch:schedules-store` |
 | 权限 | 无 |
 | 插槽 | 无 |
-| 派活命令 | `schedule-list`、`schedule-add`、`schedule-remove`、`schedule-pause`、`schedule-resume` |
+| 派活命令 | `schedule-list`、`schedule-add`、`schedule-remove`、`schedule-pause`、`schedule-resume`、`schedule-set-catchup` |
 
 ## 事件
 
@@ -41,6 +41,24 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `default()` | 函数 | 2 | iframe 入口留空：定时任务是进程内界面插件，在 client/ui/。 |
+
+### `client/ui/catch-up-switch.ts`
+
+定时任务每一条的「错过补跑」档位：列表里怎么说、切换按钮切到哪一档、等切换结果怎么认。两档的叫法和新建表单里的一致：醒来补做最近一次、不补，等下一次。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `CatchUp` | 类型 | 9 | 定时任务每一条的「错过补跑」档位：列表里怎么说、切换按钮切到哪一档、等切换结果怎么认。两档的叫法和新建表单里的一致：醒来补做最近一次、不补，等下一次。 |
+| `CATCH_UP_LABELS` | 常量 | 12 | 两档的叫法，新建表单和列表共用。 |
+| `catchUpText(catchUp)` | 函数 | 18 | 列表那一行里的说法。 |
+| `otherCatchUp(catchUp)` | 函数 | 23 | 点一下切到的另一档。 |
+| `catchUpSwitchLabel(catchUp)` | 函数 | 28 | 切换按钮上的字：写切过去以后是什么样。 |
+| `CatchUpCommand` | 接口 | 33 | 发出去、还在等结果的切换命令。 |
+| `CATCH_UP_FAIL_TEXT` | 常量 | 41 |  |
+| `startCatchUp(id, current)` | 函数 | 43 |  |
+| `catchUpOutcomeFromState(command, schedules)` | 函数 | 54 | 清单推来时：那一条换到了目标档就算成了；条目没了也算没成；还没换接着等（回 null）。 |
+| `catchUpOutcomeFromNotice(command, notice)` | 函数 | 66 | 等结果时来了定时任务报错：就是这条没成，原因照提示写。 |
+| `CATCH_UP_NO_REPLY_TEXT` | 常量 | 76 | 半分钟还认不出：不说没成，请人看一眼这一条现在写的是哪一档。 |
 
 ### `client/ui/command-result.ts`
 
@@ -90,7 +108,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ScheduleCenter()` | 函数 | 91 |  |
+| `timezoneLabel(zone, locale)` | 函数 | 56 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
+| `ScheduleCenter()` | 函数 | 129 |  |
 
 ### `client/ui/ScheduleDialog.tsx`
 

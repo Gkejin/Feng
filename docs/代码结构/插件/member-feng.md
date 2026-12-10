@@ -38,18 +38,19 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `FENG_CLI` | 常量 | 44 | 风的命令行入口：打包版是构建后的 cli.mjs，开发版是源码 cli.ts。 |
-| `MCP_SERVERS_ENV` | 常量 | 47 | 风命令行收派活交来的服务器清单用的环境变量，和 apps/风/src/mcp-client.ts 的 MCP_SERVERS_ENV 同名。 |
-| `READ_ONLY_TOOLS` | 常量 | 50 | 只读时给风的工具：读文件、看目录；不给改文件、跑命令的。 |
-| `MODES` | 常量 | 53 | 驱动切只读时找 id 是 ask 的那一档；风没有逐步审批，这一档就是只看不改。 |
-| `agentSpawnOptions(platform, options)` | 函数 | 77 | 非 Windows 让风单独成进程组，取消时才能把它起的命令、MCP 一起结束；Windows 照旧，不加选项。 |
-| `terminateProcessTree(platform, pid, options)` | 函数 | 85 | 怎么结束风进程：Windows 照旧 taskkill /T /F；其他平台按进程组发信号。平台、pid、kill 和 spawnSync 都从外面给，单测不用真起进程就能验出发出去的是什么。 |
-| `readUserMcpDir(dir)` | 函数 | 116 | 读用户接入的 MCP：文件夹里每份 .json 按文件名排好、逐份校验，名字重了的后一份算写错。文件夹不在、读不了就当没有；太大的那份算写错，不往下读。 |
-| `fengSessionIdOf(id)` | 函数 | 146 |  |
-| `taskRoleEnvOf(mcpServers)` | 函数 | 156 | 派活交来的角色：任务中心那台 MCP 的环境变量里写着角色、成员和对话编号，挑出来原样交给风命令行——风按 FENG_TASK_ROLE 拼系统提示词（指挥规矩只给调度角色）。 |
-| `promptText(blocks)` | 函数 | 172 | 这一轮交给风的话：文字块照拼；带进来的文件内容（embeddedContext）连同出处附在后面。 |
-| `configOptions(session)` | 函数 | 185 |  |
-| `runFengAcpAgent(io)` | 函数 | 232 | 起一个 ACP 端。io 给 stdin/stdout/env，默认用本进程的；cliPath 只给测试换成假的风。返回 { done }：驱动关掉输入后收拾完会话再结束。 |
+| `resolveFengCli(env)` | 函数 | 36 | 找风的命令行入口：打包版跑 build-servers 打出的单文件 cli.mjs。外壳把产物根写进 FENG_BUNDLE_ROOT，单文件就在 <bundleRoot>/apps/风/cli.mjs；旧版按 FENG_PLUGINS_ROOT 拼出的 cli.mjs 仍在（兼容老的启动方式），这两份产物都不在（开发版）时退回按本模块自身位置拼的源码 cli.ts，Node 直接跑 .ts。打包版绝不能只靠最后的 new URL 回落：单文件里按自身位置算出的 build/bundle/apps/风/src/cli.ts 只在主仓的旧残留里有，干净出包目录里没有，出包后核对也会把它判成落空。 |
+| `FENG_CLI` | 常量 | 52 | 风的命令行入口：打包版是构建后的 cli.mjs，开发版是源码 cli.ts。 |
+| `MCP_SERVERS_ENV` | 常量 | 55 | 风命令行收派活交来的服务器清单用的环境变量，和 apps/风/src/mcp-client.ts 的 MCP_SERVERS_ENV 同名。 |
+| `READ_ONLY_TOOLS` | 常量 | 58 | 只读时给风的工具：读文件、看目录；不给改文件、跑命令的。 |
+| `MODES` | 常量 | 61 | 驱动切只读时找 id 是 ask 的那一档；风没有逐步审批，这一档就是只看不改。 |
+| `agentSpawnOptions(platform, options)` | 函数 | 85 | 非 Windows 让风单独成进程组，取消时才能把它起的命令、MCP 一起结束；Windows 照旧，不加选项。 |
+| `terminateProcessTree(platform, pid, options)` | 函数 | 93 | 怎么结束风进程：Windows 照旧 taskkill /T /F；其他平台按进程组发信号。平台、pid、kill 和 spawnSync 都从外面给，单测不用真起进程就能验出发出去的是什么。 |
+| `readUserMcpDir(dir)` | 函数 | 124 | 读用户接入的 MCP：文件夹里每份 .json 按文件名排好、逐份校验，名字重了的后一份算写错。文件夹不在、读不了就当没有；太大的那份算写错，不往下读。 |
+| `fengSessionIdOf(id)` | 函数 | 154 |  |
+| `taskRoleEnvOf(mcpServers)` | 函数 | 164 | 派活交来的角色：任务中心那台 MCP 的环境变量里写着角色、成员和对话编号，挑出来原样交给风命令行——风按 FENG_TASK_ROLE 拼系统提示词（指挥规矩只给调度角色）。 |
+| `promptText(blocks)` | 函数 | 180 | 这一轮交给风的话：文字块照拼；带进来的文件内容（embeddedContext）连同出处附在后面。 |
+| `configOptions(session)` | 函数 | 193 |  |
+| `runFengAcpAgent(io)` | 函数 | 240 | 起一个 ACP 端。io 给 stdin/stdout/env，默认用本进程的；cliPath 只给测试换成假的风。返回 { done }：驱动关掉输入后收拾完会话再结束。 |
 
 ### `agent/feng-events.mjs`
 

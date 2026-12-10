@@ -25,14 +25,14 @@
 
 发出的事件（`ctx.emit`）：
 
-- `member-registry/command`（`server/index.mjs:297`）：比体检先装好的注册表已经报过一次名单，这里再要一份；注册表后装好时会自己报。
-- `health/report`（`server/index.mjs:302`）
-- `HEALTH_PROGRESS_EVENT`（`server/index.mjs:310`）
+- `member-registry/command`（`server/index.mjs:343`）：比体检先装好的注册表已经报过一次名单，这里再要一份；注册表后装好时会自己报。
+- `health/report`（`server/index.mjs:348`）
+- `HEALTH_PROGRESS_EVENT`（`server/index.mjs:356`）
 
 订阅的事件（`ctx.on`）：
 
-- `member-registry/state`（`server/index.mjs:293`）
-- `health/command`（`server/index.mjs:348`）
+- `member-registry/state`（`server/index.mjs:339`）
+- `health/command`（`server/index.mjs:403`）
 
 ## 文件
 
@@ -52,10 +52,12 @@
 | `LEVEL_REQUIRED` | 常量 | 25 | 级别按规格 L56-103 与施工底稿 §4.1 定，放在后端，前端不再按 id 猜。 |
 | `LEVEL_SUGGESTED` | 常量 | 26 |  |
 | `LEVEL_OPTIONAL` | 常量 | 27 |  |
-| `findExecutable({…})` | 函数 | 251 | 按 PATH 和 PATHEXT 自己拼路径找可执行文件，不运行 where。 |
-| `parseRegQueryInstallPath(stdout)` | 函数 | 264 | 从 `reg query ... /v InstallPath` 的输出里取安装路径，读不到返回 null。 |
-| `dataDirFailureSummary(error)` | 函数 | 500 | 文件系统错误只翻译成后果；原始 message 留给 checks[].detail 的原始输出。 |
-| `runHealthCheck(dependencies)` | 函数 | 719 | 跑一遍体检。成员列表由调用方从成员注册表读来，体检只认收录了官方查询办法的成员，注册表里没有的不查；Git 不是成员，但工作副本靠它，单独查一项。 |
+| `memberCommandsOf(members)` | 函数 | 128 | 取一批成员在体检表里的查询命令，去重后按传入先后排列；体检表没收录的成员跳过。预热等只探「这次要查的成员」命令的场合用它，不取整张表，名册里没有的成员不探。 |
+| `MEMBER_COMMANDS` | 常量 | 149 | 成员体检表里全部成员的命令清单，去重后按表里的先后排列；不另写一份。要「这次要查的成员」的命令用 memberCommandsOf，不从这里取。 |
+| `findExecutable({…})` | 函数 | 280 | 按 PATH 和 PATHEXT 自己拼路径找可执行文件，不运行 where。 |
+| `parseRegQueryInstallPath(stdout)` | 函数 | 293 | 从 `reg query ... /v InstallPath` 的输出里取安装路径，读不到返回 null。 |
+| `dataDirFailureSummary(error)` | 函数 | 529 | 文件系统错误只翻译成后果；原始 message 留给 checks[].detail 的原始输出。 |
+| `runHealthCheck(dependencies)` | 函数 | 757 | 跑一遍体检。成员列表由调用方从成员注册表读来，体检只认收录了官方查询办法的成员，注册表里没有的不查；Git 不是成员，但工作副本靠它，单独查一项。 |
 
 ### `client/index.mjs`
 
@@ -95,4 +97,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 291 |  |
+| `prewarmCommands(members)` | 函数 | 77 | 预热要探的命令：这次体检要查的成员（成员名册里的）在体检表里的命令，外加 Git。 Git 不是成员、表里没有，单独补上；成员命令按名册取，名册里没有的成员（Qoder、CodeBuddy、DSH 已从名册拿掉）照旧不找，名册里加新成员不会再漏。 |
+| `failedPluginRows(status)` | 函数 | 83 | 纯函数：只认 status.failures 里的编号、原因、时间，坏数据不会让体检炸。 |
+| `pluginStatusRows(status)` | 函数 | 97 | 没装上的插件排在最前面；失败时间进原文，修法只给一般性提示。 |
+| `prewarmInstallDirectories(fs, env, members)` | 函数 | 114 | 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 |
+| `default(ctx, resources)` | 函数 | 337 |  |

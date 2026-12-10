@@ -26,13 +26,13 @@
 发出的事件（`ctx.emit`）：
 
 - `session-cleanup/state`（`server/index.mjs:202`）
-- `session-cleanup/auto-cleaned`（`server/index.mjs:448`）
+- `session-cleanup/auto-cleaned`（`server/index.mjs:467`）
 
 订阅的事件（`ctx.on`）：
 
-- `session-cleanup/command`（`server/index.mjs:409`）
-- `dispatch/session-record`（`server/index.mjs:412`）
-- `groups/session-deleted`（`server/index.mjs:415`）
+- `session-cleanup/command`（`server/index.mjs:428`）
+- `dispatch/session-record`（`server/index.mjs:431`）
+- `groups/session-deleted`（`server/index.mjs:434`）
 
 ## 文件
 
@@ -117,7 +117,7 @@
 | `normalizeRow(row)` | 函数 | 133 |  |
 | `buildCleanupArgs(op, sessionIds)` | 函数 | 150 |  |
 | `readScriptPath(ctx, resources)` | 函数 | 169 |  |
-| `handleSessionCleanupCommand(ctx, resources, payload, dependencies)` | 函数 | 262 | 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 |
-| `registerDispatchSession(ctx, resources, payload, dependencies)` | 函数 | 359 |  |
-| `handleGroupSessionDeleted(ctx, resources, payload, dependencies)` | 函数 | 381 | 群会话彻底删掉：拿清单里属于它的条目号，走 cleanSome 的真删路径，和手工挑几条同一串行队列。 |
-| `default(ctx, resources, dependencies)` | 函数 | 395 |  |
+| `handleSessionCleanupCommand(ctx, resources, payload, dependencies)` | 函数 | 266 | 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 |
+| `registerDispatchSession(ctx, resources, payload, dependencies)` | 函数 | 378 |  |
+| `handleGroupSessionDeleted(ctx, resources, payload, dependencies)` | 函数 | 400 | 群会话彻底删掉：拿清单里属于它的条目号，走 cleanSome 的真删路径，和手工挑几条同一串行队列。 |
+| `default(ctx, resources, dependencies)` | 函数 | 414 |  |

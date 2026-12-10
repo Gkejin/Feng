@@ -25,16 +25,16 @@
 
 发出的事件（`ctx.emit`）：
 
-- `dispatch/notice`（`server/index.mjs:223`）
-- `task-board/state`（`server/index.mjs:316`）
-- `task-board/log`（`server/index.mjs:343`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:624`）
+- `dispatch/notice`（`server/index.mjs:286`）
+- `task-board/state`（`server/index.mjs:379`）
+- `task-board/log`（`server/index.mjs:406`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:692`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:592`）
-- `usage/updated`（`server/index.mjs:641`）
-- `groups/session-deleted`（`server/index.mjs:670`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:657`）
+- `usage/updated`（`server/index.mjs:709`）
+- `groups/session-deleted`（`server/index.mjs:738`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -179,14 +179,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `FINAL` | 常量 | 38 |  |
-| `HOLDING` | 常量 | 40 | 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 |
-| `publish(center, actor, input, now)` | 函数 | 546 |  |
-| `propose(center, actor, input, now)` | 函数 | 552 | 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 |
-| `approveProposal(center, actor, input, now)` | 函数 | 556 |  |
-| `edit(center, actor, input, now)` | 函数 | 570 |  |
-| `cancel(center, actor, input, now)` | 函数 | 685 |  |
-| `touchScheduler(center, actor, now)` | 函数 | 735 | 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 |
+| `FINAL` | 常量 | 39 |  |
+| `HOLDING` | 常量 | 41 | 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 |
+| `publish(center, actor, input, now)` | 函数 | 547 |  |
+| `propose(center, actor, input, now)` | 函数 | 553 | 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 |
+| `approveProposal(center, actor, input, now)` | 函数 | 557 |  |
+| `edit(center, actor, input, now)` | 函数 | 571 |  |
+| `cancel(center, actor, input, now)` | 函数 | 698 |  |
+| `touchScheduler(center, actor, now)` | 函数 | 748 | 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 |
 
 ### `center/scope.mjs`
 
@@ -195,10 +195,10 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `normalizeScopePath(path)` | 函数 | 4 | 路径统一成正斜杠、去掉开头的 ./ 和结尾的 /、Windows 上不分大小写；空串表示整个仓库。 |
-| `sharedScopeHit(writeScope, repoPath)` | 函数 | 28 | 把写范围条目归成仓库相对路径并查是不是整段共享目录，是就返回那条原文。 |
-| `within(path, scope)` | 函数 | 37 | 一条路径在不在一条写范围里：范围是空串或 * 表示整个仓库。 |
-| `scopesOverlap(a, b)` | 函数 | 42 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
-| `outOfScope(task, changedFiles)` | 函数 | 51 | 改了的文件里，哪些不在写范围内。 |
+| `sharedScopeHit(writeScope, repoPath)` | 函数 | 35 | 把写范围条目归成仓库相对路径并查是不是整段共享目录，是就返回那条原文。 |
+| `within(path, scope)` | 函数 | 44 | 一条路径在不在一条写范围里：范围是空串或 * 表示整个仓库。 |
+| `scopesOverlap(a, b)` | 函数 | 49 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
+| `outOfScope(task, changedFiles)` | 函数 | 59 | 改了的文件里，哪些不在写范围内。 |
 
 ### `center/settle.mjs`
 
@@ -216,7 +216,7 @@
 | `sessionFailed(center, actor, input, now)` | 函数 | 418 | 会话出了毛病（起不来、没登录、额度用完、中途崩）：放开这件、记下谁在哪个模型上失败，派活下回换人换模型；失败满三次等调度重排。没登录、额度用完这两种同一个人再派也没用，记成不再派给他。 |
 | `processExited(center, actor, input, now)` | 函数 | 465 | 会话进程退出：起进程的派活程序（或调度）知道了就当场记。还在做的标失联、放开文件；已经交了的不动。会话记录最后几行截到 600 字，跟着事件一起留档。 |
 | `recordUsage(center, actor, input, now)` | 函数 | 487 | 成员上报的用量按会话记到任务上；没上报的字段保持未上报，不当成 0。 |
-| `watchDecision(center, actor, input, now)` | 函数 | 530 |  |
+| `watchDecision(center, actor, input, now)` | 函数 | 531 | 看门狗处置：调度和派活经 MCP 下，界面用户点预警卡上的「继续等/停命令/停会话」也照办。 |
 
 ### `center/submit.mjs`
 
@@ -239,8 +239,8 @@
 | `nextWatchDeadline(center, now)` | 函数 | 343 | 下一次该唤醒看门狗的时刻：没有要等的活返回 null，有就取最早的那个到期时刻。和 sweep 判的是同一套点，到点唤醒就一定有事可做，空闲时一个定时器都不留：真动静 5 分钟没续、正在做的那一步超时、租约到期、待验收该催、改动该再并。传状态机（tasks 是 Map）或 viewCenter 的整份（tasks 是数组）都认，服务端不必拿到内部 Map。 |
 | `setPaused(center, actor, paused, now)` | 函数 | 415 |  |
 | `isFinishedTask(task)` | 函数 | 447 | 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。 |
-| `viewCenter(center, now)` | 函数 | 455 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。 |
-| `taskCard(task)` | 函数 | 498 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
+| `viewCenter(center, now, options)` | 函数 | 458 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。已结束的件是终态、不会再改，默认浅拷贝就够（几千件时省掉整表 JSON 深拷贝）；未结束的件照旧深拷贝，派活拿去判能不能派、租约、写范围一个不少。字段和值跟深拷贝时一样，界面和工具看到的不变；确要逐件深拷贝传 { deepFinished: true }。 |
+| `taskCard(task)` | 函数 | 504 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
 
 ### `client/index.mjs`
 
@@ -285,62 +285,63 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CenterActionResult` | 类型 | 11 |  |
-| `centerReplyOf(event, requestId)` | 函数 | 38 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
-| `cancelTask(host, taskId)` | 函数 | 85 |  |
-| `requeueTask(host, taskId)` | 函数 | 90 | 卡住的放回排队，不换人。 |
-| `reopenTask(host, taskId)` | 函数 | 95 | 取消的重新打开，回到排队中。 |
-| `setAutoDispatch(host, on)` | 函数 | 103 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
-| `releaseTask(host, taskId)` | 函数 | 108 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
-| `stopTask(host, taskId, sessionId)` | 函数 | 116 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
-| `FinishedPage` | 类型 | 130 |  |
-| `fetchFinishedPage(host, page)` | 函数 | 135 | 已结束的第几页（从 1 数），新的在前。 |
-| `LookedUp` | 类型 | 147 |  |
-| `lookupTasks(host, taskIds)` | 函数 | 152 | 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 |
-| `ReportKind` | 类型 | 160 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
-| `REPORT_KINDS` | 常量 | 163 | 三个导出按钮的先后。 |
-| `REPORT_INFO` | 常量 | 166 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
-| `ReportFile` | 类型 | 174 |  |
-| `reportFileOf(kind, report)` | 函数 | 179 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
-| `fetchReport(host, kind)` | 函数 | 198 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
-| `reportProblemText(kind, reason)` | 函数 | 205 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
-| `exportReport(host, kind, save)` | 函数 | 214 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
+| `CenterActionResult` | 类型 | 12 |  |
+| `centerReplyOf(event, requestId)` | 函数 | 40 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
+| `cancelTask(host, taskId)` | 函数 | 87 |  |
+| `requeueTask(host, taskId)` | 函数 | 92 | 卡住的放回排队，不换人。 |
+| `reopenTask(host, taskId)` | 函数 | 97 | 取消的重新打开，回到排队中。 |
+| `setAutoDispatch(host, on)` | 函数 | 105 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
+| `decideWatch(host, taskId, decision)` | 函数 | 113 | 看门狗预警的处置：继续等（顺延按后台默认，不传时长）、停掉这条命令、停掉会话。外壳只放 taskId、decision、requeue 三样，身份按本人收。 |
+| `releaseTask(host, taskId)` | 函数 | 122 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
+| `stopTask(host, taskId, sessionId)` | 函数 | 130 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
+| `FinishedPage` | 类型 | 144 |  |
+| `fetchFinishedPage(host, page)` | 函数 | 149 | 已结束的第几页（从 1 数），新的在前。 |
+| `LookedUp` | 类型 | 161 |  |
+| `lookupTasks(host, taskIds)` | 函数 | 166 | 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 |
+| `ReportKind` | 类型 | 174 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
+| `REPORT_KINDS` | 常量 | 177 | 三个导出按钮的先后。 |
+| `REPORT_INFO` | 常量 | 180 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
+| `ReportFile` | 类型 | 188 |  |
+| `reportFileOf(kind, report)` | 函数 | 193 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
+| `fetchReport(host, kind)` | 函数 | 212 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
+| `reportProblemText(kind, reason)` | 函数 | 219 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
+| `exportReport(host, kind, save)` | 函数 | 228 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
 
 ### `client/ui/center-view.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PREVIEW_COUNT` | 常量 | 8 | 卡住、排队中先露几件，其余「还有 N 件」原地展开：两组同一个折叠阈值。 |
-| `FINISHED_PAGE` | 常量 | 10 | 已结束一次取多少件。 |
-| `UNDO_MS` | 常量 | 12 | 取消后能撤销多久：设计手册 08a 1.2 给 5–10 秒，长时间看屏有压力的人取长的那头。 |
-| `STOPPED_TEXT` | 常量 | 14 | 停下后回到排队的那件，行里这么写；再被领走就换回平常的排队原因。 |
-| `STOP_WAIT_MS` | 常量 | 16 | 点了「停下」等多久还没回到排队，就不再显示「正在停下」，按钮放开能再点。 |
-| `SectionKey` | 类型 | 25 |  |
-| `isFinishedTask(task)` | 函数 | 28 | 一件活算不算已结束：取消的算；验收通过但改动还在合或没合成的，界面还要看，算没结束。 |
-| `needsUser(task)` | 函数 | 36 | 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认。 |
-| `displayTitle(task)` | 函数 | 41 | 列表里的标题：「等本人：」已经由所在的组说了，不再重复。 |
-| `sectionOf(task)` | 函数 | 46 | 一件活归哪一组。只当分组的上级不单列。 |
-| `spanText(ms)` | 函数 | 59 | 一段时长的说法：不到 1 分钟回空串，由调用方说「刚开始」这类话。 |
-| `DispatchStall` | 接口 | 70 | 派活程序连着几轮派不出件时报的停摆：几点起、卡在哪。派得动了、老版本没带这项时为空。 |
-| `stallText(stall, now)` | 函数 | 76 | 停摆那句：「没成员能接 · 停了 12 分钟」；不到 1 分钟只写原因，没停摆回空串。 |
-| `padLatin(name, side)` | 函数 | 90 | 西文名字挨着汉字时空一格（「指定给 Marvis」「Claude 没能做完」），中文名字原样； side 说名字哪一边挨着汉字，挨着标点的那边不空。 |
-| `doerName(memberId, labelOf)` | 函数 | 97 | 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 |
-| `doerOf(task)` | 函数 | 108 | 这件现在在谁手里（在做的看领的人，别的看最后一个经手的）。 |
-| `MetaLine` | 接口 | 112 |  |
-| `runningMeta(task, now)` | 函数 | 132 | 进行中那一行：「做了 12 分钟 · 最新一句进展」。联系不上、很久没动静时整行换成警示（「5 分钟联系不上」「10 分钟没动静」）：272px 窄栏里警示放在后面会被省略号截掉。 |
-| `stuckReason(task, name)` | 函数 | 152 | 卡在哪：合不进去、长时间没回音、没做成、成员自己报的原因。合不进去的原始报错多是 git 冲突原文，不放进行里，收在「详细要求和改动」。 |
-| `stuckMeta(task, now, name)` | 函数 | 160 | 卡住那一行：卡了多久 · 卡在哪。 |
-| `QueueContext` | 接口 | 165 |  |
-| `queueReason(task, context)` | 函数 | 174 | 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 |
-| `appendFinishedPage(shown, page)` | 函数 | 208 | 「再看 20 件」取回的一页接到已显示的后面：取之前刚有一件做完，整串往后挪一格，新一页第一件就是上一页最后一件，同一件只留一份（不然列表 key 重复）。 |
-| `withLocated(tasks, located)` | 函数 | 220 | 叫过来定位的那件已结束的（广播里没有，按编号取回来的）：放在「已结束」最上面；已经在列的不重复，没结束的照旧在自己那组，这里不放。 |
-| `finishedOrder(a, b)` | 函数 | 230 | 已结束的件按结束时刻新的在前。 |
-| `movedLabel(task, to, stopped)` | 函数 | 235 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
-| `StopMark` | 接口 | 245 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
-| `stopStateOf(task, mark, now)` | 函数 | 256 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
-| `SummaryCounts` | 接口 | 270 | 页头那句概况要的几个数。 |
-| `summaryText(counts)` | 函数 | 278 | 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 |
-| `changedCountText(task)` | 函数 | 293 | 待验收行和已完成展开第一句接的那一截：改了几个文件，不点开就看得出。报了改动写「改了 N 个文件」（多也写全数）；一个没改时只读件写「没改文件」，不是只读的写「没报改了什么」，不写「改了 0 个文件」；已取消的不写，回空串。 |
+| `PREVIEW_COUNT` | 常量 | 9 | 卡住、排队中先露几件，其余「还有 N 件」原地展开：两组同一个折叠阈值。 |
+| `FINISHED_PAGE` | 常量 | 11 | 已结束一次取多少件。 |
+| `UNDO_MS` | 常量 | 13 | 取消后能撤销多久：设计手册 08a 1.2 给 5–10 秒，长时间看屏有压力的人取长的那头。 |
+| `STOPPED_TEXT` | 常量 | 15 | 停下后回到排队的那件，行里这么写；再被领走就换回平常的排队原因。 |
+| `STOP_WAIT_MS` | 常量 | 17 | 点了「停下」等多久还没回到排队，就不再显示「正在停下」，按钮放开能再点。 |
+| `SectionKey` | 类型 | 26 |  |
+| `isFinishedTask(task)` | 函数 | 29 | 一件活算不算已结束：取消的算；验收通过但改动还在合或没合成的，界面还要看，算没结束。 |
+| `needsUser(task)` | 函数 | 37 | 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认。 |
+| `displayTitle(task)` | 函数 | 42 | 列表里的标题：「等本人：」已经由所在的组说了，不再重复。 |
+| `sectionOf(task)` | 函数 | 47 | 一件活归哪一组。只当分组的上级不单列。 |
+| `spanText(ms)` | 函数 | 60 | 一段时长的说法：不到 1 分钟回空串，由调用方说「刚开始」这类话。 |
+| `DispatchStall` | 接口 | 71 | 派活程序连着几轮派不出件时报的停摆：几点起、卡在哪。派得动了、老版本没带这项时为空。 |
+| `stallText(stall, now)` | 函数 | 77 | 停摆那句：「没成员能接 · 停了 12 分钟」；不到 1 分钟只写原因，没停摆回空串。 |
+| `padLatin(name, side)` | 函数 | 91 | 西文名字挨着汉字时空一格（「指定给 Marvis」「Claude 没能做完」），中文名字原样； side 说名字哪一边挨着汉字，挨着标点的那边不空。 |
+| `doerName(memberId, labelOf)` | 函数 | 98 | 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 |
+| `doerOf(task)` | 函数 | 109 | 这件现在在谁手里（在做的看领的人，别的看最后一个经手的）。 |
+| `MetaLine` | 接口 | 113 |  |
+| `runningMeta(task, now)` | 函数 | 133 | 进行中那一行：「做了 12 分钟 · 最新一句进展」。联系不上、很久没动静时整行换成警示（「5 分钟联系不上」「10 分钟没动静」）：272px 窄栏里警示放在后面会被省略号截掉。 |
+| `stuckReason(task, name)` | 函数 | 157 | 卡在哪：合不进去、长时间没回音、没做成、成员自己报的原因。合不进去的原始报错多是 git 冲突原文，不放进行里，收在「详细要求和改动」。 |
+| `stuckMeta(task, now, name)` | 函数 | 165 | 卡住那一行：卡了多久 · 卡在哪。 |
+| `QueueContext` | 接口 | 170 |  |
+| `queueReason(task, context)` | 函数 | 179 | 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 |
+| `appendFinishedPage(shown, page)` | 函数 | 213 | 「再看 20 件」取回的一页接到已显示的后面：取之前刚有一件做完，整串往后挪一格，新一页第一件就是上一页最后一件，同一件只留一份（不然列表 key 重复）。 |
+| `withLocated(tasks, located)` | 函数 | 225 | 叫过来定位的那件已结束的（广播里没有，按编号取回来的）：放在「已结束」最上面；已经在列的不重复，没结束的照旧在自己那组，这里不放。 |
+| `finishedOrder(a, b)` | 函数 | 235 | 已结束的件按结束时刻新的在前。 |
+| `movedLabel(task, to, stopped)` | 函数 | 240 | 展开着的那件换了组时，原地标一句它现在怎样了，收起后再挪过去；stopped 是在这里点了「停下」的。 |
+| `StopMark` | 接口 | 250 | 点「停下」时记下的：停的是哪个会话、那次领取几点开工（认出还是不是那一次）、几点点的。 |
+| `stopStateOf(task, mark, now)` | 函数 | 261 | 点过「停下」的件现在算什么：排队的只认后端记的停住（held），点「接着做」清掉后就不算停下，本机记号还在也一样；还是那一次领取、没等太久是「正在停」；换了人领、做完、取消、等太久都回空串，调用方把记号丢掉，免得以后别的原因回到排队时又标成停下。 |
+| `SummaryCounts` | 接口 | 275 | 页头那句概况要的几个数。 |
+| `summaryText(counts)` | 函数 | 283 | 页头概况：「等你处理 N · 在做 N · 排队 N · 待验收 N」，为零的那截不写；全为零写「没有在办的事」。 |
+| `changedCountText(task)` | 函数 | 298 | 待验收行和已完成展开第一句接的那一截：改了几个文件，不点开就看得出。报了改动写「改了 N 个文件」（多也写全数）；一个没改时只读件写「没改文件」，不是只读的写「没报改了什么」，不写「改了 0 个文件」；已取消的不写，回空串。 |
 
 ### `client/ui/CenterDelivery.tsx`
 
@@ -353,7 +354,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CenterDetail({…})` | 函数 | 82 | 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。 section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。 |
+| `CenterDetail({…})` | 函数 | 91 | 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。 section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。 |
 
 ### `client/ui/CenterFinished.tsx`
 
@@ -506,22 +507,22 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `TaskItem` | 接口 | 22 |  |
-| `DecisionOptionItem` | 接口 | 43 |  |
-| `DecisionItem` | 接口 | 53 |  |
-| `UsageByGroupItem` | 接口 | 65 |  |
-| `CenterTaskItem` | 接口 | 79 | 任务中心的一件任务：界面只读，改任务只有调度能做。 |
-| `CenterDraftItem` | 接口 | 165 | 方案并行稿的一份原稿：谁出的、出没出成、原文。 |
-| `CenterArtifactItem` | 接口 | 171 |  |
-| `CenterEventItem` | 接口 | 178 |  |
-| `CenterData` | 接口 | 186 |  |
-| `TaskBoardData` | 接口 | 226 |  |
-| `parseCenterTaskList(value)` | 函数 | 470 | 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 |
-| `parseTaskBoardState(value)` | 函数 | 525 |  |
-| `TASK_BOARD_USAGE` | 常量 | 546 | 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 |
-| `TASK_BOARD_OPEN_APPROVAL` | 常量 | 549 | 对外口子：叫任务中心定位某张审批卡；回 false 是任务中心整页开不了。 |
-| `useTaskBoard()` | 函数 | 553 |  |
-| `startTaskBoard(host)` | 函数 | 557 |  |
+| `TaskItem` | 接口 | 23 |  |
+| `DecisionOptionItem` | 接口 | 44 |  |
+| `DecisionItem` | 接口 | 54 |  |
+| `UsageByGroupItem` | 接口 | 66 |  |
+| `CenterTaskItem` | 接口 | 80 | 任务中心的一件任务：界面只读，改任务只有调度能做。 |
+| `CenterDraftItem` | 接口 | 168 | 方案并行稿的一份原稿：谁出的、出没出成、原文。 |
+| `CenterArtifactItem` | 接口 | 174 |  |
+| `CenterEventItem` | 接口 | 181 |  |
+| `CenterData` | 接口 | 189 |  |
+| `TaskBoardData` | 接口 | 229 |  |
+| `parseCenterTaskList(value)` | 函数 | 474 | 一串任务原样数据转成界面用的；翻已结束时回执里带的那一页也走这里。 |
+| `parseTaskBoardState(value)` | 函数 | 529 |  |
+| `TASK_BOARD_USAGE` | 常量 | 550 | 顶栏用量浮层经服务读同一份任务中心账，不 import 插件内部文件。 |
+| `TASK_BOARD_OPEN_APPROVAL` | 常量 | 553 | 对外口子：叫任务中心定位某张审批卡；回 false 是任务中心整页开不了。 |
+| `useTaskBoard()` | 函数 | 557 |  |
+| `startTaskBoard(host)` | 函数 | 561 |  |
 
 ### `client/ui/TaskBoard.tsx`
 
@@ -553,6 +554,31 @@
 | --- | --- | --- | --- |
 | `Undo` | 接口 | 5 | 刚取消的那件：撤销时按编号重新打开，条上写标题。 |
 | `UndoToast({…})` | 函数 | 11 | 取消后的撤销条：停在页底 10 秒，鼠标停着不走，进度条显示还剩多久；过了期去已结束里「重新打开」。 |
+
+### `client/ui/watch-alert.ts`
+
+看门狗预警：后台在在做的那件的领取记录上写 claim.watchAlert（命令久没输出、很久没动静这类），只预警、不改状态；处置由本人在任务详情里点「继续等」「停掉这条命令」「停下」。这里只管认字段、拼给人看的话、判这条该不该露出来；按钮和样子在 WatchAlertBar.tsx。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `WATCH_ALERT_REPEAT_MS` | 常量 | 8 | 后台给新预警的重复提醒间隔，和 plugins/task-board/center/constants.mjs 的 WATCH_ALERT_REPEAT_MS 一致。 |
+| `TAIL_LINES` | 常量 | 11 | 展开里的最后几行输出最多留几行：再多就是刷屏，看全文去对话里。 |
+| `WatchDecision` | 类型 | 13 |  |
+| `WatchAlert` | 接口 | 15 |  |
+| `parseWatchAlert(claim)` | 函数 | 41 | 从领取记录里认预警；没有、或者形状不对回 null。 |
+| `watchAlertShown(alert)` | 函数 | 64 | 这条预警要不要露出来。后台新报的预警顺延 5 分钟；本人点了「继续等」，后台按默认顺延 10 分钟、预警留在原处。所以顺延比新报的长，就是本人说过继续等：收起来，等后台过了顺延再报一次才重新露出。 |
+| `quietMinutes(alert, now)` | 函数 | 71 | 已经静了多久：后台量好的优先，没有按起始时刻现算；不到 1 分钟按 1 分钟说。 |
+| `watchAlertHeadline(alert, now)` | 函数 | 84 | 条上第一句：说现象，不说「请上级定夺」这类给调度看的话。 |
+| `WATCH_ALERT_HINT` | 常量 | 103 | 第二句：都一样，告诉人这不一定是坏了。 |
+| `watchAlertRowText(alert, now)` | 函数 | 106 | 进行中那一行的小字：「3 分钟没动静」。 |
+| `tailLines(output)` | 函数 | 112 | 展开里的最后几行输出：只留末尾 TAIL_LINES 行。 |
+
+### `client/ui/WatchAlertBar.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `WatchPending` | 类型 | 11 | 正在发的处置；没在发为空串。 |
+| `WatchAlertBar({…})` | 函数 | 24 | 任务详情里的看门狗预警条：一句现象、一句判断、收起的命令和最后几行输出，再给「继续等」「停掉这条命令」和挪进来的「停下」。一屏只有这一个「停下」。处置都能挽回，不弹确认；发出去前按钮写「正在…」并禁用，没成在条里写原因。 |
 
 ### `report.mjs`
 
@@ -600,9 +626,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `usageSessionId(record)` | 函数 | 47 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
-| `publishInputOf(record)` | 函数 | 55 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
-| `default(ctx, resources)` | 函数 | 168 |  |
+| `usageSessionId(record)` | 函数 | 52 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
+| `publishInputOf(record)` | 函数 | 60 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
+| `default(ctx, resources)` | 函数 | 231 |  |
 
 ### `state-payload.mjs`
 

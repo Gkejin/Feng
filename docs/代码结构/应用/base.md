@@ -108,12 +108,12 @@
 | `prepareForBaseShutdown(replyMs)` | 函数 | 73 | 广播准备关停，等在听的插件都回了帧（或到上限）再给在跑的派活会话数。没人听准备关停事件就立刻返回 0，不拖慢关停；有 N 家听就等 N 帧，收齐提前算，回得慢或干脆不回则到 SHUTDOWN_PREPARE_REPLY_MS 为止，按此前收到的帧算。 |
 | `waitForBaseShutdownIdle(timeoutMs, remaining)` | 函数 | 133 | 等在跑的会话结束；收到 0 或到点都返回，调用方照常往下关。 |
 | `PluginSource` | 接口 | 144 |  |
-| `SettingsDeclarationsSource` | 接口 | 153 |  |
-| `AuditSource` | 接口 | 157 |  |
-| `AvatarSource` | 接口 | 162 |  |
-| `BaseServerOptions` | 接口 | 167 |  |
-| `createBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 | 193 |  |
-| `startBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 | 351 |  |
+| `SettingsDeclarationsSource` | 接口 | 159 |  |
+| `AuditSource` | 接口 | 163 |  |
+| `AvatarSource` | 接口 | 168 |  |
+| `BaseServerOptions` | 接口 | 173 |  |
+| `createBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 | 199 |  |
+| `startBaseServer(token, staticRoot, plugins, settings, slots, options)` | 函数 | 366 |  |
 
 ### `src/kernel/bundle-start.ts`
 
@@ -182,8 +182,8 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `InProcessHostOptions` | 接口 | 21 |  |
-| `createInProcessPluginHost(options)` | 函数 | 38 | 同进程兜底：插件仍与基座同进程；作为单测路径与 spike 判定不切时的默认实现。 |
-| `disposeHostsOrThrow(hosts, log)` | 函数 | 196 |  |
+| `createInProcessPluginHost(options)` | 函数 | 40 | 同进程兜底：插件仍与基座同进程；作为单测路径与 spike 判定不切时的默认实现。 |
+| `disposeHostsOrThrow(hosts, log)` | 函数 | 228 |  |
 
 ### `src/kernel/host/rpc.ts`
 
@@ -217,18 +217,21 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `LoadedPlugin` | 接口 | 38 |  |
-| `PluginLoader` | 接口 | 50 |  |
-| `HostFactoryOptions` | 接口 | 70 |  |
-| `LoaderOptions` | 接口 | 87 |  |
-| `orderByDependencies(manifests)` | 函数 | 136 | 装载顺序：提供服务的插件排在要这个服务的插件前面。清单 provides 里的名字前面加上插件编号就是服务名（member-registry 的 provides: ['registry'] 对应 member-registry:registry）。没有依赖关系的插件保持目录顺序；成环、或要的服务没人提供时也保持原顺序，照旧在装载时报缺服务。 |
-| `HANDSHAKE_REQUIRED_PLUGIN_IDS` | 常量 | 169 | 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。 dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。定时任务也要先装：右栏和定时任务中心一打开就问它要清单，装晚了那一问会落空。 |
-| `StartupPluginGroups` | 接口 | 184 |  |
-| `splitStartupPlugins(manifests)` | 函数 | 190 | startup: 'eager' 或白名单里的算必需；再把必需插件硬依赖的提供方一起拉进必需组。 |
-| `DeferredLoadCallbacks` | 接口 | 230 |  |
-| `scheduleDeferredPlugins(loader, manifests, callbacks)` | 函数 | 238 | 握手之后再装延后组：setImmediate 让握手消息先发出去，慢插件不挡壳起窗。 |
-| `scanPluginManifests(pluginsDir, onInvalid)` | 函数 | 336 |  |
-| `createPluginLoader(options)` | 函数 | 359 |  |
+| `LoadedPlugin` | 接口 | 40 |  |
+| `PluginStatusFailure` | 接口 | 52 |  |
+| `PluginStatusSnapshot` | 接口 | 59 |  |
+| `BASE_PLUGIN_STATUS_SERVICE` | 常量 | 64 |  |
+| `PluginLoader` | 接口 | 66 |  |
+| `HostFactoryOptions` | 接口 | 92 |  |
+| `LoaderOptions` | 接口 | 111 |  |
+| `orderByDependencies(manifests)` | 函数 | 162 | 装载顺序：提供服务的插件排在要这个服务的插件前面。清单 provides 里的名字前面加上插件编号就是服务名（member-registry 的 provides: ['registry'] 对应 member-registry:registry）。没有依赖关系的插件保持目录顺序；成环、或要的服务没人提供时也保持原顺序，照旧在装载时报缺服务。 |
+| `HANDSHAKE_REQUIRED_PLUGIN_IDS` | 常量 | 195 | 握手前必须装好的插件：外壳起窗与首屏要用的基础插件（和安全模式同一组），再加任务中心、派活、模型服务。 dispatch 硬依赖 member-registry，由 splitStartupPlugins 的依赖闭包自动补进来，不写死在这里。定时任务也要先装：右栏和定时任务中心一打开就问它要清单，装晚了那一问会落空。 |
+| `StartupPluginGroups` | 接口 | 210 |  |
+| `splitStartupPlugins(manifests)` | 函数 | 216 | startup: 'eager' 或白名单里的算必需；再把必需插件硬依赖的提供方一起拉进必需组。 |
+| `DeferredLoadCallbacks` | 接口 | 256 |  |
+| `scheduleDeferredPlugins(loader, manifests, callbacks)` | 函数 | 264 | 握手之后再装延后组：setImmediate 让握手消息先发出去，慢插件不挡壳起窗。 |
+| `scanPluginManifests(pluginsDir, onInvalid)` | 函数 | 362 |  |
+| `createPluginLoader(options)` | 函数 | 385 |  |
 
 ### `src/kernel/plugin-host.ts`
 
@@ -262,13 +265,16 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HOST_START_TIMEOUT_MS` | 常量 | 2 | 内核统一的超时包装：超时只负责不再等待，被包的promise仍在跑，调用方要自己收尾。 |
-| `HOST_CALL_TIMEOUT_MS` | 常量 | 3 |  |
-| `RESOURCE_RELEASE_TIMEOUT_MS` | 常量 | 4 |  |
-| `HOST_FIBER_DISPOSE_TIMEOUT_MS` | 常量 | 5 |  |
-| `HOST_DISPOSE_BUDGET_MS` | 常量 | 7 | 单个插件卸载的总预算，必须小于壳侧 SHUTDOWN_TIMEOUT_MS（3 秒强杀），否则等于没预算。 |
-| `withTimeout(promise, ms, label)` | 函数 | 9 |  |
-| `budgetLeft(deadlineAt, cap)` | 函数 | 24 | 从总预算里取还能用的毫秒数，取不到就返回 0，调用方据此放弃这一步并留痕。 |
+| `HOST_START_TIMEOUT_MS` | 常量 | 2 | 插件装载超时：只不再等待，被包的 promise 仍在跑，调用方要自己收尾或接管。 |
+| `HOST_RETRY_START_TIMEOUT_MS` | 常量 | 4 | 超时插件在其余插件装完后的单次重装预算；比首装宽，给慢机器一次机会。 |
+| `HOST_CALL_TIMEOUT_MS` | 常量 | 5 |  |
+| `RESOURCE_RELEASE_TIMEOUT_MS` | 常量 | 6 |  |
+| `HOST_FIBER_DISPOSE_TIMEOUT_MS` | 常量 | 7 |  |
+| `HOST_DISPOSE_BUDGET_MS` | 常量 | 9 | 单个插件卸载的总预算，必须小于壳侧 SHUTDOWN_TIMEOUT_MS（3 秒强杀），否则等于没预算。 |
+| `PluginStartTimeoutError` | 类 | 11 |  |
+| `isPluginStartTimeout(error)` | 函数 | 18 |  |
+| `withTimeout(promise, ms, label)` | 函数 | 22 |  |
+| `budgetLeft(deadlineAt, cap)` | 函数 | 37 | 从总预算里取还能用的毫秒数，取不到就返回 0，调用方据此放弃这一步并留痕。 |
 
 ### `src/log.ts`
 
@@ -316,8 +322,8 @@
 | --- | --- | --- | --- |
 | `PluginRouteOptions` | 接口 | 7 |  |
 | `resolvePluginClientFile(pluginsDir, pathname, options)` | 函数 | 26 |  |
-| `pluginCatalog(manifests)` | 函数 | 81 | 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。清单写了 summary 就带上一句说明，没写就没有 summary 这个键。 |
-| `pluginClientEntries(manifests)` | 函数 | 113 |  |
+| `pluginCatalog(manifests, installedPluginIds)` | 函数 | 89 | 列出传进来的全部插件（含这次启动档位下关掉的），并算出它们硬依赖的别的插件： requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。传了已装编号集合时，每行带上 installed；清单写了 summary 就带上一句说明，没写就没有 summary 这个键；清单写了 category 就带上分类，没写就没有 category 这个键。 |
+| `pluginClientEntries(manifests)` | 函数 | 130 |  |
 
 ### `src/rate-limit.ts`
 

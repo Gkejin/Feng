@@ -17,7 +17,7 @@
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `service` |
 | 要用的服务 | `settings:service`、`butler:secret`、`model-services:service` |
-| 权限 | `host:analyzeImage` |
+| 权限 | `host:analyzeImage`、`host:modelServicesCall` |
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:42`）
-- `knowledge/log-error`（`server/index.mjs:814`）
+- `knowledge/log-error`（`server/index.mjs:1432`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:942`）
+- `knowledge/command`（`server/index.mjs:1630`）
 
 ## 文件
 
@@ -111,8 +111,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `fileActionFailure(what, raw)` | 函数 | 44 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
-| `KnowledgeCenter({…})` | 函数 | 161 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
+| `fileActionFailure(what, raw)` | 函数 | 46 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
+| `KnowledgeCenter({…})` | 函数 | 163 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
 
 ### `client/ui/KnowledgeDialog.tsx`
 
@@ -145,7 +145,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 159 |  |
+| `default(ctx, resources)` | 函数 | 234 |  |
 
 ### `server/knowledge-chat.mjs`
 
@@ -160,21 +160,23 @@
 | `MODE_VECTOR` | 常量 | 23 |  |
 | `MODE_CHAT_VECTOR` | 常量 | 24 |  |
 | `redactSecrets(value, secrets)` | 函数 | 44 | 打码：把密钥原文换成星号，错误和发给界面的文字都不回显明文。 |
-| `resolveChatTarget(rawChoice, deps)` | 函数 | 93 | 解析主力对话模型。空串是不启用；'feng' 复用风当前模型；其余按「服务编号/模型名」在模型服务清单里找，密钥编号交给外面解。 |
-| `chatRequest(target, instructions, userText)` | 函数 | 112 | 两家的对话接口各拼一份请求；本机、局域网免密服务不带鉴权头。 |
-| `chatTextFrom(body)` | 函数 | 148 | 取回模型回的第一段文字：Anthropic 的 content 块，OpenAI 兼容的 choices。 |
-| `expandQuery(question, target, options)` | 函数 | 218 | 口语提问拆成检索关键词；模型出错、超时、回得不是数组都回 null，调用方照字面结果走。 |
-| `rerankPassages(passages, question, target, options)` | 函数 | 240 | 挑最相关的前 N 段。失败、超时、编号不认都回原序，并标 ok:false；绝不因为模型抽风让搜索报错，也不会把密钥回给调用方。 |
-| `answerQuestion(question, passages, target, options)` | 函数 | 279 | 问答与扩词、挑段用同一位模型；给它的原文由调用方先打码。 |
+| `resolveChatTarget(rawChoice, deps)` | 函数 | 95 | 解析主力对话模型。空串是不启用；'feng' 复用风当前模型；其余按「服务编号/模型名」在模型服务清单里找，密钥编号交给外面解。 |
+| `chatBody(target, instructions, userText)` | 函数 | 116 | 两家的对话请求体各一份；请外壳代发时只交这一份，鉴权头由外壳补。 |
+| `chatRequest(target, instructions, userText)` | 函数 | 136 | 两家的对话接口各拼一份请求；本机、局域网免密服务不带鉴权头。 |
+| `chatBlockTypes(body)` | 函数 | 160 | 回包里所有内容块的类型：查解析失败时写进 modelError，不只写「回话里没有文字」。 |
+| `chatTextFrom(body)` | 函数 | 181 | 取回模型回的第一段正文，跳过思考块（不关思考，只是不当正文）。 Anthropic 的 content 块（thinking/text）、OpenAI 兼容的 choices 都认；考虑过「按 text 块原文返回」，但扩词那半仍要拿到纯正文，按原来的做法继续返回文字。 |
+| `expandQuery(question, target, options)` | 函数 | 337 | 口语提问拆成检索关键词；模型出错、超时、回得不是数组都回 null，调用方照字面结果走。 |
+| `rerankPassages(passages, question, target, options)` | 函数 | 359 | 挑最相关的前 N 段。失败、超时、编号不认都回原序，并标 ok:false；绝不因为模型抽风让搜索报错，也不会把密钥回给调用方。 |
+| `answerQuestion(question, passages, target, options)` | 函数 | 400 | 问答与扩词、挑段用同一位模型；给它的原文由调用方先打码。 |
 
 ### `server/knowledge-embeddings.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `passageKey(text)` | 函数 | 26 |  |
-| `embedTexts(target, texts, fetchImpl, timeoutMs)` | 函数 | 40 | 一批段落算向量；失败给人话原因，不回显服务商原文。 |
-| `createKnowledgeIndexer(deps)` | 函数 | 95 |  |
-| `mergeByRank(lists, keyOf, k)` | 函数 | 237 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
+| `passageKey(text)` | 函数 | 33 |  |
+| `embedTexts(target, texts, fetchImpl, timeoutMs, hostCall)` | 函数 | 50 | 一批段落算向量；失败给人话原因，不回显服务商原文。免密服务由插件自己发；带密钥的服务插件拿不到明文，改经 hostCall 请外壳补鉴权头代发。 |
+| `createKnowledgeIndexer(deps)` | 函数 | 128 |  |
+| `mergeByRank(lists, keyOf, k)` | 函数 | 275 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
 
 ### `server/knowledge-mcp.mjs`
 
@@ -188,20 +190,23 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `noteTitle(text, fallback)` | 函数 | 85 | 笔记标题：正文里第一个一级标题（代码块里的不算），没有就用文件名。 README.md、说明.md 这类同名文件靠一级标题才分得清。 |
-| `noteTags(text)` | 函数 | 99 | 笔记开头的 frontmatter tags：支持 tags: [甲, 乙] 和下面逐行 - 标签，和命令行那半同一套写法。 |
-| `scanKnowledgeGraph(directory, dependencies)` | 函数 | 128 | 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 |
-| `recommendRelatedNotes(path, options)` | 函数 | 402 | 从现成的扫描图里挑相关 Markdown。链接优先；词项按「越少见越有分量」加权后算两篇的相似度，篇幅长短不影响分数；同目录只作轻微加权。路径先做 realpath 校验，且必须能在扫描图里找到，目录外或未索引的笔记一律拒绝。 |
-| `knowledgePassages(graph)` | 函数 | 620 | 全部段落（不带词项），按意思找建索引用；和按词找是同一套切法，两边的段落对得上。 |
-| `searchPassages(question, options)` | 函数 | 624 | 按问题词项检索原文段落；词越少见权重越高，没有任何词项命中的段落不返回。 |
-| `knowledgeFilterFields(filters)` | 函数 | 674 | 校验并归一化筛选字段；没填的字段不出现在结果里。 |
-| `filterKnowledgePassages(passages, filters)` | 函数 | 704 | 目录前缀、标题路径关键词、frontmatter 标签；标签数组要全部命中。 |
-| `sortKnowledgePassages(passages)` | 函数 | 730 | 作废和归档的排后面，其余照分数、路径、行号；在线的按意思找和按词找合起来时也用这套序。 |
-| `mergeKnowledgePassages(groups, filters)` | 函数 | 745 | 几路结果按路径加行号去重，分数高的那份留下，再过滤排序。 |
-| `searchImages(directory, query, color, style, dependencies)` | 函数 | 793 | 递归只读搜图与设计稿；分析器由主进程注入，本模块不依赖 Electron。 |
-| `svgDimensions(text)` | 函数 | 930 | 从 svg 根元素读宽高：先认 width/height（px 或无单位），没有就用 viewBox。 |
-| `IMAGE_INDEX_FILE_NAME` | 常量 | 954 | 图片搜索的持久索引：一份 JSON 放在数据文件夹的「缓存/知识索引」下，删了能重建。 |
-| `emptyImageIndex()` | 函数 | 955 |  |
-| `createFileImageIndexStore(filePath, dependencies)` | 函数 | 980 | 用一份 JSON 文件当索引：读坏了或还没有都当空索引，删了能重建。 |
-| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 1018 | 「知识库」来源的受控文件校验：只放行搜到过、不在符号链接上、且真实路径落在知识库配置范围（资料文件夹或各配置根目录）里的文件；其余一律拒绝并说明原因。 |
-| `analyzeImage(buffer, nativeImage)` | 函数 | 1100 | 读原图尺寸，留一份缩略图（PNG data URL），再按缩略图像素的平均 HSV 与饱和度/明度归类。 |
+| `knowledgeDirAnchorsOf(rootList, repoRootList)` | 函数 | 40 | 目录锚点：只收各范围根和它所在的仓库根，不往上爬十层父目录。仓库根按风的目录约定还原：docs/代码结构、docs/机制、docs/测试状态 三份文档范围往上只到仓库根的 docs 一层就停；记忆仓库（…/数据/我的）自己就是仓库根，不再往上还原上层路径，否则「风」「数据」这类上层目录名会成锚点，dir 填它们就整库命中。插件服务端不许直接引 node:fs 探测 .git，这里按约定还原，不起 git 进程；调用方有真实仓库根时经 repoRootList 显式传入（优先采用）。同一范围根下同名目录（我的/插件 与 docs/代码结构/插件）按锚点长度从长到短试，先匹配最贴切的一层；要不要带仓库前缀由用户给的 dir 决定，不额外改字。 |
+| `userDirOf(anchors, path, wanted)` | 函数 | 62 | 一段命中相对用户锚点的目录（用户 dir 的口径），找不到锚点时退回第一个范围根。 |
+| `noteTitle(text, fallback)` | 函数 | 133 | 笔记标题：正文里第一个一级标题（代码块里的不算），没有就用文件名。 README.md、说明.md 这类同名文件靠一级标题才分得清。 |
+| `noteTags(text)` | 函数 | 147 | 笔记开头的 frontmatter tags：支持 tags: [甲, 乙] 和下面逐行 - 标签，和命令行那半同一套写法。 |
+| `scanKnowledgeGraph(directory, dependencies)` | 函数 | 300 |  |
+| `refreshKnowledgeGraph(directory, previous, dependencies)` | 函数 | 363 | 增量刷新扫描图：TTL 一过不再整图重读，只按文件修改时间和大小重扫变了的。没变的文件复用旧节点（正文、标题、标签都不动），变了或新增的重读，删掉的从节点里去掉；链接按全量节点重算（纯内存，不读文件）。previous 为空时等同全量扫描。 |
+| `recommendRelatedNotes(path, options)` | 函数 | 570 | 从现成的扫描图里挑相关 Markdown。链接优先；词项按「越少见越有分量」加权后算两篇的相似度，篇幅长短不影响分数；同目录只作轻微加权。路径先做 realpath 校验，且必须能在扫描图里找到，目录外或未索引的笔记一律拒绝。 |
+| `knowledgePassages(graph)` | 函数 | 790 | 全部段落（不带词项），按意思找建索引用；和按词找是同一套切法，两边的段落对得上。 |
+| `searchPassages(question, options)` | 函数 | 794 | 按问题词项检索原文段落；词越少见权重越高，没有任何词项命中的段落不返回。 |
+| `knowledgeFilterFields(filters)` | 函数 | 844 | 校验并归一化筛选字段；没填的字段不出现在结果里。 |
+| `filterKnowledgePassages(passages, filters)` | 函数 | 874 | 目录前缀、标题路径关键词、frontmatter 标签；标签数组要全部命中。 |
+| `sortKnowledgePassages(passages)` | 函数 | 900 | 作废和归档的排后面，其余照分数、路径、行号；在线的按意思找和按词找合起来时也用这套序。 |
+| `mergeKnowledgePassages(groups, filters)` | 函数 | 915 | 几路结果按路径加行号去重，分数高的那份留下，再过滤排序。 |
+| `searchImages(directory, query, color, style, dependencies)` | 函数 | 963 | 递归只读搜图与设计稿；分析器由主进程注入，本模块不依赖 Electron。 |
+| `svgDimensions(text)` | 函数 | 1100 | 从 svg 根元素读宽高：先认 width/height（px 或无单位），没有就用 viewBox。 |
+| `IMAGE_INDEX_FILE_NAME` | 常量 | 1124 | 图片搜索的持久索引：一份 JSON 放在数据文件夹的「缓存/知识索引」下，删了能重建。 |
+| `emptyImageIndex()` | 函数 | 1125 |  |
+| `createFileImageIndexStore(filePath, dependencies)` | 函数 | 1150 | 用一份 JSON 文件当索引：读坏了或还没有都当空索引，删了能重建。 |
+| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 1188 | 「知识库」来源的受控文件校验：只放行搜到过、不在符号链接上、且真实路径落在知识库配置范围（资料文件夹或各配置根目录）里的文件；其余一律拒绝并说明原因。 |
+| `analyzeImage(buffer, nativeImage)` | 函数 | 1270 | 读原图尺寸，留一份缩略图（PNG data URL），再按缩略图像素的平均 HSV 与饱和度/明度归类。 |

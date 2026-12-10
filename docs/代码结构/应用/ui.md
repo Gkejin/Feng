@@ -12,7 +12,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `App()` | 函数 | 93 |  |
+| `App()` | 函数 | 122 |  |
 
 ### `src/bridge.ts`
 
@@ -49,7 +49,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HealthCard({…})` | 函数 | 174 |  |
+| `HealthCard({…})` | 函数 | 184 |  |
 
 ### `src/components/health/HealthStatus.tsx`
 
@@ -117,11 +117,48 @@
 | --- | --- | --- | --- |
 | `*` | 转出 | 2 | 从 ../../host/kit/activity-store |
 
+### `src/components/plugin-center/model.ts`
+
+插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.2、3.3、3.4。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `CatalogRow` | 接口 | 8 | 插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.2、3.3、3.4。 |
+| `SWITCH_CATEGORIES` | 常量 | 17 | 能开关的分类，从上到下；清单里写的分类名照这几个认。 |
+| `OTHER_CATEGORY` | 常量 | 19 | 清单没写分类、或写了不认得的（用户自装的）：有这种插件时才显示。 |
+| `CORE_CATEGORY` | 常量 | 21 | 随风一起的基础插件：只读，没有开关。 |
+| `COLLAPSED_CATEGORIES` | 常量 | 23 | 默认收起的两组。 |
+| `CORE_APP_ROW` | 常量 | 26 | 主程序不在插件目录里，名字和说明只在这里。 |
+| `isCorePlugin(pluginId)` | 函数 | 33 |  |
+| `isProtectedPlugin(pluginId)` | 函数 | 38 | 停用表里写了也不作数的几个：安全模式要保留，旧版关过也照样跑着。 |
+| `categoryOf(row)` | 函数 | 43 | 一个插件归哪一组。 |
+| `PLUGIN_ORDER` | 常量 | 50 | 分类里的先后，照规格 3.2 分类表；表里没有的排在后面，按名字排。 |
+| `sortInCategory(rows)` | 函数 | 68 | 一组里的先后：表里的按表，表外的排后面按名字。 |
+| `groupRows(rows)` | 函数 | 79 | 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 |
+| `filterRows(rows, query)` | 函数 | 92 | 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 |
+| `withCoreApp(rows)` | 函数 | 101 | 目录里的几行加上主程序；目录里没有主程序时补上。 |
+| `OpenedPlace` | 类型 | 106 | 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 |
+| `openedPlace(pluginId)` | 函数 | 126 |  |
+| `openedNoticeText(title, place)` | 函数 | 135 | 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 |
+| `switchFailureText(off, reason)` | 函数 | 143 | 开关写不上时这一行下面那句。 |
+| `nextDisabled(disabled, pluginIds, off)` | 函数 | 149 | 停用表里改几个：关的放进去，开的拿出来。 |
+| `MEMBER_PLUGIN_MEMBERS` | 常量 | 162 | 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。 |
+| `busyCountOf(pluginId, running)` | 函数 | 171 | 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 |
+| `stopAskText(title, busy, others, joined)` | 函数 | 179 | 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 |
+| `stopConfirmLabel(othersCount)` | 函数 | 191 | 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 |
+
+### `src/components/plugin-center/PluginCenterPage.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PluginCenterPage({…})` | 函数 | 72 | 插件中心整页：只管开和关。按分类列插件，每行图标、名字、一句说明、开关；开关逻辑沿用设置里的插件开关（有连带先就地问一句），写盘期间这一行忙着，写不上翻回并写原因。 |
+
 ### `src/components/plugin-page/PluginPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PluginPage({…})` | 函数 | 8 |  |
+| `titleTakesFocus(page, active)` | 函数 | 17 | 换页时要不要把焦点给页名：焦点已经在这一页里面就不给，别的情况（在页外、没人拿着）都给。 |
+| `PluginPage({…})` | 函数 | 22 |  |
 
 ### `src/components/PluginFrame.tsx`
 
@@ -160,10 +197,11 @@
 | `returnFocusIfLost(opener)` | 函数 | 72 | 焦点落在页面本身（关掉的那层把焦点带走了）才还：给打开者，打开者没了给当前对话的输入框；别处接走了不抢。 |
 | `FenceEscape` | 类型 | 82 | 焦点从整页浮层里跑到背后时往哪拉：Shift+Tab 出了第一项（跑到前面）回最后一项， Tab 出了最后一项（跑到后面）回第一项，从浮层外面落到背后的给默认落点。 |
 | `fenceTarget(escape)` | 函数 | 84 |  |
-| `useFocusFence(rootRef, fallbackRef, allowSelector)` | 函数 | 103 | 直接画在窗口里、不走传送门的整页浮层（设置页）用：焦点不往背后跑。背后指同一个窗口容器里、浮层以外、allowSelector（标题栏）以外的地方；挂在 body 下的弹出层（命令面板、下拉、确认框）不拦。 |
-| `useOpenerFocus(initialRef)` | 函数 | 141 | 整页浮层（设置页）一打开焦点给 initialRef；关上时焦点丢了还给打开者，打开者没了给当前对话的输入框。 |
-| `Popover` | 常量 | 219 |  |
-| `Dialog` | 常量 | 220 |  |
+| `isCovered(root)` | 函数 | 108 | 整页浮层这时有没有被别的层盖住：取它正中那一点最上面的元素，不在它里面就算盖住（记忆页、命令面板叠在设置页上）。盖住时焦点去上面那层是对的，围栏不往回拉。每次焦点移出时现算，不缓存：上层随时会开会关。 |
+| `useFocusFence(rootRef, fallbackRef, allowSelector)` | 函数 | 116 |  |
+| `useOpenerFocus(initialRef)` | 函数 | 155 | 整页浮层（设置页）一打开焦点给 initialRef；关上时焦点丢了还给打开者，打开者没了给当前对话的输入框。 |
+| `Popover` | 常量 | 233 |  |
+| `Dialog` | 常量 | 234 |  |
 
 ### `src/components/preview/PreviewPane.tsx`
 
@@ -205,17 +243,34 @@
 | `previewState()` | 函数 | 398 |  |
 | `resetPreview()` | 函数 | 402 |  |
 
+### `src/components/quick-ask/shortcut-label.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `KeyPlatform` | 类型 | 5 | 把 Electron 的快捷键写法（CommandOrControl+Shift+Space）换成用户认得的键名： Windows、Linux 上 CommandOrControl 写 Ctrl，macOS 写 ⌘；其余键照常，键之间用「 + 」隔开。 |
+| `shortcutLabel(accelerator, platform)` | 函数 | 27 |  |
+| `currentKeyPlatform()` | 函数 | 40 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+
 ### `src/components/quick-ask/useQuickAskShortcut.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useQuickAskShortcut()` | 函数 | 19 | 随手问快捷键：按下时聚焦对话输入框；注册失败（被别的软件占了）时给出提示文字。界面晚于外壳注册加载，所以先主动取一次结果，再听后续推送。 |
+| `useQuickAskShortcut()` | 函数 | 20 | 随手问快捷键：按下时聚焦对话输入框；注册失败（被别的软件占了）时给出提示文字。界面晚于外壳注册加载，所以先主动取一次结果，再听后续推送。 |
+
+### `src/components/reading/measure.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MEASURE_PX_PER_CHAR` | 常量 | 4 | 行宽设置按像素存，换成 em 时一个汉字约占 15 像素：680 像素约 45 字。 |
+| `defaultMaxWidth()` | 函数 | 7 | 设置里行宽的默认值，取不到时按 680（约 45 字）。 |
+| `readingMeasure(maxWidth)` | 函数 | 13 | 写给 --reading-measure 的值：设置里填了就按它，没填按默认值。 |
+| `measureHint(maxWidth)` | 函数 | 19 | 设置页行宽滑杆旁那句说明，数字跟着滑杆变。 |
 
 ### `src/components/reading/reading.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `init()` | 函数 | 41 | 由 UI 入口调用；模块导入时只加载代码，不摸浏览器宿主。 |
+| `init()` | 函数 | 39 | 由 UI 入口调用；模块导入时只加载代码，不摸浏览器宿主。 |
 
 ### `src/components/recovery/recovery-state.ts`
 
@@ -274,9 +329,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DispatchMembers({…})` | 函数 | 32 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
-| `DUTY_CROSS_NOTE` | 常量 | 498 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
-| `MemberHead({…})` | 函数 | 500 |  |
+| `DispatchMembers({…})` | 函数 | 33 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
+| `DUTY_CROSS_NOTE` | 常量 | 503 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
+| `MemberHead({…})` | 函数 | 505 |  |
 
 ### `src/components/settings/DispatchRules.tsx`
 
@@ -310,7 +365,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `FengMagpie({…})` | 函数 | 9 | 成员组风那一块里的「Magpie 换模型」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
+| `FengMagpie({…})` | 函数 | 9 | 设置页「Magpie 换模型」一节里的「插件文件夹位置」：风自动写好一个插件文件夹，用户在 Magpie 的 Plugins → Add a plugin 里选它，风就出现在 Magpie 的 Agents 页，能在那里给风换模型。文件夹由壳按风现在的家现写（受控来源「Magpie插件」），界面只要位置。 |
 
 ### `src/components/settings/FengMcp.tsx`
 
@@ -346,15 +401,28 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `RegistryMember` | 接口 | 3 |  |
-| `TIER_TITLE` | 常量 | 14 | 分组在界面上的叫法：内部值沿用旧名（存在派活配置里），给人看的用大白话（挑刺 2026-12-01 第 4 条）。 |
-| `REGISTRY_MEMBERS` | 常量 | 20 | 顺序是规格定下的，不随体检结果或配置顺序改变。 |
-| `healthRowOf(report, member)` | 函数 | 68 |  |
-| `installedState(row)` | 函数 | 75 |  |
-| `memberDescription(member, row, report)` | 函数 | 86 | 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。 |
-| `showLoginButton(member, row)` | 函数 | 120 | 「去登录」按钮显不显示：Codex 只在确实没登录时给； Claude Code 查不了登录状态时也给，装了才给。 |
-| `dispatchSaveFailureMessage(reason)` | 函数 | 132 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
-| `dutyOn(duty, memberId)` | 函数 | 153 | 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 |
-| `needsLogin(row)` | 函数 | 157 |  |
+| `loginName(member)` | 函数 | 21 | 讲登没登录时的名字：「去登录 Codex 命令行」。 |
+| `installName(member)` | 函数 | 26 | 讲装没装时的全称，带命令名：「Codex 命令行（codex）」；Claude Code 这类本来就是命令行名的照写。 |
+| `TIER_TITLE` | 常量 | 32 | 分组在界面上的叫法：内部值沿用旧名（存在派活配置里），给人看的用大白话（挑刺 2026-12-01 第 4 条）。 |
+| `REGISTRY_MEMBERS` | 常量 | 38 | 顺序是规格定下的，不随体检结果或配置顺序改变。 |
+| `healthRowOf(report, member)` | 函数 | 90 |  |
+| `installedState(row)` | 函数 | 97 |  |
+| `memberDescription(member, row, report)` | 函数 | 108 | 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。 |
+| `showLoginButton(member, row)` | 函数 | 144 | 「去登录」按钮显不显示：Codex 只在确实没登录时给； Claude Code 查不了登录状态时也给，装了才给。 |
+| `dispatchSaveFailureMessage(reason)` | 函数 | 156 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
+| `dutyOn(duty, memberId)` | 函数 | 177 | 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 |
+| `needsLogin(row)` | 函数 | 181 |  |
+
+### `src/components/settings/member-running.ts`
+
+设置页成员那行「正在干 N 件」：内置派活自己起的会话只是一部分，点名派的、成员自己领的件只记在任务中心里（状态是在做、领的人是这个成员）。两边取大的那个，和任务中心页、资源总览对得上。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `CenterTaskLike` | 接口 | 11 | 任务中心里一件活，只看算件数要的几项。 |
+| `runningTasksByMember(tasks)` | 函数 | 19 | 任务中心里每个成员在做几件：状态是 claimed、有人领着、不是分组上级。 |
+| `runningCountOf(sessionCount, taskCount)` | 函数 | 29 | 会话数和任务中心件数取大的：同一件活两边都记着时不重复算。 |
+| `useCenterRunningCounts()` | 函数 | 41 |  |
 
 ### `src/components/settings/ModelServices.tsx`
 
@@ -396,18 +464,24 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_CATEGORIES` | 常量 | 14 | 目录只露几个大类（挑刺第二轮第 1 条：18 个分类平铺找不着；业内一级大类多在 3～12 个，二级在页内分节，见记忆仓库 项目/风/调研/界面设计/设置页怎么分大类.md）。大类按页面里节的先后把相邻几节归成一组；滚到哪组，那组下面才展开各节。名字由 Antigravity 定。这里没登记的节（插件加的）归进最后一组。 |
-| `groupSections(names)` | 函数 | 40 | 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。 |
-| `SettingsNav({…})` | 函数 | 93 | 设置页左侧的分类目录（挑刺 2026-12-01 第 15 条）：从页面里各节的标题现取，插件加的节也在；点一下滚到那一节，滚动时标出正在看的那节。窗口窄到左边放不下时不显示，靠搜索找。 |
+| `SETTINGS_CATEGORIES` | 常量 | 14 | 目录只露几个大类（挑刺第二轮第 1 条：18 个分类平铺找不着；业内一级大类多在 3～12 个，二级在页内分节，见记忆仓库 项目/风/调研/界面设计/设置页怎么分大类.md）。大类按页面里节的先后把相邻几节归成一组；滚到哪组，那组下面才展开各节。名字由 Antigravity 定。 Gemini 网页版、记忆五组、资料库搬进了各自插件的页，插件开关搬进了插件中心，这里不再列。 |
+| `PLUGIN_CATEGORY` | 常量 | 28 | 插件带来的节（Magpie 换模型、清理帮手对话，以及上面没登记的节）归进「插件」，排在目录最后，不管它在页面里排在哪；这类插件都关着、页面里没有这些节时，「插件」大类也不出现。 |
+| `groupSections(names)` | 函数 | 46 | 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。「插件」那几节不论在页面哪里，都收进排在最后的一组。 |
+| `pickActive(tops, line, atBottom, pinned)` | 函数 | 99 | 高亮哪一节：刚点过目录、滚动还没停稳时就是点的那项；否则取标题顶端已经过了阅读线的最后一节，滚到底算最后一节。tops 是各节标题顶端的位置。 |
+| `navLeft(textLeft)` | 函数 | 136 | 目录贴在正文左边：正文那一列的左边减去间距和目录宽；放不下时至少离窗口左边 16。 |
+| `SettingsNav({…})` | 函数 | 147 | 设置页左侧的分类目录（挑刺 2026-12-01 第 15 条）：从页面里各节的标题现取，插件加的节也在；点一下滚到那一节，滚动时标出正在看的那节。窗口窄到左边放不下时不显示，靠搜索找。 |
 
 ### `src/components/settings/SettingsPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DISPATCH_INDEX` | 常量 | 76 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
-| `searchHits(index, query)` | 函数 | 193 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
-| `SettingsPageProps` | 接口 | 201 |  |
-| `SettingsPage({…})` | 函数 | 224 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
+| `DISPATCH_INDEX` | 常量 | 87 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
+| `IndexItem` | 接口 | 204 |  |
+| `settingsIndex(declarations)` | 函数 | 241 | 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。 |
+| `PluginSectionNote()` | 函数 | 271 | 插件带来的节，标题右边那行小字：让人知道这节跟着插件开关一起出现、消失。 |
+| `searchHits(index, query)` | 函数 | 282 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
+| `SettingsPageProps` | 接口 | 290 |  |
+| `SettingsPage({…})` | 函数 | 314 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
 ### `src/components/settings/theme-settings.ts`
 
@@ -478,30 +552,39 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 12 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `settingTitleOf(key)` | 函数 | 40 |  |
-| `fixHintFor(key, message)` | 函数 | 45 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 63 |  |
-| `SettingsDeclarationLike` | 接口 | 125 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 136 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 168 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 184 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 201 |  |
-| `acceptValidSettings(values)` | 函数 | 207 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 228 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 541 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 677 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 785 |  |
-| `SettingsForm({…})` | 函数 | 817 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SETTINGS_ID_PREFIX` | 常量 | 13 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
+| `settingTitleOf(key)` | 函数 | 41 |  |
+| `fixHintFor(key, message)` | 函数 | 46 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 64 |  |
+| `SettingsDeclarationLike` | 接口 | 126 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 137 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 169 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 185 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 202 |  |
+| `acceptValidSettings(values)` | 函数 | 208 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 229 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 542 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 680 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 788 |  |
+| `SettingsForm({…})` | 函数 | 820 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `TitleBar({…})` | 函数 | 81 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
-| `SideShortcut` | 接口 | 114 | 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 |
-| `Regions({…})` | 函数 | 146 | 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。 |
-| `StatusBar({…})` | 函数 | 308 |  |
+| `TitleBar({…})` | 函数 | 82 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
+| `SideShortcut` | 接口 | 115 | 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 |
+| `SideShortcutGroups` | 接口 | 128 | 左栏底入口的两组：上面插件组（按用户排的顺序），下面必备组（任务中心、插件中心、设置，钉在最下）。 |
+| `SideAlertSource` | 接口 | 142 | 插件给左栏入口报「有问题」的形状：插件经服务「<插件编号>.side-alert」交出来， getAlert 回现在的说法（空串是没问题），说法变了经 subscribe 通知。 |
+| `SIDE_FOOT_FADE_MS` | 常量 | 150 | 入口出现、消失的淡入淡出时长（规格：插件中心 3.3，150ms，不做位移）。 |
+| `SideFootPhase` | 类型 | 153 | 一个入口这会儿在干什么：刚出现在淡入、刚被关掉在淡出、平常为空。 |
+| `sideFootChanges(before, after)` | 函数 | 164 | 两次之间入口有什么变化：被移走的（带原来的位置）和新出现的。 |
+| `withLeavingEntries(items, leaving)` | 函数 | 180 | 把正在淡出的入口插回它原来的位置（又开回来的不重复插）。 |
+| `useSideFootFade(items)` | 函数 | 197 | 插件组的入口开关时淡入淡出：头一回画出来的不淡入（启动时不闪）；之后新出现的标「淡入」150ms，刚被移走的在原位置多留 150ms 标「淡出」，到点再拿掉。用户要求少动画时不留、不标，直接出现和消失。返回要画的入口（含正在淡出的）和每个入口的状态。 |
+| `SideFootButton({…})` | 函数 | 263 | 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。正在淡出的入口点不了、拖不动、读屏不念（已经关掉了，只是还没从眼前消失）。 |
+| `SideFoot({…})` | 函数 | 319 | 左栏底入口：插件组在上，一个都没有时整组和分隔线都不出；必备组钉在最下。两组外观一样，只靠中间一条 1px 分隔线分开。 |
+| `Regions({…})` | 函数 | 366 | 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。 |
+| `StatusBar({…})` | 函数 | 512 |  |
 
 ### `src/components/side-panel/ChangesSection.tsx`
 
@@ -549,6 +632,36 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `useShownConversation()` | 函数 | 7 |  |
+
+### `src/components/sidebar-order.ts`
+
+左栏底入口分两组（插件中心规格 3.1、3.5）：上面插件组按用户排的顺序（设置键 sidebar.pluginOrder），下面必备组顺序固定、不进插件组。这里只放纯函数：排序、移动，入口长什么样由 App 和 ShellParts 管。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ESSENTIAL_IDS` | 常量 | 7 | 必备组三项的编号，依次是任务中心、插件中心、设置；它们不进插件组，也不写进顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 13 | 顺序里一个都没写时（老用户第一次打开新版）的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布；Gemini 和别的新入口排在这几个后面。 |
+| `isEssentialId(id)` | 函数 | 21 |  |
+| `readPluginOrder(value)` | 函数 | 26 | 设置里读出来的值整理成编号数组：不是数组、不是字符串的项、重复的、必备组的都去掉。 |
+| `sortPluginEntries(entries, order)` | 函数 | 40 | 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、再按出现的先后排在末尾。必备组的入口不进插件组。 |
+| `MoveKind` | 类型 | 57 |  |
+| `movePluginEntry(shown, order, id, kind)` | 函数 | 63 | 在显示着的插件组里挪一项，回新的整份顺序：先按显示的样子排好，再把关着的插件按原来的位置插回去，关过再开还回原处。到顶、到底再挪不动，回 null。 |
+| `moveToIndex(shown, order, id, to)` | 函数 | 77 | 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 |
+
+### `src/components/SideFootReorder.tsx`
+
+左栏插件组能排顺序（插件中心规格 3.5）：按住拖、右键或 Shift+F10 出菜单、焦点在上面按 Alt+↑/↓。落点只在插件组里，拖到分隔线以下不出落点线、松手回原位；松手当场按新顺序显示并写设置，写不上排回原来的顺序，提示条写原因。必备组不经过这里，没有手柄、菜单和键位。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ReorderItem` | 接口 | 21 | 左栏插件组能排顺序（插件中心规格 3.5）：按住拖、右键或 Shift+F10 出菜单、焦点在上面按 Alt+↑/↓。落点只在插件组里，拖到分隔线以下不出落点线、松手回原位；松手当场按新顺序显示并写设置，写不上排回原来的顺序，提示条写原因。必备组不经过这里，没有手柄、菜单和键位。 |
+| `moveAnnouncement(label, position, total)` | 函数 | 30 | 读屏念的那句：「「画布」移到第 2 位，插件组共 4 个」。 |
+| `edgeAnnouncement(kind)` | 函数 | 35 | 到顶、到底再挪时念的那句。 |
+| `keyMove(event)` | 函数 | 40 | Alt+↑/↓ 对应的挪法；别的键不认。 |
+| `dropGap(pointerY, rows, dividerTop)` | 函数 | 57 | 指针在哪个缝上：0 是第一项上面，n 是最后一项下面；指针过了分隔线（到了必备组那边）回 null。每项按自己的上下沿算中线，过了中线就算在它下面。 |
+| `gapToIndex(from, gap)` | 函数 | 67 | 缝换成挪完以后的位置：缝在原位下面的，因为自己被拿走，要少算一位。 |
+| `commitOrder(options)` | 函数 | 72 | 写顺序：先按新顺序显示，写不上排回原来的并报原因。 |
+| `SideFootReorder({…})` | 函数 | 148 |  |
 
 ### `src/components/status/command-failure.ts`
 
@@ -630,27 +743,61 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NoPluginPanel()` | 函数 | 2 | S15 「没有已加载的插件面板」：按错误态呈现，跟命令失败横幅分开。 |
+| `OPEN_PLUGIN_CENTER_EVENT` | 常量 | 2 | 叫外壳打开插件中心的事件：插件开关表搬进了插件中心（b1c2f42），App 听到就打开那一整页。 |
+| `requestPluginCenter(target)` | 函数 | 4 |  |
+| `NoPluginPanel()` | 函数 | 9 | S15 「没有已加载的插件面板」：按错误态呈现，跟命令失败横幅分开。 |
+
+### `src/components/status/notice-placement.ts`
+
+提示条栈放哪：贴在中栏输入框区上沿再往上 8，横向在中栏里居中；没有输入框区（整页盖住、独立页、还没挂上）时返回 null，退回 CSS 里的默认位置（状态栏上方 8、整窗居中）。规格见记忆仓库 项目/风/调研/界面参考/提示条位置/提示条位置.md 第 3 节（A 方案）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `BoxRect` | 接口 | 7 | 提示条栈放哪：贴在中栏输入框区上沿再往上 8，横向在中栏里居中；没有输入框区（整页盖住、独立页、还没挂上）时返回 null，退回 CSS 里的默认位置（状态栏上方 8、整窗居中）。规格见记忆仓库 项目/风/调研/界面参考/提示条位置/提示条位置.md 第 3 节（A 方案）。 |
+| `StackPlacement` | 接口 | 14 |  |
+| `holdPlacement(modalOpen)` | 函数 | 24 | 资料库、命令面板这类弹窗开着时，暗层盖住了输入框区，量出来会当成「输入框被盖住」退回默认位置、压在输入框上。弹窗开着时提示条本来就在暗层下面跟着压暗，所以位置原样不动，弹窗关了再重摆。 |
+| `MODAL_OVERLAY_SELECTOR` | 常量 | 29 | 页面上开着的弹窗暗层（各弹窗统一用 .dialog-overlay）。 |
+| `NOTICE_GAP` | 常量 | 32 | 栈底边离输入框区上沿的距离，和 --space-2 一样。 |
+| `noticePlacement(composer, center, viewportHeight, visible)` | 函数 | 38 | 输入框区和中栏都量得到、而且输入框区确实露在外面时，算出栈的左边、宽度和离窗底的距离。 visible 为 false 表示输入框区被整页盖住了（设置页、插件整页），这时也退回默认位置。 |
+| `widthBesideDrawer(left, width, drawer)` | 函数 | 59 | 右栏抽屉开着时（中档、窄档的右栏是贴右边浮出来的抽屉），栈的右边收到抽屉左边缘，不伸进抽屉；没有抽屉、或栈本来就在抽屉左边时宽度原样返回。返回收过以后的宽度，不会小于 0。 |
+| `spanBesideDrawers(left, width, drawers)` | 函数 | 69 | 左右两边的抽屉都让开（窄档左栏、中窄档右栏都是浮出来的抽屉）：左边收到左抽屉右边缘，右边收到右抽屉左边缘。没开的抽屉给 null。返回让开后的左边和宽度，宽度不会小于 0。 |
+| `liftAboveObstacles(stack, bottom, obstacles, viewportHeight)` | 函数 | 101 | 栈不盖住插件出错条：栈的框（摆好后量到的）和哪条出错条叠上了，就把栈的底边抬到那条上沿再往上 8，抬完再看有没有叠上别的，直到谁也不叠。返回新的离窗底距离；本来就不叠时原样返回 bottom。抬到窗顶也放不下时不再抬，免得栈被推出窗外。 |
+
+### `src/components/status/notice-text.ts`
+
+提示条文字怎么拆：第一行是现象（加粗），其余是说明；「」括起来的对象名单独成段，太长时界面截断、悬停看全名；数字连单位整块不拆行。纯函数，单测直接测。规格见 design-manual 场景/10-AI产品界面.md「提示条用人话分行写」。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `NoticeLines` | 接口 | 7 | 提示条文字怎么拆：第一行是现象（加粗），其余是说明；「」括起来的对象名单独成段，太长时界面截断、悬停看全名；数字连单位整块不拆行。纯函数，单测直接测。规格见 design-manual 场景/10-AI产品界面.md「提示条用人话分行写」。 |
+| `splitNoticeLines(text)` | 函数 | 14 | 按第一个换行拆成现象一行和说明；没有换行、或拆出来有一边是空的，就照旧一段。 |
+| `NoticePiece` | 类型 | 27 |  |
+| `noticePieces(line)` | 函数 | 35 | 一行字切成普通字、数字连单位、「」对象名三种段。 |
 
 ### `src/components/status/NoticeBar.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NoticeBarProps` | 接口 | 5 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
-| `NoticeBar({…})` | 函数 | 36 |  |
+| `NoticeBarProps` | 接口 | 6 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
+| `NoticeBar({…})` | 函数 | 52 |  |
 
 ### `src/components/status/NoticeStack.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NOTICE_STACK_LAYER` | 常量 | 12 | 栈的层级，和 workspace.css 里 .notice-stack 的 z-index 一致。 |
-| `useNoticeStack()` | 函数 | 33 | 当前挂着的提示条栈；没挂时是 null。 |
-| `inNoticeStack(node, stack)` | 函数 | 41 | 有栈就经门户放进栈里，没栈就原地渲染。每条提示条各走一个门户，新挂上的排在栈里已有的后面；栈从上往下排、底边贴着状态栏，所以先出的在上、后出的贴近状态栏。 |
-| `LayerStyle` | 接口 | 46 | 一层祖先的样子：只看判断要用的几项，单测里拿普通对象就能造。 |
-| `insideRaisedLayer(layers)` | 函数 | 56 | 提示条是不是长在一层比栈高的界面里（弹窗、窄窗口的抽屉、整页的设置和插件页）：是的话留在原地，不然挪进栈就被那层盖住，弹窗还会拦着点不到、读屏也读不到。layers 从近到远排。 |
-| `NoticeFrame({…})` | 函数 | 93 | 提示条的外框：有栈就进栈排开；没栈、或长在弹窗抽屉这类比栈高的层里，就原地出。 |
-| `NoticeStack()` | 函数 | 113 | 窗口里只挂一次的提示条栈：栈本身不挡鼠标，每条提示条自己能点。 |
-| `InNoticeStack({…})` | 函数 | 118 | 不是 NoticeBar 画的提示条（比如命令失败那条）包一层，也进同一个栈；只给窗口这一层用。 |
+| `NOTICE_STACK_LAYER` | 常量 | 20 | 栈的层级：tokens.css 的 --z-toast，workspace.css 里 .notice-stack 用的就是它。抽屉之上、弹窗之下。 |
+| `RAISED_LAYER_MIN` | 常量 | 26 | 整页（插件、设置、记忆页）、抽屉、弹窗这些盖住中栏的层从 --z-sticky 起。提示条长在这些层里就留在原地：栈贴着中栏输入框区排，那里正被这层盖着，挪过去就和它说的东西分开了。 |
+| `useNoticeStack()` | 函数 | 47 | 当前挂着的提示条栈；没挂时是 null。 |
+| `inNoticeStack(node, stack)` | 函数 | 55 | 有栈就经门户放进栈里，没栈就原地渲染。每条提示条各走一个门户，新挂上的排在栈里已有的后面；栈从上往下排、底边贴着状态栏，所以先出的在上、后出的贴近状态栏。 |
+| `LayerStyle` | 接口 | 60 | 一层祖先的样子：只看判断要用的几项，单测里拿普通对象就能造。 |
+| `insideRaisedLayer(layers)` | 函数 | 70 | 提示条是不是长在盖住中栏的那层界面里（弹窗、窄窗口的抽屉、整页的设置和插件页）：是的话留在原地，不然挪进栈就离开了那层，弹窗还会拦着点不到、读屏也读不到。layers 从近到远排。 |
+| `NoticeFrame({…})` | 函数 | 111 | 提示条的外框：有栈就进栈排开；没栈、或长在弹窗抽屉这类比栈高的层里，就原地出。 |
+| `noticeStackSpace(items, flow)` | 函数 | 196 | 中栏时间线底部要给提示条留的空：提示条上沿再往上 8 到时间线底边这一段，没有提示条或量不到时是 0。 |
+| `NOTICE_SPACE_VAR` | 常量 | 205 | 写给时间线用的变量：activity.css 里 .col-center .flow 的底部留白跟着它走，最后一条消息能滚到提示条上面。 |
+| `noticeStackReach(items, viewportHeight)` | 函数 | 212 | 提示条那一摞最上沿再往上 8 离窗口底边多高；没有提示条时是 0。 |
+| `NOTICE_REACH_VAR` | 常量 | 218 | 写给整页用的变量：layout.css 里设置、记忆、插件页的底边跟着它让开提示条（t2075）。 |
+| `NoticeStack()` | 函数 | 276 | 窗口里只挂一次的提示条栈：栈本身不挡鼠标，每条提示条自己能点。有提示条时贴在中栏输入框区上沿再往上 8，不压住输入框区的按钮；进出提示条、窗口和输入框区变大小时重摆。 |
+| `InNoticeStack({…})` | 函数 | 365 | 不是 NoticeBar 画的提示条（比如命令失败那条）包一层，也进同一个栈；只给窗口这一层用。 |
 
 ### `src/components/status/palette-keys.ts`
 
@@ -841,7 +988,7 @@
 | `SlotName` | 类型 | 83 |  |
 | `SLOT_NAMES` | 常量 | 85 |  |
 | `NavParams` | 接口 | 105 |  |
-| `NavKind` | 类型 | 114 |  |
+| `NavKind` | 类型 | 118 |  |
 
 ### `src/host/contracts/templates.ts`
 
@@ -933,52 +1080,55 @@
 | `CHAT_COMPOSER、EMPTY_CHAT_COMPOSER、ChatComposerData、ChatComposerDraft、ChatComposerService` | 转出 | 78 | 从 ./contracts/chat-composer |
 | `EMPTY_TEMPLATES、TEMPLATES、PromptTemplate、TemplatesData、TemplatesService` | 转出 | 85 | 从 ./contracts/templates |
 | `NoticeBar、NoticeBarProps` | 转出 | 92 | 从 ../components/status/NoticeBar |
-| `ErrorNextSteps、NO_BUTLER_HINT、ErrorNextStepHandlers` | 转出 | 93 | 从 ../components/status/ErrorNextSteps |
-| `HealthCard` | 转出 | 98 | 从 ../components/health/HealthCard |
-| `HealthSettingsSection、HealthStatus` | 转出 | 99 | 从 ../components/health/HealthStatus |
-| `useHealthCard` | 转出 | 100 | 从 ../components/health/useHealth |
-| `FengPromptPane` | 转出 | 102 | 从 ../components/settings/FengRules |
-| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 103 | 从 ../components/health/store |
-| `dispatchCommand、HostCommandUnavailableError` | 转出 | 112 | 从 ./contracts/dispatch |
-| `REGISTRY_MEMBERS、RegistryMember` | 转出 | 113 | 从 ../components/settings/member-registry |
-| `asDict、count、list、text、Dict` | 转出 | 114 | 从 ./kit/read |
-| `createStore、useStore、StoreApi` | 转出 | 115 | 从 ./kit/store |
-| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath` | 转出 | 116 | 从 ./kit/format |
-| `Icon、TOOL_ICONS` | 转出 | 130 | 从 ./kit/icons |
-| `Markdown` | 转出 | 131 | 从 ./kit/Markdown |
-| `RevealContext、useDisclosure` | 转出 | 132 | 从 ./kit/reveal |
-| `openPreview、previewKindOf` | 转出 | 133 | 从 ../components/preview/store |
-| `useNow` | 转出 | 134 | 从 ./kit/now |
-| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 135 | 从 ./react |
-| `Dialog、Popover` | 转出 | 144 | 从 ../components/preview/overlay |
-| `DialogCloseX` | 转出 | 145 | 从 ../components/DialogCloseX |
-| `PathLink` | 转出 | 146 | 从 ./kit/path-link |
-| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 147 | 从 ./kit/attachments |
-| `useVirtualizer` | 转出 | 154 | 从 @tanstack/react-virtual |
-| `ControlledFileAction` | 类型 | 157 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
-| `controlledFileCommand(source, id, action)` | 函数 | 159 |  |
-| `onDispatchState(listener)` | 函数 | 177 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
-| `onDispatchNotice(listener)` | 函数 | 185 | 派活读写的提示：定时任务界面据此显示一条警告。 |
-| `getSettings()` | 函数 | 193 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
-| `patchSettings(values)` | 函数 | 202 |  |
-| `pickFolder(title)` | 函数 | 210 | 系统选文件夹窗口：选好回路径，取消回空串。 |
-| `getMemoryHomeState()` | 函数 | 216 | 第一次打开：记忆现在接在哪、还要不要选。 |
-| `chooseMemoryHome(choice)` | 函数 | 222 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
-| `knowledgeCommand(payload)` | 函数 | 230 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
-| `KnowledgePassage` | 接口 | 237 |  |
-| `KnowledgeSemanticStatus` | 类型 | 248 |  |
-| `KnowledgePassagesResult` | 接口 | 254 |  |
-| `knowledgePassagesCommand(payload)` | 函数 | 259 |  |
-| `knowledgeRecommendCommand(payload)` | 函数 | 278 |  |
-| `requestMemoryDraft(text, label)` | 函数 | 301 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
-| `SessionExportResult` | 类型 | 307 |  |
-| `exportSession(sessionId)` | 函数 | 337 |  |
-| `worktreesCommand(payload)` | 函数 | 364 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
-| `memoryCommand(payload)` | 函数 | 371 |  |
-| `groupsCommand(payload)` | 函数 | 378 |  |
-| `onPluginEvent(listener)` | 函数 | 386 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
-| `onChatDefaultTarget(listener)` | 函数 | 454 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
-| `onRuleEnabled(listener)` | 函数 | 467 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
+| `NoticeFrame` | 转出 | 93 | 从 ../components/status/NoticeStack |
+| `ErrorNextSteps、NO_BUTLER_HINT、ErrorNextStepHandlers` | 转出 | 94 | 从 ../components/status/ErrorNextSteps |
+| `HealthCard` | 转出 | 99 | 从 ../components/health/HealthCard |
+| `HealthSettingsSection、HealthStatus` | 转出 | 100 | 从 ../components/health/HealthStatus |
+| `PluginSettings、usePluginSettingPending` | 转出 | 101 | 从 ./PluginSettings |
+| `useHealthCard` | 转出 | 102 | 从 ../components/health/useHealth |
+| `FengPromptPane` | 转出 | 104 | 从 ../components/settings/FengRules |
+| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 105 | 从 ../components/health/store |
+| `dispatchCommand、HostCommandUnavailableError` | 转出 | 114 | 从 ./contracts/dispatch |
+| `REGISTRY_MEMBERS、RegistryMember` | 转出 | 115 | 从 ../components/settings/member-registry |
+| `asDict、count、list、text、Dict` | 转出 | 116 | 从 ./kit/read |
+| `createStore、useStore、StoreApi` | 转出 | 117 | 从 ./kit/store |
+| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath` | 转出 | 118 | 从 ./kit/format |
+| `Icon、TOOL_ICONS` | 转出 | 132 | 从 ./kit/icons |
+| `Markdown` | 转出 | 133 | 从 ./kit/Markdown |
+| `RevealContext、useDisclosure` | 转出 | 134 | 从 ./kit/reveal |
+| `openPreview、previewKindOf` | 转出 | 135 | 从 ../components/preview/store |
+| `useNow` | 转出 | 136 | 从 ./kit/now |
+| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 137 | 从 ./react |
+| `Dialog、Popover` | 转出 | 146 | 从 ../components/preview/overlay |
+| `DialogCloseX` | 转出 | 147 | 从 ../components/DialogCloseX |
+| `PathLink` | 转出 | 148 | 从 ./kit/path-link |
+| `revealLocalPath` | 转出 | 149 | 从 ../components/preview/store |
+| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 150 | 从 ./kit/attachments |
+| `useVirtualizer` | 转出 | 157 | 从 @tanstack/react-virtual |
+| `ControlledFileAction` | 类型 | 160 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
+| `controlledFileCommand(source, id, action)` | 函数 | 162 |  |
+| `onDispatchState(listener)` | 函数 | 180 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
+| `onDispatchNotice(listener)` | 函数 | 188 | 派活读写的提示：定时任务界面据此显示一条警告。 |
+| `getSettings()` | 函数 | 196 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
+| `patchSettings(values)` | 函数 | 205 |  |
+| `pickFolder(title)` | 函数 | 213 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `getMemoryHomeState()` | 函数 | 219 | 第一次打开：记忆现在接在哪、还要不要选。 |
+| `chooseMemoryHome(choice)` | 函数 | 225 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
+| `knowledgeCommand(payload)` | 函数 | 233 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
+| `KnowledgePassage` | 接口 | 240 |  |
+| `KnowledgeSemanticStatus` | 类型 | 251 |  |
+| `KnowledgePassagesResult` | 接口 | 257 |  |
+| `knowledgePassagesCommand(payload)` | 函数 | 262 |  |
+| `knowledgeRecommendCommand(payload)` | 函数 | 281 |  |
+| `requestMemoryDraft(text, label)` | 函数 | 304 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
+| `SessionExportResult` | 类型 | 310 |  |
+| `exportSession(sessionId)` | 函数 | 340 |  |
+| `worktreesCommand(payload)` | 函数 | 367 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
+| `memoryCommand(payload)` | 函数 | 374 |  |
+| `groupsCommand(payload)` | 函数 | 381 |  |
+| `onPluginEvent(listener)` | 函数 | 389 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
+| `onChatDefaultTarget(listener)` | 函数 | 457 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
+| `onRuleEnabled(listener)` | 函数 | 470 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1066,15 +1216,26 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `IconName` | 类型 | 100 |  |
-| `TOOL_ICONS` | 常量 | 103 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
-| `Icon({…})` | 函数 | 116 |  |
+| `IconName` | 类型 | 102 |  |
+| `TOOL_ICONS` | 常量 | 105 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
+| `Icon({…})` | 函数 | 118 |  |
+
+### `src/host/kit/markdown-paths.ts`
+
+成员正文里的本机路径：认出来换成能点的路径（画布参考包第 5 节第一处）。只认绝对路径（盘符、\\ 开头、/ 开头且至少两段）；行内代码整段是路径的也算；代码块不动（那是给人复制的命令）。行内代码像相对路径的（带分隔符、末段有扩展名）也包一层，点不开，只悬停说明为什么。这里只改 Markdown 语法树，画成什么由 Markdown.tsx 的 feng-path 组件定。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `isAbsolutePath(value)` | 函数 | 34 | 整段是绝对路径（行内代码用）：和 preview/store.ts 的 isAbsoluteLocalPath 同一口径，再要求没有空白。 |
+| `looksLikeRelativePath(value)` | 函数 | 40 | 像相对路径：带 / 或 \ 分隔、末段有扩展名、没有空白，也不是网址。 |
+| `splitPaths(text)` | 函数 | 48 | 把一段正文切成文字和路径几段；路径尾巴上的标点还给文字。 |
+| `remarkLocalPaths()` | 函数 | 110 | remark 插件：正文和行内代码里的路径换成 feng-path 节点。 |
 
 ### `src/host/kit/Markdown.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `Markdown({…})` | 函数 | 33 | 成员回复按 Markdown 排：段落、列表、代码块、表格；边生成边重排。 |
+| `Markdown({…})` | 函数 | 58 | 成员回复按 Markdown 排：段落、列表、代码块、表格；边生成边重排。 |
 
 ### `src/host/kit/member-icons.ts`
 
@@ -1092,7 +1253,12 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PathLink({…})` | 函数 | 33 | 点得开的本机路径（规格 01 第 92 行）：单击能预览的进预览，别的交默认程序，能直接执行的类型只在文件夹里显示；右键、菜单键或 Shift+F10 出菜单：在预览里看、打开、在文件夹中显示、复制路径。相对路径不知道相对谁，只显示、不能点。 |
+| `RELATIVE_HINT` | 常量 | 32 | 相对路径点不开的原因，悬停时写在路径下面。 |
+| `PLACE_IN_CANVAS_EVENT` | 常量 | 35 | 「放进画布」发的窗口事件：画布插件接住（plugins/canvas/client/ui/place-request.ts 同一个字）；画布关着时菜单里不出这一项。 |
+| `canPlaceInCanvas(path)` | 函数 | 41 | 路径是不是能放进画布的图片。 |
+| `placeItemShown(path, canvasOn)` | 函数 | 46 | 菜单里出不出「放进画布」：是图片、画布插件开着才出；关着点了没人接，不能一声不响。 |
+| `useCanvasPluginOn()` | 函数 | 58 | 画布插件开着没：读宿主运行时里现成的插件状态（插件中心开关、左栏入口用的同一份），不另存。 |
+| `PathLink({…})` | 函数 | 71 | 点得开的本机路径（规格 01 第 92 行）：单击能预览的进预览，别的交默认程序，能直接执行的类型只在文件夹里显示；右键、菜单键或 Shift+F10 出菜单：在预览里看、（图片才有）放进画布、打开、在文件夹中显示、复制路径。相对路径不知道相对谁，只显示、不能点。 |
 
 ### `src/host/kit/read.ts`
 
@@ -1122,28 +1288,54 @@
 | `useShallow` | 转出 | 8 | 从 zustand/react/shallow |
 | `ReadonlyStore` | 类型 | 12 | 服务对外给的仓库：能读当前值、能订阅变化，改不了。 |
 
+### `src/host/plugin-settings.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PLUGIN_SETTING_GROUPS` | 常量 | 11 | 插件自己的设置搬进自己的页（插件中心规格 3.6）：哪个插件管哪几组设置、搬到哪张页，以及别处（设置页搜索）要打开那张页并定位到某一项时的待办请求。 |
+| `PLUGIN_SETTING_PLACES` | 常量 | 17 | 搬过去的设置在哪张页：搜索结果行写「在<页名> › 设置」。 |
+| `PLUGIN_SETTING_OPEN_COMMANDS` | 常量 | 23 | 打开那张页的命令：插件关着时命令表里没有它。 |
+| `pluginOfSettingGroup(groupId)` | 函数 | 29 | 这组设置归哪个插件；不归哪个插件（风本身、基础插件的）回空串。 |
+| `settingGroupsOf(pluginId, declarations)` | 函数 | 37 | 按插件取它自己的那几组，照声明原来的先后。 |
+| `pluginSettingPlaceText(pluginId, enabled)` | 函数 | 46 | 搜索结果行那句：插件开着写在哪张页的设置里，关着写去插件中心打开。 |
+| `pluginSettingRequest` | 常量 | 60 |  |
+| `requestPluginSetting(pluginId, key)` | 函数 | 62 |  |
+| `takePluginSettingRequest(pluginId)` | 函数 | 67 | 接走这个插件的待办：有就回那一项的键并清掉，没有回空串。 |
+| `SettingsDeclarationLike` | 接口 | 75 | 设置组的声明：和设置页拿到的一样。 |
+| `PluginSettingsFormProps` | 接口 | 83 | 插件页里那份设置表单要的几样：和设置页的 SettingsForm 同一套，只用到这几项。 |
+| `providePluginSettingsForm(form)` | 函数 | 99 |  |
+| `pluginSettingsForm()` | 函数 | 103 |  |
+
+### `src/host/PluginSettings.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PluginSettings()` | 函数 | 91 | 插件页里的「设置」分区：只渲染这个插件自己那几组（按插件编号取，取不到别人的），表单和设置页同一套。设置页搜索点了「在…› 设置」过来时，滚到那一项、焦点落上去。 |
+| `usePluginSettingPending()` | 函数 | 147 | 设置页搜索要打开本插件的设置分区：插件页据此切到「设置」，接走由 PluginSettings 定位后做。 |
+
 ### `src/host/react.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `RuntimeProvider({…})` | 函数 | 28 |  |
 | `useRuntime()` | 函数 | 38 |  |
-| `useRuntimeState(selector)` | 函数 | 46 |  |
-| `useRegion(region)` | 函数 | 50 |  |
-| `useHost()` | 函数 | 55 | 插件组件里拿自己的 PluginHost。 |
-| `useService(ref)` | 函数 | 63 |  |
-| `usePortableState()` | 函数 | 68 | 停写（移动硬盘断开）状态：从宿主的便携状态接口拿，重连后自动恢复。 |
-| `useHostConnected()` | 函数 | 83 | 跟基座连上没有：装上时问一次初值，之后跟连接变化；插件不读 window.fengApp。 |
-| `useRequiredService(ref)` | 函数 | 104 | 插件定义里 requires 写了的服务：装上时一定有。 |
-| `useFocusTarget(prefix)` | 函数 | 113 | 等着落焦点的目标里前缀对得上的那个（去掉前缀后的部分）；焦点落好或找不到目标时调 done。 |
-| `Fault({…})` | 函数 | 138 | 出错提示：说哪块坏了、别的还能用、点哪里继续，每种样子都带「重试」。出错代号不往界面上印，只记在 data-fault-code 上给测试和排查读；技术细节进日志。 |
-| `PageEntry` | 接口 | 275 | 整页工作区一页：哪份贡献、叫什么。 |
-| `usePages()` | 函数 | 282 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
-| `PageSlot({…})` | 函数 | 296 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
-| `Slot({…})` | 函数 | 304 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
-| `RegionBadge({…})` | 函数 | 337 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
-| `PageBadge({…})` | 函数 | 368 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
-| `RootBoundary` | 类 | 401 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
+| `useOptionalRuntime()` | 函数 | 47 | 拿得到运行时就给，拿不到（单测里单独画的部件）返回 null，不抛错。 |
+| `useRuntimeState(selector)` | 函数 | 51 |  |
+| `useRegion(region)` | 函数 | 55 |  |
+| `useHost()` | 函数 | 60 | 插件组件里拿自己的 PluginHost。 |
+| `useService(ref)` | 函数 | 68 |  |
+| `usePortableState()` | 函数 | 73 | 停写（移动硬盘断开）状态：从宿主的便携状态接口拿，重连后自动恢复。 |
+| `useHostConnected()` | 函数 | 88 | 跟基座连上没有：装上时问一次初值，之后跟连接变化；插件不读 window.fengApp。 |
+| `useRequiredService(ref)` | 函数 | 109 | 插件定义里 requires 写了的服务：装上时一定有。 |
+| `useFocusTarget(prefix)` | 函数 | 118 | 等着落焦点的目标里前缀对得上的那个（去掉前缀后的部分）；焦点落好或找不到目标时调 done。 |
+| `Fault({…})` | 函数 | 143 | 出错提示：说哪块坏了、别的还能用、点哪里继续，每种样子都带「重试」。出错代号不往界面上印，只记在 data-fault-code 上给测试和排查读；技术细节进日志。 |
+| `PageEntry` | 接口 | 280 | 整页工作区一页：哪份贡献、叫什么。 |
+| `usePages()` | 函数 | 287 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
+| `PageSlot({…})` | 函数 | 301 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
+| `Slot({…})` | 函数 | 309 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
+| `RegionBadge({…})` | 函数 | 342 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
+| `PageBadge({…})` | 函数 | 373 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
+| `RootBoundary` | 类 | 406 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
 
 ### `src/host/runtime.ts`
 

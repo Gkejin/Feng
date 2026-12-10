@@ -25,17 +25,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `worktrees/state`（`server/index.mjs:506`）
-- `worktrees/path`（`server/index.mjs:601`）
-- `audit/entry`（`server/index.mjs:610`）
-- `approvals/command`（`server/index.mjs:1001`）
+- `worktrees/state`（`server/index.mjs:518`）
+- `worktrees/path`（`server/index.mjs:613`）
+- `audit/entry`（`server/index.mjs:622`）
+- `approvals/command`（`server/index.mjs:1013`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/state`（`server/index.mjs:332`）
-- `approvals/decision`（`server/index.mjs:357`）
-- `plugin/unloaded`（`server/index.mjs:384`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
-- `worktrees/command`（`server/index.mjs:2228`）
+- `approvals/state`（`server/index.mjs:344`）
+- `approvals/decision`（`server/index.mjs:369`）
+- `plugin/unloaded`（`server/index.mjs:396`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
+- `worktrees/command`（`server/index.mjs:2240`）
 
 ## 文件
 

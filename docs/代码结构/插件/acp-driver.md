@@ -25,17 +25,19 @@
 
 发出的事件（`ctx.emit`）：
 
-- `event`（`driver.mjs:503`）
-- `acp/read-only`（`driver.mjs:1354`）
-- `acp/pause`（`driver.mjs:1485`）
-- `acp/traffic`（`server/index.mjs:57`）
-- `acp-driver/traffic`（`server/index.mjs:70`）
+- `event`（`driver.mjs:526`）
+- `acp/read-only`（`driver.mjs:1377`）
+- `acp/pause`（`driver.mjs:1508`）
+- `plugin/log`（`server/index.mjs:13`）
+- `acp/traffic`（`server/index.mjs:62`）
+- `acp-driver/traffic`（`server/index.mjs:75`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2424`）
-- `groups/session-deleted`（`driver.mjs:2426`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2429`）
+- `approvals/decision`（`driver.mjs:2450`）
+- `groups/session-deleted`（`driver.mjs:2452`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2455`）
+- `member/attention`（`server/index.mjs:112`）
 
 ## 文件
 
@@ -49,15 +51,16 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `defaultAgentArgs()` | 函数 | 79 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 87 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 | 447 |  |
+| `defaultAgentArgs()` | 函数 | 81 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 89 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
+| `isDispatchNewSessionId(sessionId)` | 函数 | 121 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
+| `createAcpDriver(ctx, resources, options)` | 函数 | 470 |  |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources, options)` | 函数 | 25 |  |
+| `default(ctx, resources, options)` | 函数 | 30 |  |
 
 ### `traffic.mjs`
 

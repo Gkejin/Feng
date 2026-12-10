@@ -49,7 +49,7 @@
 | `fakeMemberLaunch()` | 函数 | 27 |  |
 | `createRegistry()` | 函数 | 47 |  |
 | `defaultRegistry()` | 函数 | 184 | 默认注册表：两个真成员（只登记，不启动）+ M5 假成员（标成只给测试用）。 |
-| `sharedRegistry` | 常量 | 242 | 进程内共享实例：acp-driver 与 render-run 进程内取同一份注册表。 |
+| `sharedRegistry` | 常量 | 245 | 进程内共享实例：acp-driver 与 render-run 进程内取同一份注册表。 |
 
 ### `server/index.mjs`
 

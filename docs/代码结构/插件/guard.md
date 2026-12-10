@@ -16,7 +16,7 @@
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | 无 |
-| 要用的服务 | 无 |
+| 要用的服务 | `settings:service` |
 | 权限 | 无 |
 | 插槽 | 无 |
 | 派活命令 | 无 |
@@ -25,14 +25,14 @@
 
 发出的事件（`ctx.emit`）：
 
-- `audit/entry`（`server/index.mjs:26`）
-- `guard/hit`（`server/index.mjs:103`）
-- `approvals/command`（`server/index.mjs:109`）
+- `audit/entry`（`server/index.mjs:53`）
+- `guard/hit`（`server/index.mjs:130`）
+- `approvals/command`（`server/index.mjs:136`）
 
 订阅的事件（`ctx.on`）：
 
-- `member/update`（`server/index.mjs:89`）
-- `guard/command`（`server/index.mjs:117`）
+- `member/update`（`server/index.mjs:116`）
+- `guard/command`（`server/index.mjs:144`）
 
 ## 文件
 
@@ -58,4 +58,4 @@ M7 统一危险动作闸门规则表：白名单 + 删除硬清单（一律改�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx)` | 函数 | 80 |  |
+| `default(ctx)` | 函数 | 107 |  |

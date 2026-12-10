@@ -30,16 +30,16 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `ContextCompactedEvent` | 接口 | 58 |  |
 | `AcpMcpServerView` | 接口 | 70 |  |
 | `AcpStateView` | 接口 | 77 |  |
-| `AcpStateEvent` | 接口 | 85 |  |
-| `AcpTrafficDirection` | 类型 | 95 |  |
-| `AcpTrafficKind` | 类型 | 97 |  |
-| `AcpTrafficFrame` | 接口 | 99 |  |
-| `AcpTrafficEvent` | 接口 | 115 |  |
-| `AcpEvent` | 类型 | 123 |  |
-| `ACP_EVENT_NAMES` | 常量 | 131 |  |
-| `AcpPluginCommand` | 接口 | 140 |  |
-| `parseAcpEvent(value)` | 函数 | 198 |  |
-| `parseAcpCommand(value)` | 函数 | 377 |  |
+| `AcpStateEvent` | 接口 | 95 |  |
+| `AcpTrafficDirection` | 类型 | 105 |  |
+| `AcpTrafficKind` | 类型 | 107 |  |
+| `AcpTrafficFrame` | 接口 | 109 |  |
+| `AcpTrafficEvent` | 接口 | 125 |  |
+| `AcpEvent` | 类型 | 133 |  |
+| `ACP_EVENT_NAMES` | 常量 | 141 |  |
+| `AcpPluginCommand` | 接口 | 150 |  |
+| `parseAcpEvent(value)` | 函数 | 210 |  |
+| `parseAcpCommand(value)` | 函数 | 389 |  |
 
 ### `src/approvals.ts`
 
@@ -223,20 +223,21 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `GROUPS_PREVIEW_EVENT` | 常量 | 12 |  |
 | `GROUPS_TIMELINE_EVENT` | 常量 | 13 |  |
 | `GROUPS_SESSION_DELETED_EVENT` | 常量 | 15 | 一个会话被彻底删除（不是进「最近删除」）：别的插件据此清自己那份文件和登记。 |
-| `AVATAR_UPDATED_EVENT` | 常量 | 16 |  |
-| `AVATAR_UPLOAD_CHANNEL` | 常量 | 17 |  |
-| `AVATAR_GET_CHANNEL` | 常量 | 18 |  |
-| `GroupsStateEvent` | 接口 | 20 |  |
-| `GroupsTimelineEvent` | 接口 | 32 | 群会话时间线的增量：成员边生成边推，界面按条目 id 覆盖本地那一条，不必每来一个字就重拉整份群状态。running 是这个会话里还在回话的成员编号。 |
-| `GroupsPreviewEvent` | 接口 | 40 |  |
-| `GroupsSessionDeletedEvent` | 接口 | 52 | 会话被彻底删掉了：sessionId 是被删的那个会话，memberIds 是在这个会话里说过话的成员编号，别的插件按这两样清自己的文件与登记，插件之间不直接碰对方数据。 |
-| `AvatarUpdatedEvent` | 接口 | 59 |  |
-| `AvatarUploadRequest` | 接口 | 67 |  |
-| `AvatarView` | 接口 | 76 |  |
-| `parseGroupsPreviewEvent(value)` | 函数 | 84 |  |
-| `parseGroupsSessionDeletedEvent(value)` | 函数 | 109 |  |
-| `parseGroupsTimelineEvent(value)` | 函数 | 130 |  |
-| `parseAvatarUpdatedEvent(value)` | 函数 | 158 |  |
+| `GROUPS_RUNNING_STALE_ALERT_EVENT` | 常量 | 17 | 会话在回话却几分钟没有新事件：只提醒、不中止，界面在消息流末尾出窄条。 |
+| `AVATAR_UPDATED_EVENT` | 常量 | 18 |  |
+| `AVATAR_UPLOAD_CHANNEL` | 常量 | 19 |  |
+| `AVATAR_GET_CHANNEL` | 常量 | 20 |  |
+| `GroupsStateEvent` | 接口 | 22 |  |
+| `GroupsTimelineEvent` | 接口 | 34 | 群会话时间线的增量：成员边生成边推，界面按条目 id 覆盖本地那一条，不必每来一个字就重拉整份群状态。running 是这个会话里还在回话的成员编号。 |
+| `GroupsPreviewEvent` | 接口 | 42 |  |
+| `GroupsSessionDeletedEvent` | 接口 | 54 | 会话被彻底删掉了：sessionId 是被删的那个会话，memberIds 是在这个会话里说过话的成员编号，别的插件按这两样清自己的文件与登记，插件之间不直接碰对方数据。 |
+| `AvatarUpdatedEvent` | 接口 | 61 |  |
+| `AvatarUploadRequest` | 接口 | 69 |  |
+| `AvatarView` | 接口 | 78 |  |
+| `parseGroupsPreviewEvent(value)` | 函数 | 86 |  |
+| `parseGroupsSessionDeletedEvent(value)` | 函数 | 111 |  |
+| `parseGroupsTimelineEvent(value)` | 函数 | 132 |  |
+| `parseAvatarUpdatedEvent(value)` | 函数 | 160 |  |
 
 ### `src/hmr.ts`
 
@@ -256,36 +257,40 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `HOST_REQUEST_EVENT` | 常量 | 8 | 插件请本体代办：插件的后端跑在基座里，碰不到只有本体（Electron 主进程）才有的能力，比如弹另存为、选文件夹。插件发一条 host/request，基座按插件清单 permissions 里写的 `host:<能力>` 核过再转给本体；本体办完用 host/reply 回给发请求的那个插件。没写的能力基座直接回拒绝。请求和回包按 requestId 对上，插件这边用 askHost 发、等回包，超时算失败。 |
 | `HOST_REPLY_EVENT` | 常量 | 9 |  |
 | `HOST_CAPABILITIES` | 常量 | 12 | 本体能代办的事。加一样就在这里加一行，再在本体里写它怎么办。 |
-| `HostOp` | 类型 | 40 |  |
-| `HostAskRequest` | 接口 | 42 |  |
-| `HostAskReply` | 接口 | 50 |  |
-| `isHostOp(value)` | 函数 | 61 |  |
-| `hostPermissionOf(op)` | 函数 | 66 | 清单里要写的那一项：`host:saveFile` 这种。 |
-| `parseHostAskRequest(value)` | 函数 | 70 |  |
-| `parseHostAskReply(value)` | 函数 | 85 |  |
-| `askHost(ctx, op, args, timeoutMs)` | 函数 | 108 | 插件后端请本体办一件事，等回包。本体办不成、没声明能力、超时，都抛出一句人话。用户在另存为里点了取消不算失败：回 { canceled: true }。 |
-| `TaskHandoffFolderArgs` | 接口 | 135 | taskHandoffFolder：选交接资料包根目录，可给对话框一个标题。 |
-| `TaskHandoffFolderResult` | 接口 | 139 | 用户点了取消时回这个；否则回根目录和一次性 token。 |
-| `TaskHandoffCanceled` | 接口 | 143 |  |
-| `TaskHandoffDocumentName` | 类型 | 148 | 写进资料包的四份文档，只认这四个固定键，多出来的键由外壳拒掉。 |
-| `TASK_HANDOFF_DOCUMENT_NAMES` | 常量 | 149 |  |
-| `TaskHandoffFileRef` | 接口 | 157 | 待拷文件只给任务编号和清单里的相对路径，绝对位置由外壳校验后拼。 |
-| `TaskHandoffWriteArgs` | 接口 | 162 | taskHandoffWrite：token 绑插件、一次性；documents 的键限定如上。 |
-| `TaskHandoffWriteResult` | 接口 | 167 |  |
-| `TaskHandoffSessionArgs` | 接口 | 174 | taskHandoffSession：插件只能给任务编号，外壳自己从任务板快照取会话。 |
-| `TaskHandoffSessionResult` | 接口 | 178 | run 是 JSON 安全的 render-run 状态；读不到或超时时为 null（null 也是 unknown 的一种）。 |
-| `TaskDeliveryFileArgs` | 接口 | 183 | taskDeliveryFile：交付文件的打开/定位/复制路径，drag 不在这条能力里。 |
-| `TaskDeliveryFileResult` | 类型 | 188 |  |
-| `CanvasImportArgs` | 接口 | 192 | canvasImport：只给画布名；数据文件夹、素材路径和绝对路径都由外壳自己算。 |
-| `CanvasImportFile` | 接口 | 196 | 拷进素材的那一份：相对路径 + nativeImage 能读到的宽高（svg 往往读不到，就不给）。 |
-| `CanvasImportSkipped` | 接口 | 202 | 没拷的：原文件名和原因（符号链接、超 20 张、单张超 50 MB 等）。 |
-| `CanvasImportResult` | 接口 | 206 |  |
-| `CanvasImportCanceled` | 接口 | 211 | 对话框点了取消。 |
-| `CanvasExportFile` | 接口 | 216 | canvasExportFolder：只给文件名和 base64，目标文件夹由外壳弹窗选。 |
-| `CanvasExportArgs` | 接口 | 220 |  |
-| `CanvasExportFailed` | 接口 | 224 | 没写成的：原文件名和原因（非法名、超时、单张超大等）。 |
-| `CanvasExportResult` | 接口 | 228 |  |
-| `CanvasExportCanceled` | 接口 | 234 | 用户在选文件夹对话框里点了取消。 |
+| `HostOp` | 类型 | 46 |  |
+| `HostAskRequest` | 接口 | 48 |  |
+| `HostAskReply` | 接口 | 56 |  |
+| `isHostOp(value)` | 函数 | 67 |  |
+| `hostPermissionOf(op)` | 函数 | 72 | 清单里要写的那一项：`host:saveFile` 这种。 |
+| `parseHostAskRequest(value)` | 函数 | 76 |  |
+| `parseHostAskReply(value)` | 函数 | 91 |  |
+| `askHost(ctx, op, args, timeoutMs)` | 函数 | 114 | 插件后端请本体办一件事，等回包。本体办不成、没声明能力、超时，都抛出一句人话。用户在另存为里点了取消不算失败：回 { canceled: true }。 |
+| `MODEL_SERVICES_CALL_PATHS` | 常量 | 141 | 外壳代发模型请求只许打这三个接口，都在该服务自己的 baseUrl 下面。 |
+| `ModelServicesCallPath` | 类型 | 142 |  |
+| `ModelServicesCallArgs` | 接口 | 145 | modelServicesCall：只给设置里那项服务的编号、接口路径和请求体，地址与鉴权头由外壳补。 |
+| `ModelServicesCallResult` | 类型 | 151 | 办成了回状态码和回包；办不成回人话原因，里面绝没有密钥明文。 |
+| `TaskHandoffFolderArgs` | 接口 | 156 | taskHandoffFolder：选交接资料包根目录，可给对话框一个标题。 |
+| `TaskHandoffFolderResult` | 接口 | 160 | 用户点了取消时回这个；否则回根目录和一次性 token。 |
+| `TaskHandoffCanceled` | 接口 | 164 |  |
+| `TaskHandoffDocumentName` | 类型 | 169 | 写进资料包的四份文档，只认这四个固定键，多出来的键由外壳拒掉。 |
+| `TASK_HANDOFF_DOCUMENT_NAMES` | 常量 | 170 |  |
+| `TaskHandoffFileRef` | 接口 | 178 | 待拷文件只给任务编号和清单里的相对路径，绝对位置由外壳校验后拼。 |
+| `TaskHandoffWriteArgs` | 接口 | 183 | taskHandoffWrite：token 绑插件、一次性；documents 的键限定如上。 |
+| `TaskHandoffWriteResult` | 接口 | 188 |  |
+| `TaskHandoffSessionArgs` | 接口 | 195 | taskHandoffSession：插件只能给任务编号，外壳自己从任务板快照取会话。 |
+| `TaskHandoffSessionResult` | 接口 | 199 | run 是 JSON 安全的 render-run 状态；读不到或超时时为 null（null 也是 unknown 的一种）。 |
+| `TaskDeliveryFileArgs` | 接口 | 204 | taskDeliveryFile：交付文件的打开/定位/复制路径，drag 不在这条能力里。 |
+| `TaskDeliveryFileResult` | 类型 | 209 |  |
+| `CanvasImportArgs` | 接口 | 213 | canvasImport：只给画布名；数据文件夹、素材路径和绝对路径都由外壳自己算。 |
+| `CanvasImportFile` | 接口 | 217 | 拷进素材的那一份：相对路径 + nativeImage 能读到的宽高（svg 往往读不到，就不给）。 |
+| `CanvasImportSkipped` | 接口 | 223 | 没拷的：原文件名和原因（符号链接、超 20 张、单张超 50 MB 等）。 |
+| `CanvasImportResult` | 接口 | 227 |  |
+| `CanvasImportCanceled` | 接口 | 232 | 对话框点了取消。 |
+| `CanvasExportFile` | 接口 | 237 | canvasExportFolder：只给文件名和 base64，目标文件夹由外壳弹窗选。 |
+| `CanvasExportArgs` | 接口 | 241 |  |
+| `CanvasExportFailed` | 接口 | 245 | 没写成的：原文件名和原因（非法名、超时、单张超大等）。 |
+| `CanvasExportResult` | 接口 | 249 |  |
+| `CanvasExportCanceled` | 接口 | 255 | 用户在选文件夹对话框里点了取消。 |
 
 ### `src/index.ts`
 
@@ -298,148 +303,148 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `findRepeatedConclusions、RepeatedConclusion、RepeatedConclusionOptions` | 转出 | 5 | 从 ./repeated-conclusions.js |
 | `BaseRuntimeAddress` | 转出 | 10 | 从 ./base-runtime.js |
 | `ACP_DRIVER_PLUGIN_ID、BASE_PLUGIN_EVENT_OWNERS、PLUGIN_COMMAND_ROUTES、PLUGIN_EVENT_OWNERS、PLUGIN_TARGET_FIELD、isBasePluginEvent、isPluginCommandForTarget、pluginCommandRoute、pluginEventOwner、withPluginSource` | 转出 | 20 | 从 ./plugin-event-owners.js |
-| `AVATAR_UPLOAD_CHANNEL、AVATAR_GET_CHANNEL、parseGroupsSessionDeletedEvent、parseGroupsTimelineEvent` | 转出 | 81 | 从 ./groups.js |
-| `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsSessionDeletedEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 87 | 从 ./groups.js |
-| `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 116 | 从 ./m9.js |
-| `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 123 | 从 ./m9.js |
-| `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、CanvasExportArgs、CanvasExportCanceled、CanvasExportFailed、CanvasExportFile、CanvasExportResult、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 177 | 从 ./host-bridge.js |
-| `TOKEN_HEADER` | 常量 | 209 |  |
-| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、TASK_CENTER_JOURNAL_FILE、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 211 | 从 ./mcp-bridge.js |
-| `cleanReportText` | 转出 | 223 | 从 ./report-text.js |
-| `renderSessionMarkdown、sessionRunIsEmpty、SessionMarkdownOptions` | 转出 | 224 | 从 ./session-markdown.js |
-| `questionAnswers、questionFieldsFrom、QuestionField、QuestionOption` | 转出 | 229 | 从 ./question-fields.js |
-| `EMPTY_PORTABLE_UPDATE_STATE、MAX_RELEASE_PACKAGE_BYTES、RELEASE_HISTORY_DIR、RELEASE_MANIFEST_NAME、comparePortableVersions、isNewerBuild、isPortableReleaseChoices、isPortableUpdateState、isSafeUpdatePath、parseBuildInfo、parseReleaseManifest` | 转出 | 235 | 从 ./portable-update.js |
-| `BuildInfo、PortableReleaseChoice、PortableUpdateFile、PortableUpdatePhase、PortableUpdateState、ReleaseDelta、ReleaseManifest、ReleasePackage` | 转出 | 248 | 从 ./portable-update.js |
-| `SHUTDOWN_MESSAGE_TYPE` | 常量 | 259 |  |
-| `ParentShutdownCommand` | 接口 | 261 |  |
-| `isShutdownMessage(value)` | 函数 | 265 |  |
-| `DaemonStatus` | 类型 | 274 |  |
-| `StartMode` | 类型 | 280 | 启动档位：正常装全部插件、只装上次可用那一组、只装安全模式那一组。插件文件始终留在磁盘上，降档只是不装载（同 VS Code 的 --disable-extensions、Obsidian 的受限模式）。 |
-| `START_MODES` | 常量 | 283 | 降档顺序就是这里的顺序，最后一档不能再降。 |
-| `START_MODE_ENV_KEY` | 常量 | 286 | 壳→基座的档位环境变量：只由窗口壳按自己的降档状态写，基座只读不猜。 |
-| `START_MODE_ARG_PREFIX` | 常量 | 289 | 启动参数：以指定档位启动（托盘三项、「回到正常启动」用）。 |
-| `StartupStage` | 类型 | 292 | 基座启动失败时停在的阶段；顺序就是实际启动顺序。 |
-| `STARTUP_STAGES` | 常量 | 294 |  |
-| `StartupFailure` | 接口 | 297 | 启动没到握手就失败时的可展示事实：哪一步、什么错、出错的文件和行。 |
-| `STARTUP_STAGE_FILE_NAME` | 常量 | 307 | 基座把当前启动阶段写在这个数据目录文件里；握手成功后清掉。 |
-| `isStartupStage(value)` | 函数 | 309 |  |
-| `parseStartupFailure(value)` | 函数 | 314 | 读坏了、写错阶段、行号不合法都按「没有失败」处理。 |
-| `StartModeSwitch` | 接口 | 334 | 一次降档的事实：从哪档、到哪档、什么时候、连败几次。 |
-| `isStartMode(value)` | 函数 | 342 |  |
-| `parseStartMode(value)` | 函数 | 347 | 不传或不认识的取值一律按正常档，避免一个写错的变量把应用锁在安全模式里。 |
-| `SkippedPlugin` | 接口 | 352 | 一次降档里被跳过装载的插件：编号给逻辑对账，中文名给界面显示。 |
-| `Handshake` | 接口 | 357 |  |
-| `StoreRecovery` | 接口 | 374 | 开库时从备份恢复的结果：哪份备份顶了上来、什么时候恢复的。 |
-| `HostStatus` | 接口 | 379 |  |
-| `HANDSHAKE_MESSAGE_TYPE` | 常量 | 400 |  |
-| `HandshakeMessage` | 接口 | 402 |  |
-| `parseHandshakeMessage(value)` | 函数 | 431 | 握手只走 utilityProcess 的 postMessage，不从 stdout 字符串解析（token 绝不进日志）。 |
-| `RuntimeAddressExtras` | 接口 | 487 | 地址文件里的档位信息：壳重拉基座后照地址文件接管，这些字段不认出来，界面就只会看到正常档、空跳过清单，备份恢复横幅也不会出现。老地址文件没有这些字段，认不出来的一项当没带，不半信半疑地留一半。 |
-| `parseRuntimeAddressExtras(record)` | 函数 | 495 |  |
-| `SlotSource` | 接口 | 511 |  |
-| `PLUGIN_LOADED_EVENT` | 常量 | 515 |  |
-| `PLUGIN_UNLOADED_EVENT` | 常量 | 516 |  |
-| `PLUGIN_HMR_EVENT` | 常量 | 517 |  |
-| `SAMPLE_NOTIFY_EVENT` | 常量 | 524 | 示例插件经基座转发给壳的两类假事件；白名单之外一律不接受。 |
-| `SAMPLE_MEMBER_ACTIVITY_EVENT` | 常量 | 525 |  |
-| `HEALTH_REPORT_EVENT` | 常量 | 526 |  |
-| `SAMPLE_PLUGIN_EVENTS` | 常量 | 527 |  |
-| `SamplePluginEventName` | 类型 | 528 |  |
-| `NOTIFY_TEST_EVENT` | 常量 | 530 |  |
-| `MEMBER_ACTIVITY_EVENT` | 常量 | 531 |  |
-| `RENDER_RUN_COMMAND_EVENT` | 常量 | 534 | M6 render-run 插件命令与状态快照事件：经 plugin:event 通道转发到插件。 |
-| `RENDER_RUN_STATE_EVENT` | 常量 | 535 |  |
-| `BUTLER_COMMAND_EVENT` | 常量 | 538 | 管家命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 |
-| `BUTLER_STATE_EVENT` | 常量 | 539 |  |
-| `GEMINI_BRIDGE_COMMAND_EVENT` | 常量 | 542 | 任务中心 MCP 的 Gemini 命令与回执状态：外壳经基座转给 gemini-bridge。 |
-| `GEMINI_BRIDGE_STATE_EVENT` | 常量 | 543 |  |
-| `CANVAS_COMMAND_EVENT` | 常量 | 546 | 画布命令与回执状态：外壳把界面的画布命令经基座转给 canvas 插件，回执按 requestId 认领。 |
-| `CANVAS_STATE_EVENT` | 常量 | 547 |  |
-| `KNOWLEDGE_COMMAND_EVENT` | 常量 | 550 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
-| `KNOWLEDGE_STATE_EVENT` | 常量 | 551 |  |
-| `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 554 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |
-| `MODEL_SERVICES_STATE_EVENT` | 常量 | 555 |  |
-| `UI_FRAME_COMMAND_EVENT` | 常量 | 558 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
-| `UI_FRAME_COMMAND_OPS` | 常量 | 560 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
-| `UiFrameCommandOp` | 类型 | 570 |  |
-| `isUiFrameCommandOp(value)` | 函数 | 571 |  |
-| `UI_FRAME_TEMPLATES_EVENT` | 常量 | 574 |  |
-| `UI_FRAME_OVERALL_STATUS_EVENT` | 常量 | 575 |  |
-| `PASS_THROUGH_EVENT_NAMES` | 常量 | 578 | 形状由发出的插件定、基座只核类型和来源就原样转的几类事件。 |
-| `PassThroughEvent` | 接口 | 588 |  |
-| `RenderRunStateEvent` | 接口 | 601 |  |
-| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 607 |  |
-| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 608 |  |
-| `PluginEventCommandName` | 类型 | 610 |  |
-| `Disposable` | 接口 | 643 | 可释放资源：内核登记后按注册逆序释放。 |
-| `ServiceDefinition` | 接口 | 648 | 一个服务的声明：名字唯一，依赖其它服务名。 |
-| `PluginManifest` | 接口 | 654 | `plugins/<id>/package.json` 里 `fengApp` 字段的结构。 |
-| `PluginPanelSpec` | 接口 | 676 |  |
-| `PluginLoadedEvent` | 接口 | 708 |  |
-| `PluginUnloadedEvent` | 接口 | 713 |  |
-| `PluginHmrEvent` | 接口 | 719 |  |
-| `NotifyTestEvent` | 接口 | 726 |  |
-| `MemberActivityEvent` | 接口 | 734 |  |
-| `SessionCleanupStateEvent` | 接口 | 741 |  |
-| `HealthReportEvent` | 接口 | 747 |  |
-| `PluginEvent` | 类型 | 754 |  |
-| `parsePluginManifest(value)` | 函数 | 792 | 插件清单：没界面的插件不写 client、只有界面的插件不写 server，解析时都当空串；下游按空串过滤掉界面入口、跳过起后端。 |
-| `panelDeclarationsOf(manifest)` | 函数 | 856 | 插件清单里的面板换成插槽声明：编号「插件编号-序号」，排在内置面板后面。 |
-| `isServiceDefinition(value)` | 函数 | 869 |  |
-| `parsePluginEvent(value)` | 函数 | 877 |  |
-| `PluginClientEntry` | 接口 | 1000 |  |
-| `PluginCatalogEntry` | 接口 | 1006 |  |
-| `PluginCommand` | 接口 | 1015 |  |
-| `PluginFireEventCommand` | 接口 | 1022 | 测试与后续事件源共用的假事件命令，只放行示例插件的两个事件名。 |
-| `AnyPluginCommand` | 类型 | 1030 |  |
-| `CommandFailure` | 接口 | 1032 |  |
-| `PluginStateMessage` | 接口 | 1047 |  |
-| `MAX_PLUGIN_COMMAND_FIELDS` | 常量 | 1056 | 一条 WS 命令最多认这几个字段：多出来的按非法命令丢弃，不让它占着消息体往上送。 |
-| `parsePluginCommand(value)` | 函数 | 1058 |  |
-| `parsePluginStateMessage(value)` | 函数 | 1131 |  |
-| `parsePluginClientList(value)` | 函数 | 1158 |  |
-| `PluginControl` | 接口 | 1165 |  |
-| `parsePluginControl(value)` | 函数 | 1170 |  |
-| `PluginResourceKind` | 类型 | 1183 | 内核代管的资源种类。 |
-| `PluginResourceCounts` | 接口 | 1186 |  |
-| `PluginEventTarget` | 接口 | 1197 |  |
-| `JobWriteStream` | 接口 | 1202 |  |
-| `JobReadStream` | 接口 | 1208 |  |
-| `JobProcessHandle` | 接口 | 1214 |  |
-| `EXEC_OUTPUT_LIMIT_BYTES` | 常量 | 1225 | 单次 exec.run 的默认输出上限；超出即截断并在文本末尾标明。 |
-| `EXEC_TRUNCATED_MARKER` | 常量 | 1226 |  |
-| `ExecRunOptions` | 接口 | 1228 |  |
-| `ExecRunResult` | 接口 | 1235 |  |
-| `PluginResources` | 接口 | 1244 | 内核下发给插件的资源入口：从这里拿的资源一律由内核逆序收回。 |
-| `AppError` | 类 | 1280 | 全流程只抛这一种错误：带 code 与一句人话文案，界面只显示码和文案。 |
-| `*` | 转出 | 1291 | 从 ./acp.js |
-| `*` | 转出 | 1292 | 从 ./approvals.js |
-| `*` | 转出 | 1293 | 从 ./butler-secrets.js |
-| `*` | 转出 | 1294 | 从 ./settings.js |
-| `*` | 转出 | 1295 | 从 ./slots.js |
-| `*` | 转出 | 1296 | 从 ./bridge.js |
-| `*` | 转出 | 1297 | 从 ./csp.js |
-| `*` | 转出 | 1298 | 从 ./hmr.js |
-| `*` | 转出 | 1299 | 从 ./plugin-host.js |
-| `*` | 转出 | 1300 | 从 ./memory.js |
-| `*` | 转出 | 1301 | 从 ./worktrees.js |
-| `*` | 转出 | 1302 | 从 ./schedules.js |
-| `*` | 转出 | 1303 | 从 ./schedule-plugin.js |
-| `*` | 转出 | 1304 | 从 ./dispatch-rules.js |
-| `*` | 转出 | 1305 | 从 ./task-center.js |
-| `*` | 转出 | 1306 | 从 ./member-feng.js |
-| `*` | 转出 | 1307 | 从 ./member-marvis.js |
-| `*` | 转出 | 1308 | 从 ./host-bridge.js |
-| `*` | 转出 | 1309 | 从 ./feng-prompt.js |
-| `*` | 转出 | 1310 | 从 ./dispatch-quota.js |
-| `*` | 转出 | 1311 | 从 ./dispatch-session.js |
-| `*` | 转出 | 1312 | 从 ./portable.js |
-| `*` | 转出 | 1313 | 从 ./local-address.js |
-| `*` | 转出 | 1314 | 从 ./task-delivery.js |
-| `*` | 转出 | 1315 | 从 ./user-extensions.js |
-| `*` | 转出 | 1316 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1317 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1322 | 从 ./task-mcp-pipe.js |
+| `AVATAR_UPLOAD_CHANNEL、AVATAR_GET_CHANNEL、parseGroupsSessionDeletedEvent、parseGroupsTimelineEvent` | 转出 | 83 | 从 ./groups.js |
+| `AvatarUpdatedEvent、AvatarUploadRequest、AvatarView、GroupsPreviewEvent、GroupsSessionDeletedEvent、GroupsStateEvent、GroupsTimelineEvent` | 转出 | 89 | 从 ./groups.js |
+| `DISPATCH_NOTICE_KINDS、isSelfReleaseView、isSubmittableDecision、parseDecisionOption、parseDispatchEvent` | 转出 | 118 | 从 ./m9.js |
+| `DispatchNoticeKind、DecisionConfidence、DecisionGateStatus、DecisionGateView、DecisionOptionView、DispatchEvent、DispatchNoticeEvent、DispatchOperationView、DispatchStateEvent、DispatchStateView、ScheduleView、SelfReleaseView、TaskBoardEvent、TaskBoardLogEvent、TaskBoardLogView、TaskBoardStateEvent、TaskBoardStateView、TaskStatus、TaskView、UsageByGroupView` | 转出 | 125 | 从 ./m9.js |
+| `TASK_HANDOFF_DOCUMENT_NAMES、CanvasImportArgs、CanvasImportCanceled、CanvasImportFile、CanvasImportResult、CanvasImportSkipped、CanvasExportArgs、CanvasExportCanceled、CanvasExportFailed、CanvasExportFile、CanvasExportResult、TaskDeliveryFileArgs、TaskDeliveryFileResult、TaskHandoffCanceled、TaskHandoffDocumentName、TaskHandoffFileRef、TaskHandoffFolderArgs、TaskHandoffFolderResult、TaskHandoffSessionArgs、TaskHandoffSessionResult、TaskHandoffWriteArgs、TaskHandoffWriteResult` | 转出 | 179 | 从 ./host-bridge.js |
+| `TOKEN_HEADER` | 常量 | 211 |  |
+| `KNOWLEDGE_SEARCH_MAX、TASK_MCP_PROTOCOL、TASK_CENTER_JOURNAL_FILE、isTaskMcpCommand、isTaskMcpKnowledgeCommand、isTaskMcpGeminiCommand、GEMINI_PROMPT_MAX、taskMcpPipeName、TaskMcpGeminiCommand、TaskMcpKnowledgeCommand` | 转出 | 213 | 从 ./mcp-bridge.js |
+| `cleanReportText` | 转出 | 225 | 从 ./report-text.js |
+| `renderSessionMarkdown、sessionRunIsEmpty、SessionMarkdownOptions` | 转出 | 226 | 从 ./session-markdown.js |
+| `questionAnswers、questionFieldsFrom、QuestionField、QuestionOption` | 转出 | 231 | 从 ./question-fields.js |
+| `EMPTY_PORTABLE_UPDATE_STATE、MAX_RELEASE_PACKAGE_BYTES、RELEASE_HISTORY_DIR、RELEASE_MANIFEST_NAME、comparePortableVersions、isNewerBuild、isPortableReleaseChoices、isPortableUpdateState、isSafeUpdatePath、parseBuildInfo、parseReleaseManifest` | 转出 | 237 | 从 ./portable-update.js |
+| `BuildInfo、PortableReleaseChoice、PortableUpdateFile、PortableUpdatePhase、PortableUpdateState、ReleaseDelta、ReleaseManifest、ReleasePackage` | 转出 | 250 | 从 ./portable-update.js |
+| `SHUTDOWN_MESSAGE_TYPE` | 常量 | 261 |  |
+| `ParentShutdownCommand` | 接口 | 263 |  |
+| `isShutdownMessage(value)` | 函数 | 267 |  |
+| `DaemonStatus` | 类型 | 276 |  |
+| `StartMode` | 类型 | 282 | 启动档位：正常装全部插件、只装上次可用那一组、只装安全模式那一组。插件文件始终留在磁盘上，降档只是不装载（同 VS Code 的 --disable-extensions、Obsidian 的受限模式）。 |
+| `START_MODES` | 常量 | 285 | 降档顺序就是这里的顺序，最后一档不能再降。 |
+| `START_MODE_ENV_KEY` | 常量 | 288 | 壳→基座的档位环境变量：只由窗口壳按自己的降档状态写，基座只读不猜。 |
+| `START_MODE_ARG_PREFIX` | 常量 | 291 | 启动参数：以指定档位启动（托盘三项、「回到正常启动」用）。 |
+| `StartupStage` | 类型 | 294 | 基座启动失败时停在的阶段；顺序就是实际启动顺序。 |
+| `STARTUP_STAGES` | 常量 | 296 |  |
+| `StartupFailure` | 接口 | 299 | 启动没到握手就失败时的可展示事实：哪一步、什么错、出错的文件和行。 |
+| `STARTUP_STAGE_FILE_NAME` | 常量 | 309 | 基座把当前启动阶段写在这个数据目录文件里；握手成功后清掉。 |
+| `isStartupStage(value)` | 函数 | 311 |  |
+| `parseStartupFailure(value)` | 函数 | 316 | 读坏了、写错阶段、行号不合法都按「没有失败」处理。 |
+| `StartModeSwitch` | 接口 | 336 | 一次降档的事实：从哪档、到哪档、什么时候、连败几次。 |
+| `isStartMode(value)` | 函数 | 344 |  |
+| `parseStartMode(value)` | 函数 | 349 | 不传或不认识的取值一律按正常档，避免一个写错的变量把应用锁在安全模式里。 |
+| `SkippedPlugin` | 接口 | 354 | 一次降档里被跳过装载的插件：编号给逻辑对账，中文名给界面显示。 |
+| `Handshake` | 接口 | 359 |  |
+| `StoreRecovery` | 接口 | 376 | 开库时从备份恢复的结果：哪份备份顶了上来、什么时候恢复的。 |
+| `HostStatus` | 接口 | 381 |  |
+| `HANDSHAKE_MESSAGE_TYPE` | 常量 | 402 |  |
+| `HandshakeMessage` | 接口 | 404 |  |
+| `parseHandshakeMessage(value)` | 函数 | 433 | 握手只走 utilityProcess 的 postMessage，不从 stdout 字符串解析（token 绝不进日志）。 |
+| `RuntimeAddressExtras` | 接口 | 489 | 地址文件里的档位信息：壳重拉基座后照地址文件接管，这些字段不认出来，界面就只会看到正常档、空跳过清单，备份恢复横幅也不会出现。老地址文件没有这些字段，认不出来的一项当没带，不半信半疑地留一半。 |
+| `parseRuntimeAddressExtras(record)` | 函数 | 497 |  |
+| `SlotSource` | 接口 | 513 |  |
+| `PLUGIN_LOADED_EVENT` | 常量 | 517 |  |
+| `PLUGIN_UNLOADED_EVENT` | 常量 | 518 |  |
+| `PLUGIN_HMR_EVENT` | 常量 | 519 |  |
+| `SAMPLE_NOTIFY_EVENT` | 常量 | 526 | 示例插件经基座转发给壳的两类假事件；白名单之外一律不接受。 |
+| `SAMPLE_MEMBER_ACTIVITY_EVENT` | 常量 | 527 |  |
+| `HEALTH_REPORT_EVENT` | 常量 | 528 |  |
+| `SAMPLE_PLUGIN_EVENTS` | 常量 | 529 |  |
+| `SamplePluginEventName` | 类型 | 530 |  |
+| `NOTIFY_TEST_EVENT` | 常量 | 532 |  |
+| `MEMBER_ACTIVITY_EVENT` | 常量 | 533 |  |
+| `RENDER_RUN_COMMAND_EVENT` | 常量 | 536 | M6 render-run 插件命令与状态快照事件：经 plugin:event 通道转发到插件。 |
+| `RENDER_RUN_STATE_EVENT` | 常量 | 537 |  |
+| `BUTLER_COMMAND_EVENT` | 常量 | 540 | 管家命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 |
+| `BUTLER_STATE_EVENT` | 常量 | 541 |  |
+| `GEMINI_BRIDGE_COMMAND_EVENT` | 常量 | 544 | 任务中心 MCP 的 Gemini 命令与回执状态：外壳经基座转给 gemini-bridge。 |
+| `GEMINI_BRIDGE_STATE_EVENT` | 常量 | 545 |  |
+| `CANVAS_COMMAND_EVENT` | 常量 | 548 | 画布命令与回执状态：外壳把界面的画布命令经基座转给 canvas 插件，回执按 requestId 认领。 |
+| `CANVAS_STATE_EVENT` | 常量 | 549 |  |
+| `KNOWLEDGE_COMMAND_EVENT` | 常量 | 552 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
+| `KNOWLEDGE_STATE_EVENT` | 常量 | 553 |  |
+| `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 556 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |
+| `MODEL_SERVICES_STATE_EVENT` | 常量 | 557 |  |
+| `UI_FRAME_COMMAND_EVENT` | 常量 | 560 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
+| `UI_FRAME_COMMAND_OPS` | 常量 | 562 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
+| `UiFrameCommandOp` | 类型 | 572 |  |
+| `isUiFrameCommandOp(value)` | 函数 | 573 |  |
+| `UI_FRAME_TEMPLATES_EVENT` | 常量 | 576 |  |
+| `UI_FRAME_OVERALL_STATUS_EVENT` | 常量 | 577 |  |
+| `PASS_THROUGH_EVENT_NAMES` | 常量 | 580 | 形状由发出的插件定、基座只核类型和来源就原样转的几类事件。 |
+| `PassThroughEvent` | 接口 | 591 |  |
+| `RenderRunStateEvent` | 接口 | 605 |  |
+| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 611 |  |
+| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 612 |  |
+| `PluginEventCommandName` | 类型 | 614 |  |
+| `Disposable` | 接口 | 647 | 可释放资源：内核登记后按注册逆序释放。 |
+| `ServiceDefinition` | 接口 | 652 | 一个服务的声明：名字唯一，依赖其它服务名。 |
+| `PluginManifest` | 接口 | 658 | `plugins/<id>/package.json` 里 `fengApp` 字段的结构。 |
+| `PluginPanelSpec` | 接口 | 682 |  |
+| `PluginLoadedEvent` | 接口 | 714 |  |
+| `PluginUnloadedEvent` | 接口 | 719 |  |
+| `PluginHmrEvent` | 接口 | 725 |  |
+| `NotifyTestEvent` | 接口 | 732 |  |
+| `MemberActivityEvent` | 接口 | 740 |  |
+| `SessionCleanupStateEvent` | 接口 | 747 |  |
+| `HealthReportEvent` | 接口 | 753 |  |
+| `PluginEvent` | 类型 | 760 |  |
+| `parsePluginManifest(value)` | 函数 | 798 | 插件清单：没界面的插件不写 client、只有界面的插件不写 server，解析时都当空串；下游按空串过滤掉界面入口、跳过起后端。 |
+| `panelDeclarationsOf(manifest)` | 函数 | 866 | 插件清单里的面板换成插槽声明：编号「插件编号-序号」，排在内置面板后面。 |
+| `isServiceDefinition(value)` | 函数 | 879 |  |
+| `parsePluginEvent(value)` | 函数 | 887 |  |
+| `PluginClientEntry` | 接口 | 1010 |  |
+| `PluginCatalogEntry` | 接口 | 1016 |  |
+| `PluginCommand` | 接口 | 1027 |  |
+| `PluginFireEventCommand` | 接口 | 1034 | 测试与后续事件源共用的假事件命令，只放行示例插件的两个事件名。 |
+| `AnyPluginCommand` | 类型 | 1042 |  |
+| `CommandFailure` | 接口 | 1044 |  |
+| `PluginStateMessage` | 接口 | 1059 |  |
+| `MAX_PLUGIN_COMMAND_FIELDS` | 常量 | 1068 | 一条 WS 命令最多认这几个字段：多出来的按非法命令丢弃，不让它占着消息体往上送。 |
+| `parsePluginCommand(value)` | 函数 | 1070 |  |
+| `parsePluginStateMessage(value)` | 函数 | 1143 |  |
+| `parsePluginClientList(value)` | 函数 | 1170 |  |
+| `PluginControl` | 接口 | 1177 |  |
+| `parsePluginControl(value)` | 函数 | 1182 |  |
+| `PluginResourceKind` | 类型 | 1195 | 内核代管的资源种类。 |
+| `PluginResourceCounts` | 接口 | 1198 |  |
+| `PluginEventTarget` | 接口 | 1209 |  |
+| `JobWriteStream` | 接口 | 1214 |  |
+| `JobReadStream` | 接口 | 1220 |  |
+| `JobProcessHandle` | 接口 | 1226 |  |
+| `EXEC_OUTPUT_LIMIT_BYTES` | 常量 | 1237 | 单次 exec.run 的默认输出上限；超出即截断并在文本末尾标明。 |
+| `EXEC_TRUNCATED_MARKER` | 常量 | 1238 |  |
+| `ExecRunOptions` | 接口 | 1240 |  |
+| `ExecRunResult` | 接口 | 1247 |  |
+| `PluginResources` | 接口 | 1256 | 内核下发给插件的资源入口：从这里拿的资源一律由内核逆序收回。 |
+| `AppError` | 类 | 1292 | 全流程只抛这一种错误：带 code 与一句人话文案，界面只显示码和文案。 |
+| `*` | 转出 | 1303 | 从 ./acp.js |
+| `*` | 转出 | 1304 | 从 ./approvals.js |
+| `*` | 转出 | 1305 | 从 ./butler-secrets.js |
+| `*` | 转出 | 1306 | 从 ./settings.js |
+| `*` | 转出 | 1307 | 从 ./slots.js |
+| `*` | 转出 | 1308 | 从 ./bridge.js |
+| `*` | 转出 | 1309 | 从 ./csp.js |
+| `*` | 转出 | 1310 | 从 ./hmr.js |
+| `*` | 转出 | 1311 | 从 ./plugin-host.js |
+| `*` | 转出 | 1312 | 从 ./memory.js |
+| `*` | 转出 | 1313 | 从 ./worktrees.js |
+| `*` | 转出 | 1314 | 从 ./schedules.js |
+| `*` | 转出 | 1315 | 从 ./schedule-plugin.js |
+| `*` | 转出 | 1316 | 从 ./dispatch-rules.js |
+| `*` | 转出 | 1317 | 从 ./task-center.js |
+| `*` | 转出 | 1318 | 从 ./member-feng.js |
+| `*` | 转出 | 1319 | 从 ./member-marvis.js |
+| `*` | 转出 | 1320 | 从 ./host-bridge.js |
+| `*` | 转出 | 1321 | 从 ./feng-prompt.js |
+| `*` | 转出 | 1322 | 从 ./dispatch-quota.js |
+| `*` | 转出 | 1323 | 从 ./dispatch-session.js |
+| `*` | 转出 | 1324 | 从 ./portable.js |
+| `*` | 转出 | 1325 | 从 ./local-address.js |
+| `*` | 转出 | 1326 | 从 ./task-delivery.js |
+| `*` | 转出 | 1327 | 从 ./user-extensions.js |
+| `*` | 转出 | 1328 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1329 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1334 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -505,15 +510,15 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `taskMcpPipeName(identity)` | 函数 | 4 | 管道名按 Windows 用户和主机隔离；名字不是凭据，不能单靠它授权。 |
 | `TaskMcpCommandRejection` | 类型 | 17 | 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。布尔版 isTaskMcpCommand 保留给现有调用方兼容。 |
 | `TaskMcpCommandCheck` | 类型 | 27 |  |
-| `explainTaskMcpCommand(value)` | 函数 | 83 |  |
-| `isTaskMcpCommand(value)` | 函数 | 160 |  |
-| `KNOWLEDGE_SEARCH_MAX` | 常量 | 165 | 搜索笔记一次最多给几段。 |
-| `TaskMcpKnowledgeCommand` | 类型 | 171 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
-| `isTaskMcpKnowledgeCommand(value)` | 函数 | 190 |  |
-| `GEMINI_PROMPT_MAX` | 常量 | 217 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
-| `TaskMcpGeminiCommand` | 类型 | 223 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
-| `isTaskMcpGeminiCommand(value)` | 函数 | 232 |  |
-| `TASK_CENTER_JOURNAL_FILE` | 常量 | 256 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
+| `explainTaskMcpCommand(value)` | 函数 | 84 |  |
+| `isTaskMcpCommand(value)` | 函数 | 161 |  |
+| `KNOWLEDGE_SEARCH_MAX` | 常量 | 166 | 搜索笔记一次最多给几段。 |
+| `TaskMcpKnowledgeCommand` | 类型 | 172 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
+| `isTaskMcpKnowledgeCommand(value)` | 函数 | 191 |  |
+| `GEMINI_PROMPT_MAX` | 常量 | 218 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
+| `TaskMcpGeminiCommand` | 类型 | 224 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
+| `isTaskMcpGeminiCommand(value)` | 函数 | 233 |  |
+| `TASK_CENTER_JOURNAL_FILE` | 常量 | 257 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
 
 ### `src/member-feng.ts`
 
@@ -551,60 +556,60 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `MEMORY_COMMAND_EVENT` | 常量 | 5 |  |
 | `MEMORY_STATE_EVENT` | 常量 | 6 |  |
 | `MEMORY_RULES_READER_SERVICE` | 常量 | 7 |  |
-| `MEMORY_COMPOSE_SERVICE` | 常量 | 12 | 记忆插件给派活用的服务：firstMessage({ groupId, memberId, taskText }) 给新对话第一条拼好的整段（勾了「新对话带上规则」就带规则，再带群记忆、成员私有记忆）；什么都没带上给 null，调用方照发原话。 |
-| `CORE_MEMORY_FILE_NAME` | 常量 | 14 | 记忆文件夹（「我的」）最外层那份核心记忆：各家 AI 每次开工前读它，「加载记忆规则」也带它。 |
-| `MEMORY_SKILLS_DIR_NAME` | 常量 | 16 | 记忆文件夹里放技能的那一格：一个技能一个文件夹，里面一份 SKILL.md。 |
-| `MEMORY_SKILL_FILE_NAME` | 常量 | 17 |  |
-| `MEMORY_RULES_DIR_NAME` | 常量 | 19 | 放细则的那一格：记忆页「规则」除了最外层的几份，还列这里各层的 .md。 |
-| `CORE_MEMORY_PATHS` | 常量 | 24 | 核心记忆在记忆文件夹里的两个位置，新的在前：先找「记忆/通用记忆.md」，再找最外层的「通用记忆.md」。核心记忆已经挪进「记忆」的照新位置读；没挪过的老用户的还留在最外层，两个都认。 |
-| `MEMORY_PROJECTS_DIR_NAME` | 常量 | 29 | 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 |
-| `MEMORY_EXPERIENCE_DIR_NAME` | 常量 | 31 | 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 |
-| `MEMORY_MCP_DIR_NAME` | 常量 | 33 | 放用户自己接入的 MCP 服务器的那一格：一个服务器一份 .json，写法和风设置里「外部工具」的条目一样。 |
-| `MemoryHomeState` | 接口 | 35 | 第一次打开时「我的」是空的、规则路径也还没设过：界面问用户怎么接上记忆。 |
-| `MemoryHomeChoice` | 类型 | 42 | existing：选一个自己已有的记忆文件夹；blank：在「我的」建一份空白的。 |
-| `MemoryHomeChoiceResult` | 接口 | 44 |  |
-| `MEMORY_MAGPIE_OFF_CODE` | 常量 | 55 | 设置里没开「接入 Magpie 记忆」时，要 Magpie 建议回的出错代码：界面据此提示去开，不当成没做成。 |
-| `MemoryScope` | 类型 | 57 |  |
-| `MemorySettingKey` | 类型 | 58 |  |
-| `MemoryBlock` | 接口 | 60 |  |
-| `MemoryChange` | 接口 | 73 |  |
-| `MemoryCapacity` | 接口 | 83 |  |
-| `MemoryWriteInput` | 接口 | 92 |  |
-| `MemoryWriteResult` | 接口 | 104 |  |
-| `MemoryUndoResult` | 接口 | 114 |  |
-| `MemoryProjectFile` | 接口 | 127 | 项目资料：记忆文件夹里有「项目」时列它下面各层的普通文件，没有时只列最外层一层；不展开别的子文件夹。路径只用于展示，不提供写入口。 |
-| `MemoryRuleFile` | 接口 | 134 |  |
-| `MemoryDocument` | 接口 | 141 |  |
-| `MemorySearchResult` | 接口 | 149 |  |
-| `MemoryHealthLocation` | 接口 | 156 |  |
-| `MemoryHealthIssue` | 接口 | 161 |  |
-| `MemoryHealthReport` | 接口 | 172 |  |
-| `MEMORY_SYNC_CLIENTS` | 常量 | 183 | 记忆同步客户端只在这一处登记；目录名相对用户目录或 memory.clientHome。 |
-| `MemoryClientId` | 类型 | 217 |  |
-| `MemoryClientStatus` | 接口 | 219 |  |
-| `MemorySyncResult` | 接口 | 229 |  |
-| `MEMORY_LOCAL_STEP_IDS` | 常量 | 239 |  |
-| `MemoryLocalSyncStepId` | 类型 | 240 |  |
-| `MEMORY_LOCAL_STEP_LABELS` | 常量 | 241 |  |
-| `MemoryLocalSyncStep` | 接口 | 248 |  |
-| `MEMORY_GIT_STEP_IDS` | 常量 | 257 | 远程 Git 同步按顺序走的六步；界面照这份顺序显示哪一步失败、怎么修。 |
-| `MemoryGitStepId` | 类型 | 265 |  |
-| `MEMORY_GIT_STEP_LABELS` | 常量 | 267 |  |
-| `MemoryRemoteSyncStep` | 接口 | 276 |  |
-| `MemoryRemoteSyncResult` | 接口 | 285 | 远程同步结果：地址已确认不带凭据才回填；失败时 error 说明第几步，hint 说明怎么修。 |
-| `MemorySessionReview` | 接口 | 296 |  |
-| `MemoryMagpieCandidate` | 接口 | 308 |  |
-| `MemoryUndoItem` | 接口 | 317 |  |
-| `MemoryFileVersion` | 接口 | 338 | 记忆页保存的文件留下的一版旧内容；fileHistory 按新到旧列。 |
-| `MEMORY_COMMAND_OPS` | 常量 | 348 | 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 |
-| `MemoryCommandOp` | 类型 | 377 |  |
-| `MemoryCommandPayload` | 接口 | 379 |  |
-| `MemoryComposeNote` | 接口 | 393 | compose 回包里的一张便签：编号给引用用，名字给总览显示。 |
-| `MemoryComposeParts` | 接口 | 402 | compose 的拆好清单：只说这次拼首条实际用了什么，给「下次新对话会带上」总览和只读预览用。界面照这份显示，不再照 plugins/memory/state.mjs composeFirstMessage 另拼一遍。 |
-| `MemoryStateEvent` | 接口 | 417 |  |
-| `isMemoryCommandOp(value)` | 函数 | 491 |  |
-| `parseMemoryStateEvent(value)` | 函数 | 800 |  |
-| `parseMemoryCommandPayload(value)` | 函数 | 986 | 命令只认已声明的字段；多出来的字段不往存储层送。 |
+| `MEMORY_COMPOSE_SERVICE` | 常量 | 13 | 记忆插件给派活用的服务：firstMessage({ groupId, memberId, taskText }) 给新对话第一条拼好的整段（勾了「新对话带上规则」就带规则，再带群记忆、成员私有记忆）；什么都没带上给 null，调用方照发原话。派活会话带 sessionId，带了只取通用记忆里「所有会话」和「边界」两节；不带 sessionId 的群聊、主助手对话照旧整份。 |
+| `CORE_MEMORY_FILE_NAME` | 常量 | 15 | 记忆文件夹（「我的」）最外层那份核心记忆：各家 AI 每次开工前读它，「加载记忆规则」也带它。 |
+| `MEMORY_SKILLS_DIR_NAME` | 常量 | 17 | 记忆文件夹里放技能的那一格：一个技能一个文件夹，里面一份 SKILL.md。 |
+| `MEMORY_SKILL_FILE_NAME` | 常量 | 18 |  |
+| `MEMORY_RULES_DIR_NAME` | 常量 | 20 | 放细则的那一格：记忆页「规则」除了最外层的几份，还列这里各层的 .md。 |
+| `CORE_MEMORY_PATHS` | 常量 | 25 | 核心记忆在记忆文件夹里的两个位置，新的在前：先找「记忆/通用记忆.md」，再找最外层的「通用记忆.md」。核心记忆已经挪进「记忆」的照新位置读；没挪过的老用户的还留在最外层，两个都认。 |
+| `MEMORY_PROJECTS_DIR_NAME` | 常量 | 30 | 放项目资料的那一格：有它时记忆页「项目资料」列它下面各层的文件。 |
+| `MEMORY_EXPERIENCE_DIR_NAME` | 常量 | 32 | 放踩坑和跨项目结论的那一格：记忆页单列「经验」，和用户文件夹里的叫法一样。 |
+| `MEMORY_MCP_DIR_NAME` | 常量 | 34 | 放用户自己接入的 MCP 服务器的那一格：一个服务器一份 .json，写法和风设置里「外部工具」的条目一样。 |
+| `MemoryHomeState` | 接口 | 36 | 第一次打开时「我的」是空的、规则路径也还没设过：界面问用户怎么接上记忆。 |
+| `MemoryHomeChoice` | 类型 | 43 | existing：选一个自己已有的记忆文件夹；blank：在「我的」建一份空白的。 |
+| `MemoryHomeChoiceResult` | 接口 | 45 |  |
+| `MEMORY_MAGPIE_OFF_CODE` | 常量 | 56 | 设置里没开「接入 Magpie 记忆」时，要 Magpie 建议回的出错代码：界面据此提示去开，不当成没做成。 |
+| `MemoryScope` | 类型 | 58 |  |
+| `MemorySettingKey` | 类型 | 59 |  |
+| `MemoryBlock` | 接口 | 61 |  |
+| `MemoryChange` | 接口 | 74 |  |
+| `MemoryCapacity` | 接口 | 84 |  |
+| `MemoryWriteInput` | 接口 | 93 |  |
+| `MemoryWriteResult` | 接口 | 105 |  |
+| `MemoryUndoResult` | 接口 | 115 |  |
+| `MemoryProjectFile` | 接口 | 128 | 项目资料：记忆文件夹里有「项目」时列它下面各层的普通文件，没有时只列最外层一层；不展开别的子文件夹。路径只用于展示，不提供写入口。 |
+| `MemoryRuleFile` | 接口 | 135 |  |
+| `MemoryDocument` | 接口 | 142 |  |
+| `MemorySearchResult` | 接口 | 150 |  |
+| `MemoryHealthLocation` | 接口 | 157 |  |
+| `MemoryHealthIssue` | 接口 | 162 |  |
+| `MemoryHealthReport` | 接口 | 173 |  |
+| `MEMORY_SYNC_CLIENTS` | 常量 | 184 | 记忆同步客户端只在这一处登记；目录名相对用户目录或 memory.clientHome。 |
+| `MemoryClientId` | 类型 | 218 |  |
+| `MemoryClientStatus` | 接口 | 220 |  |
+| `MemorySyncResult` | 接口 | 230 |  |
+| `MEMORY_LOCAL_STEP_IDS` | 常量 | 240 |  |
+| `MemoryLocalSyncStepId` | 类型 | 241 |  |
+| `MEMORY_LOCAL_STEP_LABELS` | 常量 | 242 |  |
+| `MemoryLocalSyncStep` | 接口 | 249 |  |
+| `MEMORY_GIT_STEP_IDS` | 常量 | 258 | 远程 Git 同步按顺序走的六步；界面照这份顺序显示哪一步失败、怎么修。 |
+| `MemoryGitStepId` | 类型 | 266 |  |
+| `MEMORY_GIT_STEP_LABELS` | 常量 | 268 |  |
+| `MemoryRemoteSyncStep` | 接口 | 277 |  |
+| `MemoryRemoteSyncResult` | 接口 | 286 | 远程同步结果：地址已确认不带凭据才回填；失败时 error 说明第几步，hint 说明怎么修。 |
+| `MemorySessionReview` | 接口 | 297 |  |
+| `MemoryMagpieCandidate` | 接口 | 309 |  |
+| `MemoryUndoItem` | 接口 | 318 |  |
+| `MemoryFileVersion` | 接口 | 339 | 记忆页保存的文件留下的一版旧内容；fileHistory 按新到旧列。 |
+| `MEMORY_COMMAND_OPS` | 常量 | 349 | 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 |
+| `MemoryCommandOp` | 类型 | 378 |  |
+| `MemoryCommandPayload` | 接口 | 380 |  |
+| `MemoryComposeNote` | 接口 | 394 | compose 回包里的一张便签：编号给引用用，名字给总览显示。 |
+| `MemoryComposeParts` | 接口 | 403 | compose 的拆好清单：只说这次拼首条实际用了什么，给「下次新对话会带上」总览和只读预览用。界面照这份显示，不再照 plugins/memory/state.mjs composeFirstMessage 另拼一遍。 |
+| `MemoryStateEvent` | 接口 | 418 |  |
+| `isMemoryCommandOp(value)` | 函数 | 492 |  |
+| `parseMemoryStateEvent(value)` | 函数 | 801 |  |
+| `parseMemoryCommandPayload(value)` | 函数 | 987 | 命令只认已声明的字段；多出来的字段不往存储层送。 |
 
 ### `src/model-services.ts`
 
@@ -656,16 +661,16 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `PLUGIN_EVENT_OWNERS` | 常量 | 2 | 主界面插件事件按类型登记归属；base、shell 和 renderer 共用这份来源口径。 |
-| `BASE_PLUGIN_EVENT_OWNERS` | 常量 | 30 | 基座广播事件的唯一注册表：键是监听的事件类型，值是允许的真实来源插件。渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。 |
-| `PLUGIN_TARGET_FIELD` | 常量 | 79 | 发给插件的命令用独立目标字段；pluginId 始终只表示真实发出者。 |
-| `ACP_DRIVER_PLUGIN_ID` | 常量 | 80 |  |
-| `PluginCommandRoute` | 接口 | 82 |  |
-| `PLUGIN_COMMAND_ROUTES` | 常量 | 88 | 命令按「目标 + 允许来源」登记，不沿用单归属的事件表。 |
-| `pluginEventOwner(type)` | 函数 | 95 |  |
-| `isBasePluginEvent(type, pluginId)` | 函数 | 99 |  |
-| `pluginCommandRoute(type)` | 函数 | 106 |  |
-| `isPluginCommandForTarget(type, record, target)` | 函数 | 110 |  |
-| `withPluginSource(payload, pluginId)` | 函数 | 127 | 基座只改来源，不碰调用方写明的目标。 |
+| `BASE_PLUGIN_EVENT_OWNERS` | 常量 | 31 | 基座广播事件的唯一注册表：键是监听的事件类型，值是允许的真实来源插件。渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。 |
+| `PLUGIN_TARGET_FIELD` | 常量 | 81 | 发给插件的命令用独立目标字段；pluginId 始终只表示真实发出者。 |
+| `ACP_DRIVER_PLUGIN_ID` | 常量 | 82 |  |
+| `PluginCommandRoute` | 接口 | 84 |  |
+| `PLUGIN_COMMAND_ROUTES` | 常量 | 90 | 命令按「目标 + 允许来源」登记，不沿用单归属的事件表。 |
+| `pluginEventOwner(type)` | 函数 | 97 |  |
+| `isBasePluginEvent(type, pluginId)` | 函数 | 101 |  |
+| `pluginCommandRoute(type)` | 函数 | 108 |  |
+| `isPluginCommandForTarget(type, record, target)` | 函数 | 112 |  |
+| `withPluginSource(payload, pluginId)` | 函数 | 129 | 基座只改来源，不碰调用方写明的目标。 |
 
 ### `src/plugin-host.ts`
 
@@ -827,43 +832,45 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | --- | --- | --- | --- |
 | `SETTINGS_VERSION` | 常量 | 4 |  |
 | `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 7 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 10 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 13 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 14 |  |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 20 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `SettingSource` | 类型 | 27 |  |
-| `SettingKind` | 类型 | 28 |  |
-| `THEME_MODES` | 常量 | 31 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 32 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 35 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 36 |  |
-| `ThemePackage` | 类型 | 37 |  |
-| `ThemePackageDefinition` | 接口 | 39 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 46 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 64 |  |
-| `SETTING_DEFINITIONS` | 常量 | 85 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 528 |  |
-| `SettingProblem` | 接口 | 533 |  |
-| `SettingsView` | 接口 | 540 |  |
-| `MemberHealthCheckView` | 接口 | 550 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 559 |  |
-| `MemberHealthReportView` | 接口 | 568 |  |
-| `DispatchMemberView` | 接口 | 573 |  |
-| `DispatchConfigView` | 接口 | 588 |  |
-| `DispatchRestPatch` | 接口 | 598 |  |
-| `DispatchMemberPatch` | 接口 | 606 |  |
-| `SettingsChangeEvent` | 接口 | 621 |  |
-| `SettingsPatchResult` | 接口 | 627 |  |
-| `SettingsRestoreResult` | 接口 | 633 |  |
-| `SettingsRestoreTarget` | 类型 | 638 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 644 |  |
-| `isKnownSetting(key)` | 函数 | 680 |  |
-| `definitionOf(key)` | 函数 | 684 |  |
-| `defaultSettingValues()` | 函数 | 688 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 693 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 711 |  |
-| `isSettingsView(value)` | 函数 | 773 |  |
-| `parseSettingsChange(value)` | 函数 | 788 |  |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 10 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 13 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 16 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 17 |  |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 23 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 34 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 54 |  |
+| `SettingKind` | 类型 | 55 |  |
+| `THEME_MODES` | 常量 | 58 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 59 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 62 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 63 |  |
+| `ThemePackage` | 类型 | 64 |  |
+| `ThemePackageDefinition` | 接口 | 66 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 73 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 91 |  |
+| `SETTING_DEFINITIONS` | 常量 | 112 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 573 |  |
+| `SettingProblem` | 接口 | 578 |  |
+| `SettingsView` | 接口 | 585 |  |
+| `MemberHealthCheckView` | 接口 | 595 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 604 |  |
+| `MemberHealthReportView` | 接口 | 613 |  |
+| `DispatchMemberView` | 接口 | 618 |  |
+| `DispatchConfigView` | 接口 | 633 |  |
+| `DispatchRestPatch` | 接口 | 643 |  |
+| `DispatchMemberPatch` | 接口 | 651 |  |
+| `SettingsChangeEvent` | 接口 | 666 |  |
+| `SettingsPatchResult` | 接口 | 672 |  |
+| `SettingsRestoreResult` | 接口 | 678 |  |
+| `SettingsRestoreTarget` | 类型 | 683 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 689 |  |
+| `isKnownSetting(key)` | 函数 | 725 |  |
+| `definitionOf(key)` | 函数 | 729 |  |
+| `defaultSettingValues()` | 函数 | 733 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 738 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 756 |  |
+| `isSettingsView(value)` | 函数 | 818 |  |
+| `parseSettingsChange(value)` | 函数 | 833 |  |
 
 ### `src/slots.ts`
 

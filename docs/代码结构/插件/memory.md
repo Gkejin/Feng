@@ -25,11 +25,11 @@
 
 发出的事件（`ctx.emit`）：
 
-- `memory/state`（`server/index.mjs:1300`）
+- `memory/state`（`server/index.mjs:1344`）
 
 订阅的事件（`ctx.on`）：
 
-- `memory/command`（`server/index.mjs:1773`）
+- `memory/command`（`server/index.mjs:1817`）
 
 ## 文件
 
@@ -52,6 +52,9 @@
 | `fengSectionNote(name)` | 函数 | 40 | 右边标题下那行的说明：照左栏那句写；预览写它带了什么。 |
 | `MEMORY_SIDE_GROUPS` | 常量 | 46 | 左栏各组从上到下的顺序。 |
 | `MemorySideGroup` | 类型 | 57 |  |
+| `MEMORY_FOLDER_GROUPS` | 常量 | 60 | 这五格的内容都从记忆文件夹里读：没接文件夹时它们只剩空标题。 |
+| `MEMORY_FOLDER_MISSING` | 常量 | 69 | 没接文件夹时，五格换成的那一格。 |
+| `sideGroupsShown(folderMissing)` | 函数 | 75 | 左栏按什么顺序出哪几格：没接记忆文件夹、这五格也都没东西时，不再一个个出空标题，在第一格的位置合成一句说明；接上了照旧逐格出。 |
 
 ### `client/ui/folder-groups.ts`
 
@@ -83,6 +86,19 @@
 | `parseMemoryHash(hash)` | 函数 | 15 |  |
 | `lineRange(text, line)` | 函数 | 35 | 第几行在整段文字里从哪到哪；行号超出就落到最后一行。 |
 
+### `client/ui/memory-home-choice.ts`
+
+第一次打开时「问记忆接在哪 → 要不要建空白的」：后台刚连上时记忆插件可能还没装好，问不到不算失败，隔几秒再问，几次都问不到才说查不到；只有确实要建（needsChoice）又建不成，才叫人去重选。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `HOME_RETRY_DELAYS_MS` | 常量 | 9 | 问不到状态时隔多久再问：2 秒、5 秒、10 秒，共再问三次。 |
+| `HomeOutcome` | 类型 | 11 |  |
+| `HomeDeps` | 接口 | 21 |  |
+| `settleMemoryHome(deps, delays)` | 函数 | 31 | 走一遍：问到为止（最多再问三次），要建就建。卡片卸了回 null。 |
+| `HOME_UNKNOWN_TEXT` | 常量 | 62 | 查不到状态时那句。 |
+| `homeCreateFailedText(reason)` | 函数 | 65 | 建不成时那句：记忆的设置在记忆页右上角「设置」里。 |
+
 ### `client/ui/memory-sync-text.ts`
 
 记忆页「同步到其他 AI 应用」一块的说明和同步成功那行。勾上的 AI 应用写进通用记忆加这家的专属规则，不依赖记忆同步目录；没设目录时成功结果里的路径是空串，这时成功那行写「已同步到勾上的 AI 应用」，不写空文件名。
@@ -98,8 +114,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MemoryHomeChoiceDialog({…})` | 函数 | 17 | 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。依据：项目/风/调研/界面参考/首次打开/首次打开.md「定下的做法」第 4 条。 |
-| `MemoryHomeCard()` | 函数 | 114 | 插槽里的这份：连上基座才去问记忆接在哪，连接状态由宿主给。 |
+| `MemoryHomeChoiceDialog({…})` | 函数 | 18 | 第一次打开不再拦着先选记忆：「我的」是空的、规则路径也没设过时，后台直接新建一份空白的，再在中栏顶上出一张可关的小卡，说清记在哪、以前用过别的记忆文件夹也能换。关掉记在本机，不再出现。依据：项目/风/调研/界面参考/首次打开/首次打开.md「定下的做法」第 4 条。 |
+| `MemoryHomeCard()` | 函数 | 154 | 插槽里的这份：连上基座才去问记忆接在哪，连接状态由宿主给。 |
 
 ### `client/ui/MemoryOverlay.tsx`
 
@@ -115,9 +131,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 81 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 82 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 331 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 84 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 85 | 从 ./memory-hash |
+| `MemoryPage({…})` | 函数 | 334 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -138,7 +154,7 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MemoryCheckTools({…})` | 函数 | 75 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
-| `MemorySyncTools({…})` | 函数 | 267 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
+| `MemorySyncTools({…})` | 函数 | 282 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
 
 ### `client/ui/model.ts`
 

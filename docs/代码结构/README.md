@@ -58,7 +58,7 @@
 | [dispatch-rules](插件/dispatch-rules.md) | 按任务标签、成员规则和并发情况计算派给谁、用什么模型，并给出中文理由。 | `service` | `dispatch-rules:store` |
 | [gemini-bridge](插件/gemini-bridge.md) | 装上风自带的 Chrome 扩展后，风就能用你自己的 Gemini 网页版账号帮你提问、做深度研究并取回答案，不花额外的钱，也不用把密码交给风。 | `service` | 无 |
 | [groups](插件/groups.md) | 管理群、会话、消息和群工作区。 | 无 | `groups:store` |
-| [guard](插件/guard.md) | 给成员干的活装一道闸门：成员一碰到删除、强杀进程、`git push`、改全局配置、碰敏感文件、联网外发这类动作，当场拦下、写清楚为什么，并强制送进审批，不能悄悄执行。 | 无 | 无 |
+| [guard](插件/guard.md) | 给成员干的活装一道闸门：成员一碰到删除、强杀进程、`git push`、改全局配置、碰敏感文件、联网外发这类动作，当场拦下、写清楚为什么，并强制送进审批，不能悄悄执行。 | 无 | `settings:service` |
 | [health](插件/health.md) | 按需检查应用、数据目录、Git、注册表中的已知成员和管家模型，逐行返回结论、修法与原始输出。 | `report` | 无 |
 | [knowledge](插件/knowledge.md) | 把你定的一个文件夹里的笔记、图片和设计稿收进来，在本机按 SQLite 全文加标题索引找到最相关的原文，点开就能看；字面命中不足或点名 smart 时按需请主力对话模型扩词重排，问答也走同一位模型；各家 AI 和管家都能照你定的资料文件夹查笔记、读原文。 | `service` | `settings:service`、`butler:secret`、`model-services:service` |
 | [leak-check](插件/leak-check.md) | 只给验收脚本 `npx pnpm verify:leak` 用，平时不启动——环境变量 `FENG_LEAK_CHECK` 没被脚本置成 `1` 时它直接返回，不占任何资源。 | 无 | 无 |
