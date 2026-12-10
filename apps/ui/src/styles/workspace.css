@@ -242,7 +242,10 @@
   list-style: none;
 }
 
-/* 插件组能排顺序：悬停或聚焦时左边出 6 点手柄；整项按住也能拖。 */
+/*
+ * 插件组能排顺序：悬停或聚焦时行右端出 6 点手柄（左边已有图标和文字，右边是留白；
+ * design-manual 场景/01「悬停才出的操作图标放在行里有留白的那一侧」）；整项按住也能拖。
+ */
 .side-foot-reorder {
   position: relative;
 }
@@ -255,7 +258,7 @@
 .side-foot-handle {
   position: absolute;
   top: 50%;
-  left: 0;
+  right: var(--space-2);
   width: 12px;
   height: 16px;
   transform: translateY(-50%);
@@ -268,6 +271,11 @@
 .side-foot-reorder > li:hover > .side-foot-handle,
 .side-foot-reorder > li:focus-within > .side-foot-handle {
   opacity: 1;
+}
+
+/* 行右边常驻给手柄留 32（手柄占离右边 8 到 20，再空 12）：行尾的件数点、警示点和手柄不叠，悬停前后什么都不动。 */
+.side-foot-reorder .side-foot-item {
+  padding-right: var(--space-8);
 }
 
 /* 拖起时原位留一个同高的虚线框，内容先藏起来。 */
