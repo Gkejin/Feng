@@ -14,3 +14,5 @@ export declare function checkChangelogEntry(
 ): ChangelogCheckResult;
 
 export declare function removeDebugLogs(dir: string): string[];
+
+export declare function releaseDirArgOf(root: string, buildDir?: string): string[];

@@ -1,12 +1,18 @@
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  changedForTestBuild,
+  commitFromManifest,
   e2eUnitOf,
+  lastReleaseCommit,
   needsFullUnit,
   needsLeakCheck,
   planTestBuildChecks,
   planTestBuildUnitCommand,
   readDeclarations,
+  releaseDirOf,
+  releaseRepoDir,
   selectE2e,
   selectEslintFiles,
   selectPrettierFiles,
@@ -71,6 +77,77 @@ describe('出发布只跑受影响的测试', () => {
 });
 
 describe('测试版轻量增量检查（--测试版）', () => {
+  it('清单位置给了就用它，没给照旧用脚本所在仓库根的「发布」', () => {
+    expect(releaseDirOf([])).toBe(join(repoRoot, '发布'));
+    expect(releaseDirOf(['--清单位置', '  D:/tmp/主仓/发布  '])).toBe('D:/tmp/主仓/发布');
+    expect(releaseDirOf(['--清单位置', '   '])).toBe(join(repoRoot, '发布'));
+    expect(releaseRepoDir([])).toBe(repoRoot);
+    expect(releaseRepoDir(['--清单位置', 'D:/tmp/主仓/发布'])).toBe(join('D:/tmp/主仓/发布', '..'));
+  });
+
+  it('清单文本里取 commit：正常、没字段、坏 JSON 都不误判', () => {
+    expect(commitFromManifest('{"commit":"a1ceb7f0d9c8"}')).toBe('a1ceb7f0d9c8');
+    expect(commitFromManifest('{"commit":""}')).toBe(null);
+    expect(commitFromManifest('{"version":"0.1.7"}')).toBe(null);
+    expect(commitFromManifest('{not json')).toBe(null);
+  });
+
+  it('从指定清单位置取上次出发布提交，坏清单或提交不在仓库里都退成 null；默认位置照旧', () => {
+    const releaseDir = 'D:/tmp/主仓/发布';
+    const path = join(releaseDir, 'feng-update.json');
+    const dep = (text: string) => ({
+      releaseDir,
+      readFile: (file: string) => {
+        expect(file).toBe(path);
+        return text;
+      },
+      existsCommit: (commit: string) => commit === 'a1ceb7f0d9c8',
+    });
+    expect(lastReleaseCommit(dep('{"commit":"a1ceb7f0d9c8"}'))).toBe('a1ceb7f0d9c8');
+    expect(lastReleaseCommit(dep('{"commit":"fffffff0000000"}'))).toBe(null);
+    expect(lastReleaseCommit(dep('{"commit":""}'))).toBe(null);
+    expect(lastReleaseCommit(dep('{not json'))).toBe(null);
+    expect(lastReleaseCommit({ readFile: () => '{bad' })).toBe(null);
+  });
+
+  it('基线提交在时按它算改动范围，出包目录里读主仓清单也能查到上次发布以来的界面改动', () => {
+    const base = 'a1ceb7f0d9c8';
+    const calls: string[][] = [];
+    const lines = (args: string[]) => {
+      calls.push(args);
+      if (args[0] === 'diff' && args[2] === base)
+        return ['apps/ui/src/App.tsx', 'plugins/memory/client/ui/MemoryPage.tsx'];
+      return [];
+    };
+    const result = changedForTestBuild(base, { lines });
+    expect(result.source).toBe('上一次出发布 ' + base.slice(0, 7));
+    expect(result.files).toEqual([
+      'apps/ui/src/App.tsx',
+      'plugins/memory/client/ui/MemoryPage.tsx',
+    ]);
+    expect(calls[0]).toEqual(['diff', '--name-only', base, '--']);
+  });
+
+  it('没基线时照旧查未提交改动，工作区干净才退到最近一次提交', () => {
+    expect(changedForTestBuild(null, { lines: () => ['scripts/a.mjs'] })).toEqual({
+      source: '找不到上一次出发布，改为检查相对 HEAD 的未提交改动',
+      files: ['scripts/a.mjs'],
+    });
+    const calls: string[][] = [];
+    expect(
+      changedForTestBuild(null, {
+        lines: (args) => {
+          calls.push(args);
+          return args[2] === 'HEAD~1' ? ['apps/ui/src/App.tsx'] : [];
+        },
+      }),
+    ).toEqual({
+      source: '找不到上一次出发布且工作区干净，改为检查最近一次提交',
+      files: ['apps/ui/src/App.tsx'],
+    });
+    expect(calls.map((args) => args[1])).toEqual(['--name-only', '--others', '--name-only']);
+  });
+
   it('eslint 与 prettier 文件列表精准只含变动且现存的受管文件，排除已删、文档、锁文件与忽略目录', () => {
     const existing = new Set([
       'apps/base/src/a.ts',

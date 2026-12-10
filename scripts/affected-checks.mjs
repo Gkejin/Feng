@@ -9,7 +9,11 @@
  *   端到端只在有界面/外壳/核心插件改动时跑最小冒烟子集。
  * 用法：
  *   node scripts/affected-checks.mjs [--全部 | --测试版]
+ *   node scripts/affected-checks.mjs --测试版 --清单位置 <主仓发布目录> [--只列]
+ *   node scripts/affected-checks.mjs --测试版 --只列（只打印起点与改动文件，不真跑检查）
  *   node scripts/affected-checks.mjs --只查登记（lint 用：每份端到端都登记了覆盖）
+ * 上一次出发布的清单默认从脚本所在仓库根的「发布/feng-update.json」读；在出包目录（Feng-build）里跑时，
+ * 用 --清单位置 <主仓发布目录> 指主仓的「发布」目录，脚本从那里读清单并按其中提交算改动范围。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -480,28 +484,68 @@ export function readDeclarations(root) {
   return { declarations, problems };
 }
 
-function git(args) {
-  return spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: ROOT, encoding: 'utf8' });
+function git(args, opts = {}) {
+  return spawnSync('git', ['-c', 'core.quotepath=false', ...args], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+  });
 }
 
-/** 上一次出发布的提交；没有或仓库里找不到给 null。 */
-function lastReleaseCommit() {
+/** 清单位置：出包目录里跑时用 --清单位置 指主仓「发布」，没给照旧读脚本所在仓库根下的「发布」。 */
+export function releaseDirOf(argv = process.argv) {
+  const at = argv.indexOf('--清单位置');
+  const value = at >= 0 ? argv[at + 1] : undefined;
+  return value !== undefined && value.trim() !== '' ? value.trim() : join(ROOT, '发布');
+}
+
+/** 基线的提交从哪个仓库查：给了清单位置就查它的上一级（主仓），没给查脚本所在仓库根。 */
+export function releaseRepoDir(argv = process.argv) {
+  return argv.includes('--清单位置') ? join(releaseDirOf(argv), '..') : ROOT;
+}
+
+/** 从更新清单文本里取 commit；没有或不是非空字符串给 null。 */
+export function commitFromManifest(text) {
   try {
-    const manifest = JSON.parse(readFileSync(join(ROOT, '发布', 'feng-update.json'), 'utf8'));
-    const commit = manifest?.commit;
-    if (typeof commit !== 'string' || commit === '') return null;
-    return git(['cat-file', '-e', `${commit}^{commit}`]).status === 0 ? commit : null;
+    const commit = JSON.parse(text)?.commit;
+    return typeof commit === 'string' && commit !== '' ? commit : null;
   } catch {
     return null;
   }
 }
 
-function changedSince(base) {
-  const lines = (args) =>
-    git(args)
-      .stdout.split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
+/**
+ * 上一次出发布的提交；没有或仓库里找不到给 null。
+ * @param {{
+ *   releaseDir?: string;
+ *   readFile?: (path: string) => string;
+ *   existsCommit?: (commit: string) => boolean;
+ *   repoDir?: string;
+ * }} [deps]
+ */
+export function lastReleaseCommit(deps = {}) {
+  const releaseDir = deps.releaseDir ?? releaseDirOf();
+  const readFile = deps.readFile ?? ((path) => readFileSync(path, 'utf8'));
+  const existsCommit =
+    deps.existsCommit ??
+    ((commit) => git(['cat-file', '-e', `${commit}^{commit}`], { cwd: deps.repoDir }).status === 0);
+  try {
+    const commit = commitFromManifest(readFile(join(releaseDir, 'feng-update.json')));
+    if (commit === null) return null;
+    return existsCommit(commit) ? commit : null;
+  } catch {
+    return null;
+  }
+}
+
+const gitLines = (args) =>
+  git(args)
+    .stdout.split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+/** @param {string} base @param {(args: string[]) => string[]} [lines] */
+function changedSince(base, lines = gitLines) {
   return [
     ...new Set([
       ...lines(['diff', '--name-only', base, '--']),
@@ -510,20 +554,21 @@ function changedSince(base) {
   ].sort();
 }
 
-/** 测试版找不到上次出包记录时，取当前未提交改动或最近一次提交改动，绝不退回全量检查。 */
-function changedForTestBuild(base) {
+/**
+ * 测试版找不到上次出包记录时，取当前未提交改动或最近一次提交改动，绝不退回全量检查。
+ * @param {string | null} base
+ * @param {{ lines?: (args: string[]) => string[] }} [deps]
+ */
+export function changedForTestBuild(base, deps = {}) {
+  const lines = deps.lines ?? gitLines;
   if (base !== null) {
-    return { source: `上一次出发布 ${base.slice(0, 7)}`, files: changedSince(base) };
+    return { source: `上一次出发布 ${base.slice(0, 7)}`, files: changedSince(base, lines) };
   }
-  const working = changedSince('HEAD');
+  const working = changedSince('HEAD', lines);
   if (working.length > 0) {
     return { source: '找不到上一次出发布，改为检查相对 HEAD 的未提交改动', files: working };
   }
-  const latest = git(['diff', '--name-only', 'HEAD~1', 'HEAD'])
-    .stdout.split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .sort();
+  const latest = lines(['diff', '--name-only', 'HEAD~1', 'HEAD']).sort();
   return { source: '找不到上一次出发布且工作区干净，改为检查最近一次提交', files: latest };
 }
 
@@ -744,7 +789,16 @@ function main() {
   }
 
   const testBuild = process.argv.includes('--测试版');
-  const base = process.argv.includes('--全部') ? null : lastReleaseCommit();
+  const base = process.argv.includes('--全部')
+    ? null
+    : lastReleaseCommit({ repoDir: releaseRepoDir() });
+
+  if (process.argv.includes('--只列')) {
+    const { source, files } = changedForTestBuild(base);
+    console.log(`起点：${source}，共 ${files.length} 个变动文件`);
+    for (const file of files) console.log(file);
+    return;
+  }
 
   if (testBuild) {
     runTestBuildChecks(base);

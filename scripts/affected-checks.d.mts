@@ -1,5 +1,19 @@
 export declare const SMOKE_E2E: readonly string[];
 
+export function releaseDirOf(argv?: string[]): string;
+export function releaseRepoDir(argv?: string[]): string;
+export function commitFromManifest(text: string): string | null;
+export function lastReleaseCommit(deps?: {
+  releaseDir?: string;
+  readFile?: (path: string) => string;
+  existsCommit?: (commit: string) => boolean;
+  repoDir?: string;
+}): string | null;
+export function changedForTestBuild(
+  base: string | null,
+  deps?: { lines?: (args: string[]) => string[] },
+): { source: string; files: string[] };
+
 export interface SelectOptions {
   root?: string;
   exists?: (file: string) => boolean;

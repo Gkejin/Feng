@@ -103,6 +103,12 @@ function step(title) {
   console.log(`\n== ${title}`);
 }
 
+/** 受影响检查跑在出包目录，主仓「发布」的位置从主仓根算：只在出包目录里跑时传过去。 */
+export function releaseDirArgOf(root, buildDir) {
+  if (buildDir === undefined || buildDir === root) return [];
+  return ['--清单位置', join(root, '发布')];
+}
+
 /** 编译、检查、打包都在出包目录里跑；dir 是工作树，不是主仓。 */
 function runScriptIn(dir, name) {
   const execPath = process.env['npm_execpath'];
@@ -119,10 +125,11 @@ function runScriptIn(dir, name) {
   if (result.status !== 0) throw new Error(`${name} 没过，不出发布`);
 }
 
-function runNodeIn(dir, script, args = []) {
+function runNodeIn(dir, script, args = [], env) {
   const result = spawnSync(process.execPath, [join(dir, 'scripts', script), ...args], {
     cwd: dir,
     stdio: 'inherit',
+    ...(env === undefined ? {} : { env }),
   });
   if (result.status !== 0) throw new Error(`${script} 没过，不出发布`);
 }
@@ -544,7 +551,9 @@ async function main() {
 
     if (testBuild) {
       step('测试版检查：类型、规范、改到的单测、5 个冒烟端到端');
-      runNodeIn(dir, 'affected-checks.mjs', ['--测试版']);
+      // affected-checks 跑在出包目录里，清单和差量包都在主仓「发布」：把位置指给它，
+      // 否则它会按出包目录找清单、退成只查最近一次提交（t1984）。
+      runNodeIn(dir, 'affected-checks.mjs', ['--测试版', ...releaseDirArgOf(root, dir)]);
     } else if (!skipChecks) {
       step('整轮检查：类型、规范、编译，受影响的单测和端到端');
       runScriptIn(dir, 'verify:发布');

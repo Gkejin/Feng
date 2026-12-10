@@ -12,6 +12,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+interface BuildReleaseModule {
+  releaseDirArgOf: (root: string, publishDir?: string) => string[];
+}
+
 interface BuildDirModule {
   buildDirOf: (root: string) => string;
   versionInfoOf: (head: string, status: string) => { commit: string; dirty: boolean };
@@ -36,6 +40,8 @@ interface BuildDirModule {
 
 const scriptUrl = new URL('../../scripts/build-dir.mjs', import.meta.url).href;
 const { buildDirOf, ensureBuildDir, versionInfoOf } = (await import(scriptUrl)) as BuildDirModule;
+const releaseScriptUrl = new URL('../../scripts/build-release.mjs', import.meta.url).href;
+const { releaseDirArgOf } = (await import(releaseScriptUrl)) as BuildReleaseModule;
 
 const temps: string[] = [];
 afterEach(() => {
@@ -134,6 +140,13 @@ describe('出包目录按提交建工作树、独立装依赖', () => {
     const retried = await ensureBuildDir({ root, commit: first, dir, deps: flaky });
     expect(retried.reinstalled).toBe(true);
     expect(attempts).toBe(2);
+  });
+
+  it('出包目录里调受影响检查时把主仓「发布」传过去；主仓里跑照旧不传', () => {
+    const root = join(tmpdir(), 'feng-main-test');
+    const publishDir = join(root, '发布');
+    expect(releaseDirArgOf(root, publishDir)).toEqual(['--清单位置', publishDir]);
+    expect(releaseDirArgOf(root)).toEqual([]);
   });
 
   it('版本文件按实际提交写 12 位，dirty 只看出包目录', () => {
