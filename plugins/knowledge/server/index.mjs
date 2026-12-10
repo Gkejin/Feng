@@ -271,6 +271,17 @@ export default function apply(ctx, resources) {
     return typeof injected === 'function' ? injected : globalThis.fetch;
   }
 
+  /**
+   * 模型回话真正没有正文时，在回包的 note 上写明原因（上游只回思考块或空回），
+   * 搜索仍照字面结果来。完整错因（状态码、块类型、原文前 300 字）另走 modelError 进日志。
+   */
+  function emptyReplyNote(reason) {
+    if (/回话里没有文字/u.test(reason)) {
+      return '上游模型只回了思考或空内容，按字面结果';
+    }
+    return '';
+  }
+
   /** 注入或默认的模型请求超时。 */
   function chatTimeoutMs() {
     const injected = resources?.chatTimeoutMs;
@@ -1281,6 +1292,8 @@ export default function apply(ctx, resources) {
       // 界面说明保持原来的短句；具体原因走 modelError 字段写进日志，查错时能看清是哪一步失败。
       if (!usedChat) {
         modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
+        const emptyNote = emptyReplyNote(modelFailure);
+        if (emptyNote !== '') modelNote = emptyNote;
       }
     }
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);

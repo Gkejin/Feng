@@ -4,8 +4,9 @@
  * （plugins/knowledge/server/knowledge-search.mjs 的 searchPassages/filterKnowledgePassages，
  * 加 apps/知识库 的 SQLite 字面检索）对本机现有索引和资料文件夹重放；
  * 筛选在索引里做，和插件一样不为带筛选的问句等扫描图。
- * 只读：不写任何数据、不连基座、不读凭据；模型那步默认跳过，加 --带模型 才尝试本机免密服务。
- * 用法：node scripts/knowledge-replay.mjs [--数据 目录] [--自 日期] [--带模型]
+ * 只读：不写任何数据、不连基座、不读用户凭据；模型那步默认跳过，加 --带模型 按 knowledge.chatModel
+ * 真正走扩词重排，沿用插件的解析、超时和打码；本机模型地址密钥只从本机配置读进内存。
+ * 用法：node scripts/knowledge-replay.mjs [--数据 目录] [--自 日期] [--带模型] [--句数 条数]
  *                                        [--字面超时 毫秒] [--扫描超时 毫秒]
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,6 +14,14 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  KNOWLEDGE_CHAT_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  normalizeBaseUrl,
+  parseModelServices,
+  resolveModelChoice,
+} from '@feng/contracts';
 
 const FENG_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -211,12 +220,15 @@ export async function replayOne(entry, deps, options = {}) {
   }
 
   let note = '';
-  if (options.useModel === true && typeof deps.modelPassages === 'function') {
-    const model = await deps.modelPassages(question, passages, filters, limit);
+  if (options.useModel === true && typeof options.modelPassages === 'function') {
+    const model = await options.modelPassages(question, passages, filters, limit);
     if (Array.isArray(model?.passages) && model.passages.length > 0) {
       passages = model.passages.slice(0, limit);
     }
     if (typeof model?.note === 'string') note = model.note;
+    if (typeof model?.modelError === 'string' && model.modelError !== '') {
+      note += (note === '' ? '' : '；') + '错因：' + model.modelError;
+    }
   } else if (options.useModel === true) {
     note = '模型步要基座解密钥，本脚本不连基座，没调用';
   }
@@ -365,6 +377,168 @@ function readKnowledgeDirectory(dataDir) {
   }
 }
 
+/** 只读设置库取值；值是 JSON 字符串就解一层。 */
+function settingValue(db, key) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  let value = typeof row?.value === 'string' ? row.value.trim() : '';
+  if (value.startsWith('"')) {
+    try {
+      value = String(JSON.parse(value));
+    } catch {
+      // 不是 JSON 就按裸值。
+    }
+  }
+  return value;
+}
+
+/**
+ * 回放时的主力对话目标：按 knowledge.chatModel 的设置取值（空项按默认 feng），
+ * 'feng' 读「设置/风/设置.json」复用风当前模型，其余按模型服务清单找；密钥只留内存。
+ */
+export async function replayChatTarget(dataDir) {
+  const settingsFile = join(dataDir, '设置', 'settings.db');
+  let values = {};
+  try {
+    const db = openReadOnly(settingsFile);
+    try {
+      for (const key of [KNOWLEDGE_CHAT_SETTING_KEY, MODEL_SERVICES_SETTING_KEY, 'feng.model']) {
+        const value = settingValue(db, key);
+        if (value !== '') values[key] = value;
+      }
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+  const raw = values[KNOWLEDGE_CHAT_SETTING_KEY] || KNOWLEDGE_CHAT_REUSE_FENG;
+  if (raw === KNOWLEDGE_CHAT_REUSE_FENG) {
+    try {
+      const config = JSON.parse(readFileSync(join(dataDir, '设置', '风', '设置.json'), 'utf8'));
+      const model = config?.模型 ?? {};
+      const api = model['接口'];
+      const baseUrl = typeof model['地址'] === 'string' ? model['地址'].trim() : '';
+      const name = typeof model['模型名'] === 'string' ? model['模型名'].trim() : '';
+      if (
+        (api !== 'anthropic-messages' && api !== 'openai-completions') ||
+        baseUrl === '' ||
+        name === ''
+      )
+        return null;
+      return {
+        api,
+        baseUrl: normalizeBaseUrl(
+          api === 'anthropic-messages' ? 'anthropic' : 'openai-compatible',
+          baseUrl,
+        ),
+        model: name,
+        apiKey: typeof model['密钥'] === 'string' ? model['密钥'].trim() : '',
+        secretRef: 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+  const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
+  const chosen = resolveModelChoice(services, raw);
+  if (chosen === null) return null;
+  const type = chosen.service.type;
+  return {
+    api: type === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
+    baseUrl: normalizeBaseUrl(type, chosen.service.baseUrl),
+    model: chosen.model,
+    apiKey: '',
+    secretRef: chosen.service.secretRef,
+  };
+}
+
+/** 和插件同一份调用逻辑：扩词、按词补搜、挑段重排、记错因；失败按字面结果。 */
+export async function replayModelPassages(dataDir, options = {}) {
+  const chat = await import(
+    pathToFileURL(resolve(FENG_ROOT, 'plugins/knowledge/server/knowledge-chat.mjs')).href
+  );
+  const target = options.target ?? (await replayChatTarget(dataDir));
+  if (target === null) {
+    return {
+      passages: [],
+      note: '没配资料库主力模型，按字面结果',
+      modelError: '',
+      mode: 'literal',
+      usedChat: false,
+    };
+  }
+  const failures = [];
+  const onFailure = (reason) => {
+    if (typeof reason === 'string' && reason.trim() !== '') failures.push(reason.trim());
+  };
+  const common = {
+    fetch: globalThis.fetch,
+    timeoutMs: options.modelTimeoutMs ?? chat.CHAT_TIMEOUT_MS,
+    onFailure,
+  };
+  let usedChat = false;
+  let modelError = '';
+  const 记失败 = (reason) => {
+    if (modelError === '' && typeof reason === 'string' && reason !== '') modelError = reason;
+  };
+  let terms = [];
+  try {
+    terms = (await chat.expandQuery(options.question ?? '', target, common)) ?? [];
+    if (terms.length === 0) 记失败('扩词没回可用关键词');
+  } catch (error) {
+    记失败('扩词异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  if (failures.length > 0) 记失败(failures[0]);
+  const basic = Array.isArray(options.passages) ? options.passages : [];
+  const pool = [...basic];
+  if (terms.length > 0 && typeof options.extraSearch === 'function') {
+    try {
+      const extra = await options.extraSearch(terms.join(' '));
+      for (const item of Array.isArray(extra) ? extra : []) {
+        const key = String(item?.path ?? '') + ':' + String(item?.startLine ?? 0);
+        if (
+          !pool.some((old) => String(old?.path ?? '') + ':' + String(old?.startLine ?? 0) === key)
+        ) {
+          pool.push(item);
+        }
+      }
+    } catch {
+      // 扩词补搜失败不影响原来的字面命中。
+    }
+  }
+  let passages = basic;
+  try {
+    const ranked = await chat.rerankPassages(pool, options.question ?? '', target, {
+      ...common,
+      topN: options.limit ?? 5,
+    });
+    if (ranked.ok === true) {
+      passages = ranked.passages;
+      usedChat = true;
+    } else {
+      记失败(ranked.reason ?? '挑段没回可用编号');
+    }
+  } catch (error) {
+    记失败('挑段异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  if (
+    failures.length > 0 &&
+    (modelError === '' || /挑段没回可用编号|扩词没回可用关键词/u.test(modelError))
+  )
+    modelError = failures[failures.length - 1] ?? failures[0] ?? '';
+  return {
+    passages,
+    note: usedChat
+      ? '走了扩词重排'
+      : /回话里没有文字/u.test(modelError)
+        ? '上游模型只回了思考或空内容，按字面结果'
+        : '模型出错，按字面结果',
+    ...(modelError === '' ? {} : { modelError }),
+    mode: usedChat ? 'chat' : 'literal',
+    usedChat,
+  };
+}
+
 /** 只读扫资料文件夹和各索引范围要的 fs 能力，和插件扫描那半同一套。 */
 const graphFs = {
   readdir: (path, options) => readdir(path, options),
@@ -471,10 +645,12 @@ function parseArgs(argv) {
     dataDir: envDir !== '' ? envDir : DEFAULT_DATA_DIR,
     since: REPLAY_SINCE,
     useModel: false,
+    limit: 0,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--带模型') args.useModel = true;
+    if (arg === '--句数' && argv[i + 1] !== undefined) args.limit = Number(argv[++i]);
     if (arg === '--数据' && argv[i + 1] !== undefined) args.dataDir = resolve(argv[++i]);
     if (arg === '--自' && argv[i + 1] !== undefined) args.since = argv[++i];
     if (arg === '--字面超时' && argv[i + 1] !== undefined) {
@@ -490,10 +666,49 @@ function parseArgs(argv) {
 /** 一行一句，末尾汇总；逐行写 stdout，方便按句看也可以整段贴走。 */
 export async function main(argv = []) {
   const args = parseArgs(argv);
-  const entries = collectReplayEntries(args.dataDir, { since: args.since });
+  let entries = collectReplayEntries(args.dataDir, { since: args.since });
+  if (Number.isFinite(args.limit) && args.limit > 0) entries = entries.slice(0, args.limit);
   const deps = await makeNativeDeps(args.dataDir);
+  let modelTarget = null;
+  if (args.useModel) {
+    modelTarget = await replayChatTarget(args.dataDir);
+    console.log(
+      '模型设置：knowledge.chatModel=' +
+        JSON.stringify(
+          (() => {
+            try {
+              const db = openReadOnly(join(args.dataDir, '设置', 'settings.db'));
+              try {
+                return settingValue(db, KNOWLEDGE_CHAT_SETTING_KEY) || '(默认 feng)';
+              } finally {
+                db.close();
+              }
+            } catch {
+              return '(读不到)';
+            }
+          })(),
+        ) +
+        '；目标=' +
+        JSON.stringify(
+          modelTarget === null
+            ? null
+            : { api: modelTarget.api, model: modelTarget.model, baseUrl: modelTarget.baseUrl },
+        ),
+    );
+  }
   const options = {
     useModel: args.useModel,
+    modelPassages:
+      args.useModel === true
+        ? (question, passages, _filters, limit) =>
+            replayModelPassages(args.dataDir, {
+              target: modelTarget,
+              question,
+              passages,
+              limit,
+              extraSearch: (terms) => deps.literalSearch(terms, {}, limit).then((r) => r.passages),
+            })
+        : undefined,
     ...(args.literalTimeoutMs !== undefined ? { literalTimeoutMs: args.literalTimeoutMs } : {}),
     ...(args.graphTimeoutMs !== undefined ? { graphTimeoutMs: args.graphTimeoutMs } : {}),
   };
@@ -510,6 +725,7 @@ export async function main(argv = []) {
         literalMs: row.literalMs,
         graphMs: row.graphMs,
         timedOut: row.timedOut,
+        model: args.useModel ? (row.note ?? '').includes('扩词重排') : undefined,
         ...(row.note !== undefined ? { note: row.note } : {}),
       }),
     );
