@@ -796,11 +796,11 @@
         "scripts/build-launcher.mjs",
         "apps/shell/src/portable-update.ts"
       ],
-      "fingerprint": "3e39b270bc4dda27",
+      "fingerprint": "b7b97120dd3e0ec2",
       "结果": "过",
-      "证据": "2026-12-11 03:14 风后台又卡死（剖面同 01:50：派活每拍整表深拷贝），风.exe --退出 后重开旧版，40 秒内暂存好新版 1354c9f，风.exe --更新 后程序/版本.json 变成 1354c9fab4ee，后台进程 15176 起来、任务中心管道应答",
-      "at": "2026-12-10T19:15:42.016Z",
-      "commit": "ccb2fefdb94e"
+      "证据": "12-11 05:11 换到 57af7f4：风.exe --退出 15 秒退净，重开 55 秒备好 程序.新，风.exe --更新 10 秒后 程序/版本.json 提交号是 57af7f4，风重新起来、任务中心管道照常应答",
+      "at": "2026-12-10T21:10:05.906Z",
+      "commit": "af17acc56c5a"
     },
     "M-派活给Marvis": {
       "说明": "经 dispatch_task 派给 Marvis 一件截图活，进任务中心、Marvis 接下、按时交回，交回的图对",
