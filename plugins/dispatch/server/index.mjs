@@ -971,6 +971,21 @@ export default async function apply(ctx, resources) {
           if (record.taskId === taskId) record.queued = false;
         }
       }
+      // 直派会话（dispatch_task 起的）在任务离手后要让出成员名额：会话交回一轮以后进程还活着，
+      // 在跑表里一直记着 running，名额满了以后同一成员的新活只能排着没人取（t2105 卡成这样）。
+      // 先关会话、再按空位补派，别让名额被一条用不上的会话占着。
+      for (const item of shared.runCommands.releaseFinishedDirectSessions?.(tasks) ?? []) {
+        shared.emitAcp('close', { sessionId: item.sessionId, memberId: item.memberId });
+        shared.sessions.forgetSessionAlive(item.sessionId);
+        shared.sessions.forgetSession(item.sessionId);
+        shared.ctx.emit('plugin/log', {
+          type: 'plugin/log',
+          pluginId: PLUGIN_ID,
+          level: 'info',
+          message: `${item.taskId} 已离手，关掉会话 ${item.sessionId} 让出 ${item.memberId} 的名额`,
+        });
+        void shared.planStart.drainDeferred(item.memberId);
+      }
       shared.stateEmit.emitState();
       for (const [taskId, config] of [...state.pendingDispatches]) {
         const task = tasks.find((item) => isRecord(item) && item['id'] === taskId);

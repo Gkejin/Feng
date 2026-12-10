@@ -8,7 +8,9 @@ import {
   recordDispatchPlan,
   recordOperation,
   setToneScript,
+  upsertRunningSession,
 } from '../state.mjs';
+import { releaseFinishedDirectSessions, waitSessionStartConfirm } from '../session-registry.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { isRecord, str } from './util.mjs';
@@ -110,6 +112,20 @@ function isReadOnlyCommand(command, paths, requestedKind) {
  * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createRunCommands(shared) {
+  /** 基座日志：起会话、发首条、丢首条、没起来各记一行，卡住时看得出停在哪一步。 */
+  function logLine(level, message) {
+    shared.ctx?.emit?.('plugin/log', {
+      type: 'plugin/log',
+      pluginId: 'dispatch',
+      level,
+      message,
+    });
+  }
+  /**
+   * 经 dispatch_task 起的会话：会话号 → { taskId, memberId }。
+   * 这件在任务中心离手以后，按它把会话关掉、让出成员名额（见 releaseFinishedDirectSessions）。
+   */
+  const directSessions = new Map();
   // 口吻检查的临时任务卡与脚本执行都借用基座的受控能力，不在插件里直接用 fs / child_process。
   const toneDeps =
     typeof shared.ctx?.fs === 'function' &&
@@ -492,8 +508,143 @@ export function createRunCommands(shared) {
         queued: true,
       });
     }
-    await shared.planStart.tryDispatch(config, prompt);
+    const started = await shared.planStart.tryDispatch(config, prompt);
+    if (started !== true) {
+      // 没起会话（名额满、休息、额度、没备好工作目录）：件已经排进待派队列，回执写清排队原因。
+      shared.stateEmit.emitState();
+      return;
+    }
+    directSessions.set(sessionId, { taskId, memberId: plannedMemberId });
+    logLine('info', `派活起会话：${taskId} 派给 ${plannedMemberId}（会话 ${sessionId}）`);
+    logLine('info', `派活发首条：${sessionId} 的任务卡已交给 ${plannedMemberId}`);
+    if (rulePlan === null) {
+      // 没经派活规则挑人（点名或照默认派）也要留一条派活记录：
+      // 回执才说得出「派出去了」，不会只剩一句 sent。
+      const recorded = recordDispatchPlan(shared.state, {
+        taskId,
+        memberId: plannedMemberId,
+        model: str(plannedModel),
+        effort: str(plannedEffort),
+        ruleId: '',
+        queued: false,
+        reasons: [],
+      });
+      if (typeof record['requesterConversationId'] === 'string') {
+        recorded['requesterConversationId'] = record['requesterConversationId'];
+      }
+    }
+    // 派出去了不等于会话起来了：挂一个到点核对的定时器，限定时间内没收到会话在跑的回执，
+    // 就把件放回队里并报「派出去没起来」。不在这里干等：等会把派活回执拖住，别的活也排不动。
+    armStartConfirm({ taskId, sessionId, memberId: plannedMemberId });
     shared.stateEmit.emitState();
+  }
+
+  /** 到点核对的定时器：会话号 → 定时器；确认起来了就清掉，插件重载后旧的到点不再动新状态。 */
+  const startConfirms = new Map();
+
+  /**
+   * 派出以后到点核一次：会话报到在跑就记一行「已建起并收到首条」；一直没起来就把件放回队里、
+   * 记一笔派活失败（回执据此报 failed 带原因），不留在「在做」里等看门狗报「30 分钟没动静」。
+   */
+  function armStartConfirm({ taskId, sessionId, memberId }) {
+    const timeoutMs =
+      typeof shared.durationFromResources === 'function'
+        ? shared.durationFromResources('dispatchStartConfirmMs', 60_000)
+        : 60_000;
+    const check = () => {
+      startConfirms.delete(sessionId);
+      if (!directSessions.has(sessionId)) return;
+      void waitSessionStartConfirm({
+        timeoutMs: 5_000,
+        pollMs: 500,
+        probe: () => sessionStartProbe(sessionId, taskId),
+      })
+        .then((confirmed) => {
+          if (!directSessions.has(sessionId)) return;
+          if (confirmed.ok) {
+            logLine('info', `派活会话已建起并收到首条：${sessionId}（${memberId}）`);
+            return;
+          }
+          if (sessionStartProbe(sessionId, taskId).failed === true) return;
+          failDispatchStart({
+            taskId,
+            sessionId,
+            memberId,
+            reason: confirmed.reason,
+          });
+        })
+        .catch(() => undefined);
+    };
+    const timer = globalThis.setTimeout(check, timeoutMs);
+    timer?.unref?.();
+    startConfirms.set(sessionId, timer);
+  }
+
+  /** 会话起没起来：在跑表里记着这条会话且没收口，就算起来了；派活已记失败就带着原因回。 */
+  function sessionStartProbe(sessionId, taskId) {
+    const failure = (
+      Array.isArray(shared.state.dispatchFailures) ? shared.state.dispatchFailures : []
+    ).find((item) => isRecord(item) && str(item['taskId']) === taskId);
+    if (failure !== undefined) {
+      return { failed: true, reason: str(failure['reason'], '没起来，没拿到原因') };
+    }
+    const row = (
+      Array.isArray(shared.state.runningSessions) ? shared.state.runningSessions : []
+    ).find((item) => isRecord(item) && str(item['sessionId']) === sessionId);
+    if (row !== undefined && str(row['status']) !== 'closed' && str(row['status']) !== 'idle') {
+      return { started: true };
+    }
+    return {};
+  }
+
+  /**
+   * 派出去没起来：关掉这条会话、撤掉会话登记，记一笔派活失败（dispatch_task 的回执据此报 failed 带原因），
+   * 任务中心那件放回队里重派。不再把任务挂在「在做」里等看门狗报「30 分钟没动静」。
+   */
+  function failDispatchStart({ taskId, sessionId, memberId, reason }) {
+    directSessions.delete(sessionId);
+    const pending = startConfirms.get(sessionId);
+    if (pending !== undefined) {
+      globalThis.clearTimeout(pending);
+      startConfirms.delete(sessionId);
+    }
+    shared.emitAcp('close', { sessionId, memberId });
+    shared.emitAcp('mark-failed-start', { sessionId, memberId, reason: 'cannot_start' });
+    upsertRunningSession(shared.state, { sessionId, memberId, status: 'closed' });
+    shared.sessions.forgetSessionAlive(sessionId);
+    shared.sessions.forgetSession(sessionId);
+    recordDispatchFailure(shared.state, { taskId, memberId, reasons: [reason] });
+    logLine('warn', `派出去没起来：${taskId} 派给 ${memberId} 的会话 ${sessionId} —— ${reason}`);
+    const mirror = shared.centerMirror.get(sessionId);
+    if (mirror !== undefined) shared.centerMirror.delete(sessionId);
+    const center = shared.centerOf();
+    if (center !== null) {
+      const failed = center['sessionFailed']?.(shared.DISPATCHER_ACTOR, {
+        taskId,
+        kind: 'cannot_start',
+        message: reason,
+      });
+      if (failed?.ok !== true) {
+        center['reassign']?.(shared.SCHEDULER_ACTOR, { taskId, memberId: '' });
+      }
+    }
+    shared.stateEmit.emitState();
+  }
+
+  /**
+   * 任务中心说这些件已经离手（通过、交回、作废、卡住、放回队里）：直派会话让出名额，
+   * 再按空位把同一成员排着的活补派出去。不补派的话，名额一直被一条没用的会话占着，
+   * 下一条派给同一成员的活永远排不到（t2105）。
+   */
+  function releaseFinishedDirectSessionsOnCenter(tasks) {
+    const statusById = new Map(
+      (Array.isArray(tasks) ? tasks : []).map((task) => [str(task?.['id']), str(task?.['status'])]),
+    );
+    return releaseFinishedDirectSessions({
+      runningSessions: shared.state.runningSessions,
+      directSessions,
+      taskStatusOf: (taskId) => statusById.get(taskId) ?? '',
+    });
   }
 
   async function dualDispatch(payload) {
@@ -1030,5 +1181,6 @@ export function createRunCommands(shared) {
     handleCommand,
     stopTaskCommand,
     normalizeGroupMembers,
+    releaseFinishedDirectSessions: releaseFinishedDirectSessionsOnCenter,
   };
 }

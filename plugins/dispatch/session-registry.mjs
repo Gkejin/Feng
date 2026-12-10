@@ -188,6 +188,89 @@ export function closeOrphanRunningSessions(options = {}) {
   return closed;
 }
 
+/** 任务中心这些状态代表这件已经交回、作废或放回队里：直接派活起的会话不必再占成员名额。 */
+const RELEASED_TASK_STATUSES = new Set([
+  'accepted',
+  'completed',
+  'done',
+  'submitted',
+  'cancelled',
+  'canceled',
+  'void',
+  'voided',
+  'replan',
+  'lost',
+  'stuck',
+]);
+
+/** 这件在任务中心是不是已经离手（交回、通过、作废、卡住、放回队里）。 */
+export function isReleasedTaskStatus(status) {
+  return RELEASED_TASK_STATUSES.has(str(status).toLowerCase());
+}
+
+/**
+ * 直派会话（dispatch_task 起的 m9-<任务号>）在任务离手以后要让出成员名额。
+ * 会话进程交回一轮以后还活着，在跑表里一直记着 running：名额满了以后派给同一成员的活
+ * 只能排进待派队列，队里又没人取，任务中心就一直记着在跑（t2105 就是这样卡住的）。
+ * 只动派活自己登记的直派会话，任务中心派的会话由派活按离手关掉，这里不碰。
+ * 返回让出的会话，调用方据此关进程、补派排着的活。
+ */
+export function releaseFinishedDirectSessions(options = {}) {
+  const record = isRecord(options) ? options : {};
+  const runningSessions = Array.isArray(record['runningSessions']) ? record['runningSessions'] : [];
+  const directSessions =
+    record['directSessions'] instanceof Map ? record['directSessions'] : new Map();
+  const taskStatusOf =
+    typeof record['taskStatusOf'] === 'function' ? record['taskStatusOf'] : () => '';
+  const released = [];
+  for (const [sessionId, entry] of [...directSessions]) {
+    if (str(sessionId) === '' || !isRecord(entry)) continue;
+    const taskId = str(entry['taskId']);
+    if (taskId === '' || !isReleasedTaskStatus(taskStatusOf(taskId))) continue;
+    const memberId = str(entry['memberId'], 'fake-member');
+    const row = runningSessions.find(
+      (item) => isRecord(item) && str(item['sessionId']) === sessionId,
+    );
+    if (row !== undefined) row.status = 'closed';
+    directSessions.delete(sessionId);
+    released.push({ sessionId, memberId, taskId });
+  }
+  return released;
+}
+
+/**
+ * 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。
+ * probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。
+ * 到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。
+ */
+export async function waitSessionStartConfirm(options = {}) {
+  const record = isRecord(options) ? options : {};
+  const probe = typeof record['probe'] === 'function' ? record['probe'] : () => ({});
+  const timeoutMs = Number(record['timeoutMs']) > 0 ? Number(record['timeoutMs']) : 60_000;
+  const pollMs = Number(record['pollMs']) > 0 ? Number(record['pollMs']) : 500;
+  const sleep =
+    typeof record['sleep'] === 'function'
+      ? record['sleep']
+      : (ms) => new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+  const now = typeof record['now'] === 'function' ? record['now'] : () => Date.now();
+  const deadline = now() + timeoutMs;
+  const maxPolls = Math.max(1, Math.ceil(timeoutMs / pollMs));
+  for (let poll = 0; poll < maxPolls; poll += 1) {
+    const answer = probe();
+    const seen = isRecord(answer) ? answer : {};
+    if (seen['failed'] === true) {
+      return { ok: false, reason: str(seen['reason'], '没起来，没拿到原因') };
+    }
+    if (seen['started'] === true) return { ok: true };
+    if (now() >= deadline) break;
+    await sleep(pollMs);
+  }
+  return {
+    ok: false,
+    reason: `派出去没起来：等了 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒还没收到会话在跑的回执`,
+  };
+}
+
 export function reconcileSessionRegistry(options = {}) {
   const record = isRecord(options) ? options : {};
   const registry = Array.isArray(record['registry']) ? record['registry'] : [];

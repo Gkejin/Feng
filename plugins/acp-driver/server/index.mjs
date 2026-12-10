@@ -8,6 +8,11 @@ const ACP_TRAFFIC_EVENT = 'acp/traffic';
 const ACP_DRIVER_TRAFFIC_EVENT = 'acp-driver/traffic';
 const PLUGIN_ID = 'acp-driver';
 
+/** 基座日志：起会话失败、首条被丢弃各记一行，派活查得清卡在哪一步。 */
+function logLine(ctx, level, message) {
+  ctx.emit('plugin/log', { type: 'plugin/log', pluginId: PLUGIN_ID, level, message });
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -120,12 +125,17 @@ export default async function apply(ctx, resources, options = {}) {
     const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
     if (op === 'mark-failed-start') {
       // 派活放回队里时带专门原因发来的：这条会话没起来，记下它挡住后续 prompt，不进 ACP 命令队列。
-      if (sessionId !== '' && record['reason'] === 'cannot_start') failedStarts.add(sessionId);
+      if (sessionId !== '' && record['reason'] === 'cannot_start') {
+        failedStarts.add(sessionId);
+        logLine(ctx, 'warn', `会话 ${sessionId} 没起来，后面排队的首条不再发`);
+      }
       return true;
     }
     if (op === 'start') {
       if (sessionId !== '') failedStarts.delete(sessionId);
     } else if (op === 'prompt' && failedStarts.has(sessionId)) {
+      // 丢弃首条要留一行：不然只剩「派出去没起来」，看不出是首条被这里吞了。
+      logLine(ctx, 'warn', `丢弃首条：会话 ${sessionId} 没起来，这条提示没发出去`);
       return true;
     }
     return handleTrafficCommand(record);

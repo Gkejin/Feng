@@ -2519,8 +2519,24 @@ export function createMcpServer(options = {}) {
           if (reply === DISPATCH_BACKEND_DOWN) {
             return ok(id, toolResult({ error: DISPATCH_OFFLINE_ERROR }, true));
           }
-          const { value, isError } = dispatchOutcome(reply, taskId);
-          return ok(id, toolResult(value, isError));
+          const outcome = dispatchOutcome(reply, taskId);
+          // 基座回的是发命令那一刻的快照：派活的记录、排队、失败都还没写进去，这时说 sent 等于没说
+          // （t2105 就是这样回了 sent，其实会话根本没起来）。没有派活记录就照实说「没确认」，
+          // 派活那边 60 秒内没等到会话在跑会把「派出去没起来」写进失败、放回队里，task_wait 当场看得到。
+          if (outcome.value.status === 'sent') {
+            return ok(
+              id,
+              toolResult(
+                {
+                  taskId,
+                  status: 'unconfirmed',
+                  note: '派活命令送到基座了，回执里还没有会话建起的记录：别当成已起会话，用 task_wait 等结果（起不来会带原因回来）',
+                },
+                false,
+              ),
+            );
+          }
+          return ok(id, toolResult(outcome.value, outcome.isError));
         }
         const reply = await sendCommand(commandFor(name, args, conversationId));
         if (name === 'query_task') {
