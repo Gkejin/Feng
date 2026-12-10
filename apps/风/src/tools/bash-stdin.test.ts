@@ -5,6 +5,10 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createLocalShellOperations } from './bash.ts';
 
+// 挂住的命令会一直等到超时被杀、退出码不是 0，所以只要求它在超时前自己结束；超时给宽：机器忙时 Git Bash 起一次要好几秒
+// （12-11 交回核对 24 份单测并跑时，原来的 4 秒超时把没挂住的 cat 判成了失败）。
+const EXEC_TIMEOUT_MS = 30_000;
+
 const tempDirs: string[] = [];
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -45,42 +49,54 @@ async function runFakeShell(transport: 'argv' | 'stdin', command: string) {
     onData: (chunk) => {
       output += chunk.toString('utf8');
     },
-    timeout: 4000,
+    timeout: EXEC_TIMEOUT_MS,
   });
   expect(result.exitCode).toBe(0);
   return JSON.parse(output) as { stdin: string; arg: string; source: string };
 }
 
 describe('风起的命令拿到的标准输入', () => {
-  it('命令行作参数给 shell：标准输入直接忽略，读它的命令拿到空输入', async () => {
-    const seen = await runFakeShell('argv', 'echo READY; cat');
-    expect(seen.stdin).toBe('');
-    expect(seen.source).toBe('');
-  }, 10_000);
+  it(
+    '命令行作参数给 shell：标准输入直接忽略，读它的命令拿到空输入',
+    async () => {
+      const seen = await runFakeShell('argv', 'echo READY; cat');
+      expect(seen.stdin).toBe('');
+      expect(seen.source).toBe('');
+    },
+    EXEC_TIMEOUT_MS + 15_000,
+  );
 
-  it('命令经 stdin 给 shell：脚本走临时文件，子进程的标准输入立刻 EOF', async () => {
-    const seen = await runFakeShell('stdin', 'echo READY; cat');
-    expect(seen.arg).toContain('command.sh');
-    expect(seen.source).toBe('echo READY; cat');
-    expect(seen.stdin).toBe('');
-  }, 10_000);
+  it(
+    '命令经 stdin 给 shell：脚本走临时文件，子进程的标准输入立刻 EOF',
+    async () => {
+      const seen = await runFakeShell('stdin', 'echo READY; cat');
+      expect(seen.arg).toContain('command.sh');
+      expect(seen.source).toBe('echo READY; cat');
+      expect(seen.stdin).toBe('');
+    },
+    EXEC_TIMEOUT_MS + 15_000,
+  );
 
-  it('真 bash：读标准输入的 cat 几秒内结束，读不到脚本文本', async () => {
-    const ops = createLocalShellOperations('bash', () => ({
-      shell: 'bash',
-      args: ['-s'],
-      commandTransport: 'stdin' as const,
-    }));
-    let output = '';
-    const started = Date.now();
-    const result = await ops.exec('cat', process.cwd(), {
-      onData: (chunk) => {
-        output += chunk.toString('utf8');
-      },
-      timeout: 4000,
-    });
-    expect(result.exitCode).toBe(0);
-    expect(output.trim()).toBe('');
-    expect(Date.now() - started).toBeLessThan(5000);
-  }, 10_000);
+  it(
+    '真 bash：读标准输入的 cat 几秒内结束，读不到脚本文本',
+    async () => {
+      const ops = createLocalShellOperations('bash', () => ({
+        shell: 'bash',
+        args: ['-s'],
+        commandTransport: 'stdin' as const,
+      }));
+      let output = '';
+      const started = Date.now();
+      const result = await ops.exec('cat', process.cwd(), {
+        onData: (chunk) => {
+          output += chunk.toString('utf8');
+        },
+        timeout: EXEC_TIMEOUT_MS,
+      });
+      expect(result.exitCode).toBe(0);
+      expect(output.trim()).toBe('');
+      expect(Date.now() - started).toBeLessThan(EXEC_TIMEOUT_MS);
+    },
+    EXEC_TIMEOUT_MS + 15_000,
+  );
 });
