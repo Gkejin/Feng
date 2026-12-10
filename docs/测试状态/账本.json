@@ -176,9 +176,9 @@
     },
     "tests/e2e/m19-schedules.spec.ts": {
       "result": "过",
-      "fingerprint": "ab01223dd111f66c",
-      "at": "2026-12-10T02:51:22.968Z",
-      "commit": "c0348fa5926c"
+      "fingerprint": "ff4c753f758c9386",
+      "at": "2026-12-10T02:59:17.354Z",
+      "commit": "f41e501b04ae"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
@@ -655,5 +655,18 @@
       "commit": "4c2135f40953"
     }
   },
-  "manual": {}
+  "manual": {
+    "M-设置并发2": {
+      "说明": "在风设置页成员把风的并发改成2，核对派活只同时跑2件",
+      "覆盖": [
+        "apps/ui/src/components/settings/DispatchMembers.tsx",
+        "plugins/dispatch/concurrency.mjs"
+      ],
+      "fingerprint": "a204601b9c403e23",
+      "结果": "过",
+      "证据": "设置页改成2后派活任务板同时只有2件在跑",
+      "at": "2026-12-10T02:58:10.565Z",
+      "commit": "f41e501b04ae"
+    }
+  }
 }
