@@ -301,8 +301,20 @@ export default async function apply(ctx, resources) {
   if (!hasControlledDeps) {
     throw new Error('工作副本功能缺少所需的运行与文件读写权限，暂时不可用');
   }
+  // 启动对账会给每个源仓库跑 git；锁重试间隔压短，长重试留给后面用户操作。
+  configureGitDeps({
+    exec: {
+      run: (command, args, options) =>
+        exec.run(command, args, {
+          ...options,
+          lockRetryIntervalMs: 0,
+          lockRetryMaxMs: 0,
+        }),
+    },
+    fs: scopedFs,
+    timer: resources?.timer ?? null,
+  });
   const deps = { exec, fs: scopedFs, timer: resources?.timer ?? null };
-  configureGitDeps(deps);
   configurePathDeps(deps);
   configureStateDeps({ exists: scopedFs.exists });
 

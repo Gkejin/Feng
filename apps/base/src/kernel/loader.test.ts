@@ -12,6 +12,11 @@ import {
   splitStartupPlugins,
 } from './loader';
 import { createInProcessPluginHost } from './plugin-host';
+import {
+  HOST_RETRY_START_TIMEOUT_MS,
+  HOST_START_TIMEOUT_MS,
+  PluginStartTimeoutError,
+} from './with-timeout';
 import { createKernel } from './index';
 import { createKernelServices } from './services';
 import * as pluginCapabilities from './capabilities';
@@ -398,13 +403,14 @@ describe('createPluginLoader', () => {
 
   it('卸载后内核效果账本回到基线', async () => {
     const kernel = await createKernel();
-    const baseline = kernel.ctx.fiber.getEffects();
     const loader = createPluginLoader({
       ctx: kernel.ctx,
       pluginsDir,
       pluginDataDir,
       slots: createKernelServices().slots,
     });
+    // loader 创建时就登记了插件状态服务，基线要在它之后取。
+    const baseline = kernel.ctx.fiber.getEffects();
 
     await loader.loadAll(await scanPluginManifests(pluginsDir));
     expect(kernel.ctx.fiber.getEffects().length).toBeGreaterThan(baseline.length);
@@ -729,6 +735,134 @@ export default function apply(ctx) {
       expect(
         (kernel.ctx as unknown as Record<string, { version: string }>)['versioned']?.version,
       ).toBe('v2');
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('装载超时重试', () => {
+  async function makeTimeoutRoot(id: string): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), 'loader-retry-' + id + '-'));
+    await mkdir(join(root, id, 'server'), { recursive: true });
+    await writeFile(join(root, id, 'package.json'), manifestJson({ id, title: id }));
+    await writeFile(join(root, id, 'server', 'index.mjs'), NOOP_SERVER);
+    return root;
+  }
+
+  it('首装超时、重装成功：最后在已装列表里并留下一行重装成功', async () => {
+    const root = await makeTimeoutRoot('late-panel');
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    const attempts: string[] = [];
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        retryStartTimeoutMs: 200,
+        log: (message) => logs.push(message),
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => {
+            attempts.push('start:' + String(options.startTimeoutMs ?? 'default'));
+            return attempts.length === 1
+              ? Promise.reject(new PluginStartTimeoutError('装载超时（10000ms 内没返回）'))
+              : Promise.resolve();
+          },
+          invoke: () => Promise.resolve(null),
+          dispose: () => Promise.resolve(),
+          onCrash: () => () => undefined,
+        }),
+      });
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(attempts).toEqual(['start:default', 'start:200']);
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual(['late-panel']);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual(['late-panel']);
+      expect(loader.startupFailures).toEqual([]);
+      expect(loader.status.plugins).toEqual(['late-panel']);
+      expect(logs.some((line) => line.includes('late-panel') && line.includes('重装成功'))).toBe(
+        true,
+      );
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('两次都超时：不带进已装列表，状态口留下编号、原因和时间', async () => {
+    expect(HOST_START_TIMEOUT_MS).toBe(10_000);
+    expect(HOST_RETRY_START_TIMEOUT_MS).toBe(30_000);
+    const root = await makeTimeoutRoot('slow-panel');
+    const kernel = await createKernel();
+    let attempts = 0;
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        retryStartTimeoutMs: 100,
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => {
+            attempts += 1;
+            return Promise.reject(
+              new PluginStartTimeoutError(
+                '插件 ' + options.pluginId + ' 装载超时（10000ms 内没返回）',
+              ),
+            );
+          },
+          invoke: () => Promise.resolve(null),
+          dispose: () => Promise.resolve(),
+          onCrash: () => () => undefined,
+        }),
+      });
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(attempts).toBe(2);
+      expect(loaded).toEqual([]);
+      expect(loader.loaded).toEqual([]);
+      const failures = loader.startupFailures;
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.id).toBe('slow-panel');
+      expect(failures[0]?.reason).toContain('装载超时');
+      expect(failures[0]?.at).toBeGreaterThan(0);
+      expect(failures[0]?.retried).toBe(false);
+      expect(loader.status.failures.map((row) => row.id)).toEqual(['slow-panel']);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('非超时错误不重装，只记一次失败', async () => {
+    const root = await makeTimeoutRoot('broken-panel');
+    const kernel = await createKernel();
+    let attempts = 0;
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        hostFactory: (options) => ({
+          pluginId: options.pluginId,
+          start: () => {
+            attempts += 1;
+            return Promise.reject(new Error('启动炸了'));
+          },
+          invoke: () => Promise.resolve(null),
+          dispose: () => Promise.resolve(),
+          onCrash: () => () => undefined,
+        }),
+      });
+      await loader.loadAll(await scanPluginManifests(root));
+      expect(attempts).toBe(1);
+      expect(loader.startupFailures).toHaveLength(1);
+      expect(loader.startupFailures[0]?.reason).toContain('启动炸了');
+      expect(loader.startupFailures[0]?.retried).toBe(false);
     } finally {
       await kernel.dispose();
       await rm(root, { recursive: true, force: true });

@@ -10,9 +10,11 @@ import {
   HEALTH_PROGRESS_EVENT,
   HEALTH_REPORT_EVENT,
   HEALTH_SERVICE_NAME,
+  LEVEL_REQUIRED,
   memberCommandsOf,
   RUN_HEALTH_CHECK_OP,
   runHealthCheck,
+  STATUS_PROBLEM,
 } from '../check.mjs';
 import {
   createHealthDependencies,
@@ -22,6 +24,8 @@ import {
 import { createDataDirProbe } from '../data-dir.mjs';
 
 const PLUGIN_ID = 'health';
+/** 基座启动时登记的状态服务：只读，列着没装上的插件和原因。 */
+const BASE_PLUGIN_STATUS_SERVICE = 'base:plugin-status';
 /** 管家模型的两条探活路都经服务拿，体检插件不 import 别家文件。 */
 const DISPATCH_SERVICE = 'dispatch:service';
 const MODEL_SERVICES_SERVICE = 'model-services:service';
@@ -72,6 +76,38 @@ function controlledHealthFs(ctx) {
  */
 export function prewarmCommands(members = []) {
   return [...memberCommandsOf(members), 'git'];
+}
+
+/** 基座状态服务报来的失败项，按编号、原因和时间原样取，不猜。 */
+/** 纯函数：只认 status.failures 里的编号、原因、时间，坏数据不会让体检炸。 */
+export function failedPluginRows(status) {
+  const raw = Array.isArray(status?.failures) ? status.failures : [];
+  return raw
+    .filter((row) => typeof row?.id === 'string' && row.id !== '')
+    .map((row) => ({
+      id: row.id,
+      label: typeof row.reason === 'string' && row.reason !== '' ? row.reason : row.id,
+      reason: typeof row.reason === 'string' && row.reason !== '' ? row.reason : '原因未知',
+      at: Number.isFinite(row.at) ? row.at : 0,
+    }));
+}
+
+/** 没装上的插件各出一行体检结果，排在成员前面，时间和原文都带进说明。 */
+/** 没装上的插件排在最前面；失败时间进原文，修法只给一般性提示。 */
+export function pluginStatusRows(status) {
+  return failedPluginRows(status).map((row) => {
+    const when =
+      row.at > 0 ? new Date(row.at).toLocaleString('zh-CN', { hour12: false }) : '时间未知';
+    return {
+      id: `plugin-${row.id}`,
+      label: `没装上的插件：${row.id}`,
+      level: LEVEL_REQUIRED,
+      status: STATUS_PROBLEM,
+      line: `${row.label}（${when}）`,
+      fix: '重开风后再看；一直没装上就把这一行反馈给维护者',
+      checks: [],
+    };
+  });
 }
 
 /** 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 */
@@ -353,6 +389,11 @@ export default function apply(ctx, resources) {
         onRow: emitProgress,
       };
       const report = await runHealthCheck(dependencies);
+      const status = optionalService(ctx, BASE_PLUGIN_STATUS_SERVICE);
+      const pluginRows = pluginStatusRows(typeof status === 'function' ? status() : status);
+      if (pluginRows.length > 0) {
+        report.rows = [...pluginRows, ...report.rows];
+      }
       emitReport(report);
       return report;
     },

@@ -32,15 +32,36 @@ export interface InProcessHostOptions {
   readonly capabilities?: PluginCapabilities;
   readonly apply: (ctx: Context, resources: PluginResources) => unknown;
   readonly log?: (message: string) => void;
+  /** 首装 10 秒；loader 的全批重装传 30 秒。 */
+  readonly startTimeoutMs?: number;
 }
 
 /** 同进程兜底：插件仍与基座同进程；作为单测路径与 spike 判定不切时的默认实现。 */
 export function createInProcessPluginHost(options: InProcessHostOptions): PluginHost {
   let fiber: Fiber | null = null;
+  let lateFiber: Promise<Fiber | null> | null = null;
+  let takenOver = false;
   const log = options.log ?? ((message: string): void => baseLog.warn('base:host', message));
   const ledger = createResourceLedger(options.pluginId, log);
   const crashHandlers = new Set<(error: unknown) => void>();
   // 插件上下文在 cordis 的 apply 回调里才出现；能力对象按插件/目录绑好，别让插件碰到全局 fs。
+  /**
+   * 首装超时后由 loader 在全批结束时调用：晚到的 fiber 若已落地就接管，
+   * 否则等它落地；这里的等待按 loader 给的重装预算另算。
+   */
+  async function takeOverLateStart(): Promise<Fiber | null> {
+    if (fiber !== null || lateFiber === null) {
+      return fiber;
+    }
+    takenOver = true;
+    const late = await lateFiber;
+    if (late !== null) {
+      fiber = late;
+    }
+    lateFiber = null;
+    return fiber;
+  }
+
   const capabilities =
     options.capabilities ??
     createPluginCapabilities(options.pluginId, {
@@ -58,8 +79,9 @@ export function createInProcessPluginHost(options: InProcessHostOptions): Plugin
       });
   }
 
-  return {
+  const host: PluginHost & { takeOverLateStart(): Promise<Fiber | null> } = {
     pluginId: options.pluginId,
+    takeOverLateStart,
     async start(manifest: PluginManifestLike): Promise<void> {
       const pending = Promise.resolve(
         runWithPlugin(manifest.id, () =>
@@ -92,20 +114,29 @@ export function createInProcessPluginHost(options: InProcessHostOptions): Plugin
         ),
       );
       try {
-        fiber = await withTimeout(pending, HOST_START_TIMEOUT_MS, `插件 ${manifest.id} 装载`);
+        fiber = await withTimeout(
+          pending,
+          options.startTimeoutMs ?? HOST_START_TIMEOUT_MS,
+          `插件 ${manifest.id} 装载`,
+        );
       } catch (error: unknown) {
         // 装载失败或超时，插件已经拿走的端口、定时器、句柄都要收回，不能留在内核里。
         await releaseRegistered();
-        // 超时不取消装载本身：晚到的 fiber 一落地就丢掉，再补收它可能新登记的资源。
-        void pending.then(
+        // 晚到的 fiber 暂存在这里：loader 来得及在重试前接住并接管，接不住就地释放，
+        // 免得同进程里叠出第二份定时器、端口或服务。
+        lateFiber = pending.then(
           (late) => {
+            if (takenOver) {
+              return late;
+            }
             void Promise.resolve()
               .then(() => late.dispose())
               .finally(() => {
                 void releaseRegistered();
               });
+            return null;
           },
-          (): void => undefined,
+          (): Promise<Fiber | null> => Promise.resolve(null),
         );
         throw error;
       }
@@ -191,6 +222,7 @@ export function createInProcessPluginHost(options: InProcessHostOptions): Plugin
       };
     },
   };
+  return host;
 }
 
 export async function disposeHostsOrThrow(

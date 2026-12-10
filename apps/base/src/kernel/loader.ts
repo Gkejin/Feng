@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Context } from '@deepseek-ai/cordis';
 import type {
+  Disposable,
   PluginHost,
   PluginHmrEvent,
   PluginLoadedEvent,
@@ -26,6 +27,7 @@ import { log as baseLog } from '../log';
 import type { SlotService } from './services';
 import type { PluginResources, ResourceCounts } from './resource-ledger';
 import { CONTEXT_BUILTIN_SERVICES } from './services';
+import { HOST_RETRY_START_TIMEOUT_MS, isPluginStartTimeout, withTimeout } from './with-timeout';
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -47,6 +49,20 @@ export interface LoadedPlugin {
   dispose(): Promise<void>;
 }
 
+export interface PluginStatusFailure {
+  readonly id: string;
+  readonly reason: string;
+  readonly at: number;
+  readonly retried: boolean;
+}
+
+export interface PluginStatusSnapshot {
+  readonly failures: readonly PluginStatusFailure[];
+  readonly plugins: readonly string[];
+}
+
+export const BASE_PLUGIN_STATUS_SERVICE = 'base:plugin-status';
+
 export interface PluginLoader {
   readonly loaded: readonly LoadedPlugin[];
   /** 上一次 loadAll 里每个插件装了多少毫秒，按装的先后；查启动慢在哪用。 */
@@ -65,6 +81,12 @@ export interface PluginLoader {
   setDisabledPluginIds(pluginIds: readonly string[]): void;
   /** 查某个插件当前还挂着几项内核代管的资源。 */
   resourceCounts(pluginId: string): Promise<ResourceCounts | null>;
+  readonly startupFailures: readonly PluginStatusFailure[];
+  readonly status: PluginStatusSnapshot;
+  /** 读基座登记的状态服务：体检等插件经 ctx.reflect 能直接拿到这份只读快照。 */
+  readonly statusService: () => PluginStatusSnapshot;
+  /** 别的服务也可以登记状态口，体检按名字找；这里只暴露注册能力。 */
+  registerStatusProvider(name: string, read: () => unknown): Disposable;
 }
 
 export interface HostFactoryOptions {
@@ -82,6 +104,8 @@ export interface HostFactoryOptions {
   readonly capabilities: PluginCapabilities;
   readonly apply: (ctx: Context, resources: PluginResources) => unknown;
   readonly log: (message: string) => void;
+  /** 首装超时后的整批重试给宿主的单次预算，默认 30 秒。 */
+  readonly startTimeoutMs?: number;
 }
 
 export interface LoaderOptions {
@@ -106,6 +130,8 @@ export interface LoaderOptions {
   readonly disabledPluginIds?: readonly string[];
   /** 插入点：M4 换成每插件一个进程时只替这里，其余代码不动。 */
   readonly hostFactory?: (options: HostFactoryOptions) => PluginHost;
+  /** 超时插件整批重装时给宿主的单次预算。 */
+  readonly retryStartTimeoutMs?: number;
 }
 
 function splitRequires(requires: readonly string[]): {
@@ -377,6 +403,10 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     }
   }
   const loadedList: LoadedPlugin[] = [];
+  const failures = new Map<string, PluginStatusFailure>();
+  const statusProviders = new Map<string, () => unknown>();
+  const timedOutHosts = new Map<string, { host: PluginHost; reason: string }>();
+  let currentTimeouts: Map<string, { host: PluginHost; reason: string }> | null = null;
   // 同一个插件的装卸/重载按编号排队：热重载回调和命令面板会同时进来，谁都不能越过前一步。
   const pluginQueues = new Map<string, Promise<unknown>>();
 
@@ -397,18 +427,49 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     return current;
   }
 
-  async function loadOne(manifest: PluginManifest): Promise<LoadedPlugin | null> {
+  function clearFailure(pluginId: string): void {
+    failures.delete(pluginId);
+    timeouts().delete(pluginId);
+  }
+
+  function timeouts(): Map<string, { host: PluginHost; reason: string }> {
+    return currentTimeouts ?? timedOutHosts;
+  }
+  /** 没进本轮重试的超时宿主也要在卸载时收干净。 */
+  const allTimedOutHosts = new Set<PluginHost>();
+
+  function recordFailure(manifest: PluginManifest, reason: string, retried: boolean): void {
+    failures.set(manifest.id, {
+      id: manifest.id,
+      reason: `插件「${manifest.title}」没装上：${reason}`,
+      at: Date.now(),
+      retried,
+    });
+  }
+
+  async function loadOne(
+    manifest: PluginManifest,
+    retry: { readonly host: PluginHost; readonly reason: string } | null = null,
+  ): Promise<LoadedPlugin | null> {
     // 装载路径上建目录、展开只读路径、造能力和造宿主都可能抛；单个插件失败只跳过它。
     try {
-      return await loadOneUnchecked(manifest);
+      const loaded = await loadOneUnchecked(manifest, retry);
+      if (loaded !== null) {
+        clearFailure(manifest.id);
+      }
+      return loaded;
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);
       log(`插件 ${manifest.id}（${manifest.title}）装载失败：${reason}`);
+      recordFailure(manifest, reason, retry !== null);
       return null;
     }
   }
 
-  async function loadOneUnchecked(manifest: PluginManifest): Promise<LoadedPlugin | null> {
+  async function loadOneUnchecked(
+    manifest: PluginManifest,
+    retry: { readonly host: PluginHost; readonly reason: string } | null,
+  ): Promise<LoadedPlugin | null> {
     if (disabledPluginIds.has(manifest.id)) {
       log(`插件「${manifest.title}」在停用清单里，本次跳过。`);
       return null;
@@ -489,29 +550,68 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       dataDir,
       readonlyAllow,
     });
-    const host = hostFactory({
-      pluginId: manifest.id,
-      ctx,
-      inject: gated,
-      provide: manifest.provides,
-      slots,
-      pluginDir,
-      serverEntry: entryPath,
-      dataDir,
-      readonlyAllow,
-      capabilities,
-      apply: (pluginCtx: Context, resources: PluginResources) => pluginApply(pluginCtx, resources),
-      log,
-    });
+    const canTakeOver =
+      retry !== null &&
+      typeof (retry.host as PluginHost & { takeOverLateStart?: unknown }).takeOverLateStart ===
+        'function';
+    const host =
+      canTakeOver && retry !== null
+        ? retry.host
+        : hostFactory({
+            pluginId: manifest.id,
+            ctx,
+            inject: gated,
+            provide: manifest.provides,
+            slots,
+            pluginDir,
+            serverEntry: entryPath,
+            dataDir,
+            readonlyAllow,
+            capabilities,
+            apply: (pluginCtx: Context, resources: PluginResources) =>
+              pluginApply(pluginCtx, resources),
+            log,
+            ...(retry === null
+              ? {}
+              : {
+                  startTimeoutMs: options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
+                }),
+          });
     try {
-      await host.start(manifest);
+      if (retry === null) {
+        await host.start(manifest);
+      } else {
+        const takeover = (host as PluginHost & { takeOverLateStart?: () => Promise<unknown> })
+          .takeOverLateStart;
+        if (typeof takeover === 'function') {
+          await withTimeout(
+            Promise.resolve(takeover.call(host)),
+            options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
+            `插件 ${manifest.id} 重装`,
+          );
+        } else {
+          await withTimeout(
+            Promise.resolve(host.start(manifest)),
+            options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
+            `插件 ${manifest.id} 重装`,
+          );
+        }
+      }
     } catch (error: unknown) {
       log(`插件「${manifest.title}」启动失败：${String(error)}`);
+      if (isPluginStartTimeout(error)) {
+        // 同进程宿主的晚到 fiber 交给重试接管，这里不能提前 dispose。
+        timeouts().set(manifest.id, { host, reason: String(error) });
+        allTimedOutHosts.add(host);
+        recordFailure(manifest, String(error), false);
+        return null;
+      }
       try {
         await host.dispose();
       } catch (disposeError: unknown) {
         log(`插件「${manifest.title}」启动失败后释放宿主失败：${String(disposeError)}`);
       }
+      recordFailure(manifest, String(error), retry !== null);
       return null;
     }
     // host.start 里也有 await；它返回后再核一次，刚起的重复实例当场释放。
@@ -534,6 +634,9 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     };
     loadedList.push(loadedPlugin);
     ctx.emit(PLUGIN_LOADED_EVENT, { type: PLUGIN_LOADED_EVENT, pluginId: manifest.id });
+    if (retry !== null) {
+      log(`插件「${manifest.title}」重装成功`);
+    }
     return loadedPlugin;
   }
 
@@ -579,6 +682,30 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
 
   let loadTimings: { id: string; ms: number }[] = [];
 
+  function baseStatusRead(): PluginStatusSnapshot {
+    return {
+      failures: [...failures.values()],
+      plugins: loadedList.map((entry) => entry.manifest.id),
+    };
+  }
+  if (ctx.reflect.props[BASE_PLUGIN_STATUS_SERVICE] === undefined) {
+    ctx.provide(BASE_PLUGIN_STATUS_SERVICE, baseStatusRead);
+  }
+
+  function registerStatusProvider(name: string, read: () => unknown): Disposable {
+    if (name === '' || statusProviders.has(name)) {
+      return { dispose: () => undefined };
+    }
+    statusProviders.set(name, read);
+    return {
+      dispose: () => {
+        if (statusProviders.get(name) === read) {
+          statusProviders.delete(name);
+        }
+      },
+    };
+  }
+
   return {
     get loaded(): readonly LoadedPlugin[] {
       return loadedList;
@@ -592,7 +719,9 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
     loadAll: async (manifests: readonly PluginManifest[]) => {
       const results: LoadedPlugin[] = [];
       loadTimings = [];
-      for (const manifest of orderByDependencies(manifests)) {
+      currentTimeouts = new Map();
+      const ordered = orderByDependencies(manifests);
+      for (const manifest of ordered) {
         const startedAt = performance.now();
         const loaded = await loadOne(manifest);
         loadTimings.push({ id: manifest.id, ms: Math.round(performance.now() - startedAt) });
@@ -600,6 +729,27 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
           results.push(loaded);
         }
       }
+      // 首装超时的插件在整批结束后统一重试一次：非超时错误和停用插件都不在这里。
+      for (const manifest of ordered) {
+        const retry = timeouts().get(manifest.id);
+        if (retry === undefined || disabledPluginIds.has(manifest.id)) {
+          continue;
+        }
+        if (loadedList.some((entry) => entry.manifest.id === manifest.id)) {
+          continue;
+        }
+        const loaded = await loadOne(manifest, retry);
+        if (loaded !== null) {
+          results.push(loaded);
+        }
+      }
+      for (const [pluginId, timedOut] of currentTimeouts) {
+        if (failures.has(pluginId)) {
+          await timedOut.host.dispose().catch(() => undefined);
+          allTimedOutHosts.delete(timedOut.host);
+        }
+      }
+      currentTimeouts = null;
       return results;
     },
     load: async (manifests: readonly PluginManifest[], pluginId: string) => {
@@ -639,6 +789,10 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
         return unloaded;
       }),
     unloadAll: async (reason: string) => {
+      for (const host of allTimedOutHosts) {
+        await host.dispose().catch(() => undefined);
+      }
+      allTimedOutHosts.clear();
       const current = [...loadedList];
       for (const entry of current) {
         entry.unloadFailed = false;
@@ -658,6 +812,14 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       }
     },
     setDisabledPluginIds,
+    get startupFailures(): readonly PluginStatusFailure[] {
+      return [...failures.values()];
+    },
+    get status() {
+      return baseStatusRead();
+    },
+    statusService: baseStatusRead,
+    registerStatusProvider,
     resourceCounts: async (pluginId: string) => {
       const entry = loadedList.find((candidate) => candidate.manifest.id === pluginId);
       // 只有界面的插件没有后端，也就没有代管的资源可数。
