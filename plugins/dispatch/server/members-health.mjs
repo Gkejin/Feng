@@ -42,6 +42,15 @@ function earlierPendingResetAt(a, b, now) {
   return Math.min(left, right);
 }
 
+/** Antigravity 同一个命令行里跑着谷歌池和 Claude 池，登记成两个成员（antigravity 与 antigravity-claude）。
+ * 谷歌池用 agy 自己的默认模型，可能恰好是 Claude 模型：那样耗尽的是 Claude 池，得记到 antigravity-claude 名下，
+ * 不能因为派的是 antigravity 这一位就把整个 Antigravity（含谷歌池）一起挡掉。模型名认不出就照原成员记。 */
+function antigravityPoolMemberId(memberId, model) {
+  const id = str(memberId);
+  if (id !== 'antigravity') return id;
+  return str(model).toLowerCase().startsWith('claude') ? 'antigravity-claude' : id;
+}
+
 /** 当前实例的额度窗口；状态接口经 quotaView 读到它，插件关掉时清空。 */
 let activeQuotaStore = null;
 
@@ -182,9 +191,10 @@ export function createMembersHealth(shared) {
     syncMemberQuotaWindows();
   }
 
-  /** 一条额度失败：原文能认出重置时刻就记下那一档耗尽时刻，认不出只记耗尽。 */
+  /** 一条额度失败：原文能认出重置时刻就记下那一档耗尽时刻，认不出只记耗尽。
+   * 记在哪个成员编号下先过一遍池子判定：Antigravity 的 Claude 池耗尽记到 antigravity-claude，不牵连谷歌池。 */
   function recordQuotaFailure(failure, title) {
-    const memberId = str(failure?.['memberId']);
+    const memberId = antigravityPoolMemberId(str(failure?.['memberId']), str(failure?.['model']));
     if (memberId === '') return;
     const now = Date.now();
     const raw = [title, str(failure?.['message']), str(failure?.['body'])]
