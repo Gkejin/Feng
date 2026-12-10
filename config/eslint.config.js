@@ -7,6 +7,22 @@ import { resolve } from 'node:path';
 // 配置在 config/，仓库根在它上一层：tsconfigRootDir 要指根目录
 const ROOT = resolve(import.meta.dirname, '..');
 
+// 取状态的选择器里返回新的空数组、空对象：use 开头的取状态函数每次比到的都是新值，React 一直重画，
+// 报 #185 更新死循环（t1978 帮手小组时间线页脚）。React 自带的 useMemo、useState 这类不在此列。
+// 拦三种写法：箭头函数直接返回「x ?? []」「x || {}」、块里 return 这样的值、三元的一支是空字面量。
+// 看不到的：选择器先存进变量再传进去、useSyncExternalStore 的取值函数，这两种写时自己留意。
+const STATE_HOOK_CALL =
+  'CallExpression[callee.name=/^use(?!Memo$|Callback$|State$|Effect$|LayoutEffect$|Ref$|Reducer$|Id$|Transition$|DeferredValue$|Context$|ImperativeHandle$|InsertionEffect$)[A-Z]/]';
+const EMPTY_LITERAL =
+  ':matches(ArrayExpression[elements.length=0], ObjectExpression[properties.length=0])';
+const FRESH_EMPTY_MESSAGE =
+  '选择器每次返回新的空数组或空对象，React 会一直重画（#185）。在模块顶层放一个固定的空值常量（如 const NONE: readonly string[] = []）返回它，或者选择器只取原值、到组件里再补空值。';
+const freshEmptySelectors = [
+  `${STATE_HOOK_CALL} > ArrowFunctionExpression > LogicalExpression > ${EMPTY_LITERAL}.right`,
+  `${STATE_HOOK_CALL} > ArrowFunctionExpression > BlockStatement ReturnStatement > LogicalExpression > ${EMPTY_LITERAL}.right`,
+  `${STATE_HOOK_CALL} > ArrowFunctionExpression > ConditionalExpression > ${EMPTY_LITERAL}`,
+].map((selector) => ({ selector, message: FRESH_EMPTY_MESSAGE }));
+
 export default tseslint.config(
   {
     ignores: [
@@ -182,6 +198,8 @@ export default tseslint.config(
             };
           }),
         ),
+        // 同一个文件只认最后一份 no-restricted-syntax，取状态选择器那几条并进这里。
+        ...freshEmptySelectors,
       ],
       'no-restricted-imports': [
         'error',
@@ -231,6 +249,11 @@ export default tseslint.config(
   {
     files: ['apps/风/**/*.ts'],
     languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    // 插件的 client 已在上面那份里并进去了；外壳这边单独一份。
+    files: ['apps/ui/src/**/*.{ts,tsx}'],
+    rules: { 'no-restricted-syntax': ['error', ...freshEmptySelectors] },
   },
   {
     files: ['apps/ui/src/**/*.{ts,tsx}', 'plugins/*/client/ui/**/*.{ts,tsx}'],
