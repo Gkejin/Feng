@@ -4,6 +4,7 @@ import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/contracts';
+import { measureHint } from './reading/measure';
 import { messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
 import '../styles/settings-form.css';
@@ -566,7 +567,9 @@ export function SettingsFieldTemplate({
   const error = ui.fieldErrors.get(key);
   const startup = ui.focusedProblemKey === key ? ui.startupProblems.get(key) : undefined;
   const labelId = id + '-label';
-  const descriptionId = rawDescription ? id + '-desc' : undefined;
+  // 行宽那一项的说明跟着滑杆的数换算成字数，其余照声明。
+  const shownDescription = key === 'reading.maxWidth' ? measureHint(formData) : rawDescription;
+  const descriptionId = shownDescription ? id + '-desc' : undefined;
   return (
     <div
       className={
@@ -588,9 +591,9 @@ export function SettingsFieldTemplate({
             </span>
           ) : null}
         </label>
-        {rawDescription ? (
+        {shownDescription ? (
           <p className="settings-field-description" id={descriptionId}>
-            {rawDescription}
+            {shownDescription}
           </p>
         ) : null}
         {definition?.requiresRestart === true ? (

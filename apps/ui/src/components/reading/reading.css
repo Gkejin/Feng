@@ -11,7 +11,7 @@ body {
 
 /* 时间线正文：行宽、行高随档位走，段距按 1.5 × 行高。 */
 .reading-body {
-  max-width: min(var(--reading-measure), 40em, 100%);
+  max-width: min(var(--reading-measure), 100%);
   line-height: var(--leading-reading);
 }
 
@@ -23,7 +23,7 @@ body {
 .entry .entry-text,
 .entry .entry-text.is-plain {
   line-height: var(--leading-reading);
-  max-width: min(var(--reading-measure), 40em, 100%);
+  max-width: min(var(--reading-measure), 100%);
 }
 
 .entry.is-dim .entry-text {

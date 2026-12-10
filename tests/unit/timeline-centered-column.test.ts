@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import {
+  defaultMaxWidth,
+  measureHint,
+  readingMeasure,
+} from '../../apps/ui/src/components/reading/measure';
 
 // t1990：对话流在主区里居中限宽，表格和代码可以放宽，输入框同宽同中线。
 const css = readFileSync(
@@ -16,7 +21,7 @@ function block(selector: string): string {
 describe('对话流居中限宽', () => {
   it('整列宽跟阅读设置里的正文宽度走（和正文同一个算法）加名字槽 80', () => {
     expect(block('.col-center .flow > *')).toContain(
-      'max-width: calc(min(var(--reading-measure), 40em) + 80px)',
+      'max-width: calc(var(--reading-measure) + 80px)',
     );
   });
 
@@ -27,9 +32,7 @@ describe('对话流居中限宽', () => {
 
   it('输入框和消息流同宽同中线', () => {
     const rule = block('.col-center .composer');
-    expect(rule).toContain(
-      'max-width: calc(min(var(--reading-measure), 40em) + 80px + 2 * var(--space-8))',
-    );
+    expect(rule).toContain('max-width: calc(var(--reading-measure) + 80px + 2 * var(--space-8))');
     expect(rule).toContain('margin-inline: auto');
   });
 
@@ -52,5 +55,40 @@ describe('对话流居中限宽', () => {
     const start = Math.max(0, (flow - 80 - measure) / 2);
     const center = start + 80 + body / 2;
     expect(2 * Math.min(center, flow - center)).toBe(flow - 80);
+  });
+});
+
+// 行宽默认 680（每行最多约 45 字），去掉写死的 40em 上限，只认设置里的值；设置页说明跟着滑杆换算字数。
+describe('行宽只认设置里的值', () => {
+  const read = (file: string): string =>
+    readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+
+  it('默认 680，约 45 字', () => {
+    expect(defaultMaxWidth()).toBe(680);
+    expect(measureHint(undefined)).toBe('每行最多约 45 字，窗口窄时自动收窄');
+    expect(readingMeasure(undefined)).toBe(`${680 / 15}em`);
+    expect(read('apps/ui/src/styles/tokens.css')).toContain('--reading-measure: calc(680em / 15);');
+  });
+
+  it('滑杆拖到别的数，说明里的字数跟着变', () => {
+    expect(measureHint(480)).toBe('每行最多约 32 字，窗口窄时自动收窄');
+    expect(measureHint(800)).toBe('每行最多约 53 字，窗口窄时自动收窄');
+    expect(readingMeasure(600)).toBe('40em');
+  });
+
+  it('正文、消息列、输入框、提示条都不再写死 40em', () => {
+    for (const file of [
+      'apps/ui/src/components/reading/reading.css',
+      'apps/ui/src/components/inbox/activity.css',
+      'apps/ui/src/styles/workspace.css',
+    ]) {
+      expect(read(file), file).not.toMatch(/40em/u);
+    }
+  });
+
+  it('提示条和输入框同一个最大宽度', () => {
+    expect(read('apps/ui/src/styles/workspace.css')).toContain(
+      'max-width: min(calc(var(--reading-measure) + 80px + 2 * var(--space-8)), calc(100% - 32px));',
+    );
   });
 });

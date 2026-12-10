@@ -146,7 +146,7 @@ describe('坏值回退与快照', () => {
 
     const reset = settings.resetGroup('阅读');
     expect(reset).toContain('reading.maxWidth');
-    expect(settings.get('reading.maxWidth')).toBe(480);
+    expect(settings.get('reading.maxWidth')).toBe(680);
     expect(settings.get('notify.sound')).toBe(false);
     expect(settings.resetGroup('不存在的组')).toEqual([]);
   });

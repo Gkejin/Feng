@@ -1,5 +1,6 @@
 import type { SettingsView } from '@feng/contracts';
 import './reading.css';
+import { readingMeasure } from './measure';
 
 /** 阅读模式只保留根字号倍率一条放大路径；其余令牌按调研卡 4.1 落值。 */
 function apply(view: SettingsView): void {
@@ -17,10 +18,7 @@ function apply(view: SettingsView): void {
     '--reading-leading',
     String(typeof lineHeight === 'number' && lineHeight > 0 ? lineHeight / 100 : 1.7),
   );
-  root.style.setProperty(
-    '--reading-measure',
-    typeof maxWidth === 'number' && maxWidth > 0 ? maxWidth / 15 + 'em' : '32em',
-  );
+  root.style.setProperty('--reading-measure', readingMeasure(maxWidth));
   root.style.setProperty(
     '--reading-focus',
     typeof focus === 'string' && focus !== 'off' ? focus : '0',

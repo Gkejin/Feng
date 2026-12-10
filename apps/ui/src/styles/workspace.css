@@ -810,9 +810,10 @@
   pointer-events: auto;
 }
 
-/* 栈贴着输入框区时宽度跟中栏走（左边、宽度、离窗底由 NoticeStack 量出来写在行内样式上），每条不超过中栏宽减 32。 */
+/* 栈贴着输入框区时宽度跟中栏走（左边、宽度、离窗底由 NoticeStack 量出来写在行内样式上）；
+   每条和输入框同一个最大宽度（见 activity.css 的 .col-center .composer）、同一条中线，不超过中栏宽减 32。 */
 .notice-stack[data-anchor='composer'] > .app-notice {
-  max-width: min(480px, calc(100% - 32px));
+  max-width: min(calc(var(--reading-measure) + 80px + 2 * var(--space-8)), calc(100% - 32px));
 }
 
 /*

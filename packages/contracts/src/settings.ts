@@ -189,7 +189,8 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     key: 'reading.maxWidth',
     group: '阅读',
     kind: 'number',
-    defaultValue: 480,
+    // 680 ÷ 15 ≈ 每行最多 45 字；窗口窄时正文跟着中栏收窄。
+    defaultValue: 680,
     min: 320,
     max: 800,
     aliases: ['行宽', '行长', '每行字数', '正文宽度'],

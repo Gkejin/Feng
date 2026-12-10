@@ -406,10 +406,10 @@
 
 /*
  * 对话流在主区里居中限宽（t1990，design-manual 场景/10「对话流在主区里居中限宽，表格和代码可以放宽」）：
- * 正文栏宽度跟阅读设置里的「正文最大宽度」走（和 reading.css 里 .entry-text 同一个算法，最宽 40em），
+ * 正文栏宽度跟阅读设置里的「行宽」走（和 reading.css 里 .entry-text 同一个算法，只认设置里的值，不另设上限），
  * 加左边名字槽 64 和间距 16 成一整列，在中栏里水平居中；输入框和消息流同宽、同一条中线；
  * 窗口变宽时两侧留白一起变。窄窗（中栏比整列窄）排法和原来一样。
- * 整列宽 = min(阅读宽度, 40em) + 80；令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
+ * 整列宽 = 阅读宽度 + 80；令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
  */
 .col-center .flow {
   container-type: inline-size;
@@ -420,14 +420,14 @@
 }
 
 .col-center .flow > * {
-  max-width: calc(min(var(--reading-measure), 40em) + 80px);
+  max-width: calc(var(--reading-measure) + 80px);
   margin-inline: auto;
 }
 
 .col-center .composer {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(min(var(--reading-measure), 40em) + 80px + 2 * var(--space-8));
+  max-width: calc(var(--reading-measure) + 80px + 2 * var(--space-8));
   margin-inline: auto;
 }
 

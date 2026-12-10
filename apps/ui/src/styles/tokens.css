@@ -34,7 +34,8 @@
   --text-root: 100%;
   --reading-scale: 1;
   --reading-leading: 1.7;
-  --reading-measure: 32em;
+  /* 默认行宽 680 像素 ÷ 15 ≈ 每行最多 45 字；阅读设置里改了由 reading.ts 覆盖。 */
+  --reading-measure: calc(680em / 15);
   --reading-focus: 0;
   --leading-reading: var(--reading-leading);
   --text-reading: calc(var(--text-root) * var(--reading-scale));
