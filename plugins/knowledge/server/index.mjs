@@ -23,7 +23,6 @@ import { redact } from '@feng/redact';
 import {
   scanKnowledgeGraph,
   refreshKnowledgeGraph,
-  knowledgeFilterFields,
   recommendRelatedNotes,
   knowledgePassages,
   searchPassages,
@@ -66,6 +65,8 @@ const KNOWLEDGE_INDEX_STALE_MS = 5 * 60_000;
 const KNOWLEDGE_LITERAL_WAIT_MS = 15_000;
 /** 取对话模型（含管家密钥服务解密钥）一步最多等这么久。 */
 const KNOWLEDGE_CHAT_TARGET_WAIT_MS = 5_000;
+/** 扫描图一步最多等这么久。 */
+const KNOWLEDGE_GRAPH_WAIT_MS = 10_000;
 /** 一轮仓库位置推断的总时限：任务视图、逐个候选目录、写日志全算在里面，到点就当这轮推不出来。 */
 const KNOWLEDGE_REPO_INFER_TIMEOUT_MS = 5_000;
 /** 整次搜索的封顶时长：每一步的时限按剩余预算收紧，预算用完就不再等。 */
@@ -301,6 +302,14 @@ export default function apply(ctx, resources) {
       : KNOWLEDGE_CHAT_TARGET_WAIT_MS;
   }
 
+  /** 注入或默认的扫描图等待上限；0 表示跳过这一步。 */
+  function graphWaitMs() {
+    const injected = resources?.graphWaitMs;
+    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+      ? injected
+      : KNOWLEDGE_GRAPH_WAIT_MS;
+  }
+
   /** 注入或默认的整次搜索封顶时长。 */
   function searchBudgetMs() {
     const injected = resources?.searchBudgetMs;
@@ -381,10 +390,8 @@ export default function apply(ctx, resources) {
           rename: vectorFs.rename,
         });
 
-  /** 扫描图缓存：同一份目录 30 秒内只扫一次；只给浏览和相关笔记用，搜索一律不等它。 */
+  /** 扫描图缓存：同一份目录 30 秒内只扫一次。 */
   let graphCache = null;
-  /** 在途的后台扫图：同一份目录只跑一份，搜索拿现成图，不排队。 */
-  let graphRefreshInFlight = null;
   /** MCP 那张跨范围扫描图缓存：以前每搜一次都全量扫一遍所有范围，连着搜就白扫几十秒。 */
   let mcpGraphCache = null;
   /** 同一张扫描图只算一次段落摘要，供按意思找建索引用。 */
@@ -396,53 +403,7 @@ export default function apply(ctx, resources) {
     return adaptFs(openFs({ readonlyAllow: [directory] }));
   }
 
-  /**
-   * 拿扫描图：TTL 内直接给；过期或首次就启动后台增量刷新，调用方不等。
-   * wait=true 只给浏览、相关笔记这些真需要图的入口用；搜索一律走默认（不等）。
-   */
-  async function getKnowledgeGraph(directory, wait = false) {
-    const normalized = resolve(directory);
-    const fresh =
-      !disposed &&
-      graphCache !== null &&
-      graphCache.directory === normalized &&
-      Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS;
-    if (fresh) return graphCache.graph;
-    const previous =
-      graphCache !== null && graphCache.directory === normalized ? graphCache.graph : null;
-    if (!disposed && previous !== null && graphRefreshInFlight === null) {
-      const running = refreshKnowledgeGraph(directory, previous, knowledgeFsFor(directory))
-        .then((graph) => {
-          if (!disposed) graphCache = { directory: normalized, graph, at: Date.now() };
-          return graph;
-        })
-        .catch(() => previous)
-        .finally(() => {
-          graphRefreshInFlight = null;
-        });
-      graphRefreshInFlight = running;
-    } else if (!disposed && previous === null && graphRefreshInFlight === null) {
-      const running = scanKnowledgeGraph(directory, knowledgeFsFor(directory))
-        .then((graph) => {
-          if (!disposed) graphCache = { directory: normalized, graph, at: Date.now() };
-          return graph;
-        })
-        .catch(() => ({ nodes: [], links: [], skipped: { count: 0, reasons: [] } }))
-        .finally(() => {
-          graphRefreshInFlight = null;
-        });
-      graphRefreshInFlight = running;
-    }
-    if (wait && graphRefreshInFlight !== null) {
-      const graph = await graphRefreshInFlight;
-      return graph;
-    }
-    // 搜索不等待：有旧图先用旧图，没有就返回空图，后台扫完下次自然有。
-    return previous ?? { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
-  }
-
-  /** 搜索专用：只认现成缓存，绝不启动扫描，也不等待。 */
-  function graphIfReady(directory) {
+  async function getKnowledgeGraph(directory) {
     const normalized = resolve(directory);
     if (
       !disposed &&
@@ -452,12 +413,17 @@ export default function apply(ctx, resources) {
     ) {
       return graphCache.graph;
     }
-    return null;
-  }
-
-  /** 搜索碰到需要图的场景：后台预热一份，本次只用现成图（没有就空），立即返回。 */
-  function primeGraphInBackground(directory) {
-    void getKnowledgeGraph(directory);
+    // 同一份目录 TTL 一过：按文件修改时间和大小只重扫变了的，没变的复用旧节点，不整图重读。
+    const previous =
+      graphCache !== null && graphCache.directory === normalized ? graphCache.graph : null;
+    const graph =
+      previous !== null
+        ? await refreshKnowledgeGraph(directory, previous, knowledgeFsFor(directory))
+        : await scanKnowledgeGraph(directory, knowledgeFsFor(directory));
+    if (!disposed) {
+      graphCache = { directory: normalized, graph, at: Date.now() };
+    }
+    return graph;
   }
 
   /** 当前在途的向量索引任务；只查状态时不触发构建，直接看它。 */
@@ -694,8 +660,6 @@ export default function apply(ctx, resources) {
   let repoRootInferred = '';
   // 一轮搜索里推不出来就别重复探目录（一次搜索会多处调 repoRootOf）；下一轮 findPassages 重置后再推。
   let repoRootInferFailedThisSearch = false;
-  // 超时那轮不丢：后台接着推完照样记下；同时只跑一份推断，不在每次搜索里重复排队。
-  let repoRootInferBackground = null;
 
   /**
    * 推断每一步的成败写进风数据文件夹下的 知识日志/仓库推断.jsonl，
@@ -811,71 +775,22 @@ export default function apply(ctx, resources) {
     })();
     return withDeadline('仓库位置推断', 本轮, 时限).then(async (result) => {
       if (isDeadline(result) || result === null || result === '') {
-        if (isDeadline(result)) {
-          // 外层总时限抢先到时，内层「读任务视图」那行可能还没落盘，这里补一笔。
-          记仓库推断('读任务视图', false, `超时 ${result.waitedMs}ms，本轮不推`);
-          // 超时那轮不丢：后台用宽裕时限接着推完，推出就写盘；同时只跑一份。
-          记仓库推断('推断结束', false, `整体超时 ${result.waitedMs}ms，后台接着推`);
-          if (repoRootInferBackground === null) {
-            repoRootInferBackground = (async () => {
-              const found = await inferRepoRootUnbounded();
-              if (found !== '') {
-                repoRootInferred = found;
-                repoRootInferSettled = true;
-                await rememberRepoRoot(found);
-                记仓库推断('后台补推', true, `推出 ${found}`);
-              } else {
-                记仓库推断('后台补推', false, '后台也没推出，下次搜索再推');
-              }
-              return found;
-            })()
-              .catch(() => '')
-              .finally(() => {
-                repoRootInferBackground = null;
-              });
-          }
-        } else {
-          // 候选目录都不存在（没超时）：不后台重探，照旧下一轮搜索再推。
+        if (!isDeadline(result)) {
+          // 日志队列也占预算：排队没完就当本轮推不出，不让它把搜索拖到管道超时。
           记仓库推断('推断结束', false, '本轮没推出仓库位置，下次搜索再推');
+        } else {
+          记仓库推断('推断结束', false, `整体超时 ${result.waitedMs}ms，下次搜索再推`);
         }
+        await withDeadline('推断日志收尾', 仓库推断日志队列, 200);
         repoRootInferFailedThisSearch = true;
         return '';
       }
+      await withDeadline('推断日志收尾', 仓库推断日志队列, 200);
       repoRootInferred = result;
       repoRootInferSettled = true;
       记仓库推断('推断结束', true, `推出 ${result}`);
       return result;
     });
-  }
-
-  /**
-   * 后台补推：超时那轮丢掉的结果在这里重来，不限 5 秒；取任务中心视图、探目录都等到底。
-   * 只跑一份（repoRootInferBackground 守住），推出就写设置，下次启动核对目录和 docs/代码结构 直接用。
-   */
-  async function inferRepoRootUnbounded() {
-    let center;
-    try {
-      const reflect = ctx?.['reflect'];
-      center =
-        isRecord(reflect) && typeof reflect['get'] === 'function'
-          ? reflect['get'](CENTER_SERVICE)
-          : ctx?.[CENTER_SERVICE];
-    } catch {
-      center = null;
-    }
-    const view = isRecord(center) && typeof center.view === 'function' ? await center.view() : null;
-    const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
-    const counts = new Map();
-    for (const task of tasks) {
-      const repoPath =
-        isRecord(task) && typeof task['repoPath'] === 'string' ? task['repoPath'].trim() : '';
-      if (repoPath === '') continue;
-      counts.set(repoPath, (counts.get(repoPath) ?? 0) + 1);
-    }
-    for (const [repoPath] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
-      if (await hasCodeDocs(repoPath)) return repoPath;
-    }
-    return '';
   }
 
   /** 把补出来的仓库位置写进设置，设置页里看得见、改得了；写不进去不影响这次收索引。 */
@@ -952,51 +867,17 @@ export default function apply(ctx, resources) {
     return text === '' ? [String(row['标题'] ?? '')] : text.split(' > ');
   }
 
-  /**
-   * 把 MCP 的筛选字段换成 sqlite 索引的筛选条件。
-   * dir 不交给 SQLite：库里的「相对目录」相对每个索引范围根（docs/代码结构 范围下只记「插件」），
-   * 而用户给的 dir 相对顶层锚点（docs/代码结构、记忆仓库根），交给库里筛会整批落空；
-   * 目录筛选在 indexedPassages 里按绝对路径前缀做，这里只送标题路径和标签。
-   */
+  /** 把 MCP 的筛选字段换成 sqlite 索引的筛选条件；标签数组库里只存一个，取第一个。 */
   function sqlFiltersOf(filters) {
     const fields =
       filters !== null && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
     const sql = {};
+    if (typeof fields.dir === 'string' && fields.dir !== '') sql.目录前缀 = fields.dir;
     if (typeof fields.heading === 'string' && fields.heading !== '')
       sql.标题关键词 = fields.heading;
     if (Array.isArray(fields.tags) && typeof fields.tags[0] === 'string' && fields.tags[0] !== '')
       sql.标签名 = fields.tags[0];
     return Object.keys(sql).length === 0 ? {} : { 筛选: sql };
-  }
-
-  /** 用户口径 dir 的锚点：各范围根，外加不在范围里的父目录（docs/代码结构 的父是仓库根）。长的先试。 */
-  function dirAnchorsOf(rootList) {
-    const set = new Set();
-    for (const root of rootList) {
-      if (typeof root !== 'string' || root === '') continue;
-      const abs = resolve(root);
-      set.add(abs);
-      const parent = dirname(abs);
-      if (
-        parent !== abs &&
-        !rootList.some((item) => typeof item === 'string' && resolve(item) === parent)
-      ) {
-        set.add(parent);
-      }
-    }
-    return [...set].sort((a, b) => b.length - a.length);
-  }
-
-  /** 一段命中相对顶层锚点的目录（用户 dir 的口径），不在任何范围里回空串。 */
-  function userDirOf(anchors, path) {
-    for (const anchor of anchors) {
-      const rel = relative(anchor, path);
-      if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) continue;
-      const portablePath = rel.split(sep).join('/');
-      const slash = portablePath.lastIndexOf('/');
-      return slash < 0 ? '' : portablePath.slice(0, slash);
-    }
-    return '';
   }
 
   /**
@@ -1023,19 +904,16 @@ export default function apply(ctx, resources) {
         import('../../../apps/知识库/src/嵌入.ts'),
       ]);
       opened = sqlite.打开索引数据库(knowledgeIndexFile);
-      // 带 dir 时不把前缀下推给 SQLite（口径不同会全空），改取足候选，在插件侧按绝对路径筛。
-      const hasDir = typeof filters?.dir === 'string' && filters.dir !== '';
       const hits = await embedded.搜索混合(opened.db, {
         查询词: question,
         嵌入函数: undefined,
-        上限: hasDir ? Math.max(limit, 500) : limit,
+        上限: limit,
         ...sqlFiltersOf(filters),
       });
       const { directory, roots } = await knowledgeScope();
       const 范围根 = [
         ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
       ];
-      const 锚点 = dirAnchorsOf(范围根);
       const 候选 = [];
       for (const hit of hits) {
         const path = String(hit['文件路径'] ?? '');
@@ -1064,7 +942,7 @@ export default function apply(ctx, resources) {
           path: item.path,
           title: String(hit['标题'] ?? ''),
           heading: String(hit['标题'] ?? ''),
-          dir: hasDir ? userDirOf(锚点, item.path) : dirOfPath(item.root, item.path),
+          dir: dirOfPath(item.root, item.path),
           titlePath: titlePathOf(hit),
           tags: Array.isArray(hit['标签列表']) ? hit['标签列表'] : [],
           startLine: Number(hit['起始行'] ?? 0),
@@ -1074,9 +952,7 @@ export default function apply(ctx, resources) {
           score: Number(hit['分值'] ?? 0),
         });
       });
-      // 标题路径、标签在 SQL 里筛过；dir 用用户口径在这里筛，标签多值时逐项验。
-      const kept = filterKnowledgePassagesFromSearch(passages, filters);
-      return kept.slice(0, limit);
+      return passages.slice(0, limit);
     } catch {
       return null;
     } finally {
@@ -1084,30 +960,34 @@ export default function apply(ctx, resources) {
     }
   }
 
-  /** 索引命中走和扫图同一套筛选口径：dir/heading/tags 都在插件侧做，和 SQL 兜底互为补充。 */
-  function filterKnowledgePassagesFromSearch(passages, filters) {
-    const fields = knowledgeFilterFields(filters);
-    if (Object.keys(fields).length === 0) return passages;
-    return passages.filter((passage) => {
-      if (fields.dir !== undefined) {
-        const dir = String(passage.dir ?? '')
-          .split('\\')
-          .join('/')
-          .replace(/^\.\//u, '');
-        if (dir !== fields.dir && !dir.startsWith(fields.dir + '/')) return false;
+  /** 读原文要在所有配置范围里找节点：把各范围的扫描图并起来，同一路径只留一份。 */
+  async function mcpGraph(directory) {
+    if (
+      !disposed &&
+      mcpGraphCache !== null &&
+      mcpGraphCache.directory === directory &&
+      Date.now() - mcpGraphCache.at < KNOWLEDGE_GRAPH_TTL_MS
+    ) {
+      return mcpGraphCache.graph;
+    }
+    const { roots } = await knowledgeScope();
+    const scanRoots = [
+      ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
+    ];
+    const scoped = adaptFs(openFs({ readonlyAllow: scanRoots }));
+    const graphs = await Promise.all(scanRoots.map((root) => scanKnowledgeGraph(root, scoped)));
+    const nodes = [];
+    const seen = new Set();
+    graphs.forEach((graph, index) => {
+      for (const node of graph.nodes) {
+        if (seen.has(node.path)) continue;
+        seen.add(node.path);
+        nodes.push({ ...node, id: `${index}:${node.id}` });
       }
-      if (fields.heading !== undefined) {
-        const titlePath = Array.isArray(passage.titlePath)
-          ? passage.titlePath.join(' > ')
-          : String(passage.heading ?? '');
-        if (!titlePath.includes(fields.heading)) return false;
-      }
-      if (fields.tags !== undefined) {
-        const tags = Array.isArray(passage.tags) ? passage.tags : [];
-        if (!fields.tags.every((tag) => tags.includes(tag))) return false;
-      }
-      return true;
     });
+    const graph = { nodes, links: [] };
+    if (!disposed) mcpGraphCache = { directory, at: Date.now(), graph };
+    return graph;
   }
 
   /** 只想给回包补一句「有几篇没进搜索」时用：有现成缓存就拿，绝不为了一句话现扫整张图。 */
@@ -1272,16 +1152,19 @@ export default function apply(ctx, resources) {
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
     if (!semanticOn) {
       if (passages.length === 0) {
-        // 搜索绝不等待扫描图：有现成缓存就用，没有就后台预热，本次按空结果回。
-        const ready = graphIfReady(directory);
-        if (ready !== null) {
+        const graphWait = await withDeadline(
+          '扫描图',
+          getKnowledgeGraph(directory),
+          budgetOf(graphWaitMs()),
+        );
+        if (isDeadline(graphWait)) {
+          noteTimeout('扫描图', graphWait.waitedMs);
+        } else {
           passages = searchPassages(question, {
-            graph: ready,
+            graph: graphWait,
             limit: 20,
             ...(filters ?? {}),
           }).slice(0, wanted);
-        } else {
-          primeGraphInBackground(directory);
         }
       }
       return {
@@ -1293,17 +1176,25 @@ export default function apply(ctx, resources) {
         ...(noteOf() === '' ? {} : { note: noteOf() }),
       };
     }
-    // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，语义那路也只读现成图。
-    // 扫描图只在后台增量更新，本次搜索不等它；没缓存时语义这路记 failed，字面照回。
-    let graph = graphIfReady(directory);
-    if (graph === null) primeGraphInBackground(directory);
+    // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，状态照语义那一路。
+    const graphWait = await withDeadline(
+      '扫描图',
+      getKnowledgeGraph(directory),
+      budgetOf(graphWaitMs()),
+    );
+    let graph = null;
+    if (isDeadline(graphWait)) {
+      noteTimeout('扫描图', graphWait.waitedMs);
+    } else {
+      graph = graphWait;
+    }
     const keyword =
       graph === null ? [] : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
     const base =
       passages.length > 0 ? passages : indexed !== null && indexed.length > 0 ? indexed : keyword;
     const semantic =
       graph === null
-        ? { passages: [], status: { state: 'failed', reason: '扫描图还在后台更新，按字面结果' } }
+        ? { passages: [], status: { state: 'failed', reason: '扫描图超时，按字面结果' } }
         : await semanticPassages(question, graph, values);
     const merged = mergeByRank(
       [base, semantic.passages],
@@ -1354,7 +1245,7 @@ export default function apply(ctx, resources) {
         typeof options.directory === 'string' && options.directory !== ''
           ? options.directory
           : textOf(values, 'knowledge.directory');
-      const graph = await getKnowledgeGraph(directory, true);
+      const graph = await getKnowledgeGraph(directory);
       return recommendRelatedNotes(path, {
         directory,
         graph,
@@ -1365,8 +1256,7 @@ export default function apply(ctx, resources) {
   }
 
   async function graph(directory) {
-    // 浏览整张图走后台增量：有缓存直接给，没有就等在途那次（后台只跑一份）。
-    return tracked(() => getKnowledgeGraph(directory, true));
+    return tracked(() => getKnowledgeGraph(directory));
   }
 
   /** 搜图与设计稿：分析器由调用方注入，插件不碰 Electron 原生图片能力。 */
@@ -1454,14 +1344,10 @@ export default function apply(ctx, resources) {
         return typeof value === 'string' && isAbsolute(value) ? value : null;
       },
       graph: async (directory) => {
-        // 带筛选的搜索在这里仍会要图：只给现成缓存，没有就后台预热、本次回 null。
-        // 扫描图只在后台增量更新，任何搜索（含带 dir/heading/tags 的 MCP 搜索）都不等它。
         const started = Date.now();
-        const ready = mcpGraphIfCached(directory);
+        const graph = await mcpGraph(directory);
         graphMs += Date.now() - started;
-        if (ready !== null) return ready;
-        primeGraphInBackground(directory);
-        return null;
+        return graph;
       },
       graphIfCached: mcpGraphIfCached,
       search: async (directory, question, limit, filters, options) => {

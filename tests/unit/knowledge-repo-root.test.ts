@@ -254,43 +254,6 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
     }
   });
 
-  it('超时那轮后台接着推完照样写进设置，下次启动按存盘位置直接用', async () => {
-    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
-    const 仓库 = 造仓库(临时目录(), '风源码');
-    let 放行 = false;
-    const { 服务, patches, 停止 } = await 造插件({
-      repoRoot: '',
-      values: {},
-      view: () =>
-        new Promise((resolve) => {
-          const 等 = () => (放行 ? resolve({ tasks: [{ repoPath: 仓库 }] }) : setTimeout(等, 20));
-          等();
-        }),
-      repoInferTimeoutMs: 60,
-      限制范围: true,
-    });
-    try {
-      const 起 = Date.now();
-      const 第一次 = await 服务.mcp({
-        type: 'knowledge',
-        op: 'search',
-        question: 'watchAlert',
-        dir: 'docs/代码结构',
-        limit: 5,
-      });
-      expect(Date.now() - 起).toBeLessThan(1_000);
-      expect(Array.isArray(第一次.passages)).toBe(true);
-      // 前台超时没写盘；放行后后台补推落地。
-      放行 = true;
-      for (let i = 0; i < 100 && patches.length === 0; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-      expect(patches).toContainEqual({ 'knowledge.repoRoot': 仓库 });
-    } finally {
-      停止();
-    }
-  });
-
   it('同一 repoPath 一轮只探一次目录；补不出来时下一轮搜索会再推一次', async () => {
     process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
     const 别处 = join(临时目录(), '别的项目');

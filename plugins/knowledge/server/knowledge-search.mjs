@@ -227,55 +227,7 @@ async function buildLinks(nodes, root, io) {
 }
 
 /** 只读扫描 Markdown；节点 id 是相对目录的路径，path 是校验后的真实绝对路径。 */
-/** 后台增量图缓存：按 dependencies 对象挂，回放/长驻插件复用同一份，单次调用自造 fs 的测试互不干扰。 */
-const graphScanCache = new WeakMap();
-/** 扫图缓存寿命：同一份目录 30 秒内只扫一次，之后后台按修改时间和大小增量更新。 */
-const GRAPH_SCAN_TTL_MS = 30_000;
-
-/**
- * 后台增量刷新：不重写调用方手里的图，只把新图写回缓存；在途只跑一份。
- * 读失败、卸载都按旧图兜底，绝不让后台任务变成未处理拒绝。
- */
-function refreshGraphInBackground(cache, directory, dependencies, previous) {
-  if (cache.inFlight !== null) return cache.inFlight;
-  const running = refreshKnowledgeGraph(directory, previous, dependencies)
-    .then((graph) => {
-      cache.graph = graph;
-      cache.at = Date.now();
-      return graph;
-    })
-    .catch(() => cache.graph)
-    .finally(() => {
-      cache.inFlight = null;
-    });
-  cache.inFlight = running;
-  return running;
-}
-
 export async function scanKnowledgeGraph(directory, dependencies = {}) {
-  // 长驻调用方（回放脚本、插件）传同一份 fs 能力连扫多句：30 秒内直接复用，
-  // TTL 一过把旧图交回、后台只重读改过的文件；首次没有旧图才同步扫一遍。
-  if (dependencies !== null && typeof dependencies === 'object') {
-    let cache = graphScanCache.get(dependencies);
-    cache ??= new Map();
-    graphScanCache.set(dependencies, cache);
-    const key = resolve(directory);
-    const entry = cache.get(key);
-    if (entry !== undefined) {
-      if (Date.now() - entry.at < GRAPH_SCAN_TTL_MS) return entry.graph;
-      if (entry.inFlight === null)
-        refreshGraphInBackground(entry, directory, dependencies, entry.graph);
-      return entry.graph;
-    }
-    const graph = await scanGraphOnce(directory, dependencies);
-    cache.set(key, { graph, at: Date.now(), inFlight: null });
-    return graph;
-  }
-  return scanGraphOnce(directory, dependencies);
-}
-
-/** 真扫一遍的实现，保留原样供一次性调用和缓存未命中时用。 */
-async function scanGraphOnce(directory, dependencies) {
   const readdir = dependencies.readdir ?? missingFs('readdir');
   const readFile = dependencies.readFile ?? missingFs('readFile');
   const realpath = dependencies.realpath ?? missingFs('realpath');
@@ -635,10 +587,7 @@ function splitLongPassage(node, raw, meta) {
 }
 /** 段落筛选要用的笔记元信息；手搭的扫描图没带新字段时也能从 id 和原文补出来。 */
 function nodeMeta(node) {
-  // 多根合图时（本插件的 mcpGraph、回放脚本）会在 id 前加 "0:" 这样的序号前缀；
-  // 目录筛选按相对路径算，带前缀会把 dir 错算成 "0:项目/风/方案"，这里先剥掉。
-  const rawId = typeof node.id === 'string' ? node.id : basename(String(node.path ?? ''));
-  const id = portable(rawId).replace(/^\d+:/u, '');
+  const id = portable(typeof node.id === 'string' ? node.id : basename(String(node.path ?? '')));
   const parent = portable(dirname(id));
   const title = typeof node.title === 'string' ? node.title : '';
   return {
