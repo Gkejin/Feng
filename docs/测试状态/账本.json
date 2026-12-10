@@ -463,15 +463,17 @@
     },
     "tests/e2e/s34-member-registry.spec.ts": {
       "result": "过",
-      "fingerprint": "8d327d06922f58b1",
-      "at": "2026-12-10T02:32:37.684Z",
-      "commit": "efb77ad6c23f"
+      "ownFingerprint": "6af072b02b816882",
+      "coreFingerprint": "8d75e057f2741514",
+      "at": "2026-12-10T06:38:14.058Z",
+      "commit": "6407e4699019"
     },
     "tests/e2e/s34a6-shots.spec.ts": {
       "result": "过",
-      "fingerprint": "1b1aaf923127bb45",
-      "at": "2026-12-09T21:11:25.409Z",
-      "commit": "bd7e36d787d1"
+      "ownFingerprint": "83cd99fe61225c8c",
+      "coreFingerprint": "8d75e057f2741514",
+      "at": "2026-12-10T06:40:02.052Z",
+      "commit": "6407e4699019"
     },
     "tests/e2e/s34b2-duty.spec.ts": {
       "result": "过",

@@ -26,7 +26,7 @@ const FIXED_ROWS: readonly PluginDepEntry[] = [
     pluginId: 'health',
     title: '体检',
     requires: [],
-    summary: '一键查各成员装没装、登没登录、能不能用，告诉你怎么修。',
+    summary: '一键查各成员的命令行装没装、登没登录、能不能用，告诉你怎么修。',
   },
   {
     pluginId: 'settings',

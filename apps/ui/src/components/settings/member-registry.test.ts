@@ -4,6 +4,7 @@ import {
   dispatchSaveFailureMessage,
   dutyOn,
   healthRowOf,
+  installName,
   installedState,
   memberDescription,
   REGISTRY_MEMBERS,
@@ -81,6 +82,16 @@ describe('派活配置写入失败话术', () => {
 });
 
 describe('成员注册表视图', () => {
+  it('讲装没装时写命令行全称，认人用的名字不变', () => {
+    expect(REGISTRY_MEMBERS.map(installName)).toEqual([
+      'Claude Code',
+      'Codex 命令行（codex）',
+      'Antigravity 命令行（agy）',
+      '风',
+      'Marvis',
+    ]);
+  });
+
   it('固定两层顺序且没有 Haiku', () => {
     expect(REGISTRY_MEMBERS.map((member) => [member.tier, member.name])).toEqual([
       ['主力层', 'Claude Code'],
@@ -99,7 +110,7 @@ describe('成员注册表视图', () => {
     const member = REGISTRY_MEMBERS[0]!;
     const row = healthRowOf(report('claude', '有问题'), member);
     expect(installedState(row)).toBe(false);
-    expect(memberDescription(member, row)).toBe('这台电脑上还没装，装完就能一起干活');
+    expect(memberDescription(member, row)).toBe('这台电脑上还没装 Claude Code，装完就能一起干活');
   });
 
   it('Antigravity 和别的主力一样：装了能干活，没装提示去装', () => {
@@ -109,7 +120,7 @@ describe('成员注册表视图', () => {
     ).toBe(antigravity.duty + '；现在能干活');
     expect(
       memberDescription(antigravity, healthRowOf(report('antigravity', '有问题'), antigravity)),
-    ).toBe('这台电脑上还没装，装完就能一起干活');
+    ).toBe('这台电脑上还没装 Antigravity 命令行（agy），装完就能一起干活');
   });
 
   it('没登录时保留职责并说明派不了活', () => {

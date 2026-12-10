@@ -266,7 +266,7 @@ test('S34a6 截图：有成员没装', async () => {
   test.setTimeout(180_000);
   await captureState('有成员没装', healthReport(['Codex']), async (page) => {
     const codex = page.locator('[data-member="codex"]');
-    await expect(codex).toContainText('这台电脑上还没装，装完就能一起干活');
+    await expect(codex).toContainText('这台电脑上还没装 Codex 命令行（codex），装完就能一起干活');
     await expect(codex.getByRole('button', { name: '看怎么装' })).toBeVisible();
     await expect(codex.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(codex).not.toContainText('在岗');

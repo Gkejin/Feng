@@ -8,6 +8,24 @@ export interface RegistryMember {
   readonly tier: '主力层' | '辅助蜂群';
   readonly duty: string;
   readonly color: string;
+  /**
+   * 讲装没装、登没登录时用的全称：成员实际是命令行版，只写「Codex」会被当成桌面版。
+   * name 拿去和派活配置认人，不改；只有这几处说明用全称。没写就用 name。
+   */
+  readonly cliName?: string;
+  /** 命令行的命令名，讲安装时带上，如「Antigravity 命令行（agy）」。 */
+  readonly command?: string;
+}
+
+/** 讲登没登录时的名字：「去登录 Codex 命令行」。 */
+export function loginName(member: { readonly name: string; readonly cliName?: string }): string {
+  return member.cliName ?? member.name;
+}
+
+/** 讲装没装时的全称，带命令名：「Codex 命令行（codex）」；Claude Code 这类本来就是命令行名的照写。 */
+export function installName(member: Pick<RegistryMember, 'name' | 'cliName' | 'command'>): string {
+  const name = member.cliName ?? member.name;
+  return member.command === undefined ? name : `${name}（${member.command}）`;
 }
 
 /** 分组在界面上的叫法：内部值沿用旧名（存在派活配置里），给人看的用大白话（挑刺 2026-12-01 第 4 条）。 */
@@ -30,6 +48,8 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
   {
     id: 'codex',
     name: 'Codex',
+    cliName: 'Codex 命令行',
+    command: 'codex',
     seal: 'C',
     role: '',
     tier: '主力层',
@@ -39,6 +59,8 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
   {
     id: 'antigravity',
     name: 'Antigravity',
+    cliName: 'Antigravity 命令行',
+    command: 'agy',
     seal: 'A',
     role: '',
     tier: '主力层',
@@ -93,7 +115,9 @@ export function memberDescription(
       ? '正在查能不能干活…'
       : '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次';
   }
-  if (installedState(row) === false) return '这台电脑上还没装，装完就能一起干活';
+  if (installedState(row) === false) {
+    return `这台电脑上还没装 ${installName(member)}，装完就能一起干活`;
+  }
   const login = row.checks.find((check) => check.name === 'login');
   if (login?.status === '有问题') return member.duty + '；没登录时派不了活';
   if (login?.status === '查不了' && !NO_LOGIN.test(login.detail)) {

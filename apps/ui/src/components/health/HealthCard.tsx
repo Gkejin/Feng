@@ -24,6 +24,9 @@ const LEVEL_TEXT: Readonly<Record<HealthLevel, string>> = {
   optional: '可选',
 };
 
+/** 这几位成员实际查的是命令行版，「装没装」写成「命令行装没装」，免得被当成桌面版；git、Marvis 这类照旧。 */
+const CLI_MEMBERS: ReadonlySet<string> = new Set(['claude', 'codex', 'antigravity']);
+
 const CHECK_TEXT: Readonly<Record<string, string>> = {
   installed: '装没装',
   version: '版本',
@@ -46,7 +49,14 @@ function rawText(state: HealthUiState): string {
     lines.push(row.label + '（' + LEVEL_TEXT[row.level] + '）：' + row.status + '。' + row.line);
     for (const check of row.checks) {
       lines.push(
-        '  ' + (CHECK_TEXT[check.name] ?? '这一项') + '：' + check.status + '，' + check.detail,
+        '  ' +
+          (check.name === 'installed' && CLI_MEMBERS.has(row.id)
+            ? '命令行装没装'
+            : (CHECK_TEXT[check.name] ?? '这一项')) +
+          '：' +
+          check.status +
+          '，' +
+          check.detail,
       );
     }
   }

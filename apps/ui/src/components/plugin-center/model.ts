@@ -164,7 +164,7 @@ export const MEMBER_PLUGIN_MEMBERS: Readonly<Record<string, readonly string[]>> 
   'member-codex': ['codex'],
   'member-feng': ['feng'],
   'member-marvis': ['marvis'],
-  'member-antigravity': ['antigravity', 'antigravity-claude', 'antigravity-cli'],
+  'member-antigravity': ['antigravity', 'antigravity-claude'],
 };
 
 /** 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 */

@@ -76,7 +76,7 @@ describe('插件中心分类', () => {
     const members = [
       row('member-feng', '风成员', '成员'),
       row('member-claude', 'Claude Code 成员', '成员'),
-      row('member-antigravity', 'Antigravity 成员', '成员'),
+      row('member-antigravity', 'Antigravity 命令行成员', '成员'),
     ];
     expect(groupRows(members)[0]?.rows.map((item) => item.pluginId)).toEqual([
       'member-antigravity',
@@ -141,7 +141,7 @@ describe('开关写盘', () => {
 
 describe('关成员插件前看它手上的活', () => {
   it('按插件管的成员把在做的件数加起来，不是成员插件为 0', () => {
-    const running = { antigravity: 1, 'antigravity-cli': 2, claude: 3 };
+    const running = { antigravity: 1, 'antigravity-claude': 2, claude: 3 };
     expect(busyCountOf('member-antigravity', running)).toBe(3);
     expect(busyCountOf('member-claude', running)).toBe(3);
     expect(busyCountOf('member-codex', running)).toBe(0);

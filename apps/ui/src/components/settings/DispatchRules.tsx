@@ -532,7 +532,7 @@ export function DispatchRules() {
                   </select>
                 </label>
                 <p className="settings-field-description">
-                  主助手负责定方向、派活和检查，也能直接处理；哪家主力没装，它那摊活归主助手。
+                  主助手负责定方向、派活和检查，也能直接处理；哪家主力的命令行没装，它那摊活归主助手。
                 </p>
               </details>
               <details open>
@@ -855,7 +855,7 @@ export function DispatchRules() {
               <details>
                 <summary>出方案时几家各出一份</summary>
                 <p className="settings-field-description">
-                  命中这些标签的活，先让选中的几家主力各出一份，再由整合的那家合成一份交给你；没装的跳过，只剩一家就按普通派活走。
+                  命中这些标签的活，先让选中的几家主力各出一份，再由整合的那家合成一份交给你；命令行没装的跳过，只剩一家就按普通派活走。
                 </p>
                 {draft.proposalRules.map((rule, index) => (
                   <div className="dispatch-rule-card" key={rule.id || index}>

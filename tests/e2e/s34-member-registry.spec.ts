@@ -360,7 +360,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     await injectHealth(app, ['Codex']);
     await expect(restarted.page.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(restarted.page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装，装完就能一起干活',
+      '这台电脑上还没装 Codex 命令行（codex），装完就能一起干活',
     );
     await restarted.page
       .locator('[data-member="codex"]')
@@ -583,7 +583,7 @@ test('S34 截图：正常、体检还没出结果、有成员没装，浅深两�
 
     await injectHealth(app, ['Codex']);
     await expect(page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装，装完就能一起干活',
+      '这台电脑上还没装 Codex 命令行（codex），装完就能一起干活',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

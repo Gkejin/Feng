@@ -15,6 +15,7 @@ import {
   REGISTRY_MEMBERS,
   TIER_TITLE,
   type RegistryMember,
+  loginName,
 } from './member-registry';
 import { FengMcp } from './FengMcp';
 import { FengRules } from './FengRules';
@@ -364,7 +365,7 @@ export function DispatchMembers({ deepLinkId, onOpenLogin }: Props) {
                         className="btn settings-member-login-inline"
                         onClick={() => onOpenLogin(member.id as 'claude' | 'codex')}
                       >
-                        去登录 {member.name}
+                        去登录 {loginName(member)}
                       </button>
                     ) : null}
                     {member.id === 'marvis' && installed !== false ? (
