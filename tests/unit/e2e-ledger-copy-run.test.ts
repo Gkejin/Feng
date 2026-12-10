@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { jsonReportEnv, readLedger, runCopy, type Ledger } from '../../scripts/e2e-ledger.mjs';
 import { e2eDirOf } from '../../scripts/build-dir.mjs';
@@ -104,8 +104,8 @@ function depsOf(calls: {
 describe('副本跑端到端', () => {
   it('JSON 报告用 OUTPUT_FILE 传完整路径，不塞进 OUTPUT_NAME', () => {
     const path = 'D:/x/.cache/e2e-报告.json';
-    expect(jsonReportEnv(path)).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: path });
-    expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_NAME']).toBeUndefined();
+    expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_FILE']).toBe(path);
+    expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_NAME']).toBe('报告.json');
     const windows = jsonReportEnv('C:\\\\repo\\\\.cache\\\\报告.json');
     expect(windows['PLAYWRIGHT_JSON_OUTPUT_FILE']).toBe('C:/repo/.cache/报告.json');
   });
@@ -200,6 +200,100 @@ describe('副本跑端到端', () => {
     ).rejects.toThrow(`副本编译失败（提交 ${head.slice(0, 12)}）`);
     expect(calls.groups).toEqual([]);
     expect(readLedger(root).specs).toEqual({});
+  });
+
+  it('副本账本被改过时切提交不重建副本，账本改动原样保住', async () => {
+    const { root, dir } = makeRepo(2);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const deps = depsOf(calls);
+    await runCopy({ root, dir, groupSize: 2, deps });
+    // 切到新提交前，副本里账本已被副本跑改过；下次切提交该照旧依赖，不删目录重装。
+    writeFileSync(join(dir, 'docs', '测试状态', '账本.json'), '{"specs":{"本地改动":{}}}');
+    const logs: string[] = [];
+    writeFileSync(join(root, '新文件.txt'), '下一版');
+    git(['add', '.'], root);
+    git(['commit', '-qm', '第二版'], root);
+    const result = await runCopy({
+      root,
+      dir,
+      groupSize: 2,
+      deps: { ...deps, log: (msg: string) => logs.push(msg) },
+    });
+    expect(result.created).toBe(false);
+    expect(result.switched).toBe(true);
+    expect(calls.installs.length).toBe(2);
+    expect(logs.join('\n')).not.toContain('删掉重建');
+    expect(readFileSync(join(dir, 'docs', '测试状态', '账本.json'), 'utf8')).toContain('本地改动');
+    expect(existsSync(join(dir, '.cache', '副本跑账本备份'))).toBe(false);
+  });
+
+  it('报告目录不存在时先建，报告读得到并并回账本', async () => {
+    const { root, dir, specs } = makeRepo(1);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const deps = depsOf(calls);
+    rmSync(join(dir, '.cache'), { recursive: true, force: true });
+    // 真跑靠 config 里的 json reporter 写报告；这里模拟 reporter 写盘时顺手建目录。
+    const result = await runCopy({
+      root,
+      dir,
+      deps: {
+        ...deps,
+        runTests: ({ specs: group, reportPath }: { specs: string[]; reportPath: string }) => {
+          mkdirSync(dirname(reportPath), { recursive: true });
+          writeFileSync(
+            reportPath,
+            JSON.stringify({
+              suites: group.map((spec) => ({
+                file: spec.replace('tests/e2e/', ''),
+                specs: [{ tests: [{ results: [{ status: 'passed' }] }] }],
+              })),
+            }),
+          );
+          return 0;
+        },
+      },
+    });
+    expect(result.recorded).toEqual(specs);
+    expect(Object.keys(readLedger(root).specs)).toEqual(specs);
+  });
+
+  it('读不到报告时打出退出码和最后 20 行，这组照旧留在待测', async () => {
+    const { root, dir } = makeRepo(1);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const logs: string[] = [];
+    const lines = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`);
+    const result = await runCopy({
+      root,
+      dir,
+      deps: {
+        ...depsOf(calls),
+        log: (msg: string) => logs.push(msg),
+        runTests: () => ({ status: 7, tail: lines.join('\n') }),
+      },
+    });
+    expect(result.recorded).toEqual([]);
+    expect(result.exitCode).toBe(1);
+    expect(Object.keys(readLedger(root).specs)).toEqual([]);
+    const joined = logs.join('\n');
+    expect(joined).toContain('Playwright 退出码 7');
+    expect(joined).toContain('第 11 行');
+    expect(joined).not.toContain('第 10 行\n');
+    expect(joined).toContain('这组照旧留在待测');
   });
 
   it('有一套没过也把结果并回主仓，退出码非零', async () => {

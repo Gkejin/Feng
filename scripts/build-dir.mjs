@@ -103,9 +103,12 @@ export async function ensureBuildDir({ root, commit = '', dir, deps } = {}) {
   } else {
     const current = headOf(deps, target);
     if (current !== wanted) {
+      // 副本里跑账本会改 docs/测试状态/账本.json，切提交前只还原副本自己写的这笔，别把整座副本删掉重装。
+      deps.restore?.(target);
       const since = deps.now?.() ?? Date.now();
       try {
         deps.git(['checkout', '--detach', wanted], target);
+        deps.restoreAfter?.(target);
         switched = true;
       } catch {
         recreate(deps, root, target, wanted);

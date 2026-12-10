@@ -12,8 +12,26 @@ export default async function globalTeardown() {
       `[e2e 收尾] ${left.length} 个临时目录删不掉，多半还被占着，下一轮跑完再收：\n  ${left.join('\n  ')}\n`,
     );
   }
-  await releaseMachineE2ELock();
+  // 收尾出错要用退出码报，不在收尾里抛：抛了会打断 reporter 的 onEnd，JSON 报告就写不出来。
+  try {
+    await releaseMachineE2ELock();
+  } catch (error) {
+    process.stderr.write(
+      `[e2e 收尾] 放不开机器锁：${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 1;
+  }
   if (before === undefined) return;
-  const changed = changedRealFiles(JSON.parse(before));
-  if (changed.length > 0) throw new Error(realFilesChangedMessage(changed));
+  try {
+    const changed = changedRealFiles(JSON.parse(before));
+    if (changed.length > 0) {
+      process.stderr.write(`[e2e 收尾] ${realFilesChangedMessage(changed)}\n`);
+      process.exitCode = 1;
+    }
+  } catch (error) {
+    process.stderr.write(
+      `[e2e 收尾] 比对真文件失败：${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exitCode = 1;
+  }
 }

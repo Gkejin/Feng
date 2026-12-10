@@ -166,7 +166,11 @@ export interface CopyRunOptions {
     git(args: string[], cwd: string): string;
     install(dir: string): void;
     build(dir: string): void;
-    runTests(options: { dir: string; specs: string[]; reportPath: string }): number;
+    runTests(options: {
+      dir: string;
+      specs: string[];
+      reportPath: string;
+    }): number | { status: number; tail?: string };
     log?(message: string): void;
     now?(): number;
   };

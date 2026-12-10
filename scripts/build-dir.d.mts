@@ -3,6 +3,10 @@ export interface BuildDirDeps {
   git(args: string[], cwd: string): string;
   /** 在出包目录里装依赖，失败抛异常。 */
   install(dir: string): void;
+  /** 切提交前还原目录里自己写出来的产物（例如副本账本），由调用方限定路径。 */
+  restore?(dir: string): void;
+  /** 切提交成功后把 restore 备份的内容写回去。 */
+  restoreAfter?(dir: string): void;
   log?(message: string): void;
   now?(): number;
 }

@@ -39,7 +39,10 @@ export default defineConfig({
   // start-mode.ts），后面在测试进程里直接导入插件的用例（m19-traffic）就拿到这份转过的，具名导出认不全，
   // 报「does not provide an export named」。单跑永远绿，全量按 worker 分配时才红（2026-11-30 复现并确认）。
   build: { external: ['**/dist/**'] },
-  reporter: 'line',
+  // 台账跑把 JSON 报告的完整路径放进环境变量；写盘交给 reporter，收尾出错也不能让报告缺一份。
+  reporter: process.env['PLAYWRIGHT_JSON_OUTPUT_FILE']
+    ? [['line'], ['json', { outputFile: process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'] }]]
+    : 'line',
   globalSetup: '../tests/e2e/helpers/e2eGlobalSetup.mjs',
   globalTeardown: '../tests/e2e/helpers/e2eGlobalTeardown.mjs',
 });

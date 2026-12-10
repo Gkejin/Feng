@@ -30,6 +30,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -559,7 +560,10 @@ export function record(root, results) {
  * reporter 内部用 path.resolve(cwd, value)，正斜杠的盘符路径在 Windows 上按绝对路径解析；反斜杠会被 shell 吃掉。
  */
 export function jsonReportEnv(reportPath) {
-  return { PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(reportPath).replaceAll('\\', '/') };
+  return {
+    PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(reportPath).replaceAll('\\', '/'),
+    PLAYWRIGHT_JSON_OUTPUT_NAME: '报告.json',
+  };
 }
 
 /** 从 Playwright 的 JSON 报告里按测试文件归出过没过：文件里有一条失败或超时就算没过。 */
@@ -594,6 +598,15 @@ function commitOf(root) {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** 报告读不到时把 Playwright 最后几行带出来，别只剩一个 ENOENT。 */
+function lastLines(text, count) {
+  const lines = String(text ?? '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .filter((line) => line !== '');
+  return lines.slice(-count).join('\n');
 }
 
 /**
@@ -652,7 +665,36 @@ export async function runCopy({
     root,
     commit,
     dir: target,
-    deps: { git: deps.git, install: deps.install, log, now: deps.now },
+    deps: {
+      git: deps.git,
+      install: deps.install,
+      log,
+      now: deps.now,
+      // 副本里记账只写 docs/测试状态/ 下几份：先把内容备份出来、用 git 还原这一处，再写回去。
+      restore: (target) => {
+        const dir = join(target, LEDGER_DIR);
+        if (!existsSync(dir)) return;
+        const backupDir = join(target, '.cache', '副本跑账本备份');
+        mkdirSync(backupDir, { recursive: true });
+        for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+          const file = join(dir, name);
+          if (existsSync(file)) copyFileSync(file, join(backupDir, name));
+          else rmSync(join(backupDir, name), { force: true });
+        }
+        deps.git(['checkout', '--', LEDGER_DIR], target);
+      },
+      restoreAfter: (target) => {
+        const backupDir = join(target, '.cache', '副本跑账本备份');
+        const dir = join(target, LEDGER_DIR);
+        if (!existsSync(backupDir)) return;
+        mkdirSync(dir, { recursive: true });
+        for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+          const backup = join(backupDir, name);
+          if (existsSync(backup)) copyFileSync(backup, join(dir, name));
+        }
+        rmSync(backupDir, { recursive: true, force: true });
+      },
+    },
   });
   const head = prepared.commit;
   log(
@@ -686,12 +728,17 @@ export async function runCopy({
     );
     mkdirSync(join(target, '.cache'), { recursive: true });
     log(`第 ${index + 1}/${groups.length} 组：${group.join(' ')}`);
-    const status = deps.runTests({ dir: target, specs: group, reportPath });
+    const runOutcome = deps.runTests({ dir: target, specs: group, reportPath });
+    const status = typeof runOutcome === 'number' ? runOutcome : runOutcome.status;
+    const tail = typeof runOutcome === 'number' ? '' : (runOutcome.tail ?? '');
     let byFile = new Map();
+    let reportMissing = false;
     try {
       byFile = resultsFromReport(JSON.parse(readFileSync(reportPath, 'utf8')));
     } catch (error) {
+      reportMissing = true;
       log(`读不到第 ${index + 1} 组的测试报告，这组不记：${messageOf(error)}`);
+      log(`Playwright 退出码 ${status}，最后 20 行输出：\n${lastLines(tail, 20)}`);
       exitCode = 1;
     } finally {
       rmSync(reportPath, { force: true });
@@ -710,8 +757,8 @@ export async function runCopy({
       };
     }
     if (Object.keys(results).length === 0) {
-      log(`第 ${index + 1} 组没有可记的结果`);
-      if (status !== 0) exitCode = 1;
+      log(`第 ${index + 1} 组没有可记的结果，这组照旧留在待测`);
+      if (status !== 0 || reportMissing) exitCode = 1;
       continue;
     }
     record(target, results);
@@ -1174,13 +1221,15 @@ async function main() {
             ].join(' '),
             {
               cwd: target,
-              stdio: 'inherit',
+              stdio: ['ignore', 'pipe', 'pipe'],
               shell: process.platform === 'win32',
               windowsHide: true,
               env: { ...process.env, ...jsonReportEnv(reportPath) },
             },
           );
-          return outcome.status ?? 1;
+          const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
+          process.stdout.write(tail);
+          return { status: outcome.status ?? 1, tail };
         },
         log: console.log,
       },
