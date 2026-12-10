@@ -57,7 +57,9 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     // 左栏底部入口进画布整页，新建一张没有任何块的空画布。
     await page.getByTestId('open-page-canvas-main').click();
     await expect(page.locator('.cv-page')).toBeVisible();
-    await page.locator('.cv-list').getByRole('button', { name: '新建画布' }).click();
+    // 还没有画布时只有中间空状态里那一个「新建画布」。
+    await expect(page.locator('.cv-list').getByRole('button', { name: '新建画布' })).toHaveCount(0);
+    await page.locator('.cv-empty').getByRole('button', { name: '新建画布' }).click();
     await page.getByRole('textbox', { name: '新画布的名字' }).fill('验收空画布');
     await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
     await expect(page.locator('.cv-list-item').filter({ hasText: '验收空画布' })).toBeVisible();

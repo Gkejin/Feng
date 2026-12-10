@@ -217,7 +217,9 @@ test('任务中心：点「新任务」写一句发出，栏里露出刚发的�
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await setWindowWidth(electronApp, 1440);
     const region = await board(page);
-    await region.getByRole('button', { name: '新任务' }).click();
+    // 还没有任务时页头不出「新任务」，只留空状态里「写下要做的事」。
+    await expect(region.getByRole('button', { name: '新任务' })).toHaveCount(0);
+    await region.getByRole('button', { name: '写下要做的事' }).click();
     const compose = page.getByRole('form', { name: '新任务' });
     await expect(compose).toBeVisible();
     const title = '端到端新任务：写一句总结';

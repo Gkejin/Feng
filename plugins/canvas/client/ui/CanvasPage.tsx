@@ -253,9 +253,10 @@ export function CanvasPage() {
   return (
     <div className="cv-page">
       <nav className="cv-list" aria-label="画布清单">
+        {/* 一屏一个主动作：还没有画布时只留中间空状态的「新建画布」，有了画布左栏顶上才出。 */}
         {creating ? (
           <NewCanvasForm host={host} onDone={created} onCancel={() => setCreating(false)} />
-        ) : (
+        ) : empty ? null : (
           <button
             type="button"
             className="btn cv-new"

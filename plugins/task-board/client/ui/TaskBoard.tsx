@@ -432,14 +432,17 @@ export function TaskBoard() {
           <p className="tc-summary" role="status">
             {board.loaded ? summary : ''}
           </p>
-          <button
-            type="button"
-            className="btn btn-primary tc-new"
-            aria-expanded={composing}
-            onClick={() => setComposing(!composing)}
-          >
-            新任务
-          </button>
+          {/* 一屏一个主动作：还没有任务时只留空状态里「写下要做的事」，有了任务页头才出「新任务」。 */}
+          {isEmpty ? null : (
+            <button
+              type="button"
+              className="btn btn-primary tc-new"
+              aria-expanded={composing}
+              onClick={() => setComposing(!composing)}
+            >
+              新任务
+            </button>
+          )}
         </div>
         <CenterSwitches
           autoPaused={center.paused}
