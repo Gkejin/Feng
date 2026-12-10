@@ -249,9 +249,11 @@ export function CanvasPage() {
   );
 
   const empty = canvases !== null && canvases.length === 0;
+  // 还没有画布、左栏没东西可放时收起左栏，空状态在整页居中；点「新建画布」起名时左栏再展开。
+  const bare = empty && !creating && !importing && listError === null;
 
   return (
-    <div className="cv-page">
+    <div className={bare ? 'cv-page is-bare' : 'cv-page'}>
       <nav className="cv-list" aria-label="画布清单">
         {/* 一屏一个主动作：还没有画布时只留中间空状态的「新建画布」，有了画布左栏顶上才出。 */}
         {creating ? (

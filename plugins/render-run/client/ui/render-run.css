@@ -347,8 +347,8 @@
   margin: 0;
   padding: 0 var(--space-2);
   color: var(--c-warning-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .restore-confirm {
@@ -363,15 +363,15 @@
 .restore-warn {
   flex-basis: 100%;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .restore-error {
   margin: 0;
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* 没成那一步的一等动作：证据下方、左对齐；Tab 先到「改这一步再跑」。 */
@@ -464,8 +464,8 @@
 .rerun-note,
 .rerun-error {
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -589,8 +589,8 @@
 
 .evidence-note {
   margin: 0 0 var(--space-1);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-subtle);
 }
 
@@ -602,8 +602,8 @@
   align-items: baseline;
   gap: var(--space-1) var(--space-2);
   margin: 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   color: var(--c-fg-muted);
 }
 

@@ -8,6 +8,15 @@
   overflow: hidden;
 }
 
+/* 还没有画布：左栏空着一整条像没加载出来，收起，空状态在整页居中。 */
+.cv-page.is-bare {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cv-page.is-bare > .cv-list {
+  display: none;
+}
+
 .cv-list {
   display: flex;
   flex-direction: column;
@@ -122,8 +131,8 @@
 .cv-hint {
   margin: 0;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .cv-stage {
@@ -432,8 +441,8 @@
   justify-content: center;
   padding: var(--space-3);
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   text-align: center;
 }
 
@@ -478,8 +487,8 @@
 .cv-crop-tip {
   margin-top: var(--space-2);
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
   text-align: center;
 }
 
@@ -559,8 +568,8 @@
   border-radius: var(--radius-sm);
   background: var(--c-surface-raised);
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .cv-toolbar-note[data-tone='warn'] {
