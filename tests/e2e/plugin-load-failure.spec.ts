@@ -101,11 +101,14 @@ test('装载失败的插件把端口和定时器交回内核，基座不跟着�
       .toBeGreaterThanOrEqual(3);
   } finally {
     await writeFile(serverEntry, original);
-    // 等热重载把正常版本装回来再关窗，别把失败探针留给下一次运行
-    await expect(
-      page.frameLocator('iframe[title="示例面板"]').first().getByText('示例面板已就绪'),
-    ).toBeVisible();
-    await electronApp.close();
-    await rm(scratch, { recursive: true, force: true });
+    try {
+      // 等热重载把正常版本装回来再关窗，别把失败探针留给下一次运行；等超时也照样关窗。
+      await expect(
+        page.frameLocator('iframe[title="示例面板"]').first().getByText('示例面板已就绪'),
+      ).toBeVisible();
+    } finally {
+      await electronApp.close();
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 });
