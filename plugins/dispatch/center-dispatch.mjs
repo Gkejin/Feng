@@ -1656,9 +1656,10 @@ export function createCenterDispatcher(deps) {
             runningModes.push(exclusiveModeOf(task));
             // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
             if (starving !== null && task.id === starving.id) starving = null;
-          } else {
-            // 没起来也可能改了状态（sessionFailed 放回队里）：本轮后面的件按新视图判；
-            // 等待期间被暂停了就收手，剩下的等恢复后下一拍再做。
+          } else if (again) {
+            // await 期间有重入（暂停、改卡、退回）；没起来又撞上重入就当场重取一份再派后面的件。
+            // 没有重入时只置脏交给下一轮/跟退回前那次重取：起不来（没空位、预检没过）是常态，
+            // 不能每失败一件就整份拷贝一次，把 1354c9f 省下的那点开销又赔进去。
             view = center.view();
             viewDirty = false;
             if (view.paused) break;
