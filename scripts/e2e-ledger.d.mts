@@ -166,10 +166,12 @@ export interface CopyRunOptions {
     git(args: string[], cwd: string): string;
     install(dir: string): void;
     build(dir: string): void;
+    env?: Record<string, string | undefined>;
     runTests(options: {
       dir: string;
       specs: string[];
       reportPath: string;
+      workers: string;
     }): number | { status: number; tail?: string };
     log?(message: string): void;
     now?(): number;
@@ -188,6 +190,33 @@ export interface CopyRunResult {
   readonly elapsedMs: number;
 }
 export function runCopy(options?: CopyRunOptions): Promise<CopyRunResult>;
+export interface E2eGroupOptions {
+  readonly deps: {
+    readonly env?: Record<string, string | undefined>;
+    runTests(options: {
+      dir: string;
+      specs: string[];
+      reportPath: string;
+      workers: string;
+    }): number | { status: number; tail?: string };
+  };
+  readonly dir: string;
+  readonly specs: string[];
+  readonly reportPath: string;
+  readonly label: string;
+  readonly log?: (message: string) => void;
+}
+export interface E2eGroupResult {
+  readonly status: number;
+  readonly tail: string;
+  readonly report: string;
+  readonly byFile: Map<string, { failed: boolean; count: number }>;
+  readonly retried: boolean;
+  readonly workersSeen: string[];
+  readonly crashedSpecs?: string[];
+  readonly missingAfterRetry?: string[];
+}
+export function runE2eGroup(options: E2eGroupOptions): E2eGroupResult;
 export function runChuKa(options: {
   root: string;
   ledger: Ledger;

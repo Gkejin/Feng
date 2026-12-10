@@ -608,6 +608,137 @@ function lastLines(text, count) {
     .filter((line) => line !== '');
   return lines.slice(-count).join('\n');
 }
+/** 工作进程初始化失败（0xC0000142）时 Playwright 会把测试每行标成「)」，取这些行上的套名。 */
+function crashedSpecs(tail, group) {
+  const lines = String(tail ?? '')
+    .replace(/\r/g, '')
+    .replaceAll('\\', '/')
+    .split('\n');
+  const crashed = new Set();
+  const broken =
+    /worker process exited unexpectedly|Process failed to launch|code=3221225794/u.test(tail);
+  if (!broken) return [];
+  for (const line of lines) {
+    if (!line.includes(') [') || !line.includes('tests/e2e/')) continue;
+    const match = /\[端到端\] ›\s*(tests\/e2e\/[^:]+)/u.exec(line);
+    if (match !== null && group.includes(match[1])) crashed.add(match[1]);
+  }
+  if (crashed.size === 0 && broken) {
+    for (const line of lines) {
+      const match = /\[端到端\] ›\s*(tests\/e2e\/[^:]+)/u.exec(line);
+      if (match !== null && group.includes(match[1])) crashed.add(match[1]);
+    }
+  }
+  return [...crashed];
+}
+
+/** 只有这些变量值能当 worker 数：空字符串等于没设，0/NaN 会让 Playwright 按核数开。 */
+function workerEnv(base) {
+  const value = String(base?.['FENG_E2E_WORKERS'] ?? '').trim();
+  return /^[1-9]\d*$/u.test(value) ? value : '';
+}
+
+/** 判定一组要不要兜底重跑：报告缺 suites、有套没结果、工作进程崩了，任一命中就单 worker 重跑一次。 */
+function needsSingleWorkerRetry({ status, tail, byFile, group }) {
+  const crashed = crashedSpecs(tail, group);
+  const missingFromReport = group.filter((spec) => {
+    const got = byFile.get(spec);
+    return got === undefined || got.count === 0;
+  });
+  if (crashed.length > 0 || missingFromReport.length > 0) {
+    return { retry: true, crashed, missingFromReport };
+  }
+  if (status !== 0 && byFile.size === 0) return { retry: true, crashed, missingFromReport };
+  return { retry: false, crashed, missingFromReport };
+}
+
+/**
+ * 一组端到端的完整运行：先按原样跑，报告空/缺套/工作进程崩了就用 1 个 worker 再跑一次（主仓与副本同一条路）。
+ * 返回首跑与兜底的退出码、输出和报告原文；兜底仍读不到就由调用方留待测。
+ */
+export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {} }) {
+  const want = workerEnv(deps?.env);
+  const seenWorkers = [];
+  const run = (workers = '') => {
+    seenWorkers.push(workers === '' ? want : String(workers));
+    return deps.runTests({
+      dir,
+      specs,
+      reportPath,
+      workers: workers === '' ? want : String(workers),
+    });
+  };
+  const outcomeOf = (outcome) => ({
+    status: typeof outcome === 'number' ? outcome : (outcome.status ?? 1),
+    tail: typeof outcome === 'number' ? '' : (outcome.tail ?? ''),
+  });
+  const readReport = () => {
+    try {
+      const text = readFileSync(reportPath, 'utf8');
+      return { text, byFile: resultsFromReport(JSON.parse(text)) };
+    } catch (error) {
+      return { text: '', byFile: new Map(), error };
+    }
+  };
+  rmSync(reportPath, { force: true });
+  const first = outcomeOf(run());
+  let report = readReport();
+  const retry = needsSingleWorkerRetry({
+    status: first.status,
+    tail: first.tail,
+    byFile: report.byFile,
+    group: specs,
+  });
+  if (!retry.retry) return { ...first, report: report.text, byFile: report.byFile, retried: false };
+  const crashed =
+    retry.crashed.length > 0
+      ? retry.crashed
+      : specs.filter((spec) => retry.missingFromReport.includes(spec));
+  log(
+    label +
+      'Playwright 退出码 ' +
+      first.status +
+      '，报告里没有结果或工作进程崩了：' +
+      crashed.join('、') +
+      '；退出码 ' +
+      first.status +
+      '，最后 20 行输出：\n' +
+      lastLines(first.tail, 20),
+  );
+  log(label + '用 1 个工作进程重跑一次：' + specs.join(' '));
+  rmSync(reportPath, { force: true });
+  const second = outcomeOf(run(1));
+  report = readReport();
+  const stillMissing = specs.filter((spec) => {
+    const got = report.byFile.get(spec);
+    return got === undefined || got.count === 0;
+  });
+  const brokenAgain = report.error !== undefined || stillMissing.length > 0;
+  if (report.error !== undefined) {
+    log(
+      label +
+        '读不到重跑的测试报告：' +
+        messageOf(report.error) +
+        '；退出码 ' +
+        second.status +
+        '，最后 20 行输出：\n' +
+        lastLines(second.tail, 20),
+    );
+  } else if (stillMissing.length > 0) {
+    log(label + '重跑后仍没有结果：' + stillMissing.join('、') + '；退出码 ' + second.status);
+  }
+  const allPassed = !brokenAgain && specs.every((spec) => report.byFile.get(spec)?.failed !== true);
+  return {
+    status: brokenAgain ? second.status || 1 : allPassed ? 0 : second.status,
+    tail: brokenAgain ? first.tail + '\n' + second.tail : second.tail,
+    report: report.text,
+    byFile: report.byFile,
+    retried: true,
+    workersSeen: seenWorkers,
+    crashedSpecs: crashed,
+    missingAfterRetry: stillMissing,
+  };
+}
 
 /**
  * 把另一份账本并进本仓：现成的「并入」命令和「副本跑」每组并账共用这一套。
@@ -728,21 +859,22 @@ export async function runCopy({
     );
     mkdirSync(join(target, '.cache'), { recursive: true });
     log(`第 ${index + 1}/${groups.length} 组：${group.join(' ')}`);
-    const runOutcome = deps.runTests({ dir: target, specs: group, reportPath });
-    const status = typeof runOutcome === 'number' ? runOutcome : runOutcome.status;
-    const tail = typeof runOutcome === 'number' ? '' : (runOutcome.tail ?? '');
-    let byFile = new Map();
-    let reportMissing = false;
-    try {
-      byFile = resultsFromReport(JSON.parse(readFileSync(reportPath, 'utf8')));
-    } catch (error) {
-      reportMissing = true;
-      log(`读不到第 ${index + 1} 组的测试报告，这组不记：${messageOf(error)}`);
-      log(`Playwright 退出码 ${status}，最后 20 行输出：\n${lastLines(tail, 20)}`);
+    const ran = runE2eGroup({
+      deps,
+      dir: target,
+      specs: group,
+      reportPath,
+      label: `第 ${index + 1} 组`,
+      log,
+    });
+    const status = ran.status;
+    const byFile = ran.byFile;
+    const reportMissing = ran.report === '';
+    if (reportMissing) {
+      log(`第 ${index + 1} 组读不到测试报告，这组照旧留在待测`);
       exitCode = 1;
-    } finally {
-      rmSync(reportPath, { force: true });
     }
+    rmSync(reportPath, { force: true });
     const results = {};
     const at = new Date().toISOString();
     for (const spec of group) {
@@ -1211,9 +1343,16 @@ async function main() {
           });
           if (outcome.status !== 0) throw new Error('副本编译失败：npx pnpm run build');
         },
-        runTests: ({ dir: target, specs, reportPath }) => {
+        env: process.env,
+        runTests: ({ dir: target, specs, reportPath, workers }) => {
           // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
           // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
+          // 工作进程崩过就单 worker 重跑，和主仓「跑」同一条兜底路。
+          const env = {
+            ...process.env,
+            ...jsonReportEnv(reportPath),
+            ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
+          };
           const outcome = spawnSync(
             [
               'npx playwright test --config config/playwright.config.ts --reporter=line,json',
@@ -1224,7 +1363,7 @@ async function main() {
               stdio: ['ignore', 'pipe', 'pipe'],
               shell: process.platform === 'win32',
               windowsHide: true,
-              env: { ...process.env, ...jsonReportEnv(reportPath) },
+              env,
             },
           );
           const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
@@ -1370,24 +1509,38 @@ async function main() {
     mkdirSync(join(root, '.cache'), { recursive: true });
     console.log(`跑 ${list.length} 套：\n${list.join('\n')}`);
     // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
-    const run = spawnSync(
-      [
-        'npx playwright test --config config/playwright.config.ts --reporter=line,json',
-        ...list,
-      ].join(' '),
-      {
-        cwd: root,
-        stdio: 'inherit',
-        shell: process.platform === 'win32',
-        env: { ...process.env, ...jsonReportEnv(reportPath) },
+    const run = runE2eGroup({
+      deps: {
+        env: process.env,
+        runTests: ({ specs, reportPath: path, workers }) => {
+          const env = {
+            ...process.env,
+            ...jsonReportEnv(path),
+            ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
+          };
+          const outcome = spawnSync(
+            [
+              'npx playwright test --config config/playwright.config.ts --reporter=line,json',
+              ...specs,
+            ].join(' '),
+            {
+              cwd: root,
+              stdio: 'inherit',
+              shell: process.platform === 'win32',
+              env,
+            },
+          );
+          return { status: outcome.status ?? 1 };
+        },
       },
-    );
-    let byFile = new Map();
-    try {
-      byFile = resultsFromReport(JSON.parse(readFileSync(reportPath, 'utf8')));
-    } catch {
-      console.error('读不到这次的测试报告，账本不记');
-    }
+      dir: root,
+      specs: list,
+      reportPath,
+      label: '这次',
+      log: console.log,
+    });
+    const byFile = run.byFile;
+    if (run.report === '') console.error('读不到这次的测试报告，账本不记；这套照旧留在待测');
     rmSync(reportPath, { force: true });
     const at = new Date().toISOString();
     const commit = commitOf(root);

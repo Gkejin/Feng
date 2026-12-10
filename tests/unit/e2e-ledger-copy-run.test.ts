@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { jsonReportEnv, readLedger, runCopy, type Ledger } from '../../scripts/e2e-ledger.mjs';
+import {
+  jsonReportEnv,
+  readLedger,
+  runCopy,
+  runE2eGroup,
+  type Ledger,
+} from '../../scripts/e2e-ledger.mjs';
 import { e2eDirOf } from '../../scripts/build-dir.mjs';
 
 const temps: string[] = [];
@@ -102,6 +108,118 @@ function depsOf(calls: {
 }
 
 describe('副本跑端到端', () => {
+  it('报告缺套或工作进程崩了就用 1 个工作进程重跑，并保住重跑报告', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'feng-e2e-group-')), '报告.json');
+    temps.push(dirname(path));
+    const logs: string[] = [];
+    const specs = ['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts'];
+    const seen: string[] = [];
+    const runE2e = runE2eGroup({
+      deps: {
+        env: { FENG_E2E_WORKERS: '2' },
+        runTests: ({ specs: group, reportPath, workers }) => {
+          seen.push(workers);
+          writeFileSync(
+            reportPath,
+            JSON.stringify({
+              suites: group.map((spec) => ({
+                file: spec.replace('tests/e2e/', ''),
+                specs: [{ tests: [{ results: [{ status: 'passed' }] }] }],
+              })),
+            }),
+          );
+          return seen.length === 1
+            ? {
+                status: 1,
+                tail: [
+                  '[1/2] [端到端] › tests\\e2e\\a.spec.ts:1:1 › 第一套',
+                  '    Error: worker process exited unexpectedly (code=3221225794, signal=null)',
+                  '[2/2] [端到端] › tests\\e2e\\b.spec.ts:1:1 › 第二套',
+                ].join('\n'),
+              }
+            : 0;
+        },
+      },
+      dir: path,
+      specs,
+      reportPath: path,
+      label: '第 1 组',
+      log: (msg) => logs.push(msg),
+    });
+    expect(runE2e.workersSeen).toEqual(['2', '1']);
+    expect(runE2e.retried).toBe(true);
+    expect(runE2e.crashedSpecs).toEqual(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts']);
+    expect(runE2e.status).toBe(0);
+    expect([...runE2e.byFile.keys()].sort()).toEqual(specs);
+    const report = JSON.parse(runE2e.report) as { suites: unknown[] };
+    expect(report.suites).toHaveLength(2);
+    const joined = logs.join('\n');
+    expect(joined).toContain('tests/e2e/a.spec.ts、tests/e2e/b.spec.ts');
+    expect(joined).toContain('3221225794');
+  });
+
+  it('首跑报告空也重跑一次，重跑拿到了结果', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'feng-e2e-group-empty-')), '报告.json');
+    temps.push(dirname(path));
+    const logs: string[] = [];
+    const specs = ['tests/e2e/a.spec.ts'];
+    const seen: string[] = [];
+    const runE2e = runE2eGroup({
+      deps: {
+        runTests: ({ reportPath, workers }) => {
+          seen.push(workers);
+          if (seen.length === 2) {
+            writeFileSync(
+              reportPath,
+              JSON.stringify({
+                suites: [
+                  {
+                    file: 'a.spec.ts',
+                    specs: [{ tests: [{ results: [{ status: 'passed' }] }] }],
+                  },
+                ],
+              }),
+            );
+          }
+          return 1;
+        },
+      },
+      dir: path,
+      specs,
+      reportPath: path,
+      label: '这次',
+      log: (msg) => logs.push(msg),
+    });
+    expect(runE2e.workersSeen).toEqual(['', '1']);
+    expect(runE2e.retried).toBe(true);
+    expect(runE2e.status).toBe(0);
+    expect(runE2e.byFile.get('tests/e2e/a.spec.ts')?.count).toBe(1);
+    expect(logs.join('\n')).toContain('报告里没有结果或工作进程崩了');
+  });
+
+  it('重跑也读不到报告时打出退出码和最后 20 行', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'feng-e2e-group-missing-')), '报告.json');
+    temps.push(dirname(path));
+    const logs: string[] = [];
+    const lines = Array.from({ length: 30 }, (_, i) => '第 ' + (i + 1) + ' 行');
+    const runE2e = runE2eGroup({
+      deps: {
+        runTests: () => ({ status: 7, tail: lines.join('\n') }),
+      },
+      dir: path,
+      specs: ['tests/e2e/a.spec.ts'],
+      reportPath: path,
+      label: '这次',
+      log: (msg) => logs.push(msg),
+    });
+    expect(runE2e.status).toBe(7);
+    expect(runE2e.byFile.size).toBe(0);
+    expect(runE2e.report).toBe('');
+    const joined = logs.join('\n');
+    expect(joined).toContain('退出码 7');
+    expect(joined).toContain('第 11 行');
+    expect(joined).not.toContain('第 10 行\n');
+  });
   it('JSON 报告用 OUTPUT_FILE 传完整路径，不塞进 OUTPUT_NAME', () => {
     const path = 'D:/x/.cache/e2e-报告.json';
     expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_FILE']).toBe(path);
@@ -276,7 +394,7 @@ describe('副本跑端到端', () => {
       installs: [] as string[],
     };
     const logs: string[] = [];
-    const lines = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`);
+    const lines = Array.from({ length: 30 }, (_, i) => '第 ' + (i + 1) + ' 行');
     const result = await runCopy({
       root,
       dir,
