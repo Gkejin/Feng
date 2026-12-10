@@ -126,6 +126,49 @@ const FENG_VERSION = (
   }
 ).version;
 
+/**
+ * pi-ai 的 transformMessages 会丢掉「全空白思考 + 空签名」的块，convertMessages 又会把空签名
+ * 降成普通文字。这里先把空签名换成占位值让块过关，写请求体前再由 onPayload 换回空串，
+ * 线上发出的仍是原样的 thinking 块（内容和 signature 都不变）。
+ */
+const EMPTY_SIGNATURE_PLACEHOLDER = 'feng-empty-signature-placeholder';
+
+function markEmptySignatureThinking(messages: AgentMessage[]): AgentMessage[] {
+  return messages.map((message) => {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) return message;
+    return {
+      ...message,
+      content: message.content.map((block) =>
+        block.type === 'thinking' && !block.thinkingSignature && block.thinking.trim() === ''
+          ? { ...block, thinkingSignature: EMPTY_SIGNATURE_PLACEHOLDER }
+          : block,
+      ),
+    };
+  });
+}
+
+/** pi-ai 写出请求体前的最后一步：把占位签名换回空串，其余载荷不动。 */
+function restoreEmptyThinkingSignatures(payload: unknown): unknown {
+  if (typeof payload !== 'object' || payload === null) return undefined;
+  const body = payload as { messages?: unknown };
+  if (!Array.isArray(body.messages)) return undefined;
+  let changed = false;
+  for (const message of body.messages) {
+    if (typeof message !== 'object' || message === null) continue;
+    const record = message as { role?: unknown; content?: unknown };
+    if (record.role !== 'assistant' || !Array.isArray(record.content)) continue;
+    for (const block of record.content) {
+      if (typeof block !== 'object' || block === null) continue;
+      const part = block as Record<string, unknown>;
+      if (part['type'] === 'thinking' && part['signature'] === EMPTY_SIGNATURE_PLACEHOLDER) {
+        part['signature'] = '';
+        changed = true;
+      }
+    }
+  }
+  return changed ? payload : undefined;
+}
+
 export interface Settings {
   模型: {
     服务: string;
@@ -1092,7 +1135,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     provider: settings.模型.服务,
     baseUrl: settings.模型.地址,
     input: ['text', 'image'],
-    reasoning: false,
+    // 不关任何模型的思考：reasoning 为真才让 pi-ai 保留历史 thinking 块；
+    // off 映射设 null，anthropic-messages 就不会写 thinking:{type:"disabled"}。
+    reasoning: settings.模型.接口 === 'anthropic-messages',
+    ...(settings.模型.接口 === 'anthropic-messages'
+      ? {
+          thinkingLevelMap: { off: null },
+          compat: { allowEmptySignature: true },
+        }
+      : {}),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     // 只是带给模型定义的窗口（请求的 max_tokens 按它夹，pi 原有的做法，这里不动）；
     // 压缩不再看它，缺这一项按 0 处理，等于不声明窗口，也不报错。
@@ -1777,13 +1828,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       messages,
     },
     streamFn: guardedStream,
+    // pi-ai 写请求体前把占位签名换回空串：历史思考块按原样上线，不被降级成文字。
+    onPayload: (payload) => restoreEmptyThinkingSignatures(payload),
     convertToLlm: (messages) => {
-      const converted = messages.filter(
-        (message) =>
-          message.role === 'system' ||
-          message.role === 'user' ||
-          message.role === 'assistant' ||
-          message.role === 'toolResult',
+      const converted = markEmptySignatureThinking(
+        messages.filter(
+          (message) =>
+            message.role === 'system' ||
+            message.role === 'user' ||
+            message.role === 'assistant' ||
+            message.role === 'toolResult',
+        ),
       );
       if (mode !== 'ptc') return converted;
       // 只把 run_code 的声明发给模型；原生工具留在执行边界用于拦截直呼，模型看不到。
@@ -2000,6 +2055,26 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       agent.state.messages = all.slice(0, -1);
       sessionWriter.sync(agent.state.messages);
     }
+  };
+
+  /** 会话最后一条用户消息是不是这句催促：连着空回时不连排两条同文用户消息。 */
+  const lastUserTextIs = (text: string): boolean => {
+    const messages = agent.state.messages;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.role !== 'user') continue;
+      const content = (message as { content?: unknown }).content;
+      if (!Array.isArray(content)) return false;
+      const parts: string[] = [];
+      for (const part of content) {
+        if (typeof part !== 'object' || part === null) continue;
+        const record = part as Record<string, unknown>;
+        if (record['type'] === 'text' && typeof record['text'] === 'string')
+          parts.push(record['text']);
+      }
+      return parts.join('\n') === text;
+    }
+    return false;
   };
 
   /** 空回复重试和催促都用满才停：记下「是因为空回催满才停」和最后一条空回的模型名，收尾照中断放回队里。 */
@@ -2720,7 +2795,24 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       );
       if (action.reason === 'empty-reply') removeTrailingEmptyReply();
       if (nudgeBackoffMs > 0) await sleepFn(nudgeBackoffMs);
-      await promptAgent(nudgeText);
+      if (
+        typeof nudgeText === 'string' &&
+        action.reason === 'empty-reply' &&
+        lastUserTextIs(nudgeText)
+      ) {
+        // 空回删掉后末尾正是上一条同文催促：再追加一条只会让历史里排两条一样的催促，
+        // 模型不会因重复催促多回一句。沿用原句续跑即可。
+        log(
+          JSON.stringify({
+            type: 'nudge_skip',
+            reason: '上一条已是同一句催促，不再追加',
+            催促: nudgeText,
+          }),
+        );
+        await promptAgent();
+      } else {
+        await promptAgent(nudgeText);
+      }
     }
     await settleTask();
   } catch (error) {

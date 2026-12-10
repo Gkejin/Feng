@@ -13,6 +13,7 @@ import {
 } from '@earendil-works/pi-ai';
 import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
 import { runCli, type Settings, type SignalSource, type TaskPipeLink } from './cli.ts';
+import { EMPTY_FINAL_NUDGE } from './repeat-guard.ts';
 import {
   DEFAULT_TOTAL_TIMEOUT_MS,
   RUN_CODE_TOOL_NAME,
@@ -445,6 +446,52 @@ describe('空回复与思考超额重试', () => {
     expect(
       lines.map(parseLog).filter((event) => event.type === 'message_end').length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('连着空回的催促不连排', () => {
+  it('两次空回催促后，会话历史里只有一条同文催促', async () => {
+    const blank = () =>
+      message({ content: [{ type: 'thinking', thinking: 'x' }] as AssistantMessage['content'] });
+    let calls = 0;
+    const streamFn: StreamFn = () => {
+      calls += 1;
+      return streamOf(blank());
+    };
+    const sessionsDir = tempSessionsDir();
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '读文件' },
+      {
+        settings,
+        streamFn,
+        sessionsDir,
+        sleepFn: () => Promise.resolve(),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(1);
+    // 首轮 + 4 次原样重试 + 2 次催促；第二次催促不再追加用户消息，而是续跑同一句。
+    expect(calls).toBe(7);
+    const session = readdirSync(sessionsDir)
+      .map((name) => readFileSync(join(sessionsDir, name), 'utf8'))
+      .join('\n');
+    const nudges = session
+      .split('\n')
+      .filter(Boolean)
+      .map(
+        (line) =>
+          JSON.parse(line) as { role?: string; content?: { type?: string; text?: string }[] },
+      )
+      .filter(
+        (item) =>
+          item.role === 'user' &&
+          item.content?.some((part) => part.type === 'text' && part.text === EMPTY_FINAL_NUDGE),
+      );
+    expect(nudges).toHaveLength(1);
+    const nudgeEvents = lines.map(parseLog).filter(isNudgeEvent);
+    expect(nudgeEvents.length).toBeGreaterThanOrEqual(2);
   });
 });
 
