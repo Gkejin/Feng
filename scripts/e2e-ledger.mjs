@@ -10,7 +10,10 @@
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
  *   node scripts/e2e-ledger.mjs 跑 [--分片 2/5] [文件名…]   只跑待测的那些（给了文件名就只在这几个里挑），跑完记进账本
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
- *   node scripts/e2e-ledger.mjs 并入 <账本路径>   把副本账本里更新的条目并进本仓账本、重写汇总
+ *   node scripts/e2e-ledger.mjs 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>]
+ *                                              手测按覆盖文件算同一套指纹、进账本，换会话认账
+ *   node scripts/e2e-ledger.mjs 查 <关键词>       在端到端文件名和覆盖、手测说明、功能清单里找，列状态
+ *   node scripts/e2e-ledger.mjs 并入 <账本路径>   把副本账本里更新的条目（含手测）并进本仓账本、重写汇总
  *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
  *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
  *                                              在途按六种状态用 detail: full 翻页查全；
@@ -36,6 +39,7 @@ import { e2eUnitOf, readDeclarations } from './affected-checks.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LEDGER_DIR = 'docs/测试状态';
 const LEDGER_FILE = `${LEDGER_DIR}/账本.json`;
+const FEATURE_FILE = `${LEDGER_DIR}/功能清单.json`;
 const SUMMARY_FILE = `${LEDGER_DIR}/测试状态.md`;
 const LOCK_FILE = '.cache/测过账本.lock';
 const ALL = '全部';
@@ -125,16 +129,68 @@ export function fingerprints(hashes, declarations) {
 export function readLedger(root = ROOT) {
   try {
     const parsed = JSON.parse(readFileSync(join(root, LEDGER_FILE), 'utf8'));
-    return parsed && typeof parsed === 'object' && parsed.specs ? parsed : { specs: {} };
+    if (!parsed || typeof parsed !== 'object') return { specs: {}, manual: {} };
+    const specs =
+      parsed.specs && typeof parsed.specs === 'object' && !Array.isArray(parsed.specs)
+        ? parsed.specs
+        : {};
+    const manual =
+      parsed.manual && typeof parsed.manual === 'object' && !Array.isArray(parsed.manual)
+        ? parsed.manual
+        : {};
+    return { ...parsed, specs, manual };
   } catch {
-    return { specs: {} };
+    return { specs: {}, manual: {} };
   }
+}
+
+/** 功能清单：每条 {功能, 入口, 端到端:[spec 文件名], 手测:[编号]}；顶层数组或对象的 .功能 都认。 */
+export function readFeatures(root = ROOT) {
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, FEATURE_FILE), 'utf8'));
+    if (Array.isArray(parsed)) return parsed;
+    const list = parsed && typeof parsed === 'object' ? parsed.功能 : undefined;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 手测的指纹跟端到端同一套算法：把编号当测试名、覆盖的文件或目录当登记范围。 */
+export function manualFingerprints(hashes, manual) {
+  const declarations = new Map();
+  for (const [id, entry] of Object.entries(manual ?? {})) {
+    declarations.set(id, Array.isArray(entry?.覆盖) ? entry.覆盖 : []);
+  }
+  return fingerprints(hashes, declarations);
+}
+
+/** 手测要重测的：没记过、上次没过、覆盖的代码变了。跑命令不碰手测。 */
+export function pendingManual(prints, ledger) {
+  return Object.keys(ledger.manual ?? {})
+    .filter((id) => {
+      const entry = ledger.manual[id];
+      return entry === undefined || entry.结果 !== '过' || entry.fingerprint !== prints.get(id);
+    })
+    .sort();
+}
+
+/** 记一条手测（别的分片同时在记也不会互相盖掉）。 */
+export function recordManual(root, id, entry) {
+  withLock(root, () => {
+    const ledger = readLedger(root);
+    ledger.manual[id] = entry;
+    mkdirSync(join(root, LEDGER_DIR), { recursive: true });
+    writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
+  });
 }
 
 /** 把副本账本里新套或更晚的条目并进本仓账本；不改入参，at 解析不了的按最早算。 */
 export function mergeLedgerEntries(mine, other) {
   const specs = {};
   for (const [spec, entry] of Object.entries(mine.specs ?? {})) specs[spec] = { ...entry };
+  const manual = {};
+  for (const [id, entry] of Object.entries(mine.manual ?? {})) manual[id] = { ...entry };
   const merged = [];
   const atOf = (entry) => {
     const time = Date.parse(entry?.at ?? '');
@@ -147,7 +203,14 @@ export function mergeLedgerEntries(mine, other) {
       merged.push(spec);
     }
   }
-  return { ledger: { ...mine, specs }, merged: merged.sort() };
+  for (const [id, entry] of Object.entries(other.manual ?? {})) {
+    const existing = manual[id];
+    if (existing === undefined || atOf(entry) > atOf(existing)) {
+      manual[id] = { ...entry };
+      merged.push(`手测：${id}`);
+    }
+  }
+  return { ledger: { ...mine, specs, manual }, merged: merged.sort() };
 }
 
 /** 要跑的：没记过、上次没过、指纹变了。 */
@@ -159,6 +222,85 @@ export function pending(prints, ledger) {
     })
     .map(([spec]) => spec)
     .sort();
+}
+
+/** 一条测试的状态：没记过 / 上次没过 / 过但代码变了 / 过且代码没变。 */
+export function stateOf(result, fingerprint, current) {
+  if (result === undefined) return '没测过';
+  if (result !== '过') return '没过';
+  return fingerprint === current ? '过且代码没变' : '要重测';
+}
+
+/** 功能清单里的 spec 文件名补成账本里的完整路径。 */
+function specKeyOf(name) {
+  return name.includes('/') ? name : `tests/e2e/${name}`;
+}
+
+/** 一个功能关联了哪些端到端和手测、它们过没过、要不要重测。 */
+export function featureCoverage(feature, prints, manualPrints, ledger) {
+  const specs = (feature.端到端 ?? []).map(specKeyOf);
+  const ids = feature.手测 ?? [];
+  const states = [
+    ...specs.map((spec) =>
+      stateOf(ledger.specs[spec]?.result, ledger.specs[spec]?.fingerprint, prints.get(spec)),
+    ),
+    ...ids.map((id) =>
+      stateOf(ledger.manual?.[id]?.结果, ledger.manual?.[id]?.fingerprint, manualPrints.get(id)),
+    ),
+  ];
+  if (states.length === 0) {
+    return { 状态: '没测过', 测试情况: '没有任何测试', 要不要重测: '是', 条数: 0 };
+  }
+  const rank = { 没过: 3, 要重测: 2, 没测过: 1, 过且代码没变: 0 };
+  const worst = states.reduce((a, b) => (rank[b] > rank[a] ? b : a), '过且代码没变');
+  return {
+    状态: worst,
+    测试情况: `${states.length} 条：${worst}`,
+    要不要重测: worst === '过且代码没变' ? '否' : '是',
+    条数: states.length,
+  };
+}
+
+/** 查关键词：端到端文件名和覆盖、手测说明和覆盖、功能清单的每一项都找，列状态。 */
+export function queryLedger({ keyword, prints, manualPrints, ledger, declarations, features }) {
+  const kw = keyword.trim().toLowerCase();
+  if (kw === '') return [];
+  const rows = [];
+  for (const [spec, covers] of declarations) {
+    const coverText = covers === ALL ? ALL : covers.join(' ');
+    if (!`${spec} ${coverText}`.toLowerCase().includes(kw)) continue;
+    const entry = ledger.specs[spec];
+    rows.push({
+      类型: '端到端',
+      名称: spec,
+      状态: stateOf(entry?.result, entry?.fingerprint, prints.get(spec)),
+      依据: `覆盖 ${coverText}`,
+    });
+  }
+  for (const [id, entry] of Object.entries(ledger.manual ?? {})) {
+    const text = `${id} ${entry?.说明 ?? ''} ${(entry?.覆盖 ?? []).join(' ')}`;
+    if (!text.toLowerCase().includes(kw)) continue;
+    rows.push({
+      类型: '手测',
+      名称: id,
+      状态: stateOf(entry?.结果, entry?.fingerprint, manualPrints.get(id)),
+      依据: entry?.说明 ?? '',
+    });
+  }
+  for (const feature of features) {
+    const text = [feature.功能, feature.入口, ...(feature.端到端 ?? []), ...(feature.手测 ?? [])]
+      .join(' ')
+      .toLowerCase();
+    if (!text.includes(kw)) continue;
+    const cov = featureCoverage(feature, prints, manualPrints, ledger);
+    rows.push({
+      类型: '功能',
+      名称: feature.功能 ?? '',
+      状态: cov.状态,
+      依据: `入口 ${feature.入口 ?? ''}；${cov.测试情况}，要不要重测 ${cov.要不要重测}`,
+    });
+  }
+  return rows;
 }
 
 function withLock(root, fn) {
@@ -222,7 +364,8 @@ function commitOf(root) {
   }
 }
 
-export function summaryMarkdown(ledger, prints) {
+export function summaryMarkdown(ledger, prints, options = {}) {
+  const { manualPrints = new Map(), features = [], commit = '', generatedAt = '' } = options;
   const rows = [...prints.keys()].sort().map((spec) => {
     const entry = ledger.specs[spec];
     const state =
@@ -236,16 +379,39 @@ export function summaryMarkdown(ledger, prints) {
     return `| ${spec.replace('tests/e2e/', '')} | ${state} | ${entry?.at?.slice(0, 16).replace('T', ' ') ?? ''} | ${entry?.commit ?? ''} |`;
   });
   const count = (word) => rows.filter((row) => row.includes(`| ${word}`)).length;
+  const manualRows = Object.keys(ledger.manual ?? {})
+    .sort()
+    .map((id) => {
+      const entry = ledger.manual[id];
+      const need =
+        stateOf(entry?.结果, entry?.fingerprint, manualPrints.get(id)) === '过且代码没变'
+          ? '否'
+          : '是';
+      return `| ${id} | ${entry?.说明 ?? ''} | ${entry?.结果 ?? ''} | ${entry?.commit ?? ''} | ${need} |`;
+    });
+  const featureRows = features
+    .map((feature) => ({ feature, cov: featureCoverage(feature, prints, manualPrints, ledger) }))
+    .sort(
+      (a, b) =>
+        a.cov.条数 - b.cov.条数 || String(a.feature.功能).localeCompare(String(b.feature.功能)),
+    )
+    .map(
+      ({ feature, cov }) =>
+        `| ${feature.功能 ?? ''} | ${feature.入口 ?? ''} | ${(feature.端到端 ?? []).join('、')} | ${(feature.手测 ?? []).join('、')} | ${cov.测试情况} | ${cov.要不要重测} |`,
+    );
   return [
     '---',
     'title: 端到端测试状态',
-    'keywords: [测试状态, 测过账本, 端到端, 哪些测过, 待重测]',
+    'keywords: [测试状态, 测过账本, 端到端, 手测, 功能覆盖, 哪些测过, 待重测]',
     '---',
     '',
     '# 端到端测试状态',
     '',
     '由 `node scripts/e2e-ledger.mjs 汇总` 按 `docs/测试状态/账本.json` 生成，别手改。',
-    '「过（代码没变）」的不用再测；要测就跑 `node scripts/e2e-ledger.mjs 跑`，它只跑其余几种。',
+    `生成于 ${generatedAt || '（未知时间）'}（UTC），提交 ${commit || '（未知提交）'}。`,
+    '「过（代码没变）」的不用再测；要测就跑 `node scripts/e2e-ledger.mjs 跑`，它只跑其余几种；手测用 `node scripts/e2e-ledger.mjs 查` 查。',
+    '',
+    '## 端到端',
     '',
     `共 ${rows.length} 套：过且代码没变 ${count('过（代码没变）')}，待重测 ${count('过过')}，没过 ${count('没过')}，没跑过 ${count('没跑过')}。`,
     '',
@@ -253,13 +419,39 @@ export function summaryMarkdown(ledger, prints) {
     '| --- | --- | --- | --- |',
     ...rows,
     '',
+    '## 手测',
+    '',
+    `共 ${manualRows.length} 条（编号、说明、结果、测时提交、要不要重测，按覆盖代码指纹判）：`,
+    '',
+    '| 编号 | 说明 | 结果 | 测时提交 | 要不要重测 |',
+    '| --- | --- | --- | --- | --- |',
+    ...manualRows,
+    '',
+    '## 功能覆盖',
+    '',
+    `共 ${featureRows.length} 个功能；没有任何测试的排最前。`,
+    '',
+    '| 功能 | 入口 | 端到端 | 手测 | 测试情况 | 要不要重测 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...featureRows,
+    '',
   ].join('\n');
 }
 
 function writeSummary(root, prints) {
   withLock(root, () => {
     mkdirSync(join(root, LEDGER_DIR), { recursive: true });
-    writeFileSync(join(root, SUMMARY_FILE), summaryMarkdown(readLedger(root), prints), 'utf8');
+    const ledger = readLedger(root);
+    writeFileSync(
+      join(root, SUMMARY_FILE),
+      summaryMarkdown(ledger, prints, {
+        manualPrints: manualFingerprints(fileHashes(root), ledger.manual),
+        features: readFeatures(root),
+        commit: commitOf(root),
+        generatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    );
   });
 }
 
@@ -582,14 +774,76 @@ async function main() {
       writeFileSync(join(root, LEDGER_FILE), `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
     });
     writeSummary(root, currentPrints(root));
-    console.log(`并入 ${merged.length} 套：${merged.join('、')}`);
+    console.log(`并入 ${merged.length} 条：${merged.join('、')}`);
+    return;
+  }
+  if (command === '记手测') {
+    const id = (rest[0] ?? '').trim();
+    if (id === '') throw new Error('记手测要给编号：记手测 <编号> --说明 ...');
+    const flags = {};
+    for (let i = 1; i < rest.length; i += 2) {
+      const key = rest[i];
+      if (key === undefined || !key.startsWith('--')) {
+        throw new Error(`记手测的参数要成对的 --标志 值，收到 ${key}`);
+      }
+      flags[key] = rest[i + 1] ?? '';
+    }
+    const 说明 = (flags['--说明'] ?? '').trim();
+    const 覆盖 = (flags['--覆盖'] ?? '')
+      .split(/[,，\s]+/u)
+      .map((x) => x.trim())
+      .filter((x) => x !== '');
+    const 结果 = (flags['--结果'] ?? '').trim();
+    const 证据 = (flags['--证据'] ?? '').trim();
+    if (说明 === '') throw new Error('记手测要给 --说明 <测了什么>');
+    if (覆盖.length === 0) throw new Error('记手测要给 --覆盖 <文件或目录,…>');
+    if (结果 !== '过' && 结果 !== '没过') throw new Error('记手测的 --结果 只能写 过 或 没过');
+    for (const path of 覆盖) {
+      if (!existsSync(join(root, path))) throw new Error(`记手测的覆盖 ${path} 不存在`);
+    }
+    const print = fingerprints(fileHashes(root), new Map([[id, 覆盖]])).get(id) ?? '';
+    const entry = {
+      说明,
+      覆盖,
+      fingerprint: print,
+      结果,
+      ...(证据 === '' ? {} : { 证据 }),
+      at: new Date().toISOString(),
+      commit: commitOf(root),
+    };
+    recordManual(root, id, entry);
+    console.log(`记下手测 ${id}：${结果}，覆盖 ${覆盖.join('、')}，指纹 ${print}`);
     return;
   }
   const prints = currentPrints(root);
+  if (command === '查') {
+    const keyword = (rest[0] ?? '').trim();
+    if (keyword === '') throw new Error('查要给关键词：查 <关键词>');
+    const ledger = readLedger(root);
+    const { declarations } = readDeclarations(root);
+    const rows = queryLedger({
+      keyword,
+      prints,
+      manualPrints: manualFingerprints(fileHashes(root), ledger.manual),
+      ledger,
+      declarations,
+      features: readFeatures(root),
+    });
+    console.log(`查「${keyword}」：${rows.length} 条`);
+    for (const row of rows) console.log(`${row.类型}｜${row.名称}｜${row.状态}｜${row.依据}`);
+    return;
+  }
   if (command === '待测') {
-    const list = pending(prints, readLedger(root));
+    const ledger = readLedger(root);
+    const list = pending(prints, ledger);
+    const manualPrints = manualFingerprints(fileHashes(root), ledger.manual);
+    const manualList = pendingManual(manualPrints, ledger);
     console.log(`待测 ${list.length} 套（共 ${prints.size} 套）`);
     for (const spec of list) console.log(spec);
+    console.log(
+      `待测手测 ${manualList.length} 条（共 ${Object.keys(ledger.manual ?? {}).length} 条）`,
+    );
+    for (const id of manualList) console.log(`手测：${id}｜${ledger.manual[id]?.说明 ?? ''}`);
     return;
   }
   if (command === '汇总') {
@@ -656,7 +910,7 @@ async function main() {
     return;
   }
   console.error(
-    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 出卡 [--只列] | 并入 <账本路径>',
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径>',
   );
   process.exitCode = 2;
 }

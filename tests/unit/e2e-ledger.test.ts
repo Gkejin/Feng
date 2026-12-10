@@ -1,14 +1,26 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   cardsToPublish,
+  featureCoverage,
   fingerprints,
   listInFlightTasks,
+  manualFingerprints,
   mergeLedgerEntries,
   pending,
+  pendingManual,
+  queryLedger,
+  readLedger,
+  recordManual,
   resultsFromReport,
   runChuKa,
+  summaryMarkdown,
   taskCenterToken,
+  type Feature,
   type Ledger,
+  type ManualEntry,
   type RepairCard,
   type TaskClient,
 } from '../../scripts/e2e-ledger.mjs';
@@ -380,5 +392,201 @@ describe('从基座地址文件取任务中心令牌', () => {
     await expect(taskCenterToken({ dataRoot: '  ', ensureBasePipeAddress: fake })).rejects.toThrow(
       '要连任务中心，给 FENG_DATA_DIR',
     );
+  });
+});
+
+describe('手测也记账、按指纹判重测', () => {
+  const hashes = new Map([
+    ['tests/e2e/a.spec.ts', 'a1'],
+    ['plugins/dispatch/server/index.mjs', 'd1'],
+    ['apps/shell/main.ts', 'm1'],
+  ]);
+  const manual: Record<string, ManualEntry> = {
+    'M-并发': {
+      说明: '设置页把并发改成 2，派活只同时跑 2 件',
+      覆盖: ['plugins/dispatch'],
+      fingerprint: '',
+      结果: '过',
+      at: '2026-12-10T00:00:00.000Z',
+      commit: 'abc',
+    },
+  };
+
+  it('记手测后覆盖代码没变不进待测，改了就进；上次没过的也进', () => {
+    const prints = manualFingerprints(hashes, manual);
+    const fp = prints.get('M-并发') ?? '';
+    expect(fp).not.toBe('');
+    const ledger: Ledger = {
+      specs: {},
+      manual: { 'M-并发': { ...manual['M-并发']!, fingerprint: fp } },
+    };
+    expect(pendingManual(manualFingerprints(hashes, ledger.manual), ledger)).toEqual([]);
+    const changed = new Map([...hashes, ['plugins/dispatch/server/index.mjs', 'd2']]);
+    expect(pendingManual(manualFingerprints(changed, ledger.manual), ledger)).toEqual(['M-并发']);
+    ledger.manual!['M-并发'] = { ...ledger.manual!['M-并发']!, 结果: '没过' };
+    expect(pendingManual(manualFingerprints(hashes, ledger.manual), ledger)).toEqual(['M-并发']);
+  });
+
+  it('手测指纹跟端到端同一套算法：改人人都用的代码也重测', () => {
+    const prints = manualFingerprints(hashes, manual);
+    const changed = new Map([...hashes, ['apps/shell/main.ts', 'm2']]);
+    expect(manualFingerprints(changed, manual).get('M-并发')).not.toBe(prints.get('M-并发'));
+  });
+
+  it('汇总有手测节、功能覆盖节、生成提交和时间，没测试的功能排最前', () => {
+    const mprints = manualFingerprints(hashes, manual);
+    const ledger: Ledger = {
+      specs: {},
+      manual: { 'M-并发': { ...manual['M-并发']!, fingerprint: mprints.get('M-并发') ?? '' } },
+    };
+    const features: Feature[] = [
+      { 功能: '派活上限', 入口: '设置页', 端到端: [], 手测: ['M-并发'] },
+      { 功能: '完全没测的功能', 入口: '某页', 端到端: [], 手测: [] },
+    ];
+    const md = summaryMarkdown(ledger, new Map(), {
+      manualPrints: mprints,
+      features,
+      commit: 'deadbeef',
+      generatedAt: '2026-12-10T03:00:00.000Z',
+    });
+    expect(md).toContain('## 手测');
+    expect(md).toContain('## 功能覆盖');
+    expect(md).toContain('生成于 2026-12-10T03:00:00.000Z（UTC），提交 deadbeef');
+    const none = md.indexOf('| 完全没测的功能 |');
+    const tested = md.indexOf('| 派活上限 |');
+    expect(none).toBeGreaterThan(-1);
+    expect(tested).toBeGreaterThan(-1);
+    expect(none).toBeLessThan(tested);
+    expect(md).toContain('| M-并发 |');
+  });
+
+  it('查一个关键词同时查到端到端、手测和功能，各自带状态', () => {
+    const decl = new Map<string, string[] | '全部'>([
+      ['tests/e2e/settings.spec.ts', ['apps/ui/src/components/settings']],
+    ]);
+    const h = new Map([
+      ['tests/e2e/settings.spec.ts', 's1'],
+      ['apps/ui/src/components/settings/Members.tsx', 'u1'],
+    ]);
+    const prints = fingerprints(h, decl);
+    const m: Record<string, ManualEntry> = {
+      'M-设置': {
+        说明: 'settings 页把并发改成 2',
+        覆盖: ['apps/ui/src/components/settings'],
+        fingerprint: '',
+        结果: '过',
+      },
+    };
+    const mprints = manualFingerprints(h, m);
+    const ledger: Ledger = {
+      specs: {
+        'tests/e2e/settings.spec.ts': {
+          result: '过',
+          fingerprint: prints.get('tests/e2e/settings.spec.ts') ?? '',
+        },
+      },
+      manual: { 'M-设置': { ...m['M-设置']!, fingerprint: mprints.get('M-设置') ?? '' } },
+    };
+    const features: Feature[] = [
+      {
+        功能: 'settings 成员',
+        入口: 'settings 页',
+        端到端: ['settings.spec.ts'],
+        手测: ['M-设置'],
+      },
+    ];
+    const rows = queryLedger({
+      keyword: 'settings',
+      prints,
+      manualPrints: mprints,
+      ledger,
+      declarations: decl,
+      features,
+    });
+    expect(new Set(rows.map((r) => r.类型))).toEqual(new Set(['端到端', '手测', '功能']));
+    expect(rows.find((r) => r.类型 === '端到端')?.状态).toBe('过且代码没变');
+    expect(rows.find((r) => r.类型 === '手测')?.状态).toBe('过且代码没变');
+    expect(rows.find((r) => r.类型 === '功能')?.状态).toBe('过且代码没变');
+  });
+
+  it('并入副本账本不丢手测：新编号并进来、时间更晚的盖掉旧的，不改入参', () => {
+    const mine: Ledger = {
+      specs: {},
+      manual: {
+        M1: {
+          说明: '旧',
+          覆盖: [],
+          fingerprint: 'f1',
+          结果: '过',
+          at: '2026-12-08T00:00:00.000Z',
+        },
+      },
+    };
+    const other: Ledger = {
+      specs: {},
+      manual: {
+        M1: {
+          说明: '新',
+          覆盖: [],
+          fingerprint: 'f2',
+          结果: '没过',
+          at: '2026-12-10T00:00:00.000Z',
+        },
+        M2: {
+          说明: '手测二',
+          覆盖: [],
+          fingerprint: 'f3',
+          结果: '过',
+          at: '2026-12-10T00:00:00.000Z',
+        },
+      },
+    };
+    const before = JSON.stringify([mine, other]);
+    const { ledger, merged } = mergeLedgerEntries(mine, other);
+    expect(merged).toEqual(['手测：M1', '手测：M2']);
+    expect(Object.keys(ledger.manual ?? {}).sort()).toEqual(['M1', 'M2']);
+    expect(ledger.manual?.['M1']?.说明).toBe('新');
+    expect(ledger.manual?.['M2']?.说明).toBe('手测二');
+    expect(JSON.stringify([mine, other])).toBe(before);
+  });
+
+  it('记手测写进账本，换会话读同一份', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      const entry: ManualEntry = {
+        说明: '设置页并发改成 2',
+        覆盖: ['plugins/dispatch'],
+        fingerprint: 'fp1',
+        结果: '过',
+        at: '2026-12-10T00:00:00.000Z',
+        commit: 'abc',
+      };
+      recordManual(dir, 'M-落盘', entry);
+      const reread = readLedger(dir);
+      expect(reread.manual?.['M-落盘']).toEqual(entry);
+      expect(reread.specs).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('功能关联的一条过一条没过，功能状态取最差', () => {
+    const prints = new Map([['tests/e2e/a.spec.ts', 'f']]);
+    const mprints = new Map([['M1', 'f']]);
+    const ledger: Ledger = {
+      specs: { 'tests/e2e/a.spec.ts': { result: '过', fingerprint: 'f' } },
+      manual: {
+        M1: { 说明: '手测', 覆盖: [], fingerprint: 'f', 结果: '没过' },
+      },
+    };
+    const cov = featureCoverage(
+      { 功能: 'X', 入口: 'Y', 端到端: ['a.spec.ts'], 手测: ['M1'] },
+      prints,
+      mprints,
+      ledger,
+    );
+    expect(cov.状态).toBe('没过');
+    expect(cov.要不要重测).toBe('是');
+    expect(cov.条数).toBe(2);
   });
 });

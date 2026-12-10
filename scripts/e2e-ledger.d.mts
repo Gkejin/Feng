@@ -4,8 +4,36 @@ export interface LedgerEntry {
   at?: string;
   commit?: string;
 }
+export interface ManualEntry {
+  说明: string;
+  覆盖: string[];
+  fingerprint: string;
+  结果: '过' | '没过';
+  证据?: string;
+  at?: string;
+  commit?: string;
+}
 export interface Ledger {
   specs: Record<string, LedgerEntry>;
+  manual?: Record<string, ManualEntry>;
+}
+export interface Feature {
+  功能: string;
+  入口: string;
+  端到端?: string[];
+  手测?: string[];
+}
+export interface Coverage {
+  状态: '过且代码没变' | '要重测' | '没过' | '没测过';
+  测试情况: string;
+  要不要重测: '是' | '否';
+  条数: number;
+}
+export interface QueryRow {
+  类型: '端到端' | '手测' | '功能';
+  名称: string;
+  状态: string;
+  依据: string;
 }
 export function fileHashes(root?: string): Map<string, string>;
 export function fingerprints(
@@ -13,6 +41,32 @@ export function fingerprints(
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
 ): Map<string, string>;
 export function readLedger(root?: string): Ledger;
+export function readFeatures(root?: string): Feature[];
+export function manualFingerprints(
+  hashes: ReadonlyMap<string, string>,
+  manual: Readonly<Record<string, ManualEntry>> | undefined,
+): Map<string, string>;
+export function pendingManual(prints: ReadonlyMap<string, string>, ledger: Ledger): string[];
+export function recordManual(root: string, id: string, entry: ManualEntry): void;
+export function stateOf(
+  result: string | undefined,
+  fingerprint: string | undefined,
+  current: string | undefined,
+): '过且代码没变' | '要重测' | '没过' | '没测过';
+export function featureCoverage(
+  feature: Feature,
+  prints: ReadonlyMap<string, string>,
+  manualPrints: ReadonlyMap<string, string>,
+  ledger: Ledger,
+): Coverage;
+export function queryLedger(options: {
+  keyword: string;
+  prints: ReadonlyMap<string, string>;
+  manualPrints: ReadonlyMap<string, string>;
+  ledger: Ledger;
+  declarations: ReadonlyMap<string, readonly string[] | '全部'>;
+  features: readonly Feature[];
+}): QueryRow[];
 export function mergeLedgerEntries(
   mine: Ledger,
   other: Ledger,
@@ -20,7 +74,16 @@ export function mergeLedgerEntries(
 export function pending(prints: ReadonlyMap<string, string>, ledger: Ledger): string[];
 export function record(root: string, results: Record<string, LedgerEntry>): void;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
-export function summaryMarkdown(ledger: Ledger, prints: ReadonlyMap<string, string>): string;
+export function summaryMarkdown(
+  ledger: Ledger,
+  prints: ReadonlyMap<string, string>,
+  options?: {
+    manualPrints?: ReadonlyMap<string, string>;
+    features?: readonly Feature[];
+    commit?: string;
+    generatedAt?: string;
+  },
+): string;
 export interface BasePipeEnsureOptions {
   dataRoot: string;
   repoRoot: string;
