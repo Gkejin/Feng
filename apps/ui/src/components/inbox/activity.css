@@ -407,9 +407,10 @@
 /*
  * 对话流在主区里居中限宽（t1990，design-manual 场景/10「对话流在主区里居中限宽，表格和代码可以放宽」）：
  * 正文栏宽度跟阅读设置里的「行宽」走（和 reading.css 里 .entry-text 同一个算法，只认设置里的值，不另设上限），
- * 加左边名字槽 64 和间距 16 成一整列，在中栏里水平居中；输入框和消息流同宽、同一条中线；
- * 窗口变宽时两侧留白一起变。窄窗（中栏比整列窄）排法和原来一样。
- * 整列宽 = 阅读宽度 + 80；令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
+ * 正文那一栏的中线就是中栏中线：左边「你/风和时间」那一栏（64 + 间距 16）挂在正文左边、不算进居中，
+ * 所以整行两边各留 80，宽 = 阅读宽度 + 160，右边那 80 空着。输入框去掉左边那一格、和正文同宽同中线；
+ * 提示条按中栏居中，也是这条线。窗口变宽时两侧留白一起变；中栏比整行窄时正文跟着收窄，排法和原来一样。
+ * 令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
  */
 .col-center .flow {
   container-type: inline-size;
@@ -420,15 +421,21 @@
 }
 
 .col-center .flow > * {
-  max-width: calc(var(--reading-measure) + 80px);
+  max-width: calc(var(--reading-measure) + 160px);
   margin-inline: auto;
 }
 
 .col-center .composer {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(var(--reading-measure) + 80px + 2 * var(--space-8));
+  max-width: calc(var(--reading-measure) + 2 * var(--space-8));
   margin-inline: auto;
+  /* chat.css 里输入框左边留一格对着名字栏，那样输入框会比正文往右偏；中栏里不留，和正文同宽同中线。 */
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.col-center .composer > * {
+  grid-column: 1;
 }
 
 /*

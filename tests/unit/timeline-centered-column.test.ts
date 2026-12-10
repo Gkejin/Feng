@@ -19,9 +19,9 @@ function block(selector: string): string {
 }
 
 describe('对话流居中限宽', () => {
-  it('整列宽跟阅读设置里的正文宽度走（和正文同一个算法）加名字槽 80', () => {
+  it('整行宽 = 正文宽 + 两边各 80：名字栏挂在正文左边，正文中线就是中栏中线', () => {
     expect(block('.col-center .flow > *')).toContain(
-      'max-width: calc(var(--reading-measure) + 80px)',
+      'max-width: calc(var(--reading-measure) + 160px)',
     );
   });
 
@@ -30,10 +30,12 @@ describe('对话流居中限宽', () => {
     expect(rule).toContain('margin-inline: auto');
   });
 
-  it('输入框和消息流同宽同中线', () => {
+  it('输入框和正文同宽同中线：去掉左边对着名字栏的那一格', () => {
     const rule = block('.col-center .composer');
-    expect(rule).toContain('max-width: calc(var(--reading-measure) + 80px + 2 * var(--space-8))');
+    expect(rule).toContain('max-width: calc(var(--reading-measure) + 2 * var(--space-8))');
+    expect(rule).toContain('grid-template-columns: minmax(0, 1fr)');
     expect(rule).toContain('margin-inline: auto');
+    expect(block('.col-center .composer > *')).toContain('grid-column: 1');
   });
 
   it('表格和代码块以正文为中心对称放宽，不伸出主区', () => {
@@ -50,11 +52,12 @@ describe('对话流居中限宽', () => {
     [600, 720],
     [1300, 480],
     [1300, 720],
-  ])('消息流宽 %i、正文 %i 时对称最宽是 消息流宽 - 80', (flow, measure) => {
-    const body = Math.min(measure, flow - 80);
-    const start = Math.max(0, (flow - 80 - measure) / 2);
+  ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 消息流宽 - 80', (flow, measure) => {
+    const row = Math.min(flow, measure + 160);
+    const body = Math.min(measure, row - 80);
+    const start = (flow - row) / 2;
     const center = start + 80 + body / 2;
-    expect(2 * Math.min(center, flow - center)).toBe(flow - 80);
+    expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(flow - 80);
   });
 });
 
@@ -86,9 +89,9 @@ describe('行宽只认设置里的值', () => {
     }
   });
 
-  it('提示条和输入框同一个最大宽度', () => {
+  it('提示条最宽和正文一样', () => {
     expect(read('apps/ui/src/styles/workspace.css')).toContain(
-      'max-width: min(calc(var(--reading-measure) + 80px + 2 * var(--space-8)), calc(100% - 32px));',
+      'max-width: min(var(--reading-measure), calc(100% - 32px));',
     );
   });
 });
