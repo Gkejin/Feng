@@ -370,6 +370,11 @@ export function watchAlert(center, actor, input, now) {
   const detail = str(record.detail) || '看门狗预警，请上级定夺';
   const previous = task.claim.watchAlert;
   const same = str(previous?.kind) === kind && str(previous?.reason) === reason;
+  // 同类同因还在静默期：已经报过了，不重复写盘、不追加事件，直接回 ok。
+  // 派活那边每一拍都会走到这里，重复写会让事件越积越多、界面视图越拷越重。
+  if (same && Number.isFinite(previous?.snoozeUntil) && previous.snoozeUntil > now) {
+    return { ok: true, error: '', task: clone(task), events: [], changed: [] };
+  }
   const since = Number.isFinite(record.since) ? record.since : now;
   task.claim.watchAlert = {
     kind,

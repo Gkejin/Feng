@@ -1407,18 +1407,28 @@ export function createCenterDispatcher(deps) {
         (task.claim?.sessionId === sessionId && Number(task.leaseLeftMs ?? 1) <= 0);
       if (!expired) continue;
       const reason = waiting ? 'waiting_timeout' : 'lease_timeout';
+      const previous = task.claim?.watchAlert;
+      const reported =
+        String(previous?.kind ?? '') === reason &&
+        String(previous?.reason ?? '') === reason &&
+        Number(previous?.snoozeUntil) > now;
+      // 同一条预警在静默期里不重报：这一拍没真改状态，调用方就不必重取整份视图。
+      if (reported) continue;
       const detail = waiting
         ? `${WAITING_REASON}，已报上级定夺，会话和工作副本都留着`
         : `会话叫停或租约到期，已报上级定夺，会话和工作副本都留着`;
       if (typeof center.watchAlert === 'function') {
-        center.watchAlert(DISPATCHER, {
+        const result = center.watchAlert(DISPATCHER, {
           taskId: entry.taskId,
           kind: reason,
           reason,
           detail,
           since: now,
         });
-        changed = true;
+        // 只有真报出去才算动过；别的路（任务中心自己的看门狗）先报了也别重复算。
+        if (result?.ok === true && Array.isArray(result.events) && result.events.length > 0) {
+          changed = true;
+        }
       }
       void sessionId;
     }
