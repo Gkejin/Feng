@@ -540,10 +540,10 @@
     },
     "tests/e2e/settings-skeleton.spec.ts": {
       "result": "过",
-      "ownFingerprint": "d25f3de4320b150e",
+      "ownFingerprint": "2e9988229621fbe8",
       "coreFingerprint": "6ddce13104e59952",
-      "at": "2026-12-10T06:45:03.171Z",
-      "commit": "761ddda04944"
+      "at": "2026-12-10T07:13:55.746Z",
+      "commit": "81a3c03f8a62"
     },
     "tests/e2e/settings.spec.ts": {
       "result": "过",

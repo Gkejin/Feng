@@ -86,17 +86,59 @@ function sameItems(a: readonly NavItem[], b: readonly NavItem[]): boolean {
   );
 }
 
-/** 当前看到哪一节：标题已经滚到吸顶区底边以上的最后一节；滚到底时算最后一节。 */
-function activeIndexOf(root: HTMLElement, items: readonly NavItem[]): number {
-  if (items.length === 0) return -1;
-  if (root.scrollTop + root.clientHeight >= root.scrollHeight - 2) return items.length - 1;
-  const line = root.getBoundingClientRect().top + stickyHeight(root) + HEADING_GAP + 1;
+/**
+ * 阅读线的容差：点目录滚过去，标题停在阅读线上下一两个像素（缩放后有小数），
+ * 不留余量就会算成上一节（走查第 4 条：点「界面与通知」高亮停在「模型服务」）。
+ */
+const LINE_SLACK = 4;
+
+/**
+ * 高亮哪一节：刚点过目录、滚动还没停稳时就是点的那项；
+ * 否则取标题顶端已经过了阅读线的最后一节，滚到底算最后一节。tops 是各节标题顶端的位置。
+ */
+export function pickActive(
+  tops: readonly number[],
+  line: number,
+  atBottom: boolean,
+  pinned: number | null,
+): number {
+  if (tops.length === 0) return -1;
+  if (pinned !== null && pinned >= 0 && pinned < tops.length) return pinned;
+  if (atBottom) return tops.length - 1;
   let active = 0;
-  items.forEach((item, index) => {
-    if (item.heading.getBoundingClientRect().top <= line) active = index;
+  tops.forEach((top, index) => {
+    if (top <= line + LINE_SLACK) active = index;
   });
   return active;
 }
+
+/** 当前看到哪一节：吸顶区底边下 HEADING_GAP 那条线是阅读线。 */
+function activeIndexOf(
+  root: HTMLElement,
+  items: readonly NavItem[],
+  pinned: number | null,
+): number {
+  const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+  const line = root.getBoundingClientRect().top + stickyHeight(root) + HEADING_GAP;
+  return pickActive(
+    items.map((item) => item.heading.getBoundingClientRect().top),
+    line,
+    atBottom,
+    pinned,
+  );
+}
+
+/** 目录宽 120，和正文隔 32（规格见 settings-page.css 的 .settings-nav）。 */
+const NAV_WIDTH = 120;
+const NAV_GAP = 32;
+
+/** 目录贴在正文左边：正文那一列的左边减去间距和目录宽；放不下时至少离窗口左边 16。 */
+export function navLeft(textLeft: number): number {
+  return Math.max(16, textLeft - NAV_GAP - NAV_WIDTH);
+}
+
+/** 滚动停下多久算停稳，停稳后高亮交回滚动位置自动判断。 */
+const SETTLE_MS = 160;
 
 /**
  * 设置页左侧的分类目录（挑刺 2026-12-01 第 15 条）：从页面里各节的标题现取，插件加的节也在；
@@ -107,7 +149,11 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
   const [active, setActive] = useState(-1);
   // 目录从吸顶区下沿开始：吸顶区里有提示条时会变高。
   const [top, setTop] = useState(0);
+  const [left, setLeft] = useState<number | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
+  // 点了目录哪一项：滚动停稳前高亮钉在这项。
+  const pinnedRef = useRef<number | null>(null);
+  const settleRef = useRef(0);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -119,10 +165,25 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
       frame = window.requestAnimationFrame(() => {
         const next = headingsOf(root);
         setItems((prev) => (sameItems(prev, next) ? prev : next));
-        setActive(activeIndexOf(root, next));
+        setActive(activeIndexOf(root, next, pinnedRef.current));
         // clientTop 是宽档整页给顶栏让位的上边框，不算上目录会顶进页头
         setTop(root.getBoundingClientRect().top + root.clientTop + stickyHeight(root));
+        const column = root.querySelector<HTMLElement>('.settings-scroll .settings-inner');
+        if (column !== null) {
+          const padding = parseFloat(getComputedStyle(column).paddingLeft) || 0;
+          setLeft(navLeft(column.getBoundingClientRect().left + padding));
+        }
       });
+    };
+    const onScroll = (): void => {
+      if (pinnedRef.current !== null) {
+        window.clearTimeout(settleRef.current);
+        settleRef.current = window.setTimeout(() => {
+          pinnedRef.current = null;
+          refresh();
+        }, SETTLE_MS);
+      }
+      refresh();
     };
     refresh();
     // 插件的节晚到、搜索筛掉一部分，都会改标题清单。
@@ -130,19 +191,29 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
     if (content !== null) {
       observer.observe(content, { childList: true, subtree: true, characterData: true });
     }
-    root.addEventListener('scroll', refresh, { passive: true });
+    root.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', refresh);
     return () => {
       window.cancelAnimationFrame(frame);
+      window.clearTimeout(settleRef.current);
       observer.disconnect();
-      root.removeEventListener('scroll', refresh);
+      root.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', refresh);
     };
   }, [rootRef]);
 
   // 目录自己滚动时，正在看的那节跟着露出来。
   useEffect(() => {
-    navRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+    // 只滚目录自己：scrollIntoView 会连带滚设置页，把点目录引起的平滑滚动打断。
+    const nav = navRef.current;
+    const item = nav?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (nav == null || item == null) return;
+    // 目录是 fixed 定位，条目的 offsetTop 就是相对目录的。
+    const top = item.offsetTop;
+    if (top < nav.scrollTop) nav.scrollTop = top;
+    else if (top + item.offsetHeight > nav.scrollTop + nav.clientHeight) {
+      nav.scrollTop = top + item.offsetHeight - nav.clientHeight;
+    }
   }, [active]);
 
   if (items.length < 2) return null;
@@ -150,6 +221,14 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
   const jump = (item: NavItem): void => {
     const root = rootRef.current;
     if (root === null) return;
+    // 先高亮点的这项；已经在那儿不用滚时，过一会儿也交回自动判断。
+    const index = items.indexOf(item);
+    pinnedRef.current = index;
+    setActive(index);
+    window.clearTimeout(settleRef.current);
+    settleRef.current = window.setTimeout(() => {
+      pinnedRef.current = null;
+    }, SETTLE_MS * 4);
     const offset =
       item.heading.getBoundingClientRect().top -
       root.getBoundingClientRect().top -
@@ -166,7 +245,11 @@ export function SettingsNav({ rootRef }: { readonly rootRef: RefObject<HTMLEleme
       className="settings-nav"
       aria-label="设置分类"
       data-testid="settings-nav"
-      style={{ top: `${String(top)}px` }}
+      style={
+        left === null
+          ? { top: `${String(top)}px` }
+          : { top: `${String(top)}px`, left: `${String(left)}px` }
+      }
     >
       {groups.map((group) => {
         const open = group.indexes.includes(active);

@@ -1195,6 +1195,13 @@
   .settings-nav {
     display: flex;
   }
+
+  /* 目录（120）贴在正文左边隔 32，和正文合成一块居中（走查第 3 条）：
+     整列往右挪 60，目录那一侧多出来的宽度左右各分一半。目录的 left 由 SettingsNav 按正文位置算。 */
+  .settings-inner {
+    position: relative;
+    left: 60px;
+  }
 }
 
 .settings-nav::-webkit-scrollbar {

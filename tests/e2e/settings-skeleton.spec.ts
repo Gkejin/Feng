@@ -1,4 +1,4 @@
-// 覆盖：plugins/dispatch plugins/memory
+// 覆盖：plugins/dispatch plugins/memory apps/ui/src/components/settings
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
