@@ -735,11 +735,11 @@
         "apps/启动器/启动器.cs",
         "scripts/build-launcher.mjs"
       ],
-      "fingerprint": "4363091fb823ed68",
+      "fingerprint": "8fbfd1bc01e5aef9",
       "结果": "过",
-      "证据": "2026-12-10 17:41 换 a1ceb7f 测试版：程序/版本.json 是 a1ceb7f、builtAt 09:37:33Z，后台 17:41 重起；版本文件 dirty 为真是出包起点有别的件没提交的测试和账本，包里核过没混进源码改动",
-      "at": "2026-12-10T09:58:30.567Z",
-      "commit": "eb08594c41a7"
+      "证据": "2026-12-10 21:20 换 c32b191 测试版：风.exe --更新 退出码 0，约 1 分钟内程序/版本.json 变成 c32b191、dirty 为假",
+      "at": "2026-12-10T13:21:47.782Z",
+      "commit": "c32b191ec316"
     },
     "M-派活给Marvis": {
       "说明": "经 dispatch_task 派给 Marvis 一件截图活，进任务中心、Marvis 接下、按时交回，交回的图对",
@@ -784,11 +784,11 @@
         "scripts/build-dir.mjs",
         "scripts/affected-checks.mjs"
       ],
-      "fingerprint": "144c19e85fa7cc0e",
-      "结果": "没过",
-      "证据": "2026-12-10 19:21 在 516b95f：出包目录切提交加装依赖 4.7 秒；electron-builder 一步没传 projectDir，仍按主仓取文件，报找不到主仓 apps/ui/dist 的 css 没出成，t2038 在修",
-      "at": "2026-12-10T11:36:10.223Z",
-      "commit": "050f26bb4264"
+      "fingerprint": "b1a50ca79160c0cc",
+      "结果": "过",
+      "证据": "2026-12-10 21:13 在 c32b191：Feng-build 切到 c32b191 出包，退出码 0，出包后核对全过，差量包 136.4 MB 写进主仓发布，清单 commit 是 c32b191；20:44 t2038 在 f3e71e5 也出成",
+      "at": "2026-12-10T13:21:47.503Z",
+      "commit": "c32b191ec316"
     }
   }
 }
