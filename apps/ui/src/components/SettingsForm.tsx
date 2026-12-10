@@ -12,13 +12,23 @@ import '../styles/settings-form.css';
 /** 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 */
 export const SETTINGS_ID_PREFIX = 'settings';
 
-/** 控件里只露中文，存进配置的原始取值不变。 */
-const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+/** 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 */
+export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   theme: { light: '浅色', dark: '深色', system: '跟随系统' },
   'reading.lineFocus': { off: '关', '1': '1 行', '3': '3 行', '5': '5 行' },
   'notify.mode': { never: '从不', background: '在后台时', always: '总是' },
   'update.mode': { auto: '自动', manual: '手动' },
+  'backup.schedule': { hourly: '每小时', daily: '每天', weekly: '每周' },
 };
+
+/**
+ * 不经下拉露原值、不用在上面配中文的 enum 设置：
+ * security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。
+ */
+export const OPTION_LABELS_NOT_NEEDED: ReadonlySet<string> = new Set([
+  'security.mode',
+  'theme.package',
+]);
 /** 规格页定的改名；搜索别名仍保留旧的叫法。 */
 const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   'security.mode': '危险动作先拦下',

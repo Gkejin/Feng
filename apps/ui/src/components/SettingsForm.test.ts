@@ -5,6 +5,8 @@ import { SETTING_DEFINITIONS } from '@feng/contracts';
 // @ts-expect-error 插件入口是普通 .mjs，没有单独的声明文件。
 import { SETTINGS_DECLARATIONS } from '../../../../plugins/settings/server/index.mjs';
 import {
+  OPTION_LABELS,
+  OPTION_LABELS_NOT_NEEDED,
   SettingsFieldTemplate,
   SettingsForm,
   acceptValidSettings,
@@ -206,5 +208,21 @@ describe('统一 Schema 渲染器', () => {
     expect(single.accepted).toEqual({ 'reading.fontSize': 150 });
     expect(single.rejected).toHaveLength(1);
     expect(single.rejected[0]?.key).toBe('theme');
+  });
+});
+
+describe('下拉选项不露英文原值', () => {
+  it('契约里每个 enum 设置的英文取值都配了中文；画成别的控件的列在 OPTION_LABELS_NOT_NEEDED', () => {
+    const missing: string[] = [];
+    for (const definition of SETTING_DEFINITIONS) {
+      if (definition.kind !== 'enum' || OPTION_LABELS_NOT_NEEDED.has(definition.key)) continue;
+      const allowed = (definition as { readonly allowed?: readonly string[] }).allowed ?? [];
+      for (const value of allowed) {
+        if (/[a-z]/iu.test(value) && OPTION_LABELS[definition.key]?.[value] === undefined) {
+          missing.push(`${definition.key}=${value}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });
