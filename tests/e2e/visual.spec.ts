@@ -91,11 +91,11 @@ async function timelineSettled(page: Page): Promise<void> {
 }
 
 /**
- * 右栏任务中心也要停稳再拍：计划、审批这些件是一帧一帧补进「等你处理」的，
- * 刚补进来时组头的人数和提示还会变；连着两次读到的右栏文字一样才算停稳。
+ * 右栏也要停稳再拍：工作环境、对话容量、生成和改动的文件是回完话后陆续补进来的；
+ * 连着两次读到的右栏文字一样才算停稳。任务中心 12-06 搬成整页（t1240）后右栏不再是 section.tc。
  */
 async function centerSettled(page: Page): Promise<void> {
-  const center = page.locator('section.tc');
+  const center = page.locator('.col-right');
   let last = '';
   await expect
     .poll(

@@ -1,6 +1,7 @@
 // 覆盖：apps/知识库
 import { expect, test } from '@playwright/test';
 import type { SettingsRestoreResult, SettingsView } from '../../packages/contracts/src/index';
+import { definitionOf } from '../../packages/contracts/src/settings';
 import { launchApp } from './helpers/appWindow';
 
 interface BackendApi {
@@ -62,7 +63,11 @@ test('设置声明、分级恢复与基座重启通路都走后端接口', async
     const groupRestored = await page.evaluate(async () =>
       (window.fengApp as unknown as BackendApi).restoreSettingsGroup('阅读'),
     );
-    expect(groupRestored.view.values['reading.maxWidth']).toBe(480);
+    // 按设置声明的默认值断言，默认改了这里不用跟着改数
+    expect(groupRestored.view.values['reading.maxWidth']).toBe(
+      definitionOf('reading.maxWidth')?.defaultValue,
+    );
+    expect(definitionOf('reading.maxWidth')?.defaultValue).toEqual(expect.any(Number));
     expect(groupRestored.view.values['reading.fontSize']).toBe(100);
     expect(groupRestored.view.values['notify.sound']).toBe(false);
 
