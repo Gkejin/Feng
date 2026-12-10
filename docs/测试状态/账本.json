@@ -343,10 +343,10 @@
       "commit": "022f529145f4"
     },
     "tests/e2e/m9-session-jump.spec.ts": {
-      "result": "没过",
-      "fingerprint": "de5501e25e5ff687",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "4e99d557e072ee9d",
+      "at": "2026-12-10T03:39:20.235Z",
+      "commit": "c741f9e68963"
     },
     "tests/e2e/m9-task-board.spec.ts": {
       "result": "过",
