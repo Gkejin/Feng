@@ -240,10 +240,10 @@
     },
     "tests/e2e/m7-approvals.spec.ts": {
       "result": "过",
-      "ownFingerprint": "8f7041df7d5f008d",
-      "coreFingerprint": "66a710cbe3c9fd97",
-      "at": "2026-12-10T10:08:36.900Z",
-      "commit": "a7e9f5fcd794"
+      "ownFingerprint": "2372108a3e27aaf6",
+      "coreFingerprint": "74543534f3a3d898",
+      "at": "2026-12-10T10:53:13.564Z",
+      "commit": "bf21cc43ec8a"
     },
     "tests/e2e/m8-chat-header-shots.spec.ts": {
       "result": "过",
@@ -267,24 +267,24 @@
     },
     "tests/e2e/m8-s25.spec.ts": {
       "result": "过",
-      "ownFingerprint": "f083571102858365",
-      "coreFingerprint": "66a710cbe3c9fd97",
-      "at": "2026-12-10T10:15:09.311Z",
-      "commit": "a7e9f5fcd794"
+      "ownFingerprint": "a73d0a08a199f52e",
+      "coreFingerprint": "74543534f3a3d898",
+      "at": "2026-12-10T11:01:01.809Z",
+      "commit": "b4ea4b3173a7"
     },
     "tests/e2e/m8-s26-preview.spec.ts": {
       "result": "过",
-      "ownFingerprint": "a3863b5ea4f1a8f1",
-      "coreFingerprint": "66a710cbe3c9fd97",
-      "at": "2026-12-10T10:29:21.984Z",
-      "commit": "914e05bd56d8"
+      "ownFingerprint": "97da76d2e84d93c1",
+      "coreFingerprint": "56194c47bcebc6da",
+      "at": "2026-12-10T11:19:20.081Z",
+      "commit": "b4ea4b3173a7"
     },
     "tests/e2e/m8-timeline-long-name-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "4c08472184e97679",
-      "coreFingerprint": "66a710cbe3c9fd97",
-      "at": "2026-12-10T10:04:15.126Z",
-      "commit": "f33f4ddd587c"
+      "ownFingerprint": "b782c8ddfd6d1df0",
+      "coreFingerprint": "56194c47bcebc6da",
+      "at": "2026-12-10T11:13:03.656Z",
+      "commit": "b4ea4b3173a7"
     },
     "tests/e2e/m9-command-palette-shots.spec.ts": {
       "result": "过",
@@ -294,10 +294,10 @@
     },
     "tests/e2e/m9-command-palette.spec.ts": {
       "result": "过",
-      "ownFingerprint": "76e328fa95066367",
-      "coreFingerprint": "66a710cbe3c9fd97",
-      "at": "2026-12-10T10:21:52.733Z",
-      "commit": "914e05bd56d8"
+      "ownFingerprint": "49b755dc3a237127",
+      "coreFingerprint": "56194c47bcebc6da",
+      "at": "2026-12-10T11:12:22.403Z",
+      "commit": "b4ea4b3173a7"
     },
     "tests/e2e/m9-decision-timeline.spec.ts": {
       "result": "过",
