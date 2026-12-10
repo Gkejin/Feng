@@ -17,6 +17,19 @@ const THEME_TEMPLATE = fileURLToPath(
   new URL('../../apps/风/技能/改风/主题模板.css', import.meta.url),
 );
 
+// 数据文件夹里的插件那一行在插件中心整页里（b1c2f42 从设置页挪过去）。
+async function openPluginCenter(page: Page) {
+  await page.getByRole('button', { name: '插件中心' }).first().click();
+  const center = page.getByTestId('plugin-center-page');
+  await expect(center).toBeVisible();
+  return center;
+}
+
+async function closePluginCenter(page: Page): Promise<void> {
+  await page.getByTestId('plugin-page-back').click();
+  await expect(page.getByTestId('plugin-center-page')).toHaveCount(0);
+}
+
 async function openSettings(page: Page) {
   await page.keyboard.press('Control+Comma');
   const settings = page.getByRole('dialog', { name: '设置' });
@@ -47,7 +60,7 @@ test('数据文件夹里的插件：先列出来等确认，打开就装上露�
       });
       await expect(page.locator('iframe[title="你好面板"]')).toHaveCount(0);
 
-      const settings = await openSettings(page);
+      const settings = await openPluginCenter(page);
       const row = settings.getByTestId('settings-user-plugin-hello-panel');
       await row.scrollIntoViewIfNeeded();
       await expect(row).toHaveAttribute('data-state', 'pending');
@@ -55,11 +68,11 @@ test('数据文件夹里的插件：先列出来等确认，打开就装上露�
       await expect(clashRow).toHaveAttribute('data-state', 'invalid');
       await expect(clashRow).toContainText('和内置插件撞了');
       await expect(clashRow.getByRole('switch')).toBeDisabled();
-      await page.screenshot({ path: test.info().outputPath('设置-数据文件夹里的插件.png') });
+      await page.screenshot({ path: test.info().outputPath('插件中心-数据文件夹里的插件.png') });
 
       await row.getByRole('switch').click();
       await expect(row).toHaveAttribute('data-state', 'loaded', { timeout: 30_000 });
-      await page.keyboard.press('Escape');
+      await closePluginCenter(page);
       const frame = page.frameLocator('iframe[title="你好面板"]').first();
       await expect(frame.getByRole('heading', { name: '你好' })).toBeVisible({ timeout: 30_000 });
       await expect(frame.getByText(/现在是 \d/u)).toBeVisible();
@@ -75,12 +88,12 @@ test('数据文件夹里的插件：先列出来等确认，打开就装上露�
           .getByRole('heading', { name: '改过了' }),
       ).toBeVisible({ timeout: 30_000 });
 
-      const again = await openSettings(page);
+      const again = await openPluginCenter(page);
       const loadedRow = again.getByTestId('settings-user-plugin-hello-panel');
       await loadedRow.scrollIntoViewIfNeeded();
       await loadedRow.getByRole('switch').click();
       await expect(loadedRow).toHaveAttribute('data-state', 'pending', { timeout: 30_000 });
-      await page.keyboard.press('Escape');
+      await closePluginCenter(page);
       await expect(page.locator('iframe[title="你好面板"]')).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await electronApp.close();
