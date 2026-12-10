@@ -25,7 +25,12 @@ import {
   restMessage,
 } from '../concurrency.mjs';
 import { cardWithRules } from './rules-card.mjs';
-import { recordDispatchFailure, setMcpServers, upsertRunningSession } from '../state.mjs';
+import {
+  recordDispatchFailure,
+  recordDispatchPlan,
+  setMcpServers,
+  upsertRunningSession,
+} from '../state.mjs';
 import { isRecord, str } from './util.mjs';
 
 /**
@@ -84,6 +89,48 @@ export function createPlanStart(shared) {
     return concurrencyLimit(shared.settings, memberId, 2);
   }
 
+  /**
+   * 排队原因写进派活记录、任务中心那件、带任务编号的通知：派活回执的 record.reason 和 task_wait
+   * 当场看得到为什么没起会话、要用户做什么，不再只是一句「排队中」（t1963：额度闸门挡下的活一声不响）。
+   */
+  function noteQueuedReason(config, text, kind) {
+    const taskId = str(config?.taskId);
+    if (taskId === '') return;
+    const memberId = str(config?.memberId, DEFAULT_MEMBER_ID);
+    // 派活记录：dispatch_task 的回执里 record.reason 就来自这里。
+    let record = shared.state.dispatchRecords.find(
+      (item) => str(item?.['taskId']) === taskId && str(item?.['memberId']) === memberId,
+    );
+    if (record === undefined) {
+      record = recordDispatchPlan(shared.state, {
+        taskId,
+        memberId,
+        model: str(config?.model),
+        effort: str(config?.effort),
+        ruleId: '',
+        queued: true,
+        reasons: [],
+      });
+    }
+    const reasons = Array.isArray(record['reasons']) ? record['reasons'] : [];
+    if (!reasons.includes(text)) reasons.push(text);
+    record['reasons'] = reasons;
+    record['reason'] = reasons.join('；');
+    record['queued'] = true;
+    // 任务中心那件写明为什么还没起：右栏点开就看得到。
+    const mirror = [...shared.centerMirror.values()].find((item) => item.taskId === taskId);
+    const center = shared.centerOf();
+    if (mirror !== undefined && center !== null && typeof center['note'] === 'function') {
+      try {
+        center['note'](shared.DISPATCHER_ACTOR, { taskId, kind, text });
+      } catch {
+        // 记不上也照发通知：通知带任务编号，等这件的 task_wait 一样醒得来。
+      }
+    }
+    // 带任务编号发通知：只等这件的人当场醒，理由原文一并送到。
+    shared.notices.emitNotice(kind, text, [], taskId);
+  }
+
   /** 到上限就留排队并提示；提示里的数字来自设置，文案不写死 2。 */
   async function tryDispatch(config, prompt) {
     const memberId = str(config.memberId, DEFAULT_MEMBER_ID);
@@ -101,9 +148,10 @@ export function createPlanStart(shared) {
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['resting'] !== true) {
         config['resting'] = true;
-        shared.notices.emitNotice(
-          'rest',
+        noteQueuedReason(
+          config,
           restMessage(shared.membersHealth.memberLabel(memberId), restUntil),
+          'rest',
         );
         emitTimelineNotice(
           config.sessionId,
@@ -119,9 +167,16 @@ export function createPlanStart(shared) {
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['quotaBlocked'] !== true) {
         config['quotaBlocked'] = true;
-        shared.notices.emitNotice(
+        const label = shared.membersHealth.memberLabel(memberId);
+        const resetAt = shared.membersHealth.quotaResetAtOf(memberId, Date.now());
+        const when =
+          typeof resetAt === 'number' && Number.isFinite(resetAt)
+            ? `（额度重置于 ${new Date(resetAt).toLocaleString('zh-CN', { hour12: false })}）`
+            : '';
+        noteQueuedReason(
+          config,
+          `${label} 的额度有问题，这件先排队没起会话${when}：等额度重置后自动派，或现在用 task_edit 换人派`,
           'quota_blocked',
-          `${shared.membersHealth.memberLabel(memberId)} 的额度有问题，这件先排队，恢复后自动派`,
         );
       }
       return false;
@@ -132,9 +187,10 @@ export function createPlanStart(shared) {
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
       if (config['limited'] !== true) {
         config['limited'] = true;
-        shared.notices.emitNotice(
-          'concurrency',
+        noteQueuedReason(
+          config,
           concurrencyMessage(shared.membersHealth.memberLabel(memberId), limit),
+          'concurrency',
         );
         emitTimelineNotice(
           config.sessionId,

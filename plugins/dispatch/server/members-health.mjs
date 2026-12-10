@@ -492,8 +492,10 @@ export function createMembersHealth(shared) {
   }
 
   return {
-    // 额度：成员事件里的额度窗口、失败原文记账、并进名额状态。
+    // 额度：成员事件里的额度窗口、失败原文记账、并进名额状态；
+    // quotaResetAtOf 给派活排队原因带「什么时候能再派」。
     quotaEventFields,
+    quotaResetAtOf,
     rememberQuotaEvent,
     recordQuotaFailure,
     syncMemberQuotaWindows,
