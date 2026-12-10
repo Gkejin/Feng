@@ -637,6 +637,16 @@ export function createCenterService({
 
   const service = {
     view,
+    /** 暂停时给派活的轻量视图：只给失联预警要的编号、状态、领取记录和租约剩余，不深拷贝整份任务表。 */
+    lightView() {
+      const at = now();
+      return [...center.tasks.values()].map((task) => ({
+        id: task.id,
+        status: task.status,
+        claim: task.claim,
+        leaseLeftMs: task.claim == null ? null : Math.max(0, task.claim.leaseUntil - at),
+      }));
+    },
     /** 服务收尾：置 disposed，异步核真/自动验收不再碰库；插件卸载时调。 */
     dispose() {
       disposed = true;

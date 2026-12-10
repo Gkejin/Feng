@@ -1,4 +1,4 @@
-import type { Actor, ActionResult, CenterEvent, CenterView } from './center.mjs';
+import type { Actor, ActionResult, CenterEvent, CenterTaskView, CenterView } from './center.mjs';
 
 export interface ExecCapability {
   run(
@@ -17,6 +17,8 @@ export const RECENT_EVENT_LIMIT: number;
 
 export interface CenterService {
   view(): CenterView & { events: CenterEvent[]; storeProblem: string };
+  /** 暂停时给派活的轻量视图：只含失联预警要的编号、状态、领取记录和租约剩余，不取整份表。 */
+  lightView(): Pick<CenterTaskView, 'id' | 'status' | 'claim' | 'leaseLeftMs'>[];
   card(taskId: string, session?: { kind?: string } | string): string;
   act(name: string, actor: Actor, input: unknown): ActionResult;
   followUp(taskId: string, memberId: string): string;

@@ -1482,8 +1482,11 @@ export function createCenterDispatcher(deps) {
       if (retryCenter !== null) await retryCancelledCleanup(retryCenter);
       let rounds = 0;
       do {
+        // 上一轮又被重入 tick 叫起来过（暂停、改卡、退回都可能）：整份视图可能已经过期，重跑前先置脏。
+        const rerunning = again;
         again = false;
         rounds += 1;
+        if (rerunning) viewDirty = true;
         const center = service();
         if (center === null) return;
         if (deps.paused()) {
@@ -1638,9 +1641,11 @@ export function createCenterDispatcher(deps) {
             armStagger();
             break;
           }
-          if (await startOne(center, task)) {
-            // 起了会话就改了任务状态：下一轮重取整份视图，别拿旧快照再判一次。
-            viewDirty = true;
+          // 起会话跨了异步等待（最长 START_TIMEOUT_MS）：这期间外部可能暂停、改卡、退回，
+          // 成败都置脏，本轮后面和下一轮都不再拿 await 前的旧快照接着派。
+          const started = await startOne(center, task);
+          viewDirty = true;
+          if (started) {
             // 记下这次起会话的时刻：这一拍后面还能不能起，按它算。
             lastStartAt = deps.now();
             // 真起来了：这件上一回的失败不再算，往后再失败从头退避。
@@ -1651,10 +1656,21 @@ export function createCenterDispatcher(deps) {
             runningModes.push(exclusiveModeOf(task));
             // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
             if (starving !== null && task.id === starving.id) starving = null;
+          } else {
+            // 没起来也可能改了状态（sessionFailed 放回队里）：本轮后面的件按新视图判；
+            // 等待期间被暂停了就收手，剩下的等恢复后下一拍再做。
+            view = center.view();
+            viewDirty = false;
+            if (view.paused) break;
           }
         }
         flushSkips();
         endRound();
+        // 退回、改版可能发生在 await 期间：跟退回前先拿最新视图，别把旧快照当现状。
+        if (viewDirty) {
+          view = center.view();
+          viewDirty = false;
+        }
         followReturns(center, view);
       } while (again && rounds < MAX_TICK_ROUNDS);
     } finally {
