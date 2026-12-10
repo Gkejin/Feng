@@ -496,6 +496,14 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description: '资料库读笔记和图片的文件夹，只读不改',
   },
   {
+    key: 'knowledge.repoRoot',
+    group: '资料库',
+    kind: 'string',
+    defaultValue: '',
+    aliases: ['风的源码位置', '源码仓库', '代码仓库位置', '仓库根目录'],
+    description: '风的源码仓库位置，有值就收代码说明、机制手册、测试状态，只读不改',
+  },
+  {
     key: 'security.mode',
     group: '安全',
     kind: 'enum',

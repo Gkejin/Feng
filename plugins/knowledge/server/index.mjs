@@ -74,6 +74,12 @@ const KNOWLEDGE_RERANK_CANDIDATES = 12;
 /** apps/知识库 的仓库根：优先读 FENG_REPO_ROOT，未设时回落到源码位置（仅开发期找默认范围配置用）。 */
 const KNOWLEDGE_BASE_ROOT =
   process.env['FENG_REPO_ROOT'] ?? fileURLToPath(new URL('../../../', import.meta.url));
+/** 风的源码仓库位置：有值且目录在时，docs/代码结构、docs/机制、docs/测试状态 按它收进索引。 */
+const KNOWLEDGE_REPO_ROOT_SETTING_KEY = 'knowledge.repoRoot';
+/** 任务中心的服务名：仓库位置没设时，按派活用过的 repoPath 补一次。 */
+const CENTER_SERVICE = 'center';
+/** 文档目录的名字：判「这个仓库是不是风的仓库」就认这三份里的第一份。 */
+const CODE_DOCS_SUBDIR = join('docs', '代码结构');
 /**
  * 索引库放在数据文件夹的「缓存/知识库」，和命令行按 FENG_DATA_DIR 算同一处。
  * 打包后没设 FENG_DATA_DIR 时按插件数据目录往上三层（设置/插件数据/knowledge）倒推数据文件夹；
@@ -533,7 +539,8 @@ export default function apply(ctx, resources) {
       import('../../../apps/知识库/src/范围默认值.ts'),
       import('../../../apps/知识库/src/索引.ts'),
     ]);
-    const 默认 = 创建默认范围配置(KNOWLEDGE_BASE_ROOT);
+    const 文档根目录 = await repoRootOf(await valuesOrEmpty());
+    const 默认 = 创建默认范围配置(KNOWLEDGE_BASE_ROOT, 文档根目录);
     const 配置 = await storedRangeConfig(默认);
     // 打包后默认范围按 app.asar 里的程序根目录拼，拼出来的目录不存在；早先已写进库里的这类范围一并去掉。
     const 索引范围 = 配置.索引范围
@@ -598,6 +605,93 @@ export default function apply(ctx, resources) {
     return 本次;
   }
 
+  /** 取这次要用的设置值；设置服务不可用时当全空，不拖住建库和搜索。 */
+  async function valuesOrEmpty() {
+    try {
+      return (await getSettings()).values;
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * 风的源码仓库位置：设置项 knowledge.repoRoot 有值、目录也在，就按它收 docs/代码结构、docs/机制、
+   * docs/测试状态 三份文档；打包后程序根目录在 app.asar 里，拼出来的文档目录不存在，这三份就搜不到
+   * （2026-12-09 实测：搜 watchAlert 只回记忆仓库的参考包）。
+   * 没设时自动补一次：问任务中心要派活用过的 repoPath，挑出现最多、又真有 docs/代码结构 的那个写进设置，
+   * 设置页里看得见、改得了；一个都对不上就留空，照旧只收记忆仓库和资料文件夹。
+   */
+  async function repoRootOf(values) {
+    const configured = textOf(values, KNOWLEDGE_REPO_ROOT_SETTING_KEY).trim();
+    if (configured !== '' && (await hasCodeDocs(configured))) return configured;
+    // 单测可经 resources.repoRoot 直接指定，不走设置也不问任务中心。
+    if (typeof resources?.repoRoot === 'string' && resources.repoRoot !== '') {
+      return resources.repoRoot;
+    }
+    const inferred = await inferRepoRoot();
+    if (inferred === '') return configured;
+    if (configured !== inferred) await rememberRepoRoot(inferred);
+    return inferred;
+  }
+
+  /**
+   * 目录里有 docs/代码结构：用它认这个仓库确实是风的仓库。
+   * 插件不直接碰 fs：按 ctx.fs 的 size 试探，目录会抛错、普通文件才有字节数。
+   */
+  async function hasCodeDocs(directory) {
+    const target = join(directory, CODE_DOCS_SUBDIR);
+    try {
+      const fs = typeof ctx?.fs === 'function' ? ctx.fs({ readonlyAllow: [target] }) : null;
+      if (fs === null || typeof fs.list !== 'function') return false;
+      await fs.list(target);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 从任务中心现成的服务读派活记录，挑出现过最多、又有 docs/代码结构 的仓库位置；都不成回空串。 */
+  async function inferRepoRoot() {
+    let center;
+    try {
+      center = typeof ctx?.[CENTER_SERVICE] !== 'undefined' ? ctx[CENTER_SERVICE] : null;
+    } catch {
+      center = null;
+    }
+    const view =
+      isRecord(center) && typeof center.view === 'function'
+        ? await Promise.resolve(center.view()).catch(() => null)
+        : null;
+    const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
+    const counts = new Map();
+    for (const task of tasks) {
+      const repoPath =
+        isRecord(task) && typeof task['repoPath'] === 'string' ? task['repoPath'].trim() : '';
+      if (repoPath === '' || !(await hasCodeDocs(repoPath))) continue;
+      counts.set(repoPath, (counts.get(repoPath) ?? 0) + 1);
+    }
+    let best = '';
+    let bestCount = 0;
+    for (const [repoPath, count] of counts) {
+      if (count > bestCount) {
+        best = repoPath;
+        bestCount = count;
+      }
+    }
+    return best;
+  }
+
+  /** 把补出来的仓库位置写进设置，设置页里看得见、改得了；写不进去不影响这次收索引。 */
+  async function rememberRepoRoot(directory) {
+    try {
+      const service = resolveSettingsService();
+      if (!isRecord(service) || typeof service.set !== 'function') return;
+      service.set(KNOWLEDGE_REPO_ROOT_SETTING_KEY, directory);
+    } catch {
+      // 设置写不进去也照这次补出来的位置用，下次再补。
+    }
+  }
+
   /** 可搜范围：资料文件夹加上知识库默认配置里的各根目录；单测可注入隔离仓库路径。 */
   async function knowledgeScope() {
     if (typeof resources?.knowledgeScope === 'function') return resources.knowledgeScope();
@@ -606,7 +700,8 @@ export default function apply(ctx, resources) {
     const roots = directory === '' ? [] : [directory];
     try {
       const mod = await import('../../../apps/知识库/src/范围默认值.ts');
-      for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']) {
+      const 文档根目录 = await repoRootOf(values);
+      for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT, 文档根目录)['索引范围']) {
         const root = item['根目录'];
         if (
           typeof root === 'string' &&

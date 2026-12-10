@@ -32,6 +32,10 @@ const require = createRequire(import.meta.url);
 // 和 direct.mjs 一样跟 @feng/store 实际那份迁移目录走：node 解析到 dist，vitest 里别名指向 src。
 const STORE_MIGRATIONS_DIR = join(dirname(require.resolve('@feng/store')), 'migrations');
 const KNOWLEDGE_DIRECTORY_KEY = 'knowledge.directory';
+/** 风的源码仓库位置：和在线那半同一个设置项，打包后程序根目录在 app.asar 里时按它收三份文档。 */
+const KNOWLEDGE_REPO_ROOT_KEY = 'knowledge.repoRoot';
+/** 文档目录名：判这个位置是不是风的仓库就认 docs/代码结构 在不在。 */
+const CODE_DOCS_DIR = join('docs', '代码结构');
 const SEARCH_DEFAULT = 5;
 /** 知识库应用（apps/知识库）的源码目录：混合检索入口和默认范围配置都在那儿，直查照它现有的读法。 */
 const KNOWLEDGE_BASE_SRC = new URL('../../../apps/知识库/src/', import.meta.url);
@@ -124,7 +128,7 @@ function passageOf(roots, row, sqlite) {
  * 索引库不在、源码读不到、库被占时交回 null，让调用方退回扫资料文件夹；全程不碰模型缓存。
  */
 async function indexedPassages(options, directory, question, limit) {
-  const { indexFile } = options;
+  const { indexFile, docsRoot } = options;
   if (!existsSync(indexFile)) return null;
   const modules = await knowledgeBaseModules();
   if (modules === null) return null;
@@ -133,7 +137,7 @@ async function indexedPassages(options, directory, question, limit) {
     config = modules.range.读取范围配置(KNOWLEDGE_BASE_CONFIG);
     if (config['索引范围'].length === 0) {
       const defaults = await import('../../../apps/知识库/src/范围默认值.ts');
-      config = defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT);
+      config = defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT, docsRoot());
     }
   } catch {
     return null;
@@ -178,7 +182,8 @@ async function indexedPassages(options, directory, question, limit) {
  */
 export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_INDEX_FILE }) {
   const dbFile = join(dataDir, '设置', 'settings.db');
-  const indexOptions = { indexFile };
+  // docsRoot 读设置里的 knowledge.repoRoot：indexedPassages 在模块顶层，得把它当参数传进去。
+  const indexOptions = { indexFile, docsRoot };
 
   /**
    * 读原文的允许范围：资料文件夹加上建索引那份配置里的各根目录，和在线那半同一套。
@@ -194,7 +199,7 @@ export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_IND
       const config = range.读取范围配置(KNOWLEDGE_BASE_CONFIG);
       const items =
         config['索引范围'].length === 0
-          ? defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT)['索引范围']
+          ? defaults.创建默认范围配置(KNOWLEDGE_BASE_ROOT, docsRoot())['索引范围']
           : config['索引范围'];
       for (const item of items) {
         const root = item['根目录'];
@@ -204,6 +209,39 @@ export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_IND
       // 打包后没有 apps/知识库 源码：只按资料文件夹认。
     }
     return roots;
+  }
+
+  /** 读设置表里某个键的字符串值；库不在、读不了、值不是字符串都回 null。 */
+  function readSetting(key) {
+    if (!existsSync(dbFile)) return null;
+    const store = openStore(dbFile, STORE_MIGRATIONS_DIR);
+    try {
+      const row = store.db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+      const raw = isRecord(row) && typeof row['value'] === 'string' ? row['value'] : '';
+      try {
+        const value = JSON.parse(raw);
+        return typeof value === 'string' && value !== '' ? value : null;
+      } catch {
+        return null;
+      }
+    } finally {
+      store.close();
+    }
+  }
+
+  /**
+   * 收文档三份的根目录：设了 knowledge.repoRoot 且那儿真有 docs/代码结构 就用它，
+   * 没设或指错了跟程序根目录走（开发时就是仓库根，打包后在 app.asar 里、三份都找不到，照旧跳过）。
+   */
+  function docsRoot() {
+    const configured = readSetting(KNOWLEDGE_REPO_ROOT_KEY);
+    if (configured === null) return KNOWLEDGE_BASE_ROOT;
+    try {
+      if (existsSync(join(configured, CODE_DOCS_DIR))) return configured;
+    } catch {
+      // 路径写坏了：照程序根目录走。
+    }
+    return KNOWLEDGE_BASE_ROOT;
   }
 
   /** 和插件里 getSettings 同一把钥匙：settings 表的 knowledge.directory，值是 JSON 字符串。 */

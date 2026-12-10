@@ -60,6 +60,42 @@ describe('默认范围收进测试状态汇总', () => {
     expect(路径属于范围(汇总文件, 配置)).toBe(true);
   });
 
+  it('给了源码仓库位置时三份文档范围按仓库拼，程序根目录还留着收记忆和术语', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    const 仓库 = join(根目录, '源码仓库');
+    for (const 子目录 of ['docs/代码结构', 'docs/机制', 'docs/测试状态']) {
+      建目录同步(join(仓库, 子目录), { recursive: true });
+    }
+    const 配置 = 创建默认范围配置(根目录, 仓库);
+    expect(配置.索引范围.map((项) => 项.名称)).toEqual([
+      '记忆仓库',
+      '术语表',
+      '风的代码说明',
+      '风的机制手册',
+      '风的测试状态',
+    ]);
+    expect(配置.索引范围[2]?.根目录).toBe(正斜杠(仓库) + '/docs/代码结构');
+    expect(配置.索引范围[3]?.根目录).toBe(正斜杠(仓库) + '/docs/机制');
+    expect(配置.索引范围[4]?.根目录).toBe(正斜杠(仓库) + '/docs/测试状态');
+  });
+
+  it('没给源码仓库位置时三份文档跟程序根目录走，原样兼容开发仓库', () => {
+    delete process.env.FENG_USER_DATA_DIR;
+    const 根目录 = 临时根目录();
+    for (const 子目录 of ['docs/代码结构', 'docs/机制']) {
+      建目录同步(join(根目录, 子目录), { recursive: true });
+    }
+    const 配置 = 创建默认范围配置(根目录);
+    expect(配置.索引范围.map((项) => 项.名称)).toEqual([
+      '记忆仓库',
+      '术语表',
+      '风的代码说明',
+      '风的机制手册',
+    ]);
+    expect(配置.索引范围[2]?.根目录).toBe(正斜杠(根目录) + '/docs/代码结构');
+  });
+
   it('没有 docs/测试状态 目录时不多列这一项', () => {
     delete process.env.FENG_USER_DATA_DIR;
     const 根目录 = 临时根目录();
