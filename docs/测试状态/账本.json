@@ -754,16 +754,18 @@
       "commit": "8fae81b9fd10"
     },
     "M-派活给Antigravity": {
-      "说明": "经 dispatch_task 派给 Antigravity 谷歌池一件文案挑刺活，看进不进任务中心、起不起会话、用不用谷歌模型",
+      "说明": "经 dispatch_task 派给 Antigravity 谷歌池一件只读复审活，看进不进任务中心、起不起会话、用不用谷歌模型",
       "覆盖": [
         "plugins/member-registry/registry.mjs",
-        "plugins/acp-driver"
+        "plugins/acp-driver",
+        "plugins/dispatch/server/plan-start.mjs",
+        "plugins/dispatch/server/center-followup.mjs"
       ],
-      "fingerprint": "7fe59c89fee38afc",
-      "结果": "没过",
-      "证据": "2026-12-10 08:24 测试版 34111b2：排队五分钟没起进程（t1963 修了闸门写原因）；根因是谷歌池跟着 agy 默认模型烧 Claude 池（t1968），4089110 改成切 Gemini 4 Neon 高档（t1971），换版后重测",
-      "at": "2026-12-10T03:05:40.377Z",
-      "commit": "8fae81b9fd10"
+      "fingerprint": "41d65c1c61f4506d",
+      "结果": "过",
+      "证据": "2026-12-11 01:13 测试版 8ac7d04：t2056 派出即被 antigravity 领走，会话 m9-t2056 用 gemini-4-neon 高档，9 分钟交回 5 条复审结论（任务中心待验收）；修复见 e3f4136、aef7ae1",
+      "at": "2026-12-10T17:26:34.955Z",
+      "commit": "f5f9d145d617"
     },
     "M-资料库搜索": {
       "说明": "经 feng MCP 的 knowledge_search 用整句问、限定目录问（docs/机制、docs/测试状态），看搜得到、多快回",
