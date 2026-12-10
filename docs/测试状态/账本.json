@@ -20,10 +20,10 @@
     },
     "tests/e2e/canvas-accept-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "8d18b6b0c62163fe",
-      "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:51:54.458Z",
-      "commit": "551cc83f602f"
+      "ownFingerprint": "58ea0e108e8eae09",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:45:15.096Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/chat-default-target.spec.ts": {
       "result": "过",
@@ -181,9 +181,10 @@
     },
     "tests/e2e/m19-citations.spec.ts": {
       "result": "过",
-      "fingerprint": "314ea868c035397c",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "ownFingerprint": "959a8297375f1504",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:46:28.779Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/m19-schedules.spec.ts": {
       "result": "过",
@@ -199,15 +200,17 @@
     },
     "tests/e2e/m6-render-run.spec.ts": {
       "result": "过",
-      "fingerprint": "241e12315fe2130b",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "ownFingerprint": "bbbd0821b12a4d2c",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:46:37.969Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/m6-s18-determinacy.spec.ts": {
       "result": "过",
-      "fingerprint": "7053437e9d39d332",
-      "at": "2026-12-09T22:22:31.934Z",
-      "commit": "9065d187ccea"
+      "ownFingerprint": "23a6a606fe8af993",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:46:58.895Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/m6-s19-execution.spec.ts": {
       "result": "过",
@@ -217,9 +220,10 @@
     },
     "tests/e2e/m6-s19b-ui.spec.ts": {
       "result": "过",
-      "fingerprint": "1a3514008e957d11",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "ownFingerprint": "31782526c42c8304",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:47:49.419Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/m6-s19c-ui.spec.ts": {
       "result": "过",
@@ -678,17 +682,17 @@
     },
     "tests/e2e/chat-image-to-canvas.spec.ts": {
       "result": "过",
-      "ownFingerprint": "a32e4a8506095438",
-      "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:52:58.906Z",
-      "commit": "551cc83f602f"
+      "ownFingerprint": "422d2279220917e9",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:46:20.201Z",
+      "commit": "39b670204449"
     },
     "tests/e2e/canvas-export-send-back.spec.ts": {
       "result": "过",
-      "ownFingerprint": "eee1e878fff02fc2",
-      "coreFingerprint": "e447bbbfcd6a7b97",
-      "at": "2026-12-10T07:52:22.039Z",
-      "commit": "551cc83f602f"
+      "ownFingerprint": "cda151cd219fdeb8",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:45:43.030Z",
+      "commit": "39b670204449"
     }
   },
   "manual": {
