@@ -1084,7 +1084,8 @@ async function main() {
     });
     const manualPrints = manualFingerprints(fileHashes(root), ledger.manual);
     const manualList = pendingManual(manualPrints, ledger);
-    console.log(`待测 ${list.length} 套（共 ${prints.size} 套）`);
+    // prints 是 splitFingerprints 拆出的 { own, core, smoke }，套数按 own 里登记的测试文件数（d3c88d8 拆分后这里还在读 Map 的 size，打出「共 undefined 套」）
+    console.log(`待测 ${list.length} 套（共 ${prints.own.size} 套）`);
     for (const spec of list) console.log(spec);
     console.log(
       `待测手测 ${manualList.length} 条（共 ${Object.keys(ledger.manual ?? {}).length} 条）`,
