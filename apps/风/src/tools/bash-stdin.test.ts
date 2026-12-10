@@ -1,0 +1,86 @@
+// 风起的命令拿到的标准输入：读 stdin 的程序要立刻拿到 EOF，python -、cat 才不会挂住会话。
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createLocalShellOperations } from './bash.ts';
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempFile(name: string, content: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-stdin-test-'));
+  tempDirs.push(dir);
+  const file = join(dir, name);
+  writeFileSync(file, content);
+  return file;
+}
+
+/** 假 shell：把风给它的脚本参数与标准输入原样回报。 */
+function fakeShell(): string {
+  return tempFile(
+    'shell.cjs',
+    [
+      "const fs = require('node:fs');",
+      'let stdin = "";',
+      "try { stdin = fs.readFileSync(0, 'utf8'); } catch {}",
+      "const arg = process.argv[2] || '';",
+      "const source = arg && fs.existsSync(arg) ? fs.readFileSync(arg, 'utf8') : '';",
+      'console.log(JSON.stringify({ stdin, arg, source }));',
+    ].join('\n'),
+  );
+}
+
+async function runFakeShell(transport: 'argv' | 'stdin', command: string) {
+  const shell = fakeShell();
+  const config =
+    transport === 'stdin'
+      ? { shell: process.execPath, args: [shell], commandTransport: 'stdin' as const }
+      : { shell: process.execPath, args: [shell] };
+  const ops = createLocalShellOperations('fake', () => config);
+  let output = '';
+  const result = await ops.exec(command, process.cwd(), {
+    onData: (chunk) => {
+      output += chunk.toString('utf8');
+    },
+    timeout: 4000,
+  });
+  expect(result.exitCode).toBe(0);
+  return JSON.parse(output) as { stdin: string; arg: string; source: string };
+}
+
+describe('风起的命令拿到的标准输入', () => {
+  it('命令行作参数给 shell：标准输入直接忽略，读它的命令拿到空输入', async () => {
+    const seen = await runFakeShell('argv', 'echo READY; cat');
+    expect(seen.stdin).toBe('');
+    expect(seen.source).toBe('');
+  }, 10_000);
+
+  it('命令经 stdin 给 shell：脚本走临时文件，子进程的标准输入立刻 EOF', async () => {
+    const seen = await runFakeShell('stdin', 'echo READY; cat');
+    expect(seen.arg).toContain('command.sh');
+    expect(seen.source).toBe('echo READY; cat');
+    expect(seen.stdin).toBe('');
+  }, 10_000);
+
+  it('真 bash：读标准输入的 cat 几秒内结束，读不到脚本文本', async () => {
+    const ops = createLocalShellOperations('bash', () => ({
+      shell: 'bash',
+      args: ['-s'],
+      commandTransport: 'stdin' as const,
+    }));
+    let output = '';
+    const started = Date.now();
+    const result = await ops.exec('cat', process.cwd(), {
+      onData: (chunk) => {
+        output += chunk.toString('utf8');
+      },
+      timeout: 4000,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(output.trim()).toBe('');
+    expect(Date.now() - started).toBeLessThan(5000);
+  }, 10_000);
+});

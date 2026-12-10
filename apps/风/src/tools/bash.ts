@@ -1,6 +1,7 @@
-import { constants } from 'node:fs';
+import { constants, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { access as fsAccess } from 'node:fs/promises';
-import { constants as osConstants } from 'node:os';
+import { constants as osConstants, tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { spawn } from 'child_process';
 import { type Static, Type } from 'typebox';
 import {
@@ -165,6 +166,31 @@ class ShellTimeoutError extends Error {
   }
 }
 
+/**
+ * 命令走 stdin 给 shell 时，脚本改放临时文件作参数，标准输入另给空管道并立刻关。
+ * 不这样，shell 从管道读到 EOF 后子进程还能接着读未消费的脚本文本，python -、cat、read 就挂住。
+ */
+function writeCommandScript(command: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'feng-shell-script-'));
+  const file = join(dir, 'command.sh');
+  writeFileSync(file, command, 'utf8');
+  return file;
+}
+
+/** 脚本文件和它那层临时目录一起收走，别在临时目录里留垃圾。 */
+function removeCommandScript(file: string | undefined): void {
+  if (!file) return;
+  const dir = dirname(file);
+  rmSync(file, { force: true });
+  if (basename(dir).startsWith('feng-shell-script-')) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      // 别的进程还能看见这个临时目录，留给它自己收。
+    }
+  }
+}
+
 /** Shared process execution used by the built-in shell tools. */
 export function createLocalShellOperations(
   shellName: string,
@@ -177,6 +203,10 @@ export function createLocalShellOperations(
         throw new Error('aborted');
       }
       const shellConfig = resolveShellConfig();
+      let scriptFile: string | undefined;
+      let spawnArgs = [...shellConfig.args];
+      const commandFromStdin = shellConfig.commandTransport === 'stdin';
+      if (!commandFromStdin) spawnArgs.push(command);
       try {
         await fsAccess(cwd, constants.F_OK);
       } catch {
@@ -184,22 +214,23 @@ export function createLocalShellOperations(
           `Working directory does not exist: ${cwd}\nCannot execute ${shellName} commands.`,
         );
       }
-
-      const commandFromStdin = shellConfig.commandTransport === 'stdin';
-      const child = spawn(
-        shellConfig.shell,
-        commandFromStdin ? shellConfig.args : [...shellConfig.args, command],
-        {
-          cwd,
-          detached: process.platform !== 'win32',
-          env: env ?? getShellEnv(),
-          stdio: [commandFromStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-          windowsHide: true,
-        },
-      );
+      if (commandFromStdin) {
+        // -s 是「从标准输入读脚本」；脚本改走文件后必须去掉，否则 bash 只把文件当位置参数。
+        spawnArgs = shellConfig.args.filter((arg) => arg !== '-s');
+        scriptFile = writeCommandScript(command);
+        spawnArgs.push(scriptFile);
+      }
+      const child = spawn(shellConfig.shell, spawnArgs, {
+        cwd,
+        detached: process.platform !== 'win32',
+        env: env ?? getShellEnv(),
+        // stdin 型 shell 从临时脚本读命令，标准输入留给命令自己并立刻关；argv 型不需要标准输入。
+        stdio: [commandFromStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
       if (commandFromStdin) {
         child.stdin?.on('error', () => undefined);
-        child.stdin?.end(command);
+        child.stdin?.end();
       }
       if (child.pid) trackDetachedChildPid(child.pid);
       onPid?.(child.pid);
@@ -261,6 +292,7 @@ export function createLocalShellOperations(
         if (child.pid) untrackDetachedChildPid(child.pid);
         if (timeoutHandle) clearTimeout(timeoutHandle);
         if (signal) signal.removeEventListener('abort', onAbort);
+        removeCommandScript(scriptFile);
       }
     },
   };
