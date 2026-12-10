@@ -254,9 +254,9 @@
     },
     "tests/e2e/m8-s26-preview.spec.ts": {
       "result": "过",
-      "fingerprint": "c1be1ab2ddd7c89e",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "2d4ffbcfd350c56a",
+      "at": "2026-12-10T01:06:45.615Z",
+      "commit": "a184c3ecb770"
     },
     "tests/e2e/m8-timeline-long-name-shots.spec.ts": {
       "result": "没过",
@@ -641,6 +641,12 @@
       "fingerprint": "903828e6e411188c",
       "at": "2026-12-10T00:34:26.948Z",
       "commit": "8e8b78231c44"
+    },
+    "tests/e2e/chat-image-to-canvas.spec.ts": {
+      "result": "过",
+      "fingerprint": "36fc0e7d7efe8d28",
+      "at": "2026-12-10T01:06:45.615Z",
+      "commit": "a184c3ecb770"
     }
   }
 }

@@ -494,6 +494,8 @@ contextBridge.exposeInMainWorld('fengApp', {
   canvasPutAsset: (payload: {
     readonly canvas: string;
     readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+    /** 对话里图片路径「放进画布」：外壳照导入规矩从这些本机路径拷进素材。 */
+    readonly paths?: readonly string[];
   }): Promise<
     readonly {
       readonly fileName: string;

@@ -111,6 +111,8 @@ export interface NavParams {
   readonly settings: { readonly targetId: string };
   /** 打开状态栏「用量」浮层，看各成员占用和几点重置（时间线额度用完那行的「看用量」）。 */
   readonly usage: Readonly<Record<never, never>>;
+  /** 把一张本机图片放进画布：打开画布整页，落到最近打开的那张，摆在视野正中。 */
+  readonly canvas: { readonly path: string };
 }
 
 export type NavKind = keyof NavParams;

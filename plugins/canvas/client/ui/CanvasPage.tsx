@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type DragEvent,
   type FormEvent,
 } from 'react';
@@ -52,6 +53,16 @@ import {
   type DragKind,
   type SkippedFile,
 } from './paste';
+import {
+  finishPlace,
+  pendingPlace,
+  placeTarget,
+  readLastOpened,
+  subscribePlace,
+  UNTITLED_CANVAS,
+  writeLastOpened,
+  type PlaceRequest,
+} from './place-request';
 import { TEXT_NODE_SIZE, TextNode, type TextFlowNode } from './TextNode';
 import { cancelsOnKey } from './name-keys';
 import { IMPORT_SWITCH_NOTE, switchBlocked } from './switch-lock';
@@ -162,6 +173,7 @@ function newId(prefix: string): string {
 
 export function CanvasPage() {
   const host = useHost();
+  const place = useSyncExternalStore(subscribePlace, pendingPlace, pendingPlace);
   const [canvases, setCanvases] = useState<CanvasSummary[] | null>(null);
   const [listError, setListError] = useState('');
   const [current, setCurrent] = useState('');
@@ -184,9 +196,44 @@ export function CanvasPage() {
 
   useEffect(() => {
     void refresh().then((list) => {
-      setCurrent((name) => (name === '' && list.length > 0 ? (list[0]?.name ?? '') : name));
+      const last = readLastOpened();
+      setCurrent((name) =>
+        name === ''
+          ? placeTarget(
+              list.map((item) => item.name),
+              last,
+            )
+          : name,
+      );
     });
   }, [refresh]);
+
+  useEffect(() => {
+    if (current !== '') writeLastOpened(current);
+  }, [current]);
+
+  // 对话里「放进画布」：落到最近打开的那张；清单空了先建一张「未命名画布」。导入中先不换，导完再放。
+  const placing = useRef(0);
+  useEffect(() => {
+    if (place === null || canvases === null || importing || placing.current === place.seq) return;
+    placing.current = place.seq;
+    const names = canvases.map((item) => item.name);
+    const target =
+      current !== '' && names.includes(current) ? current : placeTarget(names, readLastOpened());
+    if (target !== '') {
+      setCurrent(target);
+      return;
+    }
+    void ask(host, 'canvas.create', { name: UNTITLED_CANVAS }).then((reply) => {
+      if (!reply.ok) {
+        setListError(`没能新建画布来放图：${reply.error}`);
+        finishPlace(place);
+        return;
+      }
+      setCurrent(UNTITLED_CANVAS);
+      void refresh();
+    });
+  }, [place, canvases, importing, current, host, refresh]);
 
   const created = useCallback(
     (name: string) => {
@@ -252,6 +299,7 @@ export function CanvasPage() {
             <Board
               host={host}
               name={current}
+              place={place}
               onSaved={() => void refresh()}
               onImportingChange={setImporting}
             />
@@ -332,11 +380,14 @@ function NewCanvasForm({
 function Board({
   host,
   name,
+  place,
   onSaved,
   onImportingChange,
 }: {
   readonly host: PluginHost;
   readonly name: string;
+  /** 对话里「放进画布」等着放的那张图；读好画布后放到视野正中。 */
+  readonly place: PlaceRequest | null;
   readonly onSaved: () => void;
   /** 导入图片开始、结束时告诉画布页，好让它把换画布的入口灰掉。 */
   readonly onImportingChange: (importing: boolean) => void;
@@ -642,6 +693,49 @@ function Board({
     },
     [host, name, setImportNote, placeImages],
   );
+
+  // 对话里「放进画布」：外壳照导入规矩按路径拷进素材，摆在视野正中，页顶说放进了哪张。
+  const placed = useRef(0);
+  useEffect(() => {
+    if (place === null || !loaded || placed.current === place.seq || busy.current) return;
+    placed.current = place.seq;
+    const put = host.backend.putCanvasAsset;
+    if (put === undefined) {
+      setImportNote('这一版风还不能从对话放图进画布，请点「图片」选择');
+      finishPlace(place);
+      return;
+    }
+    busy.current = true;
+    setImporting(true);
+    setImportNote('');
+    // files 留空，paths 给外壳：类型上没列 paths，外壳和预加载都收（见 apps/shell/src/canvas-import.ts）。
+    const payload = { canvas: name, files: [], paths: [place.path] } as Parameters<typeof put>[0];
+    void put(payload)
+      .then((reply) => {
+        const record =
+          typeof reply === 'object' && reply !== null && !Array.isArray(reply)
+            ? (reply as Record<string, unknown>)
+            : { files: reply };
+        if (typeof record['error'] === 'string') {
+          setImportNote(record['error']);
+          return;
+        }
+        const files = importedOf(record['files']);
+        const skipped = skippedOf(record['skipped']);
+        if (files.length === 0) {
+          setNote(placedNote(0, skipped) ?? { text: '图片没放进来，再试一次', tone: 'warn' });
+          return;
+        }
+        placeImages(files, viewCenter());
+        setNote({ text: `已放进「${name}」`, tone: 'ok' });
+      })
+      .catch(() => setImportNote('图片没放进来，再试一次；还是不行就点「图片」选择'))
+      .finally(() => {
+        busy.current = false;
+        setImporting(false);
+        finishPlace(place);
+      });
+  }, [place, loaded, host, name, setImportNote, placeImages, viewCenter]);
 
   const addText = useCallback(
     (text = '', at?: XYPosition) => {

@@ -29,9 +29,24 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {
 /** 相对路径点不开的原因，悬停时写在路径下面。 */
 export const RELATIVE_HINT = '不知道相对哪个文件夹，点不开';
 
+/** 「放进画布」发的窗口事件：画布插件接住（plugins/canvas/client/ui/place-request.ts 同一个字）；画布没开就没人接。 */
+export const PLACE_IN_CANVAS_EVENT = 'feng-place-in-canvas';
+
+/** 画布认的图片扩展名，和外壳 canvas-import.ts 同一份。 */
+const CANVAS_IMAGE = /\.(?:png|jpe?g|webp|gif|svg)$/iu;
+
+/** 路径是不是能放进画布的图片。 */
+export function canPlaceInCanvas(path: string): boolean {
+  return CANVAS_IMAGE.test(path.trim());
+}
+
+function placeInCanvas(path: string): void {
+  window.dispatchEvent(new CustomEvent(PLACE_IN_CANVAS_EVENT, { detail: { path } }));
+}
+
 /**
  * 点得开的本机路径（规格 01 第 92 行）：单击能预览的进预览，别的交默认程序，能直接执行的类型只在文件夹里显示；
- * 右键、菜单键或 Shift+F10 出菜单：在预览里看、打开、在文件夹中显示、复制路径。相对路径不知道相对谁，只显示、不能点。
+ * 右键、菜单键或 Shift+F10 出菜单：在预览里看、（图片才有）放进画布、打开、在文件夹中显示、复制路径。相对路径不知道相对谁，只显示、不能点。
  */
 export function PathLink({
   path,
@@ -102,6 +117,16 @@ ${RELATIVE_HINT}`}
               onClick={choose(() => openPreview(path))}
             >
               在预览里看
+            </button>
+          )}
+          {canPlaceInCanvas(path) && (
+            <button
+              type="button"
+              role="menuitem"
+              className="path-menu-item"
+              onClick={choose(() => placeInCanvas(path))}
+            >
+              放进画布
             </button>
           )}
           <button

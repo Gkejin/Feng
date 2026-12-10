@@ -1204,9 +1204,10 @@ async function readRenderRunState(sessionId: string): Promise<unknown> {
 const canvasImportHost = createCanvasImportHost({
   canvasRoot: join(dataDirs.pluginData, 'canvas', '画布'),
   dialog: {
-    showOpenDialog: ({ title, filters, properties }) => {
+    showOpenDialog: ({ title, defaultPath, filters, properties }) => {
       const options = {
         title,
+        ...(defaultPath === undefined ? {} : { defaultPath }),
         filters: filters.map((item) => ({ name: item.name, extensions: [...item.extensions] })),
         properties: [...properties],
       };
@@ -2005,7 +2006,8 @@ ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
     return await canvasImportHost.putAssets(
       payload as {
         readonly canvas: string;
-        readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+        readonly files?: readonly { readonly fileName: string; readonly base64: string }[];
+        readonly paths?: readonly string[];
       },
     );
   } catch (error: unknown) {
