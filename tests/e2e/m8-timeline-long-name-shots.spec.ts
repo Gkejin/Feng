@@ -40,6 +40,7 @@ test('截图：时间线长英文名整名换行、悬停全名、不贴正文 �
         { id: 'six-name-member', label: SIX_NAME },
       ],
     });
+    await groups(page, { op: 'switchGroup', groupId: GROUP_ID });
 
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {

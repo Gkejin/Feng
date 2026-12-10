@@ -100,6 +100,19 @@ function tabStops(root: HTMLElement): HTMLElement[] {
  * 背后指同一个窗口容器里、浮层以外、allowSelector（标题栏）以外的地方；
  * 挂在 body 下的弹出层（命令面板、下拉、确认框）不拦。
  */
+/**
+ * 整页浮层这时有没有被别的层盖住：取它正中那一点最上面的元素，不在它里面就算盖住
+ * （记忆页、命令面板叠在设置页上）。盖住时焦点去上面那层是对的，围栏不往回拉。
+ * 每次焦点移出时现算，不缓存：上层随时会开会关。
+ */
+export function isCovered(root: HTMLElement): boolean {
+  if (typeof document.elementFromPoint !== 'function') return false;
+  const rect = root.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return false;
+  const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  return top !== null && !root.contains(top);
+}
+
 export function useFocusFence(
   rootRef: RefObject<HTMLElement | null>,
   fallbackRef: RefObject<HTMLElement | null>,
@@ -115,6 +128,7 @@ export function useFocusFence(
         return;
       }
       if (target.closest(allowSelector) !== null) return;
+      if (isCovered(root)) return;
       const from = event.relatedTarget;
       const escape: FenceEscape =
         from instanceof Node && root.contains(from)

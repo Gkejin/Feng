@@ -1,4 +1,15 @@
 {
   "_格式说明": "功能清单：每条 {功能, 入口, 端到端:[spec 文件名], 手测:[编号]}。端到端填 tests/e2e 下的文件名（如 settings.spec.ts），手测填 docs/测试状态/账本.json 里 manual 的编号；两项都可为空数组。汇总和查都读这里，功能没有任何测试时排最前。",
-  "功能": []
+  "功能": [
+    {
+      "功能": "整页浮层的焦点围栏：Tab 不漏到背后；记忆页、命令面板盖在上面时焦点留在上层",
+      "入口": "apps/ui/src/components/preview/overlay.tsx 的 useFocusFence，设置页 SettingsPage.tsx 用它",
+      "端到端": [
+        "settings-feng-rules.spec.ts",
+        "settings-skeleton.spec.ts",
+        "m8-s26-preview.spec.ts"
+      ],
+      "手测": []
+    }
+  ]
 }
