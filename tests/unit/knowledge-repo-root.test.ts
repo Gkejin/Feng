@@ -16,6 +16,7 @@ interface 服务 {
     question: string,
     limit?: number,
   ): Promise<{ passages: { path: string }[] }>;
+  mcp(command: Record<string, unknown>): Promise<{ passages: { path: string }[] }>;
 }
 interface 作用域fs {
   list(path: string): Promise<string[]>;
@@ -81,6 +82,9 @@ async function 造插件(options: {
   tasks?: { repoPath: string }[];
   fs?: 作用域fs;
   viaReflect?: boolean;
+  view?: () => unknown;
+  repoInferTimeoutMs?: number;
+  限制范围?: boolean;
 }) {
   const { default: apply } = (await import(插件地址 + '?t=' + Date.now())) as {
     default: (ctx: unknown, resources: unknown) => () => void;
@@ -93,8 +97,9 @@ async function 造插件(options: {
   let 服务: 服务 | undefined;
   const patches: Record<string, unknown>[] = [];
   const values = { ...options.values };
+  if (options.限制范围) values['knowledge.directory'] = 资料目录;
   const center = {
-    view: () => ({ tasks: options.tasks ?? [] }),
+    view: options.view ?? (() => ({ tasks: options.tasks ?? [] })),
   };
   const 停止 = apply(
     {
@@ -122,6 +127,10 @@ async function 造插件(options: {
       },
       knowledgeIndexFile: join(root, '数据文件夹', '缓存', '知识库', 'knowledge.sqlite'),
       indexRefreshIntervalMs: 0,
+      repoInferTimeoutMs: options.repoInferTimeoutMs,
+      ...(options.限制范围
+        ? { knowledgeScope: () => Promise.resolve({ directory: 资料目录, roots: [资料目录] }) }
+        : {}),
     },
   );
   if (服务 === undefined) throw new Error('插件没提供服务');
@@ -211,6 +220,35 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
         正斜杠(join(仓库, 'docs', '代码结构', '检索.md')),
       );
       expect(patches).toEqual([{ 'knowledge.repoRoot': 仓库 }]);
+    } finally {
+      停止();
+    }
+  });
+
+  it('任务中心 view 一直不返回时，带 dir 的搜索在推断时限内返回，不把整轮拖到管道超时', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 仓库 = 造仓库(临时目录(), '风源码');
+    const { 服务, patches, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      tasks: [{ repoPath: 仓库 }],
+      view: () => new Promise(() => undefined),
+      repoInferTimeoutMs: 80,
+      限制范围: true,
+    });
+    try {
+      const 起 = Date.now();
+      const 结果 = await 服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: 'watchAlert',
+        dir: 'docs/机制',
+        limit: 10,
+      });
+      expect(Date.now() - 起).toBeLessThan(1_000);
+      expect(Array.isArray(结果.passages)).toBe(true);
+      // view 卡住时这一轮什么也没推出来，设置没被写脏。
+      expect(patches).toEqual([]);
     } finally {
       停止();
     }
