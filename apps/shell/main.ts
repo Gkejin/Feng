@@ -818,10 +818,17 @@ function refreshDispatchConfig(): void {
 
 let notifierSettings: NotifySettings = debugState.notifySettings;
 let settingsValues: Readonly<Record<string, unknown>> = {};
+/** 设置从基座读到之前，更新来源只是一张空牌：命令行更新和自动查新版都先等着。 */
+let settingsSourceReady = false;
 
 function applyShellSettings(view: SettingsView): void {
   const previousHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
   settingsValues = view.values;
+  settingsSourceReady = true;
+  if (startupUpdatePending) {
+    startupUpdatePending = false;
+    void updateFromCommandLine();
+  }
   notifier.updateSettings(view.values);
   notifierSettings = settingsFromValues(view.values);
   const enabled = view.values['wakeLock.enabled'];
@@ -883,6 +890,7 @@ const portableUpdate = createPortableUpdateService({
       .slice(0, 12)}`,
   ),
   argv: process.argv,
+  settingsReady: () => settingsSourceReady,
   onState: (state) => sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, state),
 });
 const dataSubdirs = [
@@ -1491,6 +1499,8 @@ function onShellEvent(event: PluginEvent): void {
 
 let firstHandshakeLogged = false;
 let updateStarted = false;
+/** 风没开时带 --更新 起来：握手先记着，等设置到了再查，免得空来源按 GitHub 查。 */
+let startupUpdatePending = false;
 
 function onHandshake(handshake: Handshake): void {
   if (!firstHandshakeLogged) {
@@ -1513,8 +1523,11 @@ function onHandshake(handshake: Handshake): void {
     portableUpdate.markHealthy();
     void portableUpdate.afterStart().catch((error: unknown) => console.error(error));
     portableUpdate.startAutoCheck();
-    // 风没开时直接带 --更新 起来：连上基座后照样走一遍命令行更新。
-    if (process.argv.includes(UPDATE_ARG)) void updateFromCommandLine();
+    // 风没开时直接带 --更新 起来：先记着，设置到了再走命令行更新。
+    if (process.argv.includes(UPDATE_ARG)) {
+      if (settingsSourceReady) void updateFromCommandLine();
+      else startupUpdatePending = true;
+    }
   }
   startModeReason = handshake.startModeReason ?? '';
   lastGoodAt = handshake.lastGoodAt ?? '';

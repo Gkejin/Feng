@@ -156,6 +156,8 @@ export interface PortableUpdateDeps {
   readonly tempRoot: string;
   /** 这次启动的参数（process.argv）：起启动器换版本时原样带过去，见到 --更新完成 就写「启动成功」。 */
   readonly argv: readonly string[];
+  /** 设置到了没：没到时命令行更新和自动查新版先等，别按空来源走 GitHub。 */
+  readonly settingsReady?: () => boolean;
   readonly fetchImpl?: typeof fetch;
   readonly spawnImpl?: typeof spawn;
   /** 交给启动器前请后台收手：等它退出的上限、判活、发信号和等待，单测替换。 */
@@ -653,6 +655,10 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
   }
 
   async function checkNow(manual: boolean): Promise<PortableUpdateState> {
+    // 设置还没到：来源只是一张空牌，先不查，等到了再按本机文件夹或网址取清单。
+    if (deps.settingsReady && !deps.settingsReady()) {
+      return update({ phase: 'idle', message: '设置还没到，等设置到了再查新版' });
+    }
     const source = resolveUpdateSource(deps.source());
     if (source.kind === 'invalid') return update({ phase: 'error', message: source.reason });
     // 用户自己点了检查：上次没装成的提示看过了，状态栏不再挂着。
@@ -723,7 +729,7 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
     }
   }
 
-  /** 更新来源现读设置：设置是连上基座后才到的，读早了会把本机文件夹显示成 GitHub。 */
+  /** 更新来源现读设置：设置没到就不提前查，免得按空来源走 GitHub。 */
   function sourceLabel(): string {
     const source = resolveUpdateSource(deps.source());
     return source.kind === 'invalid' ? '' : source.label;
@@ -960,8 +966,9 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
 
     startAutoCheck() {
       if (!canUpdate || disposed) return;
-      // 到点再看设置：中途改成手动，下一次就不查了。
+      // 到点再看设置：设置没到不查，中途改成手动下一次也不查。
       const tick = () => {
+        if (deps.settingsReady && !deps.settingsReady()) return;
         if (deps.mode() === 'auto') void this.check(false);
       };
       const first = setTimeout(tick, FIRST_CHECK_DELAY_MS);
