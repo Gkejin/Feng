@@ -1,4 +1,4 @@
-// 覆盖：plugins/dispatch plugins/health apps/ui/src/components/status
+// 覆盖：plugins/dispatch plugins/health apps/ui/src/components/status apps/ui/src/components/settings
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
