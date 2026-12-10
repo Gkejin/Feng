@@ -46,6 +46,7 @@ const TASK_BOARD_ACTIONS = new Map<string, readonly string[]>([
       'resume',
       'propose',
       'approveProposal',
+      'prepareWorkspace',
       'watchDecision',
     ],
   ],
