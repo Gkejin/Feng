@@ -38,7 +38,7 @@ test('截图：S29 命令面板 · 刚打开 / 筛选中 / 没有匹配 · 浅�
 
         await page.keyboard.press('Control+KeyA');
         await page.keyboard.type('清理缓存');
-        await expect(page.getByText(/没有叫「清理缓存」的命令/)).toBeVisible();
+        await expect(page.getByText(/没找到和「清理缓存」有关的操作/)).toBeVisible();
         await page.screenshot({
           path: join(shotDir, shotFileName('命令面板-没有匹配', theme, width)),
           animations: 'disabled',

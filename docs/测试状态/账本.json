@@ -260,15 +260,15 @@
     },
     "tests/e2e/m8-timeline-long-name-shots.spec.ts": {
       "result": "没过",
-      "fingerprint": "11fc454c8fae365c",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "fingerprint": "13017673a9160eeb",
+      "at": "2026-12-10T03:42:37.571Z",
+      "commit": "3c2d8c7a1207"
     },
     "tests/e2e/m9-command-palette-shots.spec.ts": {
-      "result": "没过",
-      "fingerprint": "5a5084b6d1f5505a",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "过",
+      "fingerprint": "f46b759d4bd736e7",
+      "at": "2026-12-10T03:45:28.548Z",
+      "commit": "8ee841b7dc23"
     },
     "tests/e2e/m9-command-palette.spec.ts": {
       "result": "过",
