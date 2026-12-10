@@ -155,6 +155,34 @@ export function cardsToPublish(
     writeScope?: string[] | string;
   }>,
 ): RepairCard[];
+export interface CopyRunOptions {
+  readonly root?: string;
+  readonly dir?: string;
+  readonly commit?: string;
+  readonly names?: readonly string[];
+  readonly groupSize?: number;
+  readonly deps: {
+    git(args: string[], cwd: string): string;
+    install(dir: string): void;
+    build(dir: string): void;
+    runTests(options: { dir: string; specs: string[]; reportPath: string }): number;
+    log?(message: string): void;
+    now?(): number;
+  };
+}
+export interface CopyRunResult {
+  readonly dir: string;
+  readonly commit: string;
+  readonly created: boolean;
+  readonly switched: boolean;
+  readonly picked: string[];
+  readonly groups: number;
+  readonly recorded: string[];
+  readonly failed: string[];
+  readonly exitCode: number;
+  readonly elapsedMs: number;
+}
+export function runCopy(options?: CopyRunOptions): Promise<CopyRunResult>;
 export function runChuKa(options: {
   root: string;
   ledger: Ledger;

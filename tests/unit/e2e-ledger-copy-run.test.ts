@@ -1,0 +1,245 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { readLedger, runCopy, type Ledger } from '../../scripts/e2e-ledger.mjs';
+import { e2eDirOf } from '../../scripts/build-dir.mjs';
+
+const temps: string[] = [];
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 6 });
+});
+
+function git(args: string[], cwd: string): string {
+  const result = spawnSync('git', ['-c', 'core.quotepath=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (result.status !== 0)
+    throw new Error('git ' + args.join(' ') + ' 失败：' + String(result.stderr ?? '').trim());
+  return String(result.stdout ?? '').trim();
+}
+
+function makeRepo(specCount = 3): {
+  root: string;
+  dir: string;
+  head: string;
+  specs: string[];
+  mainLedger: string;
+} {
+  const tmp = mkdtempSync(join(tmpdir(), 'feng-copy-run-test-'));
+  temps.push(tmp);
+  const root = join(tmp, 'main');
+  const dir = join(tmp, 'copy');
+  mkdirSync(join(root, 'tests', 'e2e'), { recursive: true });
+  mkdirSync(join(root, 'docs', '测试状态'), { recursive: true });
+  git(['init', '-q'], root);
+  git(['config', 'user.email', 'test@example.com'], root);
+  git(['config', 'user.name', '某人'], root);
+  const specs: string[] = [];
+  for (let i = 0; i < specCount; i++) {
+    const spec = `tests/e2e/copy-${i}.spec.ts`;
+    specs.push(spec);
+    writeFileSync(
+      join(root, spec),
+      `// 覆盖：全部\nimport { test } from '@playwright/test';\ntest('t${i}', () => {});\n`,
+    );
+  }
+  const mainLedger = join(root, 'docs', '测试状态', '账本.json');
+  writeFileSync(mainLedger, JSON.stringify({ specs: {}, manual: {} }) + '\n');
+  git(['add', '.'], root);
+  git(['commit', '-qm', '第一版'], root);
+  const head = git(['rev-parse', 'HEAD'], root);
+  return { root, dir, head, specs, mainLedger };
+}
+
+function depsOf(calls: {
+  builds: string[];
+  groups: string[][];
+  runs: string[];
+  installs: string[];
+}) {
+  const makeReport = (_dir: string, specs: string[], reportPath: string) => {
+    const suites = specs.map((spec) => ({
+      file: spec.replace('tests/e2e/', ''),
+      specs: [
+        {
+          file: spec.replace('tests/e2e/', ''),
+          tests: [{ results: [{ status: 'passed' }] }],
+        },
+      ],
+    }));
+    writeFileSync(reportPath, JSON.stringify({ suites }));
+  };
+  return {
+    git,
+    install: (dir: string) => {
+      calls.installs.push(dir);
+      mkdirSync(join(dir, 'node_modules'), { recursive: true });
+      writeFileSync(join(dir, 'node_modules', 'dep.txt'), '独立装依赖');
+    },
+    build: (dir: string) => {
+      calls.builds.push(dir);
+      writeFileSync(join(dir, 'build-ok.txt'), '编好了');
+    },
+    runTests: ({
+      dir,
+      specs,
+      reportPath,
+    }: {
+      dir: string;
+      specs: string[];
+      reportPath: string;
+    }) => {
+      calls.groups.push(specs);
+      calls.runs.push(specs.join(' '));
+      makeReport(dir, specs, reportPath);
+      return 0;
+    },
+  };
+}
+
+describe('副本跑端到端', () => {
+  it('副本目录和出包目录同级、名字不同', () => {
+    expect(e2eDirOf('D:/x/Feng')).toBe(join('D:/x', 'Feng-e2e'));
+  });
+
+  it('在干净副本里编译、分组跑、每组并回主仓账本；主仓工作区不动', async () => {
+    const { root, dir, head, specs } = makeRepo(3);
+    // 别人的半成品留在主仓：副本和账本都不能带上它。
+    writeFileSync(join(root, '半成品.txt'), '别人没提交的代码');
+    writeFileSync(join(root, specs[0]!), '// 覆盖：全部\n主仓改到一半的测试\n');
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const result = await runCopy({
+      root,
+      dir,
+      groupSize: 2,
+      deps: depsOf(calls),
+    });
+    expect(result.created).toBe(true);
+    expect(result.commit).toBe(head);
+    expect(result.groups).toBe(2);
+    expect(calls.installs).toEqual([dir]);
+    expect(calls.builds).toEqual([dir]);
+    expect(calls.groups.map((g) => g.length)).toEqual([2, 1]);
+    expect(result.recorded).toEqual(specs);
+    expect(result.exitCode).toBe(0);
+    // 副本里是已提交的内容，不是主仓半成品
+    expect(existsSync(join(dir, '半成品.txt'))).toBe(false);
+    expect(readFileSync(join(dir, specs[0]!), 'utf8')).toContain(`test('t0'`);
+    expect(readFileSync(join(dir, 'build-ok.txt'), 'utf8')).toBe('编好了');
+    // 主仓账本并进了三套，提交号是副本 HEAD 的 12 位
+    const ledger: Ledger = readLedger(root);
+    expect(Object.keys(ledger.specs).sort()).toEqual([...specs].sort());
+    for (const spec of specs) {
+      expect(ledger.specs[spec]?.result).toBe('过');
+      expect(ledger.specs[spec]?.commit).toBe(head.slice(0, 12));
+      expect(ledger.specs[spec]?.ownFingerprint).toMatch(/^[0-9a-f]{16}$/u);
+    }
+    // 主仓里的半成品没被碰
+    expect(readFileSync(join(root, '半成品.txt'), 'utf8')).toBe('别人没提交的代码');
+    expect(readFileSync(join(root, specs[0]!), 'utf8')).toContain('主仓改到一半的测试');
+    expect(existsSync(join(root, 'build-ok.txt'))).toBe(false);
+  });
+
+  it('按文件名挑待测：没列出的不跑、不并进账本', async () => {
+    const { root, dir, specs } = makeRepo(3);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const result = await runCopy({
+      root,
+      dir,
+      names: ['copy-1.spec.ts'],
+      deps: depsOf(calls),
+    });
+    expect(result.picked).toEqual([specs[1]]);
+    expect(result.recorded).toEqual([specs[1]]);
+    expect(Object.keys(readLedger(root).specs)).toEqual([specs[1]]);
+  });
+
+  it('编译失败就停下报提交号，不跑测试、不改主仓账本', async () => {
+    const { root, dir, head } = makeRepo(2);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const deps = depsOf(calls);
+    await expect(
+      runCopy({
+        root,
+        dir,
+        deps: {
+          ...deps,
+          build: (target: string) => {
+            calls.builds.push(target);
+            throw new Error('apps/base/src/kernel/loader.ts(3,5): error TS2322');
+          },
+        },
+      }),
+    ).rejects.toThrow(`副本编译失败（提交 ${head.slice(0, 12)}）`);
+    expect(calls.groups).toEqual([]);
+    expect(readLedger(root).specs).toEqual({});
+  });
+
+  it('有一套没过也把结果并回主仓，退出码非零', async () => {
+    const { root, dir, specs } = makeRepo(2);
+    const calls = {
+      builds: [] as string[],
+      groups: [] as string[][],
+      runs: [] as string[],
+      installs: [] as string[],
+    };
+    const deps = depsOf(calls);
+    const result = await runCopy({
+      root,
+      dir,
+      deps: {
+        ...deps,
+        runTests: ({ specs: group, reportPath }: { specs: string[]; reportPath: string }) => {
+          calls.groups.push(group);
+          writeFileSync(
+            reportPath,
+            JSON.stringify({
+              suites: group.map((spec) => ({
+                file: spec.replace('tests/e2e/', ''),
+                specs: [
+                  {
+                    file: spec.replace('tests/e2e/', ''),
+                    tests: [
+                      {
+                        results: [
+                          {
+                            status: spec === specs[1] ? 'timedOut' : 'passed',
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              })),
+            }),
+          );
+          return 1;
+        },
+      },
+    });
+    expect(result.failed).toEqual([specs[1]]);
+    expect(result.exitCode).toBe(1);
+    const ledger: Ledger = readLedger(root);
+    expect(ledger.specs[specs[0]!]?.result).toBe('过');
+    expect(ledger.specs[specs[1]!]?.result).toBe('没过');
+  });
+});

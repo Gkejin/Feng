@@ -12,6 +12,11 @@ export function buildDirOf(root) {
   return join(dirname(resolve(root)), 'Feng-build');
 }
 
+/** 端到端副本目录：和出包目录同级、另起一个名字，互不干扰。 */
+export function e2eDirOf(root) {
+  return join(dirname(resolve(root)), 'Feng-e2e');
+}
+
 /** 版本文件的两项：commit 是实际出包的提交（12 位），dirty 只按出包目录的工作区算。 */
 export function versionInfoOf(head, status) {
   return { commit: String(head ?? '').slice(0, 12), dirty: String(status ?? '') !== '' };

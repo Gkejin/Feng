@@ -18,6 +18,9 @@ export interface PreparedBuildDir {
 
 export function buildDirOf(root: string): string;
 
+/** 端到端副本目录，与出包目录同级、互不干扰。 */
+export function e2eDirOf(root: string): string;
+
 export function versionInfoOf(
   head: string,
   status: string,

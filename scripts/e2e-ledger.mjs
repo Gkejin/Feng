@@ -11,6 +11,8 @@
  * 用法：
  *   node scripts/e2e-ledger.mjs 待测              列出要跑的（指纹变了、没过、没跑过）
  *   node scripts/e2e-ledger.mjs 跑 [--分片 2/5] [文件名…]   只跑待测的那些（给了文件名就只在这几个里挑），跑完记进账本
+ *   node scripts/e2e-ledger.mjs 副本跑 [文件名…]          在主仓同级的 Feng-e2e 干净副本里：切到主仓 HEAD、装依赖、整仓编译，
+ *                                              按组（每组 11 套）跑待测并记副本账本，每组跑完并回主仓；主仓不动、不编译
  *   node scripts/e2e-ledger.mjs 汇总              按账本重写 docs/测试状态/测试状态.md
  *   node scripts/e2e-ledger.mjs 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>]
  *                                              手测按覆盖文件算同一套指纹、进账本，换会话认账
@@ -21,6 +23,7 @@
  *                                              在途按六种状态用 detail: full 翻页查全；
  *                                              连任务中心认 FENG_DATA_DIR 或 --数据，从那里读基座令牌
  *
+ * 副本跑用 scripts/build-dir.mjs 的 ensureBuildDir 建/切/重建工作树；编译不过报提交号和错、不记账。
  * 账本放 docs/测试状态/账本.json，跟着仓库走；docs/ 的改动不算进任何指纹，记账不会让别的测试失效。
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -38,6 +41,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf, readDeclarations } from './affected-checks.mjs';
+import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LEDGER_DIR = 'docs/测试状态';
@@ -579,6 +583,154 @@ function commitOf(root) {
   }
 }
 
+function messageOf(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 把另一份账本并进本仓：现成的「并入」命令和「副本跑」每组并账共用这一套。
+ */
+function mergeIntoMain(root, other, log = () => {}) {
+  if (
+    other === null ||
+    typeof other !== 'object' ||
+    Array.isArray(other) ||
+    other.specs === null ||
+    typeof other.specs !== 'object' ||
+    Array.isArray(other.specs)
+  ) {
+    throw new Error('要并的账本不是合法的账本 JSON：缺 specs 对象');
+  }
+  const { ledger, merged } = mergeLedgerEntries(readLedger(root), other);
+  if (merged.length === 0 && !hasPending(root)) {
+    log('没有要并的');
+    return { merged };
+  }
+  withLock(root, () => {
+    applyPending(root, ledger);
+    try {
+      writeLedgerFile(root, ledger);
+    } catch (error) {
+      failedWithPending(root, { specs: ledger.specs, manual: ledger.manual }, error);
+    }
+    clearPending(root);
+  });
+  writeSummary(root, currentPrints(root));
+  log(`并入 ${merged.length} 条：${merged.join('、')}`);
+  return { merged };
+}
+
+/**
+ * 在干净副本里跑待测：切到主仓 HEAD、装依赖、整仓编译，按组跑、每组记副本账本并回主仓。
+ * 主仓工作区不编译、不跑测试；deps 注入便于单测。
+ */
+export async function runCopy({
+  root = ROOT,
+  dir,
+  commit = '',
+  names = [],
+  groupSize = 11,
+  deps,
+} = {}) {
+  if (!deps?.git || !deps?.install || !deps?.build || !deps?.runTests) {
+    throw new Error('副本跑要注入 git、install、build 和 runTests');
+  }
+  const size = Number.isInteger(groupSize) && groupSize > 0 ? groupSize : 11;
+  const started = deps.now?.() ?? Date.now();
+  const target = dir ?? e2eDirOf(root);
+  const log = deps.log ?? (() => {});
+  const prepared = await ensureBuildDir({
+    root,
+    commit,
+    dir: target,
+    deps: { git: deps.git, install: deps.install, log, now: deps.now },
+  });
+  const head = prepared.commit;
+  log(
+    `副本目录 ${target}，提交 ${head.slice(0, 12)}${prepared.created ? '（新建）' : prepared.switched ? '（已切换）' : ''}`,
+  );
+  log('副本编译：npx pnpm run build');
+  try {
+    deps.build(target);
+  } catch (error) {
+    throw new Error(`副本编译失败（提交 ${head.slice(0, 12)}）：${messageOf(error)}`, {
+      cause: error,
+    });
+  }
+  // 指纹和测试声明都取副本里的：测的是主仓 HEAD 已提交的内容，不是别人没提交的半成品。
+  const prints = currentPrints(target);
+  const mainLedger = readLedger(root);
+  const picked = pending(prints, mainLedger, {
+    smokePassed: smokePassed(prints, mainLedger),
+  }).filter((spec) => names.length === 0 || names.some((name) => spec.endsWith(name)));
+  const groups = [];
+  for (let i = 0; i < picked.length; i += size) groups.push(picked.slice(i, i + size));
+  log(`副本待测 ${picked.length} 套，分 ${groups.length} 组（每组至多 ${size} 套）`);
+  const recorded = [];
+  const failed = [];
+  let exitCode = 0;
+  for (const [index, group] of groups.entries()) {
+    const reportPath = join(
+      target,
+      '.cache',
+      `e2e-报告-${process.pid}-${index}-${deps.now?.() ?? Date.now()}.json`,
+    );
+    mkdirSync(join(target, '.cache'), { recursive: true });
+    log(`第 ${index + 1}/${groups.length} 组：${group.join(' ')}`);
+    const status = deps.runTests({ dir: target, specs: group, reportPath });
+    let byFile = new Map();
+    try {
+      byFile = resultsFromReport(JSON.parse(readFileSync(reportPath, 'utf8')));
+    } catch (error) {
+      log(`读不到第 ${index + 1} 组的测试报告，这组不记：${messageOf(error)}`);
+      exitCode = 1;
+    } finally {
+      rmSync(reportPath, { force: true });
+    }
+    const results = {};
+    const at = new Date().toISOString();
+    for (const spec of group) {
+      const got = byFile.get(spec);
+      if (got === undefined || got.count === 0) continue;
+      results[spec] = {
+        result: got.failed ? '没过' : '过',
+        ownFingerprint: prints.own.get(spec),
+        coreFingerprint: prints.core,
+        at,
+        commit: head.slice(0, 12),
+      };
+    }
+    if (Object.keys(results).length === 0) {
+      log(`第 ${index + 1} 组没有可记的结果`);
+      if (status !== 0) exitCode = 1;
+      continue;
+    }
+    record(target, results);
+    const { merged } = mergeIntoMain(root, readLedger(target), log);
+    recorded.push(...Object.keys(results));
+    const groupFailed = Object.entries(results)
+      .filter(([, entry]) => entry.result !== '过')
+      .map(([spec]) => spec);
+    failed.push(...groupFailed);
+    log(
+      `第 ${index + 1} 组并回 ${merged.length} 条：过 ${Object.keys(results).length - groupFailed.length}，没过 ${groupFailed.length}`,
+    );
+    if (status !== 0 || groupFailed.length > 0) exitCode = 1;
+  }
+  return {
+    dir: target,
+    commit: head,
+    created: prepared.created,
+    switched: prepared.switched,
+    picked,
+    groups: groups.length,
+    recorded,
+    failed,
+    exitCode,
+    elapsedMs: (deps.now?.() ?? Date.now()) - started,
+  };
+}
+
 export function summaryMarkdown(ledger, prints, options = {}) {
   const {
     manualPrints = new Map(),
@@ -971,6 +1123,65 @@ async function main() {
       client?.close?.();
     }
   }
+  if (command === '副本跑') {
+    const result = await runCopy({
+      root,
+      names: rest.filter((arg) => !arg.startsWith('--')),
+      deps: {
+        git: (args, cwd) =>
+          execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+            cwd,
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+          }).trim(),
+        install: (target) => {
+          const args = ['install', '--frozen-lockfile', '--prefer-offline'];
+          const cmd = process.platform === 'win32' ? 'npx' : 'pnpm';
+          const argv = process.platform === 'win32' ? ['pnpm', ...args] : args;
+          const outcome = spawnSync(cmd, argv, {
+            cwd: target,
+            stdio: 'inherit',
+            shell: process.platform === 'win32',
+            windowsHide: true,
+          });
+          if (outcome.status !== 0) throw new Error(`副本装依赖失败：${cmd} ${argv.join(' ')}`);
+        },
+        build: (target) => {
+          const outcome = spawnSync('npx', ['pnpm', 'run', 'build'], {
+            cwd: target,
+            stdio: 'inherit',
+            shell: process.platform === 'win32',
+            windowsHide: true,
+          });
+          if (outcome.status !== 0) throw new Error('副本编译失败：npx pnpm run build');
+        },
+        runTests: ({ dir: target, specs, reportPath }) => {
+          // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
+          const outcome = spawnSync(
+            [
+              'npx playwright test --config config/playwright.config.ts --reporter=line,json',
+              ...specs,
+            ].join(' '),
+            {
+              cwd: target,
+              stdio: 'inherit',
+              shell: process.platform === 'win32',
+              windowsHide: true,
+              env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath },
+            },
+          );
+          return outcome.status ?? 1;
+        },
+        log: console.log,
+      },
+    });
+    console.log(
+      `副本跑完：提交 ${result.commit.slice(0, 12)}，副本 ${result.dir}，${result.recorded.length} 套记进账本，没过 ${result.failed.length} 套，用时 ${result.elapsedMs} 毫秒`,
+    );
+    for (const spec of result.failed) console.log(`没过：${spec}`);
+    process.exitCode = result.exitCode;
+    return;
+  }
   if (command === '并入') {
     const otherPath = (rest[0] ?? '').trim();
     if (otherPath === '') throw new Error('并入要给出另一份账本.json 的路径');
@@ -1002,22 +1213,7 @@ async function main() {
     ) {
       throw new Error(`另一份账本 ${otherPath} 不是合法的账本 JSON：缺 specs 对象`);
     }
-    const { ledger, merged } = mergeLedgerEntries(readLedger(root), other);
-    if (merged.length === 0 && !hasPending(root)) {
-      console.log('没有要并的');
-      return;
-    }
-    withLock(root, () => {
-      applyPending(root, ledger);
-      try {
-        writeLedgerFile(root, ledger);
-      } catch (error) {
-        failedWithPending(root, { specs: ledger.specs, manual: ledger.manual }, error);
-      }
-      clearPending(root);
-    });
-    writeSummary(root, currentPrints(root));
-    console.log(`并入 ${merged.length} 条：${merged.join('、')}`);
+    mergeIntoMain(root, other, console.log);
     return;
   }
   if (command === '记手测') {
@@ -1159,7 +1355,7 @@ async function main() {
     return;
   }
   console.error(
-    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径>',
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 副本跑 [文件名…] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径>',
   );
   process.exitCode = 2;
 }
