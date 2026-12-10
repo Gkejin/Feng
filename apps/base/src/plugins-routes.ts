@@ -77,8 +77,19 @@ export function resolvePluginClientFile(
   return withinDir(sourceRoot, sourceFile) ? sourceFile : null;
 }
 
-/** 列出全部插件（不按界面过滤），并算出它们硬依赖的别的插件：requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。清单写了 summary 就带上一句说明，没写就没有 summary 这个键；清单写了 category 就带上分类，没写就没有 category 这个键。 */
-export function pluginCatalog(manifests: readonly PluginManifest[]): PluginCatalogEntry[] {
+/** 目录那行比契约多带一个 installed，表示这次启动里装没装着；老调用不传已装清单时保持原输出。 */
+type PluginCatalogRow = PluginCatalogEntry & { readonly installed?: boolean };
+
+/**
+ * 列出传进来的全部插件（含这次启动档位下关掉的），并算出它们硬依赖的别的插件：
+ * requires 每项写成「插件编号:服务名」，冒号前是某个插件的编号、那个插件的 provides 含冒号后的服务名，才算依赖它；optional 不算。
+ * 传了已装编号集合时，每行带上 installed；清单写了 summary 就带上一句说明，没写就没有 summary 这个键；
+ * 清单写了 category 就带上分类，没写就没有 category 这个键。
+ */
+export function pluginCatalog(
+  manifests: readonly PluginManifest[],
+  installedPluginIds?: ReadonlySet<string>,
+): PluginCatalogRow[] {
   const providesOf = new Map<string, readonly string[]>(
     manifests.map((manifest) => [manifest.id, manifest.provides]),
   );
@@ -103,6 +114,9 @@ export function pluginCatalog(manifests: readonly PluginManifest[]): PluginCatal
       pluginId: manifest.id,
       title: manifest.title,
       requires,
+      ...(installedPluginIds === undefined
+        ? {}
+        : { installed: installedPluginIds.has(manifest.id) }),
       ...(manifest.summary === undefined || manifest.summary === ''
         ? {}
         : { summary: manifest.summary }),

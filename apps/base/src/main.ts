@@ -223,6 +223,8 @@ async function main(): Promise<void> {
     log.error('base:settings', startupReport.message);
   }
   let loadedManifests: readonly PluginManifest[] = [];
+  // 这次启动档位下的全部内置插件（含关掉的），只给 /plugin-catalog 用；启动算好后就不再变。
+  let catalogManifests: readonly PluginManifest[] = [];
   interface SlotServiceView {
     readonly declarations?: readonly IframePanelDeclaration[];
   }
@@ -245,6 +247,7 @@ async function main(): Promise<void> {
     {
       dir: pluginsDir,
       list: () => loadedManifests,
+      catalog: () => catalogManifests,
       userPluginDirOf: (pluginId: string) => userPluginsHolder.current?.dirOf(pluginId),
       userPlugins: () => userPluginsHolder.current?.views() ?? [],
     },
@@ -360,6 +363,7 @@ async function main(): Promise<void> {
   const manifests = testFixtures
     ? selection.manifests
     : selection.manifests.filter((manifest) => manifest.id !== 'sample-panel');
+  catalogManifests = manifests;
   const startupGroups = splitStartupPlugins(manifests);
   await loader.loadAll(startupGroups.eager);
   lap('装必需插件');

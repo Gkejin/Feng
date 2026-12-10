@@ -143,7 +143,13 @@ export async function waitForBaseShutdownIdle(timeoutMs: number, remaining = 0):
 
 export interface PluginSource {
   readonly dir: string;
+  /** 当前装着的（含数据文件夹里装着的），给 /plugins 装客户端用。 */
   list(): readonly PluginManifest[];
+  /**
+   * 这次启动档位下的全部内置插件（含关掉的），只给 /plugin-catalog 列目录用；
+   * 不提供时退回 list()，行为照旧。
+   */
+  catalog?(): readonly PluginManifest[];
   /** 数据文件夹里的插件（风改自己）在哪个文件夹；不是这类插件给 undefined。 */
   userPluginDirOf?(pluginId: string): string | undefined;
   /** 数据文件夹里的插件和各自的状态，设置页列出来让用户决定装不装。 */
@@ -305,8 +311,17 @@ export function createBaseServer(
       return;
     }
     if (pathname === '/plugin-catalog' && plugins !== undefined) {
+      const loaded = plugins.list();
+      const all = plugins.catalog?.() ?? loaded;
+      const known = new Set(all.map((manifest) => manifest.id));
+      // 数据文件夹里的用户插件照原来的处理：装着的那份仍在目录里，没装的不由这份清单管。
+      const catalogManifests = [...all, ...loaded.filter((manifest) => !known.has(manifest.id))];
       response.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-      response.end(JSON.stringify(pluginCatalog(plugins.list())));
+      response.end(
+        JSON.stringify(
+          pluginCatalog(catalogManifests, new Set(loaded.map((manifest) => manifest.id))),
+        ),
+      );
       return;
     }
     if (pathname === '/user-plugins' && plugins?.userPlugins !== undefined) {

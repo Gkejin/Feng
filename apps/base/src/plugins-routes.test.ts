@@ -195,6 +195,26 @@ describe('pluginCatalog', () => {
     expect(entry).not.toHaveProperty('category');
     expect(entry).toEqual({ pluginId: 'groups', title: 'groups 插件', requires: [] });
   });
+
+  it('关掉的插件仍列在目录里，并标明没装', () => {
+    const manifests = [manifest('canvas'), manifest('groups')];
+    const entries = pluginCatalog(manifests, new Set(['groups']));
+    expect(entries.map((entry) => entry.pluginId)).toEqual(['canvas', 'groups']);
+    expect(entries[0]).toMatchObject({ pluginId: 'canvas', installed: false });
+    expect(entries[1]).toMatchObject({ pluginId: 'groups', installed: true });
+  });
+
+  it('关掉再开回来，目录那行从没装变回装着', () => {
+    const manifests = [manifest('canvas'), manifest('groups')];
+    const installed = new Set(['canvas', 'groups']);
+    const rowOf = () =>
+      pluginCatalog(manifests, installed).find((entry) => entry.pluginId === 'canvas');
+    expect(rowOf()).toMatchObject({ installed: true });
+    installed.delete('canvas');
+    expect(rowOf()).toMatchObject({ pluginId: 'canvas', installed: false });
+    installed.add('canvas');
+    expect(rowOf()).toMatchObject({ pluginId: 'canvas', installed: true });
+  });
 });
 
 describe('源码目录回退', () => {
