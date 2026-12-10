@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readLedger, runCopy, type Ledger } from '../../scripts/e2e-ledger.mjs';
+import { jsonReportEnv, readLedger, runCopy, type Ledger } from '../../scripts/e2e-ledger.mjs';
 import { e2eDirOf } from '../../scripts/build-dir.mjs';
 
 const temps: string[] = [];
@@ -102,6 +102,14 @@ function depsOf(calls: {
 }
 
 describe('副本跑端到端', () => {
+  it('JSON 报告用 OUTPUT_FILE 传完整路径，不塞进 OUTPUT_NAME', () => {
+    const path = 'D:/x/.cache/e2e-报告.json';
+    expect(jsonReportEnv(path)).toEqual({ PLAYWRIGHT_JSON_OUTPUT_FILE: path });
+    expect(jsonReportEnv(path)['PLAYWRIGHT_JSON_OUTPUT_NAME']).toBeUndefined();
+    const windows = jsonReportEnv('C:\\\\repo\\\\.cache\\\\报告.json');
+    expect(windows['PLAYWRIGHT_JSON_OUTPUT_FILE']).toBe('C:/repo/.cache/报告.json');
+  });
+
   it('副本目录和出包目录同级、名字不同', () => {
     expect(e2eDirOf('D:/x/Feng')).toBe(join('D:/x', 'Feng-e2e'));
   });

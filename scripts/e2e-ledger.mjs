@@ -38,7 +38,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf, readDeclarations } from './affected-checks.mjs';
 import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
@@ -551,6 +551,15 @@ export function record(root, results) {
     }
     clearPending(root);
   });
+}
+
+/** Playwright JSON reporter 落盘用的环境变量：完整绝对路径要给 OUTPUT_FILE。
+ * OUTPUT_DIR / OUTPUT_NAME 只在没给 OUTPUT_FILE 时才按 path.resolve(dir, name) 拼；绝对路径塞进 NAME 在副本那套 spawn 环境里没落到指定位置。
+ * OUTPUT_FILE 优先级最高，直接按 cwd 解析、绕过 DIR 和 NAME。见 microsoft/playwright 的 resolveOutputFile。
+ * reporter 内部用 path.resolve(cwd, value)，正斜杠的盘符路径在 Windows 上按绝对路径解析；反斜杠会被 shell 吃掉。
+ */
+export function jsonReportEnv(reportPath) {
+  return { PLAYWRIGHT_JSON_OUTPUT_FILE: resolve(reportPath).replaceAll('\\', '/') };
 }
 
 /** 从 Playwright 的 JSON 报告里按测试文件归出过没过：文件里有一条失败或超时就算没过。 */
@@ -1157,7 +1166,7 @@ async function main() {
         },
         runTests: ({ dir: target, specs, reportPath }) => {
           // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
-          // Playwright 的 JSON reporter 写相对路径时按 cwd 落，写成绝对路径保证报告落到指定的位置。
+          // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
           const outcome = spawnSync(
             [
               'npx playwright test --config config/playwright.config.ts --reporter=line,json',
@@ -1168,10 +1177,7 @@ async function main() {
               stdio: 'inherit',
               shell: process.platform === 'win32',
               windowsHide: true,
-              env: {
-                ...process.env,
-                PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath.replaceAll('\\', '/'),
-              },
+              env: { ...process.env, ...jsonReportEnv(reportPath) },
             },
           );
           return outcome.status ?? 1;
@@ -1324,7 +1330,7 @@ async function main() {
         cwd: root,
         stdio: 'inherit',
         shell: process.platform === 'win32',
-        env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: reportPath },
+        env: { ...process.env, ...jsonReportEnv(reportPath) },
       },
     );
     let byFile = new Map();

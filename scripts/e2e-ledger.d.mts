@@ -89,6 +89,7 @@ export function pending(
   options?: { all?: boolean; smokePassed?: boolean },
 ): string[];
 export function record(root: string, results: Record<string, LedgerEntry>): void;
+export function jsonReportEnv(reportPath: string): Record<string, string>;
 export function resultsFromReport(report: unknown): Map<string, { failed: boolean; count: number }>;
 export function summaryMarkdown(
   ledger: Ledger,
