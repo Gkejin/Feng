@@ -104,7 +104,7 @@ test('对话里的图放进画布：正文路径能点，右键「放进画布�
   }
 });
 
-test('画布插件关着时，图片路径的菜单里不出「放进画布」', async () => {
+test('画布插件关着时，图片路径的菜单里不出「放进画布」；开回来又有', async () => {
   test.setTimeout(180_000);
   const dir = mkdtempSync(join(tmpdir(), 'feng-canvas-off-'));
   const png = join(dir, 'red.png').replaceAll('\\', '/');
@@ -137,6 +137,8 @@ test('画布插件关着时，图片路径的菜单里不出「放进画布」',
       await expect(page.locator('.plugin-center-row').first()).toBeVisible();
       const toggle = page.getByTestId('plugin-center-switch-canvas');
       await toggle.scrollIntoViewIfNeeded();
+      // 关掉后再进来，画布那一行还在、开关是关着的（目录列出全部插件，不只装着的）。
+      await expect(toggle).toHaveAttribute('aria-checked', on ? 'false' : 'true');
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-checked', on ? 'true' : 'false');
       await page.getByTestId('plugin-page-back').click();
@@ -154,8 +156,16 @@ test('画布插件关着时，图片路径的菜单里不出「放进画布」',
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
 
-    // 「开回来又有」这半截先不测：关掉的插件回到插件中心时整行不见了（/plugin-catalog 只列装着的），
-    // 开不回来；那处修好后在这里补上 flipCanvas(true) 和「放进画布」又出现的断言。
+    // 开回来：插件中心里画布那一行还在、开关关着，打开后图片路径菜单里又有「放进画布」。
+    await flipCanvas(true);
+    await link.click({ button: 'right' });
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      '在预览里看',
+      '放进画布',
+      '打开',
+      '在文件夹中显示',
+      '复制位置',
+    ]);
   } finally {
     await electronApp.close();
     rmSync(dir, { recursive: true, force: true });
