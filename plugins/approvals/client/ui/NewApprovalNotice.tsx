@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { pendingCards, pendingPlans, serviceRef, useHost, useService } from '@host';
+import { NoticeFrame, pendingCards, pendingPlans, serviceRef, useHost, useService } from '@host';
 import type { PendingTarget } from './pending-target';
 import { useQueue } from './session';
 
@@ -129,8 +129,9 @@ export function NewApprovalNotice() {
       ? { kind: 'card', approvalId: card.approvalId }
       : { kind: 'plan', taskId: plan?.taskId ?? '' };
 
+  // 进提示条栈和别的提示上下排开（t1977）：栈里有别的提示时「去批准」也不被盖住。
   return (
-    <div className="approval-notice" role="status">
+    <NoticeFrame className="approval-notice" role="status">
       <span>
         {pending.length > 1
           ? `有 ${pending.length} 件新的待批准`
@@ -154,6 +155,6 @@ export function NewApprovalNotice() {
       >
         去批准
       </button>
-    </div>
+    </NoticeFrame>
   );
 }

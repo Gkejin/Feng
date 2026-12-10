@@ -189,6 +189,13 @@
   transform: translateX(-50%);
 }
 
+.notice-stack > .approval-notice {
+  /* 进了提示条栈（t1977）：位置交给栈排，和别的提示上下排开、互不盖住；没进栈时用上面的固定定位。 */
+  position: static;
+  transform: none;
+  pointer-events: auto;
+}
+
 .approval-notice > span {
   min-width: 0;
   overflow-wrap: anywhere;

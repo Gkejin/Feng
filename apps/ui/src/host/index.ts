@@ -90,6 +90,7 @@ export {
   type TemplatesService,
 } from './contracts/templates';
 export { NoticeBar, type NoticeBarProps } from '../components/status/NoticeBar';
+export { NoticeFrame } from '../components/status/NoticeStack';
 export {
   ErrorNextSteps,
   NO_BUTLER_HINT,

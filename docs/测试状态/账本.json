@@ -223,10 +223,10 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/m7-approvals.spec.ts": {
-      "result": "没过",
-      "fingerprint": "472511d4e056dd6b",
-      "at": "2026-12-10T03:20:30.504Z",
-      "commit": "8fae81b9fd10"
+      "result": "过",
+      "fingerprint": "49525c4f388cbdee",
+      "at": "2026-12-10T03:34:44.946Z",
+      "commit": "022f529145f4"
     },
     "tests/e2e/m8-chat-header-shots.spec.ts": {
       "result": "过",
@@ -338,9 +338,9 @@
     },
     "tests/e2e/m9-member-pause.spec.ts": {
       "result": "过",
-      "fingerprint": "edaf8fdf825a7e5d",
-      "at": "2026-12-10T03:28:09.314Z",
-      "commit": "864c92ac1907"
+      "fingerprint": "e83b81e10d396fe3",
+      "at": "2026-12-10T03:34:44.946Z",
+      "commit": "022f529145f4"
     },
     "tests/e2e/m9-session-jump.spec.ts": {
       "result": "没过",
