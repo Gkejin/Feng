@@ -188,9 +188,10 @@
     },
     "tests/e2e/m19-schedules.spec.ts": {
       "result": "过",
-      "fingerprint": "ff4c753f758c9386",
-      "at": "2026-12-10T02:59:17.354Z",
-      "commit": "f41e501b04ae"
+      "ownFingerprint": "63ec21185c8aad4c",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:53:07.382Z",
+      "commit": "262ad75f5ea4"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
@@ -472,9 +473,10 @@
     },
     "tests/e2e/s04-session-cleanup.spec.ts": {
       "result": "没过",
-      "fingerprint": "7ba20f7c843f57c0",
-      "at": "2026-12-10T02:42:30.833Z",
-      "commit": "358f634793a5"
+      "ownFingerprint": "88903a576c32a11c",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:54:10.548Z",
+      "commit": "262ad75f5ea4"
     },
     "tests/e2e/s29b3-restore-notice-shots.spec.ts": {
       "result": "过",
@@ -510,10 +512,11 @@
       "commit": "d71bb1c40ee6"
     },
     "tests/e2e/schedule-center.spec.ts": {
-      "result": "过",
-      "fingerprint": "9492f983e3160bb1",
-      "at": "2026-12-08T18:26:57.000Z",
-      "commit": "d71bb1c40ee6"
+      "result": "没过",
+      "ownFingerprint": "7c228b88af837902",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:54:38.999Z",
+      "commit": "262ad75f5ea4"
     },
     "tests/e2e/screenshots.spec.ts": {
       "result": "过",
@@ -662,9 +665,10 @@
     },
     "tests/e2e/worktree-undo-center.spec.ts": {
       "result": "过",
-      "fingerprint": "32c34a5176bbdb37",
-      "at": "2026-12-10T00:34:26.948Z",
-      "commit": "8e8b78231c44"
+      "ownFingerprint": "1ade08439c80a6bd",
+      "coreFingerprint": "4a792610eea6ee19",
+      "at": "2026-12-10T08:55:30.543Z",
+      "commit": "262ad75f5ea4"
     },
     "tests/e2e/watch-alert.spec.ts": {
       "result": "过",
