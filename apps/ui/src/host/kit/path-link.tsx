@@ -26,6 +26,9 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>): void {
   items[next]?.focus();
 }
 
+/** 相对路径点不开的原因，悬停时写在路径下面。 */
+export const RELATIVE_HINT = '不知道相对哪个文件夹，点不开';
+
 /**
  * 点得开的本机路径（规格 01 第 92 行）：单击能预览的进预览，别的交默认程序，能直接执行的类型只在文件夹里显示；
  * 右键、菜单键或 Shift+F10 出菜单：在预览里看、打开、在文件夹中显示、复制路径。相对路径不知道相对谁，只显示、不能点。
@@ -42,7 +45,12 @@ export function PathLink({
   const [menu, setMenu] = useState(false);
   if (!isAbsoluteLocalPath(path)) {
     return (
-      <span className={className} title={path}>
+      <span
+        className={className}
+        title={`${path}
+${RELATIVE_HINT}`}
+        data-relative-path=""
+      >
         {children}
       </span>
     );
