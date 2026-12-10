@@ -93,15 +93,21 @@ test('t2064 右栏抽屉开着时提示条右边不过抽屉左边缘，关上�
             'data-anchor',
             'composer',
           );
-          const open = await edges(page);
-          expect(open.drawer).not.toBeNull();
-          expect(open.notice).toBeLessThanOrEqual((open.drawer ?? 0) + 1);
+          // 抽屉滑动、提示条重摆都要一两帧：机器忙时等它停稳再判
+          await expect
+            .poll(async () => {
+              const open = await edges(page);
+              return open.drawer !== null && open.notice <= open.drawer + 1;
+            })
+            .toBe(true);
           await page.screenshot({ path: join(dir, shotFileName('提示条-抽屉开', theme, width)) });
           // 关上抽屉：提示条恢复原宽
           await page.locator('.drawer-overlay').click({ position: { x: 8, y: 200 } });
           await expect(app).not.toHaveAttribute('data-drawer', 'open');
           await settle(page);
-          expect(Math.abs((await edges(page)).notice - closedRight)).toBeLessThanOrEqual(1);
+          await expect
+            .poll(async () => Math.abs((await edges(page)).notice - closedRight) <= 1)
+            .toBe(true);
         } else {
           await settle(page);
           const shown = await edges(page);
