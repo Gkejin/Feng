@@ -829,7 +829,9 @@ export default function apply(ctx, resources) {
         }
       }
       await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
-      if (best === '') return null;
+      // 到点跳出循环不是「候选目录都不存在」：外层总时限还没到时内层先到点，这里得回超时标记，
+      // 外层才照「超时」起后台补推；只有真探完所有候选才回 null。
+      if (best === '') return 还有时间() ? null : 推断超时标记(时限);
       return best;
     })();
     return withDeadline('仓库位置推断', 本轮, 时限).then(async (result) => {
@@ -849,14 +851,25 @@ export default function apply(ctx, resources) {
           if (repoRootInferBackground === null) {
             repoRootInferBackground = (async () => {
               const found = await inferRepoRootUnbounded();
-              if (found !== '') {
-                repoRootInferred = found;
-                repoRootInferSettled = true;
-                await rememberRepoRoot(found);
-                记仓库推断('后台补推', true, `推出 ${found}`);
-              } else {
+              if (found === '') {
                 记仓库推断('后台补推', false, '后台也没推出，下次搜索再推');
+                return '';
               }
+              // 补推不限时：这期间插件可能已被热卸载，卸载后不再写设置。
+              if (disposed) {
+                记仓库推断('后台补推', false, `插件已卸载，不写 ${found}`);
+                return '';
+              }
+              // 这期间用户也可能在设置页手设了有效的仓库根：已有就不覆盖，照用户设的用。
+              const 现值 = textOf(await valuesOrEmpty(), KNOWLEDGE_REPO_ROOT_SETTING_KEY).trim();
+              if (现值 !== '' && (await hasCodeDocs(现值))) {
+                记仓库推断('后台补推', false, `设置里已有 ${现值}，不覆盖 ${found}`);
+                return 现值;
+              }
+              repoRootInferred = found;
+              repoRootInferSettled = true;
+              await rememberRepoRoot(found);
+              记仓库推断('后台补推', true, `推出 ${found}`);
               return found;
             })()
               .catch(() => '')

@@ -1,5 +1,12 @@
 // 覆盖：plugins/knowledge（资料库按源码仓库位置收三份文档、空值自动补、app.asar 跳过）
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -26,6 +33,7 @@ interface 作用域fs {
   modifiedAt(path: string): Promise<number>;
   mkdir(path: string): Promise<void>;
   writeText(path: string, text: string): Promise<void>;
+  appendText(path: string, text: string): Promise<void>;
   writeBytes(path: string, data: Uint8Array): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   realpath(path: string): Promise<string>;
@@ -63,6 +71,10 @@ function 造作用域(): 作用域fs {
     },
     writeBytes: (path, data) => {
       writeFileSync(path, data);
+      return Promise.resolve();
+    },
+    appendText: (path, text) => {
+      appendFileSync(path, text);
       return Promise.resolve();
     },
     rename: async (from, to) => {
@@ -134,7 +146,7 @@ async function 造插件(options: {
     },
   );
   if (服务 === undefined) throw new Error('插件没提供服务');
-  return { 服务, 资料目录, patches, values, 停止 };
+  return { 服务, 资料目录, 根: root, patches, values, 停止 };
 }
 
 function 造仓库(根: string, 名字: string): string {
@@ -155,6 +167,15 @@ function 造仓库(根: string, 名字: string): string {
 }
 
 const 正斜杠 = (path: string): string => path.split(String.fromCharCode(92)).join('/');
+
+/** 推断日志：插件把每一步写进「数据文件夹/知识日志/仓库推断.jsonl」，后台补推的结论也在里面。 */
+function 读日志(根: string): string {
+  try {
+    return readFileSync(join(根, '数据文件夹', '知识日志', '仓库推断.jsonl'), 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 describe('资料库按 knowledge.repoRoot 收风的文档', () => {
   const 原根 = process.env['FENG_REPO_ROOT'];
@@ -394,6 +415,198 @@ describe('资料库按 knowledge.repoRoot 收风的文档', () => {
       expect(patches).toEqual([]);
       expect(探目录次数).toBe(2);
     } finally {
+      停止();
+    }
+  });
+
+  it('后台补推等待期间用户手设了有效仓库根，补推不覆盖设置', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 推断仓库 = 造仓库(临时目录(), '推出来的');
+    const 手设仓库 = 造仓库(临时目录(), '手设的');
+    // 探推断仓库的 docs/代码结构 一律卡住：搜索先超时回包，后台补推接着卡在这一步。
+    const fs = 造作用域();
+    const 原list = fs.list.bind(fs);
+    let 放行探目录 = (): void => undefined;
+    const 卡住 = new Promise<void>((resolve) => {
+      放行探目录 = () => {
+        resolve();
+      };
+    });
+    let 探过 = 0;
+    fs.list = async (path: string) => {
+      if (正斜杠(path) === 正斜杠(join(推断仓库, 'docs', '代码结构'))) {
+        探过 += 1;
+        await 卡住;
+      }
+      return 原list(path);
+    };
+    const { 服务, 根, patches, values, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      fs,
+      tasks: [{ repoPath: 推断仓库 }, { repoPath: 推断仓库 }],
+      repoInferTimeoutMs: 60,
+      限制范围: true,
+    });
+    try {
+      const 第一次 = await 服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: 'watchAlert',
+        dir: 'docs/代码结构',
+        limit: 5,
+      });
+      // 回包时补推还卡在探目录，设置没被写。
+      expect(探过).toBeGreaterThanOrEqual(1);
+      expect(Array.isArray(第一次.passages)).toBe(true);
+      // 用户在设置页手设：直接改设置里的值，不经过插件。
+      values['knowledge.repoRoot'] = 手设仓库;
+      放行探目录();
+      await vi.waitFor(
+        () => {
+          expect(读日志(根)).toContain('后台补推');
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+      // 补推找到了推断仓库，但用户已手设有效的仓库根：设置原样留着，不多写一条。
+      expect(读日志(根)).toContain('不覆盖');
+      expect(patches).toEqual([]);
+      expect(values['knowledge.repoRoot']).toBe(手设仓库);
+    } finally {
+      放行探目录();
+      停止();
+    }
+  });
+
+  it('后台补推等待期间插件被卸载，补推不写设置', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 推断仓库 = 造仓库(临时目录(), '推出来的');
+    const fs = 造作用域();
+    const 原list = fs.list.bind(fs);
+    let 放行探目录 = (): void => undefined;
+    const 卡住 = new Promise<void>((resolve) => {
+      放行探目录 = () => {
+        resolve();
+      };
+    });
+    let 探过 = 0;
+    fs.list = async (path: string) => {
+      if (正斜杠(path) === 正斜杠(join(推断仓库, 'docs', '代码结构'))) {
+        探过 += 1;
+        await 卡住;
+      }
+      return 原list(path);
+    };
+    const { 服务, 根, patches, values, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      fs,
+      tasks: [{ repoPath: 推断仓库 }, { repoPath: 推断仓库 }],
+      repoInferTimeoutMs: 60,
+      限制范围: true,
+    });
+    try {
+      await 服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: 'watchAlert',
+        dir: 'docs/代码结构',
+        limit: 5,
+      });
+      expect(探过).toBeGreaterThanOrEqual(1);
+      // 热卸载：后台补推这时还卡在探目录。
+      停止();
+      放行探目录();
+      await vi.waitFor(
+        () => {
+          expect(读日志(根)).toContain('插件已卸载');
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+      expect(patches).toEqual([]);
+      expect(values['knowledge.repoRoot']).toBeUndefined();
+    } finally {
+      放行探目录();
+      停止();
+    }
+  });
+
+  it('探目录到点跳出循环时回超时标记，后台补推把仓库根补进设置', async () => {
+    process.env['FENG_REPO_ROOT'] = join(临时目录(), '程序', 'resources', 'app.asar');
+    const 仓库 = 造仓库(临时目录(), '风源码');
+    const 别处 = join(临时目录(), '别的项目');
+    mkdirSync(别处, { recursive: true });
+    const fs = 造作用域();
+    const 原list = fs.list.bind(fs);
+    let 第一探在等 = false;
+    let 放行探目录 = (): void => undefined;
+    const 卡住 = new Promise<void>((resolve) => {
+      放行探目录 = () => {
+        resolve();
+      };
+    });
+    let 探过 = 0;
+    fs.list = async (path: string) => {
+      if (正斜杠(path) === 正斜杠(join(别处, 'docs', '代码结构'))) {
+        探过 += 1;
+        if (探过 === 1) {
+          第一探在等 = true;
+          await 卡住;
+          第一探在等 = false;
+        }
+      }
+      return 原list(path);
+    };
+    const { 服务, patches, values, 停止 } = await 造插件({
+      repoRoot: '',
+      values: {},
+      fs,
+      // 出现多的先探：先探没有文档的别处，卡在它上面时把时钟推过推断时限。
+      tasks: [
+        { repoPath: 别处 },
+        { repoPath: 别处 },
+        { repoPath: 别处 },
+        { repoPath: 仓库 },
+        { repoPath: 仓库 },
+      ],
+      repoInferTimeoutMs: 60_000,
+      限制范围: true,
+    });
+    try {
+      const 搜索 = 服务.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: 'watchAlert',
+        dir: 'docs/代码结构',
+        limit: 5,
+      });
+      await vi.waitFor(
+        () => {
+          expect(第一探在等).toBe(true);
+        },
+        { timeout: 10_000, interval: 10 },
+      );
+      // 只推时钟、不放真实定时器：外层总时限没到，到点只能由探目录的循环自己判出来。
+      vi.useFakeTimers({ toFake: ['Date'] });
+      let 结果;
+      try {
+        vi.setSystemTime(Date.now() + 120_000);
+        放行探目录();
+        结果 = await 搜索;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(Array.isArray(结果.passages)).toBe(true);
+      // 到点不是「候选都不存在」：后台接着推，推出真有 docs/代码结构 的仓库并写进设置。
+      await vi.waitFor(
+        () => {
+          expect(patches).toContainEqual({ 'knowledge.repoRoot': 仓库 });
+        },
+        { timeout: 10_000, interval: 50 },
+      );
+      expect(values['knowledge.repoRoot']).toBe(仓库);
+    } finally {
+      放行探目录();
       停止();
     }
   });
