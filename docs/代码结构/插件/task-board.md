@@ -587,9 +587,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `buildDailyDiary(center, date)` | 函数 | 59 |  |
-| `buildReportStats(center, now)` | 函数 | 87 | 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 |
-| `buildTaskReports(center, now)` | 函数 | 109 |  |
+| `buildDailyDiary(center, date)` | 函数 | 61 |  |
+| `buildReportStats(center, now)` | 函数 | 89 | 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 |
+| `buildTaskReports(center, now)` | 函数 | 111 |  |
 
 ### `server/auto-verify.mjs`
 

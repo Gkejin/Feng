@@ -458,23 +458,23 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HealthCommandOp` | 类型 | 46 |  |
 | `isHealthCommandOp(value)` | 函数 | 48 |  |
 | `TASK_BOARD_COMMAND_OPS` | 常量 | 56 | 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。排活、定夺、改任务由别的插件和调度发，不从界面直接发（用户 2026-11-28：只有指定的 AI 能改任务）。 |
-| `TASK_CENTER_USER_ACTIONS` | 常量 | 64 | 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照，外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话），以及「工作统计与导出」那三个按钮要的三份报告全文（report 只读，按 kind 现算，不写库）。主进程只转这几个，并且不带身份，身份由后端按 role user 卡。 |
-| `TASK_CENTER_REPORT_KINDS` | 常量 | 78 | 工作统计与导出那三个按钮：只读导出三份报告，kind 只认这三种。 |
-| `TaskCenterReportKind` | 类型 | 80 |  |
-| `TaskCenterUserAction` | 类型 | 85 |  |
-| `isTaskCenterUserAction(value)` | 函数 | 87 |  |
-| `taskCenterUserInput(action, input)` | 函数 | 92 | 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 |
-| `TaskBoardCommandOp` | 类型 | 157 |  |
-| `isTaskBoardCommandOp(value)` | 函数 | 159 |  |
-| `BUTLER_COMMAND_OPS` | 常量 | 164 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |
-| `ButlerCommandOp` | 类型 | 166 |  |
-| `isButlerCommandOp(value)` | 函数 | 168 |  |
-| `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | 173 | Gemini 桥接：界面问连接状态、改「用完删掉会话」开关；问话与回执只给任务中心 MCP，不对界面开放。 |
-| `GeminiBridgeCommandOp` | 类型 | 175 |  |
-| `isGeminiBridgeCommandOp(value)` | 函数 | 177 |  |
-| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 186 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。 |
-| `ModelServicesCommandOp` | 类型 | 197 |  |
-| `isModelServicesCommandOp(value)` | 函数 | 199 |  |
+| `TASK_CENTER_USER_ACTIONS` | 常量 | 65 | 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员，停住的件接着派、按编号查已结束的件，外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话），以及「工作统计与导出」那三个按钮要的三份报告全文（report 只读，按 kind 现算，不写库）。主进程只转这几个，并且不带身份，身份由后端按 role user 卡。 |
+| `TASK_CENTER_REPORT_KINDS` | 常量 | 81 | 工作统计与导出那三个按钮：只读导出三份报告，kind 只认这三种。 |
+| `TaskCenterReportKind` | 类型 | 83 |  |
+| `TaskCenterUserAction` | 类型 | 91 |  |
+| `isTaskCenterUserAction(value)` | 函数 | 93 |  |
+| `taskCenterUserInput(action, input)` | 函数 | 98 | 按动作只挑白名单字段，别的字段（memberId、actor、role 这类）一律丢掉。 |
+| `TaskBoardCommandOp` | 类型 | 174 |  |
+| `isTaskBoardCommandOp(value)` | 函数 | 176 |  |
+| `BUTLER_COMMAND_OPS` | 常量 | 181 | 管家插件的三个指令；带密钥的问话仍走 HOST_BUTLER_ASK_CHANNEL，不经过本白名单。 |
+| `ButlerCommandOp` | 类型 | 183 |  |
+| `isButlerCommandOp(value)` | 函数 | 185 |  |
+| `GEMINI_BRIDGE_COMMAND_OPS` | 常量 | 190 | Gemini 桥接：界面问连接状态、改「用完删掉会话」开关；问话与回执只给任务中心 MCP，不对界面开放。 |
+| `GeminiBridgeCommandOp` | 类型 | 192 |  |
+| `isGeminiBridgeCommandOp(value)` | 函数 | 194 |  |
+| `MODEL_SERVICES_COMMAND_OPS` | 常量 | 203 | 模型服务命令白名单：setKey 因带密钥明文只在外壳办，其余七条经基座转给插件。八条都登记在这里，让主进程先按旧口径挡掉不认识的 op，再决定本地办还是转交。 fengLaunch 是重连后外壳叫插件重算风模型启动配置的命令。 |
+| `ModelServicesCommandOp` | 类型 | 214 |  |
+| `isModelServicesCommandOp(value)` | 函数 | 216 |  |
 
 ### `src/plugin-control-input.ts`
 
