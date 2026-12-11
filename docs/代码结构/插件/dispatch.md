@@ -395,11 +395,11 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `isFinishedTaskStatus(status)` | 函数 | 146 | 任务中心这些状态代表已交回、作废：登记对账和在跑表的孤儿行都照它收口。 |
 | `taskIdOfSession(sessionId)` | 函数 | 154 | 会话编号按 `m9-<任务号>` 起（index.mjs 的 startAndPrompt），这里反推回任务号去问任务中心。认不出任务号的不动：宁可多算一条在跑，也不误关一条正干着的会话。 |
 | `closeOrphanRunningSessions(options)` | 函数 | 165 | 在跑表里的孤儿行：不在登记里（这一行是本程序在跑表自己记的，成员那边没有它的档案）、还没收口、对应任务在任务中心已经收口（taskFinished 回 true，查不到这件也算），一并置 closed，不再一直占着名额。返回被关的会话编号。 taskFinished 由调用方注入：任务中心怎么查、哪些状态算结束由它定，这里不另开接口。 |
-| `isReleasedTaskStatus(status)` | 函数 | 207 | 这件在任务中心是不是已经离手（交回、通过、作废、卡住、放回队里）。 |
-| `releaseFinishedDirectSessions(options)` | 函数 | 218 | 直派会话（dispatch_task 起的 m9-<任务号>）在任务离手以后要让出成员名额。会话进程交回一轮以后还活着，在跑表里一直记着 running：名额满了以后派给同一成员的活只能排进待派队列，队里又没人取，任务中心就一直记着在跑（t2105 就是这样卡住的）。只动派活自己登记的直派会话，任务中心派的会话由派活按离手关掉，这里不碰。返回让出的会话，调用方据此关进程、补派排着的活。 |
-| `sessionStartAnswer(options)` | 函数 | 256 | 这条会话起没起来：在跑表里记着它、又没收口，就算起来了；派活已经记了失败就带着原因回。失败记录只认这次派活之后写下的（sinceMs）：同一个任务编号重派过，上一次的失败记录还留在表里，只按任务编号找会一上来就命中旧记录，真没起来也不放回队里（12-11 t2116）。 |
-| `waitSessionStartConfirm(options)` | 函数 | 284 | 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。 probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。 |
-| `reconcileSessionRegistry(options)` | 函数 | 316 |  |
+| `isReleasedTaskStatus(status)` | 函数 | 211 | 这件在任务中心是不是已经离手（交回、通过、作废、卡住）。放回队里另按状态加领取记录判。 |
+| `releaseFinishedDirectSessions(options)` | 函数 | 222 | 直派会话（dispatch_task 起的 m9-<任务号>）在任务离手以后要让出成员名额。会话进程交回一轮以后还活着，在跑表里一直记着 running：名额满了以后派给同一成员的活只能排进待派队列，队里又没人取，任务中心就一直记着在跑（t2105 就是这样卡住的）。只动派活自己登记的直派会话，任务中心派的会话由派活按离手关掉，这里不碰。返回让出的会话，调用方据此关进程、补派排着的活。 |
+| `sessionStartAnswer(options)` | 函数 | 265 | 这条会话起没起来：在跑表里记着它、又没收口，就算起来了；派活已经记了失败就带着原因回。失败记录只认这次派活之后写下的（sinceMs）：同一个任务编号重派过，上一次的失败记录还留在表里，只按任务编号找会一上来就命中旧记录，真没起来也不放回队里（12-11 t2116）。 |
+| `waitSessionStartConfirm(options)` | 函数 | 293 | 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。 probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。 |
+| `reconcileSessionRegistry(options)` | 函数 | 325 |  |
 
 ### `state.mjs`
 

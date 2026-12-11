@@ -271,7 +271,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- | --- |
 | `HostBridgeDeps` | 接口 | 35 | 本体替插件代办的那一头：基座已经按清单核过能力，这里只管办和回话。弹窗、写文件、在资源管理器里选中都由外壳注入，单测用假的。 |
 | `safeFileName(name, fallback, maxChars)` | 函数 | 158 | 文件名里 Windows 不认的字符换成空格，太长截短；什么都不剩就用备用名。 |
-| `handleHostRequest(request, deps)` | 函数 | 437 | 办一件代办并把结果回给发请求的插件；办不成也回，插件那边不会一直等。 |
+| `handleHostRequest(request, deps)` | 函数 | 447 | 办一件代办并把结果回给发请求的插件；办不成也回，插件那边不会一直等。 |
 
 ### `src/host-status.ts`
 
