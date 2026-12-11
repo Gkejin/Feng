@@ -25,32 +25,32 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:948`）
-- `task-board/command`（`server/index.mjs:546`）
-- `acp/command`（`server/index.mjs:550`）
-- `plugin/log`（`server/index.mjs:598`）
-- `groups/command`（`server/index.mjs:1082`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `acp/state`（`center-wiring.mjs:977`）
+- `task-board/command`（`server/index.mjs:596`）
+- `acp/command`（`server/index.mjs:600`）
+- `plugin/log`（`server/index.mjs:651`）
+- `groups/command`（`server/index.mjs:1135`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`center-wiring.mjs:268`）
-- `health/report`（`center-wiring.mjs:284`）
-- `worktrees/state`（`center-wiring.mjs:765`）
-- `shutdown/prepare`（`server/index.mjs:688`）
-- `dispatch/command`（`server/index.mjs:693`）
-- `groups/session-deleted`（`server/index.mjs:706`）
-- `session/env`（`server/index.mjs:710`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:713`）
-- `approvals/state`（`server/index.mjs:732`）
-- `acp/read-only`（`server/index.mjs:748`）
-- `acp/pause`（`server/index.mjs:789`）
-- `acp/state`（`server/index.mjs:820`）
-- `groups/state`（`server/index.mjs:865`）
-- `task-board/state`（`server/index.mjs:894`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1070`）
-- `member/attention`（`server/index.mjs:1107`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1111`）
-- `member/quota`（`server/index.mjs:1115`）
+- `dispatch/state`（`center-wiring.mjs:270`）
+- `health/report`（`center-wiring.mjs:286`）
+- `worktrees/state`（`center-wiring.mjs:789`）
+- `shutdown/prepare`（`server/index.mjs:741`）
+- `dispatch/command`（`server/index.mjs:746`）
+- `groups/session-deleted`（`server/index.mjs:759`）
+- `session/env`（`server/index.mjs:763`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:766`）
+- `approvals/state`（`server/index.mjs:785`）
+- `acp/read-only`（`server/index.mjs:801`）
+- `acp/pause`（`server/index.mjs:842`）
+- `acp/state`（`server/index.mjs:873`）
+- `groups/state`（`server/index.mjs:918`）
+- `task-board/state`（`server/index.mjs:947`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1123`）
+- `member/attention`（`server/index.mjs:1160`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1164`）
+- `member/quota`（`server/index.mjs:1168`）
 
 ## 文件
 
@@ -81,13 +81,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `statusEntries(output)` | 函数 | 134 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
-| `planDuty(configured, failed)` | 函数 | 152 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
-| `planRequest(card, task, {…})` | 函数 | 160 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
-| `availableMemberIdsOf(registry, env)` | 函数 | 180 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `memorySlots(freeBytes)` | 函数 | 210 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 221 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | 253 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `statusEntries(output)` | 函数 | 136 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
+| `planDuty(configured, failed)` | 函数 | 154 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
+| `planRequest(card, task, {…})` | 函数 | 162 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
+| `availableMemberIdsOf(registry, env)` | 函数 | 182 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
+| `memorySlots(freeBytes)` | 函数 | 212 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 223 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | 255 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 
@@ -297,15 +297,22 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createCenterFollowup(shared)` | 函数 | 11 | 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），会话没起来时当场按失败收口并把中心那件放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createCenterFollowup(shared)` | 函数 | 12 | 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），会话没起来时当场按失败收口并把中心那件放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 57 | 从 ./rules-card.mjs |
-| `taskMcpRoleOf(payload)` | 函数 | 118 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
-| `default(ctx, resources)` | 函数 | 126 |  |
+| `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 62 | 从 ./rules-card.mjs |
+| `taskMcpRoleOf(payload)` | 函数 | 123 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
+| `default(ctx, resources)` | 函数 | 131 |  |
+
+### `server/member-quota.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `quotaExhaustionOf(text, now)` | 函数 | 39 | 认一句成员回复是不是额度用完，并算恢复时刻。返回 { exhausted:true, resetAt?:number }；认不出回 { exhausted:false }。 resetAt 由 contracts 的 parseQuotaReset 算（Resets in 49h11m18s / resets 3:45pm / 结构化字段）。 |
+| `quotaFailureText(memberLabel, resetAt, now)` | 函数 | 70 | 失败原因写成人话：算得出恢复时刻就写「约 … 恢复」，算不出写「额度恢复前」。 |
 
 ### `server/members-health.mjs`
 
@@ -405,22 +412,28 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createDispatchState(options)` | 函数 | 40 |  |
-| `viewState(state)` | 函数 | 78 |  |
-| `setToneScript(state, scriptPath)` | 函数 | 110 |  |
-| `setRunningSessions(state, sessions)` | 函数 | 116 |  |
-| `upsertRunningSession(state, session)` | 函数 | 125 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
-| `sessionExitInfo(payload, fallbackReason)` | 函数 | 155 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
-| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 191 | 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，死了的从登记里去掉，交回调用方照旧重排。 |
-| `setQueuedTasks(state, tasks)` | 函数 | 235 |  |
-| `beginPause(state, now)` | 函数 | 241 |  |
-| `endPause(state, now, options)` | 函数 | 260 |  |
-| `setReadOnly(state, value)` | 函数 | 290 |  |
-| `recordOperation(state, payload)` | 函数 | 296 |  |
-| `recordDispatchPlan(state, payload)` | 函数 | 311 | 派活记录：留下这次派给谁、用哪个模型、为什么这么派，供界面以后显示理由。 |
-| `recordDispatchFailure(state, payload)` | 函数 | 332 |  |
-| `recordDecisionRejection(state, message)` | 函数 | 352 |  |
-| `setMcpServers(state, servers)` | 函数 | 358 |  |
+| `MEMBER_COOLDOWNS_FILE` | 常量 | 33 | 插件数据目录里存成员冷却的文件：风重启后照它恢复，过恢复时刻的读回时丢掉。 |
+| `createDispatchState(options)` | 函数 | 43 |  |
+| `viewState(state)` | 函数 | 83 |  |
+| `setToneScript(state, scriptPath)` | 函数 | 120 |  |
+| `setRunningSessions(state, sessions)` | 函数 | 126 |  |
+| `setMemberCooldown(state, memberId, reason, until, now)` | 函数 | 135 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
+| `memberCooldownOf(state, memberId, now)` | 函数 | 151 | 成员是不是还在额度冷却里：带 until 的到点自动过期，没 until 的写「额度恢复前」，得由外部清掉。 |
+| `memberCooldownIds(state, now)` | 函数 | 166 | 当前挂着冷却的成员编号：过期条目顺手清掉；派活挑人时按它逐个问 memberCooldownOf。 |
+| `upsertRunningSession(state, session)` | 函数 | 175 |  |
+| `sessionExitInfo(payload, fallbackReason)` | 函数 | 205 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
+| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 241 | 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，死了的从登记里去掉，交回调用方照旧重排。 |
+| `setQueuedTasks(state, tasks)` | 函数 | 285 |  |
+| `beginPause(state, now)` | 函数 | 291 |  |
+| `endPause(state, now, options)` | 函数 | 310 |  |
+| `setReadOnly(state, value)` | 函数 | 340 |  |
+| `serializeMemberCooldowns(state, now)` | 函数 | 347 | 冷却写盘：过恢复时刻的当场丢掉，不在盘上攒过期条目。 |
+| `parseMemberCooldowns(text, now)` | 函数 | 361 | 读回冷却：过恢复时刻的丢掉；只认带原因的条目，坏数据不整盘拖垮。 |
+| `recordOperation(state, payload)` | 函数 | 384 |  |
+| `recordDispatchPlan(state, payload)` | 函数 | 399 | 派活记录：留下这次派给谁、用哪个模型、为什么这么派，供界面以后显示理由。 |
+| `recordDispatchFailure(state, payload)` | 函数 | 420 |  |
+| `recordDecisionRejection(state, message)` | 函数 | 440 |  |
+| `setMcpServers(state, servers)` | 函数 | 446 |  |
 
 ### `tone-check.mjs`
 

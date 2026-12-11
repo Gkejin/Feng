@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:42`）
-- `knowledge/log-error`（`server/index.mjs:1507`）
+- `knowledge/log-error`（`server/index.mjs:1633`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:1705`）
+- `knowledge/command`（`server/index.mjs:1831`）
 
 ## 文件
 
@@ -108,19 +108,20 @@
 | `passagesFrom(raw)` | 函数 | 70 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
 | `semanticNote、SemanticStatus` | 转出 | 99 | 从 ./ask-status |
 | `isFindMore(last, text, directory)` | 函数 | 105 | 这次找是不是「再多找」：同一个文件夹里同一个问句又找一次。是的话已标的「不用这段」带过去，失败也不清掉已经找到的那几段。 |
-| `clipText(text, limit)` | 函数 | 110 | 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 |
-| `ClippedText({…})` | 函数 | 120 | 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 |
-| `passageMetaText(passage)` | 函数 | 144 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
-| `passageSource(passage)` | 函数 | 149 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
-| `butlerPrompt(question, passages)` | 函数 | 183 | 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 |
-| `KnowledgeAsk({…})` | 函数 | 192 |  |
+| `sameFolder(requested, current)` | 函数 | 113 | 回包回来时文件夹还是发请求时那个才收：等的时候在设置页签换了文件夹，旧文件夹晚回的这份丢掉，列表和提示都不动（同 stillShowing 的意思）。 |
+| `clipText(text, limit)` | 函数 | 118 | 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 |
+| `ClippedText({…})` | 函数 | 128 | 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 |
+| `passageMetaText(passage)` | 函数 | 152 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
+| `passageSource(passage)` | 函数 | 157 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
+| `butlerPrompt(question, passages)` | 函数 | 191 | 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 |
+| `KnowledgeAsk({…})` | 函数 | 200 |  |
 
 ### `client/ui/KnowledgeCenter.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `fileActionFailure(what, raw)` | 函数 | 30 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
-| `KnowledgeCenter({…})` | 函数 | 155 | onNavigate：从资料库跳去别处（比如和风的对话）时，由外面关掉资料库。 |
+| `fileActionFailure(what, raw)` | 函数 | 36 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
+| `KnowledgeCenter({…})` | 函数 | 161 | onNavigate：从资料库跳去别处（比如和风的对话）时，由外面关掉资料库。 |
 
 ### `client/ui/KnowledgeDialog.tsx`
 
@@ -161,7 +162,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 243 |  |
+| `default(ctx, resources)` | 函数 | 253 |  |
 
 ### `server/knowledge-chat.mjs`
 

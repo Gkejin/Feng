@@ -198,7 +198,7 @@
 | `sharedScopeHit(writeScope, repoPath)` | 函数 | 35 | 把写范围条目归成仓库相对路径并查是不是整段共享目录，是就返回那条原文。 |
 | `within(path, scope)` | 函数 | 44 | 一条路径在不在一条写范围里：范围是空串或 * 表示整个仓库。 |
 | `scopesOverlap(a, b)` | 函数 | 49 | 两份写范围有没有交集：同一个仓库里，一方是另一方本身或上级目录就算撞。 |
-| `outOfScope(task, changedFiles)` | 函数 | 59 | 改了的文件里，哪些不在写范围内。 |
+| `outOfScope(task, changedFiles)` | 函数 | 65 | 改了的文件里，哪些不在写范围内。 |
 
 ### `center/settle.mjs`
 
@@ -227,7 +227,7 @@
 | `commitsIn(texts)` | 函数 | 119 | 从几段文字里挑出提交号，重复的只留一个（大小写算同一个）；验收失联件时也用这一套认 note。 |
 | `machineEligible(task, submission, check)` | 函数 | 142 | 交回能不能机器自动通过（纯判定，先不接入）：核真确实核过且通过、写范围和提交改动文件都不碰 apps/ui/ 和记忆仓库、提交里没有删除的文件，才返回 ok。记忆仓库路径从 task.memoryRepoPath 注入，不写死在这。 |
 | `submit(center, actor, input, now)` | 函数 | 176 | 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。已经被看门狗判失联的件：同一个会话、同一个代际号的补交照样收，转待验收（lateDeliveryOf）。 |
-| `commitChecked(center, actor, input, now)` | 函数 | 321 | 异步核提交号的回调：服务层用基座执行器核完后调这里，决定退回还是放行。有退回原因就照原来的文案退回原人原会话（和 reject 一样回到在做）；核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。 |
+| `commitChecked(center, actor, input, now)` | 函数 | 321 | 异步核提交号的回调：服务层用基座执行器核完后调这里，把结果挂在交回的 check 上。核出问题不回到在做：命令行是一次性会话，退回原会话没人接；留在待验收，由验收人照原因定。核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。 |
 
 ### `center/sweep.mjs`
 
@@ -610,7 +610,7 @@
 | --- | --- | --- | --- |
 | `COMMIT_CHECK_TIMEOUT_MS` | 常量 | 10 | 用基座注入的执行器跑 git 的参数：exec.run('git', ['-C', dir, ...args], { timeoutMs: 5000 })。核提交号的几条命令都是很快的只读命令，5 秒到点算核不了。 |
 | `runGitWith(exec)` | 函数 | 16 | 起进程能力由基座注入，本模块不直接引 child_process。 exec 为空、起不来、超时都返回 null，调用方按核不了放行，不当成提交号不存在。 |
-| `checkCommits(task, hashes, summary, runGit)` | 函数 | 40 | 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里（12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。判法与 center/submit.mjs 里的 commitCheck 完全一致，git 改由参数 runGit(dir, args) 异步跑。返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。 |
+| `checkCommits(task, hashes, summary, runGit)` | 函数 | 40 | 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里（12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。写范围判定和交回时同一套（center/scope.mjs 的 outOfScope），git 改由参数 runGit(dir, args) 异步跑。返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。 |
 
 ### `server/handoff.mjs`
 

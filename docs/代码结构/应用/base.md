@@ -128,32 +128,34 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `AppError` | 转出 | 38 | 从 @feng/contracts |
-| `CAP_ERROR_FS_OUT_OF_SCOPE` | 常量 | 41 | 能力边界错误码表：与宿主 RPC 错误码分开，界面按码取文案。 |
-| `CAP_ERROR_FS_TRASH_UNAVAILABLE` | 常量 | 42 |  |
-| `CAP_ERROR_DB_OUT_OF_SCOPE` | 常量 | 43 |  |
-| `CAP_ERROR_DB_UNAVAILABLE` | 常量 | 44 |  |
-| `CAP_ERROR_NET_NOT_ALLOWED` | 常量 | 45 |  |
-| `CAP_ERROR_FORBIDDEN_IMPORT` | 常量 | 46 |  |
-| `CAP_FS_READ_LIMIT_BYTES` | 常量 | 49 | readBytes 的默认上限：64 MB。一次读整个文件的能力都得有顶，不能把宿主内存读爆。 |
-| `CAPABILITY_ERROR_CODES` | 常量 | 51 |  |
-| `FORBIDDEN_PLUGIN_IMPORTS` | 常量 | 61 | 插件服务端不许直接导入的模块；裸名与 node: 名都拦。 |
-| `assertCapabilityPath(pluginId, path, roots, what)` | 函数 | 95 | 解析并核对路径：相对路径按插件私有数据目录落，绝对路径也必须落在私有目录 / 插件目录 / scope 白名单之一，否则抛带插件名与原因的 AppError。 |
-| `resolveReadonlyPaths(pluginId, pluginDir, readonlyPaths, env)` | 函数 | 119 | 展开清单里的只读路径： - 裸依赖包名 / `@scope/pkg/path`：从插件目录向上解析 `package.json`； - `%VAR%/suffix`：展开环境变量，变量未设置时跳过并给提示； - 绝对路径原样；其余相对路径按插件目录落。只在基座做解析，插件拿不到环境变量以外的额外权限。 |
-| `FsScope` | 接口 | 169 |  |
-| `ScopedFs` | 接口 | 176 |  |
-| `DbBackend` | 接口 | 226 |  |
-| `DbScope` | 接口 | 231 |  |
-| `ScopedDb` | 接口 | 236 |  |
-| `NetScope` | 接口 | 242 |  |
-| `ScopedNet` | 接口 | 247 |  |
-| `PluginCapabilities` | 接口 | 251 |  |
-| `TrashFn` | 类型 | 258 | 送回收站的实现签名；可注入，测试用假的，真实现见 trashToRecycleBin。 |
-| `trashToRecycleBin(path)` | 函数 | 267 | 默认回收站实现（基座进程与插件宿主进程共用同一份口径）： Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录经 SendToRecycleBin 送进系统回收站，用户能自己还原。非 Windows 没有系统回收站、或 PowerShell 送不进去时抛 AppError 写明原因，文件原样保留，绝不悄悄永久删除。 |
-| `CapabilityOptions` | 接口 | 303 |  |
-| `createPluginCapabilities(pluginId, options)` | 函数 | 317 | 生成一插件一套的 scope 能力；插件拿不到这里面的原生句柄。 |
-| `installForbiddenImportGuard(pluginId, pluginDir)` | 函数 | 682 | 装载前包一层模块解析器：插件目录内的文件 import 禁模块时立即抛 AppError，不对其它模块生效，也不静默降级。进程内只需装一次，guard 按当前装载的插件切换。 |
-| `clearForbiddenImportGuard()` | 函数 | 709 | 装载结束后撤销 guard，避免影响宿主自己的后续 import。 |
+| `AppError` | 转出 | 39 | 从 @feng/contracts |
+| `CAP_ERROR_FS_OUT_OF_SCOPE` | 常量 | 42 | 能力边界错误码表：与宿主 RPC 错误码分开，界面按码取文案。 |
+| `CAP_ERROR_FS_TRASH_UNAVAILABLE` | 常量 | 43 |  |
+| `CAP_ERROR_DB_OUT_OF_SCOPE` | 常量 | 44 |  |
+| `CAP_ERROR_DB_UNAVAILABLE` | 常量 | 45 |  |
+| `CAP_ERROR_NET_NOT_ALLOWED` | 常量 | 46 |  |
+| `CAP_ERROR_FORBIDDEN_IMPORT` | 常量 | 47 |  |
+| `CAP_FS_READ_LIMIT_BYTES` | 常量 | 50 | readBytes 的默认上限：64 MB。一次读整个文件的能力都得有顶，不能把宿主内存读爆。 |
+| `CAPABILITY_ERROR_CODES` | 常量 | 52 |  |
+| `FORBIDDEN_PLUGIN_IMPORTS` | 常量 | 62 | 插件服务端不许直接导入的模块；裸名与 node: 名都拦。 |
+| `assertCapabilityPath(pluginId, path, roots, what)` | 函数 | 96 | 解析并核对路径：相对路径按插件私有数据目录落，绝对路径也必须落在私有目录 / 插件目录 / scope 白名单之一，否则抛带插件名与原因的 AppError。 |
+| `resolveReadonlyPaths(pluginId, pluginDir, readonlyPaths, env)` | 函数 | 120 | 展开清单里的只读路径： - 裸依赖包名 / `@scope/pkg/path`：从插件目录向上解析 `package.json`； - `%VAR%/suffix`：展开环境变量，变量未设置时跳过并给提示； - 绝对路径原样；其余相对路径按插件目录落。只在基座做解析，插件拿不到环境变量以外的额外权限。 |
+| `FsScope` | 接口 | 170 |  |
+| `ScopedFs` | 接口 | 177 |  |
+| `DbBackend` | 接口 | 227 |  |
+| `DbScope` | 接口 | 232 |  |
+| `ScopedDb` | 接口 | 237 |  |
+| `NetScope` | 接口 | 243 |  |
+| `ScopedNet` | 接口 | 248 |  |
+| `PluginCapabilities` | 接口 | 252 |  |
+| `TrashFn` | 类型 | 259 | 送回收站的实现签名；可注入，测试用假的，真实现见 trashToRecycleBin。 |
+| `TEST_TRASH_DIR_ENV_KEY` | 常量 | 265 | 测试专用的改道开关：设了绝对路径时，默认回收站实现把这个路径移进该目录，不碰系统回收站；端到端造出来的会话文件因此不会落进用户真的回收站。没设、空串或相对路径一律当没设。 |
+| `moveIntoTestTrashDir(path, trashDir)` | 函数 | 277 | 移进测试目录：文件名、目录名都保留（端到端靠文件名认是哪条会话），重名依次加 .1、.2 后缀，绝不覆盖已有东西；目标目录不存在时先建出来。名字被占满（极少见）才抛 AppError，原文件留着不删。 |
+| `trashToRecycleBin(path)` | 函数 | 318 | 默认回收站实现（基座进程与插件宿主进程共用同一份口径）：测试设了 FENG_TEST_TRASH_DIR（绝对路径）时，文件或目录移进这个目录，不碰系统回收站；否则 Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录经 SendToRecycleBin 送进系统回收站，用户能自己还原。非 Windows 没有系统回收站、或 PowerShell 送不进去时抛 AppError 写明原因，文件原样保留，绝不悄悄永久删除。 |
+| `CapabilityOptions` | 接口 | 359 |  |
+| `createPluginCapabilities(pluginId, options)` | 函数 | 373 | 生成一插件一套的 scope 能力；插件拿不到这里面的原生句柄。 |
+| `installForbiddenImportGuard(pluginId, pluginDir)` | 函数 | 738 | 装载前包一层模块解析器：插件目录内的文件 import 禁模块时立即抛 AppError，不对其它模块生效，也不静默降级。进程内只需装一次，guard 按当前装载的插件切换。 |
+| `clearForbiddenImportGuard()` | 函数 | 765 | 装载结束后撤销 guard，避免影响宿主自己的后续 import。 |
 
 ### `src/kernel/error-attribution.ts`
 
