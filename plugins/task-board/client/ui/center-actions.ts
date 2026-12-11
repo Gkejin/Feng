@@ -6,7 +6,7 @@
  */
 import { messageOf, type PluginHost } from '@host';
 import { parseCenterTaskList, type CenterTaskItem } from './session';
-import { FINISHED_PAGE } from './center-view';
+import { FINISHED_PAGE, knownMemberName } from './center-view';
 import type { WatchDecision } from './watch-alert';
 
 export type CenterActionResult =
@@ -73,12 +73,13 @@ export function withNextStep(head: string, reason: string, next: string): string
   return /再试|再点|稍后|重新|去「/u.test(text) ? `${head}：${text}` : `${head}：${text}。${next}`;
 }
 
-/** 工作统计按成员那几行的名字：「主助手自做」「未派」原样，别的换成成员显示名，认不出的写「未知成员」。 */
+/**
+ * 工作统计按成员那几行的名字：「主助手自做」「未派」原样，别的和执行人同一套认法换成名字；
+ * 都认不出写原编号，两个认不出的成员各占一行、各写各的编号，不并成两行同名。
+ */
 export function reportMemberName(name: string, labelOf: (id: string) => string): string {
   if (name === '主助手自做' || name === '未派') return name;
-  const id = name.trim();
-  const label = id === '' ? '' : labelOf(id).trim();
-  return label !== '' && label !== id ? label : '未知成员';
+  return knownMemberName(name, labelOf) || name.trim() || '未知成员';
 }
 
 function sendCenterAction(

@@ -291,12 +291,15 @@ describe('命令发不出去时写的原因', () => {
 });
 
 describe('工作统计里的成员名和报错的下一步', () => {
-  it('统计行写成员显示名：认得的换名字，主助手自做、未派原样，认不出的写未知成员', () => {
+  it('统计行和执行人同一套认法：认得的换名字，主助手自做、未派原样，认不出的写原编号', () => {
     const labelOf = (id: string): string => (id === 'claude' ? 'Claude Code' : id);
     expect(reportMemberName('claude', labelOf)).toBe('Claude Code');
     expect(reportMemberName('主助手自做', labelOf)).toBe('主助手自做');
     expect(reportMemberName('未派', labelOf)).toBe('未派');
-    expect(reportMemberName('feng', labelOf)).toBe('未知成员');
+    expect(reportMemberName('scheduler', labelOf)).toBe('主助手');
+    // 两个认不出的成员各写各的编号，不并成两行「未知成员」。
+    expect(reportMemberName('member-a', labelOf)).toBe('member-a');
+    expect(reportMemberName('member-b', labelOf)).toBe('member-b');
   });
 
   it('报错补一句下一步；原因里已经说了怎么办就不重复', () => {

@@ -94,14 +94,25 @@ export function padLatin(name: string, side: 'before' | 'after' | 'both'): strin
   return `${before}${name}${after}`;
 }
 
-/** 执行人：名单里有的写名字；主助手自己接的写主助手；领的时候报了名字的照写；真查不到写未知成员。 */
-export function doerName(memberId: string, labelOf: (id: string) => string): string {
+/**
+ * 成员编号认成名字的那一套，执行人和工作统计共用：名单里有的写名字，主助手自己接的写主助手；
+ * 都认不出回空串，由调用方决定写什么。
+ */
+export function knownMemberName(memberId: string, labelOf: (id: string) => string): string {
   const id = memberId.trim();
-  if (id === '') return '未知成员';
+  if (id === '') return '';
   const label = labelOf(id).trim();
   if (label !== '' && label !== id) return label;
   if (MAIN_ASSISTANT.test(id)) return '主助手';
-  if (INTERNAL_ID.test(id)) return '未知成员';
+  return '';
+}
+
+/** 执行人：认得的写名字；领的时候报了名字的照写；全是小写编号、真查不到的写未知成员。 */
+export function doerName(memberId: string, labelOf: (id: string) => string): string {
+  const id = memberId.trim();
+  const known = knownMemberName(id, labelOf);
+  if (known !== '') return known;
+  if (id === '' || INTERNAL_ID.test(id)) return '未知成员';
   return id;
 }
 
