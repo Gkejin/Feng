@@ -235,14 +235,18 @@
 | --- | --- | --- | --- |
 | `MemoryUiState` | 接口 | 17 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。便签和文档的读写在记忆页自己，不经这里。 |
 | `MemoryBridge` | 接口 | 79 |  |
-| `useMemory(bridge)` | 函数 | 111 |  |
-| `refreshHealth()` | 函数 | 140 |  |
-| `refreshSessions()` | 函数 | 145 |  |
-| `refreshClients()` | 函数 | 150 |  |
-| `refreshMagpie()` | 函数 | 154 |  |
-| `setRemoteDraft(url, auto)` | 函数 | 177 |  |
-| `saveRemoteSettings()` | 函数 | 193 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。 |
-| `pushRemoteNow()` | 函数 | 203 | 手动上传：先存当前地址与开关，再跑一次远程同步。 |
+| `LocalStore` | 接口 | 86 |  |
+| `createLocalStore()` | 函数 | 93 | 单测也直接用：建一份不经 React 的状态仓。 |
+| `useMemory(bridge)` | 函数 | 112 |  |
+| `refreshHealth()` | 函数 | 141 |  |
+| `refreshSessions()` | 函数 | 146 |  |
+| `refreshClients()` | 函数 | 151 |  |
+| `refreshMagpie()` | 函数 | 155 |  |
+| `setRemoteDraft(url, auto)` | 函数 | 178 |  |
+| `remoteRejectReason(url, result)` | 函数 | 189 | 地址被设置拒收时写在地址框下的那句；没被拒回空串。设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。 |
+| `saveRemoteSettings()` | 函数 | 215 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 |
+| `pushRemoteNow()` | 函数 | 231 | 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 |
+| `startMemory(store, bridge)` | 函数 | 279 | 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 |
 
 ### `ignored-conclusions.mjs`
 

@@ -47,7 +47,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `Store` | 接口 | 9 |  |
 | `OpenStoreOptions` | 接口 | 17 |  |
 | `latestMigrationVersion(migrationsDir)` | 函数 | 146 | 迁移目录里最新一份迁移的编号：跑完迁移，库的 user_version 就是它。测试拿它核对，不在各处写死编号。 |
-| `openStore(path, migrationsDir, options)` | 函数 | 329 |  |
+| `openStore(path, migrationsDir, options)` | 函数 | 355 |  |
 
 ### `src/dispatch-rules.ts`
 
