@@ -55,10 +55,18 @@ internal static class Launcher
         List<string> pass = new List<string>();
         foreach (string arg in args)
         {
-            // 和 apps/shell/src/portable-update.ts 的滤法一致：动作参数不带给新起的这一版。
+            // 和 apps/shell/src/portable-update.ts 的滤法一致：动作参数不带给换版后新起的这一版。
             if (arg == FinishUpdateArg || arg == VerifyArg || arg == UpdateArg || arg == QuitArg) continue;
             if (arg.StartsWith(StartModeArgPrefix, StringComparison.Ordinal)) continue;
             pass.Add(arg);
+        }
+        // 这一趟直接把程序起起来时要原样带上用户给的参数（--更新、--退出、--启动档=…）：
+        // 根目录的 风.exe --更新 走到这里，滤掉了就变成「只开窗口、什么都不查」，命令行更新等于没有。
+        List<string> startArgs = new List<string>();
+        foreach (string arg in args)
+        {
+            if (arg == FinishUpdateArg || arg == VerifyArg) continue;
+            startArgs.Add(arg);
         }
         Mutex mutex = null;
         bool owned = false;
@@ -71,7 +79,7 @@ internal static class Launcher
             if (!owned)
             {
                 Log("等不到启动器锁，只起程序");
-                return StartNormal(pass);
+                return StartNormal(startArgs);
             }
             // 换版前先认下风自己这一棵树（可执行文件在「程序」下的进程和它们的子孙）。
             // 风一退，它带起来的 cmd、node 就找不到爹了，只能靠这份名单认出是自己人。
@@ -82,7 +90,7 @@ internal static class Launcher
             {
                 return FinishUpdate(pass);
             }
-            return StartNormal(pass);
+            return StartNormal(startArgs);
         }
         catch (Exception error)
         {
