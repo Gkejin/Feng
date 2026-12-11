@@ -269,7 +269,9 @@ test('记忆同步：勾已装的客户端写进托管段和技能、取消勾�
       });
       const shown = (await remote.textContent()) ?? '';
       expect.soft(shown).not.toContain('没填仓库地址');
-      expect.soft(shown).toMatch(/没能上传：|没能保存远程同步设置/u);
+      await expect(remote.getByTestId('memory-remote-error')).toHaveText(
+        /^(地址里不要放账号密码，登录交给 Git 自己的凭据管理|地址里不能有空格)$/u,
+      );
     }
     expect(commitCount(fixture.bare)).toBe(0);
 
