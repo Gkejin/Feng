@@ -510,15 +510,15 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `taskMcpPipeName(identity)` | 函数 | 4 | 管道名按 Windows 用户和主机隔离；名字不是凭据，不能单靠它授权。 |
 | `TaskMcpCommandRejection` | 类型 | 17 | 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。布尔版 isTaskMcpCommand 保留给现有调用方兼容。 |
 | `TaskMcpCommandCheck` | 类型 | 27 |  |
-| `explainTaskMcpCommand(value)` | 函数 | 84 |  |
-| `isTaskMcpCommand(value)` | 函数 | 161 |  |
-| `KNOWLEDGE_SEARCH_MAX` | 常量 | 166 | 搜索笔记一次最多给几段。 |
-| `TaskMcpKnowledgeCommand` | 类型 | 172 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
-| `isTaskMcpKnowledgeCommand(value)` | 函数 | 191 |  |
-| `GEMINI_PROMPT_MAX` | 常量 | 218 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
-| `TaskMcpGeminiCommand` | 类型 | 224 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
-| `isTaskMcpGeminiCommand(value)` | 函数 | 233 |  |
-| `TASK_CENTER_JOURNAL_FILE` | 常量 | 257 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
+| `explainTaskMcpCommand(value)` | 函数 | 86 |  |
+| `isTaskMcpCommand(value)` | 函数 | 163 |  |
+| `KNOWLEDGE_SEARCH_MAX` | 常量 | 168 | 搜索笔记一次最多给几段。 |
+| `TaskMcpKnowledgeCommand` | 类型 | 174 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
+| `isTaskMcpKnowledgeCommand(value)` | 函数 | 193 |  |
+| `GEMINI_PROMPT_MAX` | 常量 | 220 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
+| `TaskMcpGeminiCommand` | 类型 | 226 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
+| `isTaskMcpGeminiCommand(value)` | 函数 | 235 |  |
+| `TASK_CENTER_JOURNAL_FILE` | 常量 | 259 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
 
 ### `src/member-feng.ts`
 
