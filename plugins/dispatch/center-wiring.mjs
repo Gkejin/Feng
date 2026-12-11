@@ -99,6 +99,8 @@ function quotaIssuesOf(report) {
 /** 排队原因里带上重置时刻：查得到就写几点，查不到只说额度用完。 */
 function quotaIssueText(issue) {
   if (!isRecord(issue)) return '额度用完';
+  // 成员会话报额度用完挂上的冷却已经写好了人话原因（「某某额度用完，约 … 恢复」），直接用。
+  if (typeof issue['text'] === 'string' && issue['text'] !== '') return issue['text'];
   const resetAt = Number(issue['resetAt']);
   return Number.isFinite(resetAt) && resetAt > 0
     ? '额度用完，' + clockText(resetAt, Date.now()) + '重置'
@@ -295,6 +297,28 @@ export function wireCenterDispatcher(deps) {
    */
   function quotaIssues() {
     const result = new Map(healthQuotaIssues);
+    // 成员最后一句报额度用完挂上的冷却，和体检、额度窗口一样挡派：恢复前点名给它的件留在队里。
+    if (
+      typeof deps.memberCooldownIds === 'function' &&
+      typeof deps.memberCooldownOf === 'function'
+    ) {
+      for (const memberId of deps.memberCooldownIds()) {
+        if (typeof memberId !== 'string' || memberId === '') continue;
+        const cooling = deps.memberCooldownOf(memberId);
+        if (cooling === null || !isRecord(cooling)) continue;
+        const previous = result.get(memberId);
+        const resetAt = earlierResetAt(previous?.['resetAt'], cooling['until']);
+        const reason =
+          typeof cooling['reason'] === 'string' && cooling['reason'] !== ''
+            ? cooling['reason']
+            : '额度用完';
+        result.set(memberId, {
+          reason,
+          text: reason,
+          ...(resetAt === undefined ? {} : { resetAt }),
+        });
+      }
+    }
     const view = typeof deps.quotaView === 'function' ? deps.quotaView() : undefined;
     if (!isRecord(view)) return result;
     for (const memberId of Object.keys(view)) {
@@ -904,7 +928,12 @@ export function wireCenterDispatcher(deps) {
       } else if (typeof memberId === 'string' && memberId !== '' && blocked.has(memberId)) {
         rememberQuotaBlock(taskId, blocked.get(memberId));
       } else if (chosen === null && allQuotaBlocked) {
-        rememberQuotaBlock(taskId, [...blocked.values()][0]);
+        // 排队原因优先写成员会话报的那句人话：体检/额度窗口的原因信息少，放后面。
+        const issues = [...blocked.values()];
+        rememberQuotaBlock(
+          taskId,
+          issues.find((issue) => isRecord(issue) && typeof issue['text'] === 'string') ?? issues[0],
+        );
       } else if (taskId !== '') {
         quotaBlockedTasks.delete(taskId);
       }

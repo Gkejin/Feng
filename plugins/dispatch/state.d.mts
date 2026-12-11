@@ -15,6 +15,8 @@ export declare function memberCooldownOf(
   memberId: unknown,
   now?: number,
 ): { reason: string; until?: number } | null;
+/** 当前还在额度冷却里的成员编号；到点的条目顺手清掉。 */
+export declare function memberCooldownIds(state: any, now?: number): string[];
 export declare function beginPause(
   state: any,
   now?: number,

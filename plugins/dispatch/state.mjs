@@ -159,6 +159,16 @@ export function memberCooldownOf(state, memberId, now = Date.now()) {
   };
 }
 
+/** 当前挂着冷却的成员编号：过期条目顺手清掉；派活挑人时按它逐个问 memberCooldownOf。 */
+export function memberCooldownIds(state, now = Date.now()) {
+  const rows = isRecord(state.memberCooldowns) ? state.memberCooldowns : {};
+  const ids = [];
+  for (const id of Object.keys(rows)) {
+    if (memberCooldownOf(state, id, now) !== null) ids.push(id);
+  }
+  return ids;
+}
+
 export function upsertRunningSession(state, session) {
   const record = {
     sessionId: str(session?.sessionId),

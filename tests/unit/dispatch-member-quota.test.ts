@@ -7,6 +7,7 @@ import { createCenterService } from '../../plugins/task-board/center-service.mjs
 
 import {
   createDispatchState,
+  memberCooldownIds,
   memberCooldownOf,
   setMemberCooldown,
 } from '../../plugins/dispatch/state.mjs';
@@ -93,6 +94,15 @@ describe('恢复前不派、恢复后照常派（成员冷却状态）', () => {
     });
     expect(memberCooldownOf(state, 'antigravity', RESET)).toBeNull();
     expect(memberCooldownOf(state, 'antigravity', RESET + 1)).toBeNull();
+  });
+
+  it('冷却名单到点自动少掉这个人', () => {
+    const state = createDispatchState() as Record<string, unknown>;
+    expect(memberCooldownIds(state, BASE)).toEqual([]);
+    setMemberCooldown(state, 'antigravity', '额度用完', RESET, BASE);
+    setMemberCooldown(state, 'claude', '额度用完', undefined, BASE);
+    expect(memberCooldownIds(state, BASE).sort()).toEqual(['antigravity', 'claude']);
+    expect(memberCooldownIds(state, RESET + 1)).toEqual(['claude']);
   });
 });
 
@@ -228,5 +238,106 @@ describe('触限那件不记成完成待验收', () => {
     expect(['submitted', 'accepted', 'done']).toContain(h.task('t2165')?.['status']);
     const cooldowns = h.state()['memberCooldowns'] as Rpc;
     expect(cooldowns['antigravity']).toBeUndefined();
+  });
+});
+
+/** 真的接线处如何把冷却状态喂给挑人闸门：生产路径由 index.mjs 传这两个函数。 */
+async function makeWiredPicker(env: { now: number }, state: Rpc) {
+  const { wireCenterDispatcher } = (await import(
+    new URL('../../plugins/dispatch/center-wiring.mjs', import.meta.url).href
+  )) as { wireCenterDispatcher: (deps: Rpc) => Rpc };
+  const center = createCenterService({ now: () => env.now });
+  const started: string[] = [];
+  const skipped: Rpc[] = [];
+  const dispatcher = wireCenterDispatcher({
+    ctx: { 'task-board:center': center },
+    resources: {},
+    startAndPrompt: (config: Rpc) => {
+      started.push(String(config['memberId']));
+    },
+    emitAcp: () => undefined,
+    emitWorktree: () => undefined,
+    prepareWorkspace: () => Promise.resolve({ cwd: 'D:/副本', built: false }),
+    dispatchRulesService: () => ({
+      get: () => ({
+        members: [],
+        defaultMemberOrder: [],
+        limits: { totalMaxConcurrent: 8 },
+      }),
+      preflight: () => ({
+        ok: true,
+        plan: { memberId: 'antigravity', fallbacks: [] },
+        blockers: [],
+        problems: [],
+      }),
+    }),
+    runningCountsByMember: () => ({}),
+    limitOf: () => 1,
+    duty: () => ({}),
+    resting: () => false,
+    labelOf: (id: string) => id,
+    paused: () => false,
+    freemem: () => 8 * 1024 ** 3,
+    now: () => env.now,
+    log: () => undefined,
+    memberCooldownIds: () => memberCooldownIds(state, env.now),
+    memberCooldownOf: (id: string) => memberCooldownOf(state, id, env.now),
+    recordSkipped: (entry: Rpc) => skipped.push(entry),
+  });
+  const publish = () => {
+    const result = center.publish(
+      { role: 'scheduler' },
+      {
+        title: '复审',
+        goal: '复审改动',
+        repoPath: '',
+        writeScope: [],
+        readOnly: true,
+        steps: ['复审'],
+        verify: '看结果',
+        pinnedMember: 'antigravity',
+      },
+    );
+    expect(result.error).toBe('');
+    return String(result.task!.id);
+  };
+  const tick = dispatcher['tick'] as () => Promise<void>;
+  return { center, tick, publish, started, skipped };
+}
+
+describe('恢复前点名这位的件留在队里', () => {
+  it('恢复前不派并写明人话原因，恢复后照常派', async () => {
+    const coolingState = createDispatchState() as Record<string, unknown>;
+    setMemberCooldown(
+      coolingState,
+      'antigravity',
+      'Antigravity额度用完，约 12月13日 13:11 恢复',
+      RESET,
+      BASE,
+    );
+    expect(memberCooldownIds(coolingState, BASE)).toEqual(['antigravity']);
+
+    const wired = await makeWiredPicker({ now: BASE }, coolingState);
+    const taskId = wired.publish();
+    await wired.tick();
+    expect(wired.started).toEqual([]);
+    expect(wired.skipped).toHaveLength(1);
+    expect(wired.skipped[0]).toMatchObject({
+      taskId,
+      reason: '额度用完',
+      code: 'slot_full',
+      quotaResetAt: RESET,
+    });
+    expect(String(wired.skipped[0]?.['detail'])).toContain(
+      'Antigravity额度用完，约 12月13日 13:11 恢复',
+    );
+    expect(wired.center.view().tasks.find((task) => task.id === taskId)?.status).toBe('open');
+
+    const after = await makeWiredPicker({ now: RESET + 1 }, coolingState);
+    const laterId = after.publish();
+    await after.tick();
+    expect(after.started).toEqual(['antigravity']);
+    expect(after.skipped).toEqual([]);
+    expect(after.center.view().tasks.find((task) => task.id === laterId)?.status).not.toBe('open');
   });
 });

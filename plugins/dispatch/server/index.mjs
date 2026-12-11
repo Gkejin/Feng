@@ -16,6 +16,8 @@ import {
   closeSessionRegistry,
   createDispatchState,
   endPause,
+  memberCooldownIds,
+  memberCooldownOf,
   serializeSessionRegistry,
   setReadOnly,
   setQueuedTasks,
@@ -587,6 +589,9 @@ export default async function apply(ctx, resources) {
     // 任务中心也认额度窗口：quotaView 现算 exhausted，重置时刻一到自动放行。
     quotaView,
     currentAccount: (memberId) => currentAccount(memberId, process.env),
+    // 成员最后一句报额度用完挂的冷却：恢复前点名给它的件留在队里，界面和回执读到的原因同一份。
+    memberCooldownIds: () => memberCooldownIds(state),
+    memberCooldownOf: (memberId) => memberCooldownOf(state, memberId),
     paused: () => state.paused,
     // 没派成的件和原因进派活状态；emitState 按 dispatcher.skipped() 报最新的 50 条。
     recordSkipped: (entry) => {
