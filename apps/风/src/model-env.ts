@@ -30,6 +30,9 @@ function readModelEnvironment(env: ModelEnvironment): ModelEnvironmentResult {
   const baseUrl = env[FENG_MODEL_ENV.baseUrl]?.trim();
   const model = env[FENG_MODEL_ENV.model]?.trim();
   const apiKey = env[FENG_MODEL_ENV.apiKey];
+  // 环境变量明确给了空密钥是免密启动（外壳那边选了 secretRef 为 0 的本机服务）；
+  // 一个变量都没给才是默认路径，这两者不一样。
+  const keyless = apiKey === '';
   const values = [api, baseUrl, model, apiKey];
   // 一个都没给是正常的默认路径，不额外刷一行提示。
   if (values.every((value) => value === undefined)) return { ok: false };
@@ -42,13 +45,13 @@ function readModelEnvironment(env: ModelEnvironment): ModelEnvironmentResult {
     typeof model !== 'string' ||
     model.trim() === '' ||
     typeof apiKey !== 'string' ||
-    apiKey.trim() === ''
+    (!keyless && apiKey.trim() === '')
   ) {
     const missing = [
       [FENG_MODEL_ENV.api, api],
       [FENG_MODEL_ENV.baseUrl, baseUrl],
       [FENG_MODEL_ENV.model, model],
-      [FENG_MODEL_ENV.apiKey, apiKey],
+      ...(keyless ? [] : [[FENG_MODEL_ENV.apiKey, apiKey]]),
     ]
       .filter(([, value]) => typeof value !== 'string' || value.trim() === '')
       .map(([name]) => name);
@@ -66,7 +69,7 @@ export function modelEnvironmentNotice(env: ModelEnvironment): string | undefine
   return result.ok ? undefined : result.notice;
 }
 
-/** 四个变量齐全且接口受支持时覆盖模型设置；否则原样返回同一个设置对象。 */
+/** 三个变量齐全、接口受支持且密钥是文字（可为空表示免密）时覆盖模型设置；否则原样返回同一个设置对象。 */
 export function applyModelEnvironment<T extends { 模型: FengModelConfig }>(
   settings: T,
   env: ModelEnvironment,

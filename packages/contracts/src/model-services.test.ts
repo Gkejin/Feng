@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FENG_MODEL_ENV,
   modelIdsFrom,
   modelListFailure,
   modelListRequest,
@@ -183,5 +184,12 @@ describe('风成员改用自己接入的模型', () => {
     expect(parseFengModelLaunch({ ...launch, api: 'grpc' })).toBeNull();
     expect(parseFengModelLaunch({ ...launch, apiKey: ' ' })).toBeNull();
     expect(parseFengModelLaunch(launch)).toEqual(launch);
+
+    // secretRef 0 的免密服务推来的空密钥是有效配置，环境变量会给子进程但值为空。
+    const keyless = parseFengModelLaunch({ ...launch, apiKey: '' });
+    expect(keyless).toEqual({ ...launch, apiKey: '' });
+    expect(fengModelEnv(keyless)[FENG_MODEL_ENV.apiKey]).toBe('');
+    expect(parseFengModelLaunch({ ...launch, apiKey: undefined })).toBeNull();
+    expect(parseFengModelLaunch({ ...launch, apiKey: 42 })).toBeNull();
   });
 });

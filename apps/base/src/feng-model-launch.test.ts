@@ -51,6 +51,14 @@ describe('风成员的模型启动配置', () => {
     expect(store.get()).toBeNull();
   });
 
+  it('免密空密钥配置照常存进内存，回复不带密钥', async () => {
+    const { store, call } = await start();
+    const keyless = { ...LAUNCH, apiKey: '' };
+    const saved = await call('PUT', keyless);
+    expect(saved.status).toBe(200);
+    expect(store.get()).toEqual(keyless);
+  });
+
   it('格式不对拒收并保留原来那份；别的方法回 405；令牌不对进不来', async () => {
     const { store, call } = await start();
     await call('PUT', LAUNCH);

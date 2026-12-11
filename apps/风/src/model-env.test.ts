@@ -72,6 +72,27 @@ describe('风的模型环境变量', () => {
     expect(result.notice).not.toContain('env-secret');
   });
 
+  it('环境变量给了空密钥是免密启动，照常覆盖且不报缺密钥', () => {
+    const keylessEnv = { ...env, [FENG_MODEL_ENV.apiKey]: '' };
+    const result = applyModelEnvironment(settings, keylessEnv);
+
+    expect(result.notice).toBeUndefined();
+    expect(result.settings).not.toBe(settings);
+    expect(result.settings.模型).toMatchObject({
+      服务: 'custom',
+      模型名: 'my-model',
+      密钥: '',
+      单次最多输出: CUSTOM_MODEL_MAX_TOKENS,
+    });
+    expect(modelEnvironmentNotice(keylessEnv)).toBeUndefined();
+  });
+
+  it('密钥只给空白仍当缺失，不按免密处理', () => {
+    const result = applyModelEnvironment(settings, { ...env, [FENG_MODEL_ENV.apiKey]: '   ' });
+    expect(result.settings).toBe(settings);
+    expect(result.notice).toContain(FENG_MODEL_ENV.apiKey);
+  });
+
   it('没有注入环境变量时安静地沿用设置', () => {
     const result = applyModelEnvironment(settings, {});
     expect(result.settings).toBe(settings);

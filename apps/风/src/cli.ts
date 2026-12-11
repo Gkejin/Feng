@@ -127,6 +127,14 @@ const FENG_VERSION = (
 ).version;
 
 /**
+ * pi-ai 建客户端时要求 apiKey 非空（openai-completions、anthropic-messages 都会抛
+ * 「No API key for provider」），但 Ollama、LM Studio 这类本机免密服务不看这个头。
+ * 外壳推来的免密启动用空环境变量表示，到交给 pi-ai 这一处才换成定名占位值；
+ * 风自己设置里没填密钥仍照旧报错，不在这里兜底。
+ */
+export const KEYLESS_API_KEY = 'no-key';
+
+/**
  * pi-ai 的 transformMessages 会丢掉「全空白思考 + 空签名」的块，convertMessages 又会把空签名
  * 降成普通文字。这里先把空签名换成占位值让块过关，写请求体前再由 onPayload 换回空串，
  * 线上发出的仍是原样的 thinking 块（内容和 signature 都不变）。
@@ -1086,7 +1094,12 @@ export function redactImageDataForLog(value: unknown): unknown {
 /** 跑一次命令行任务，返回进程退出码（0 成功，1 失败）。 */
 export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const env = deps.env ?? process.env;
-  const secrets: (string | undefined)[] = [env[FENG_MODEL_ENV.apiKey], deps.settings?.模型.密钥];
+  // 只有环境变量被明确给了空串才是外壳推来的免密启动；没给变量不算。
+  const keylessLaunch = env[FENG_MODEL_ENV.apiKey] === '';
+  const secrets: (string | undefined)[] = [
+    env[FENG_MODEL_ENV.apiKey],
+    deps.settings?.模型.密钥,
+  ].filter((value) => value);
   const output = deps.log ?? ((line: string) => console.log(line));
   const log = (line: string) => output(redactSecretText(line, secrets));
   if (args.version) {
@@ -1116,7 +1129,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     throw new Error('缺少设置');
   }
   settings = applyModelEnvironment(settings, env).settings;
-  secrets.push(settings.模型.密钥);
+  if (settings.模型.密钥) secrets.push(settings.模型.密钥);
 
   // --tools 点名时只给点名的：风自己的工具写名字，MCP 服务器写「mcp:服务器名」；没点名就按设置和 MCP 配置。
   const requested = args.tools
@@ -1678,6 +1691,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const retryingStream: StreamFn = (model, context, options) =>
     (deps.streamFn ?? streamSimple)(model, context, {
       ...options,
+      ...(keylessLaunch && options?.apiKey === '' ? { apiKey: KEYLESS_API_KEY } : {}),
       maxRetries: MODEL_MAX_RETRIES,
       maxRetryDelayMs: MODEL_MAX_RETRY_DELAY_MS,
     });
@@ -1783,7 +1797,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     // 摘要请求只挂看门狗：复读守卫只负责主请求，免得压缩阶段的判断混进主循环的重试计数。
     streamFn: watchdoggedStream,
     settings: compactionSettings,
-    getApiKey: () => settings.模型.密钥,
+    getApiKey: () =>
+      keylessLaunch && settings.模型.密钥 === '' ? KEYLESS_API_KEY : settings.模型.密钥,
     onWarning: (warning) => {
       log(
         JSON.stringify({
@@ -1914,7 +1929,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           ? { block: true, reason: DIRECT_NATIVE_CALL_MESSAGE }
           : undefined,
       ),
-    getApiKey: () => settings.模型.密钥,
+    getApiKey: () =>
+      keylessLaunch && settings.模型.密钥 === '' ? KEYLESS_API_KEY : settings.模型.密钥,
     sessionId,
     identity: { attribution: null, userAgent: { custom: userAgent } },
     // 工具调用签名循环：第一次命中追加用户消息继续，第二次命中结束任务。
@@ -3141,7 +3157,10 @@ main().catch((error: unknown) => {
   console.log(
     JSON.stringify({
       type: 'error',
-      message: redactSecretText(message, [process.env[FENG_MODEL_ENV.apiKey]]),
+      message: redactSecretText(
+        message,
+        [process.env[FENG_MODEL_ENV.apiKey]].filter((value) => value),
+      ),
     }),
   );
   process.exitCode = 1;

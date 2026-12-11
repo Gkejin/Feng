@@ -12,7 +12,13 @@ import {
   type Message as MessageParam,
 } from '@earendil-works/pi-ai';
 import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
-import { runCli, type Settings, type SignalSource, type TaskPipeLink } from './cli.ts';
+import {
+  KEYLESS_API_KEY,
+  runCli,
+  type Settings,
+  type SignalSource,
+  type TaskPipeLink,
+} from './cli.ts';
 import { EMPTY_FINAL_NUDGE } from './repeat-guard.ts';
 import {
   DEFAULT_TOTAL_TIMEOUT_MS,
@@ -1683,6 +1689,62 @@ describe('模型环境变量接入', () => {
     expect(output).not.toContain(secret);
     expect(session).not.toContain(secret);
     expect(output).toContain('[已脱敏]');
+  });
+
+  it('免密启动（环境变量给了空密钥）把占位常量交给模型客户端，且不报缺密钥', async () => {
+    let seenKey: unknown = 'unset';
+    let seenModel: Parameters<StreamFn>[0] | undefined;
+    const streamFn: StreamFn = (model, _context, options) => {
+      seenModel = model;
+      seenKey = options?.apiKey;
+      return streamOf(message({ api: model.api, provider: model.provider, model: model.id }));
+    };
+    const lines: string[] = [];
+    const code = await runCli(
+      { task: '检查免密启动' },
+      {
+        settings,
+        env: {
+          [FENG_MODEL_ENV.api]: 'openai-completions',
+          [FENG_MODEL_ENV.baseUrl]: 'http://127.0.0.1:11434/v1',
+          [FENG_MODEL_ENV.model]: 'llama3',
+          [FENG_MODEL_ENV.apiKey]: '',
+        },
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: (line) => lines.push(line),
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(seenModel).toMatchObject({
+      id: 'llama3',
+      api: 'openai-completions',
+      provider: 'custom',
+    });
+    expect(seenKey).toBe(KEYLESS_API_KEY);
+    expect(lines[0]).not.toContain(FENG_MODEL_ENV.apiKey);
+    for (const line of lines) expect(() => parseLog(line)).not.toThrow();
+  });
+
+  it('风自己设置没填密钥且不走免密时不替换占位常量', async () => {
+    let seenKey: unknown = 'unset';
+    const noKeySettings: Settings = { ...settings, 模型: { ...settings.模型, 密钥: '' } };
+    const streamFn: StreamFn = (_model, _context, options) => {
+      seenKey = options?.apiKey;
+      return streamOf(message());
+    };
+    const code = await runCli(
+      { task: '检查自带空密钥' },
+      {
+        settings: noKeySettings,
+        streamFn,
+        sessionsDir: tempSessionsDir(),
+        log: () => undefined,
+      },
+    );
+    expect(code).toBe(0);
+    expect(seenKey).not.toBe(KEYLESS_API_KEY);
   });
 
   it('缺一个变量时第一行说明原因，仍按设置里的模型请求', async () => {

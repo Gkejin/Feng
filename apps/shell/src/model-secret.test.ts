@@ -255,6 +255,52 @@ describe('把风成员选的模型推给基座', () => {
     expect(calls.find((call) => call.url.endsWith('?role=butler'))?.method).toBe('DELETE');
   });
 
+  it('免密服务（secretRef 0）不取密钥，把空密钥推给基座', async () => {
+    let revealCalled = false;
+    const calls: { url: string; method: string; body: string | undefined }[] = [];
+    const deps = {
+      getSettings: () =>
+        Promise.resolve({
+          values: {
+            'models.services': serializeModelServices([
+              {
+                ...SERVICE,
+                id: 'ollama',
+                type: 'openai-compatible',
+                baseUrl: 'http://127.0.0.1:11434/v1',
+                models: ['llama3'],
+                secretRef: 0,
+              },
+            ]),
+            'feng.model': 'ollama/llama3',
+          },
+        }),
+      secretReveal: () => {
+        revealCalled = true;
+        return Promise.resolve({ ok: false, state: 'unconfigured' } as const);
+      },
+      fetch: ((url: string, init: RequestInit) => {
+        calls.push({
+          url,
+          method: String(init.method),
+          body: typeof init.body === 'string' ? init.body : undefined,
+        });
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }) as unknown as typeof fetch,
+      port: 4321,
+      token: 't'.repeat(64),
+    };
+    expect(await syncFengModelLaunch(deps)).toBe('set');
+    expect(revealCalled).toBe(false);
+    const feng = calls.find((call) => call.url.endsWith('?role=feng'));
+    expect(JSON.parse(feng?.body ?? '{}')).toEqual({
+      api: 'openai-completions',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'llama3',
+      apiKey: '',
+    });
+  });
+
   it('管家选了自己的模型：管家那一位单独推一份', async () => {
     const { deps, calls } = launchHarness({
       'models.services': serializeModelServices([

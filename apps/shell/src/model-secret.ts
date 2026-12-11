@@ -136,7 +136,7 @@ export type FengModelLaunchSyncOutcome = 'set' | 'cleared' | 'failed';
 
 /**
  * 按设置算出这一位要交给风的模型（风这个成员、当管家）；
- * 没选、服务关了、模型不在清单里或密钥解不开，都是 null。
+ * 没选、服务关了、模型不在清单里或带密钥的服务密钥解不开，都是 null。
  */
 async function resolveFengModelLaunch(
   deps: Pick<FengModelLaunchSyncDeps, 'getSettings' | 'secretReveal'>,
@@ -146,6 +146,11 @@ async function resolveFengModelLaunch(
   const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
   const chosen = resolveModelChoice(services, values[FENG_MODEL_LAUNCH_SETTING_KEYS[role]]);
   if (chosen === null) return null;
+  // 编号 0 是本机或局域网免密服务（Ollama、LM Studio 这类）：密钥库里没有这一项，
+  // 不去取；空密钥一路传到风命令行，命令行交给模型客户端时换成占位常量。
+  if (chosen.service.secretRef === 0) {
+    return fengModelLaunchOf(chosen.service, chosen.model, '');
+  }
   const revealed = await deps.secretReveal({ secretRef: chosen.service.secretRef });
   return revealed.ok ? fengModelLaunchOf(chosen.service, chosen.model, revealed.plaintext) : null;
 }

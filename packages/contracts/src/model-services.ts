@@ -357,15 +357,17 @@ export function fengModelLaunchOf(
   };
 }
 
-/** 推过来的配置先过一遍：四项都得是非空文字、接口只认两种，不合格当没选。 */
+/** 推过来的配置先过一遍：接口只认两种、地址模型非空；密钥给了必须是文字，空串是免密启动。 */
 export function parseFengModelLaunch(value: unknown): FengModelLaunch | null {
   if (!isRecord(value)) return null;
   const api = value['api'];
   const baseUrl = text(value['baseUrl']);
   const model = text(value['model']);
-  const apiKey = typeof value['apiKey'] === 'string' ? value['apiKey'] : '';
+  const apiKey = value['apiKey'];
   if (api !== 'anthropic-messages' && api !== 'openai-completions') return null;
-  if (!isHttpUrl(baseUrl) || model === '' || apiKey.trim() === '') return null;
+  if (!isHttpUrl(baseUrl) || model === '' || typeof apiKey !== 'string') return null;
+  // 只有严格空串是免密；只含空白的密钥照旧按不合格处理。
+  if (apiKey !== '' && apiKey.trim() === '') return null;
   return { api, baseUrl, model, apiKey };
 }
 
