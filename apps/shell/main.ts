@@ -2401,6 +2401,18 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
     rememberKnowledgePaths(result, knowledgeImagePaths);
     return result;
   }
+  if (op === 'ask') {
+    // 问句和保留的几段原文交给资料库主力模型；入参由转发层挡格式和上限，回包原样给界面。
+    // 资料文件夹和 graph 一样在上面核过，这里照 graph 登记扫描目录和仓库文档目录。
+    const result = await knowledgeForward.forward('ask', {
+      directory,
+      question: payload['question'],
+      passages: payload['passages'],
+    });
+    knowledgeScanDirectory = directory;
+    rememberKnowledgeDocumentDirectories(settings.values);
+    return result;
+  }
   throw new Error('知识命令格式不对');
 });
 

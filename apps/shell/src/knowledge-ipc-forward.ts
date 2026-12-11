@@ -25,6 +25,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 直接回答的入参上限：问句、段数、每段正文各挡一道，别把整个模型预算喂给一段失控输入。 */
+const ASK_MAX_QUESTION_LENGTH = 2_000;
+const ASK_MAX_PASSAGES = 20;
+const ASK_MAX_PASSAGE_LENGTH = 20_000;
+const BAD_ASK = '知识命令格式不对';
+
+/** 界面传来的段落是文本数组（每段 { text }，也收纯文本）；交给插件时统一成 { text }。 */
+function askFieldsFrom(payload: Record<string, unknown>): {
+  question: string;
+  passages: { text: string }[];
+} {
+  const question = payload['question'];
+  if (
+    typeof question !== 'string' ||
+    question.trim() === '' ||
+    question.length > ASK_MAX_QUESTION_LENGTH
+  ) {
+    throw new Error(BAD_ASK);
+  }
+  const raw = payload['passages'];
+  if (!Array.isArray(raw) || raw.length > ASK_MAX_PASSAGES) throw new Error(BAD_ASK);
+  const passages = raw.map((item: unknown) => {
+    const text = typeof item === 'string' ? item : isRecord(item) ? item['text'] : undefined;
+    if (typeof text !== 'string' || text.length > ASK_MAX_PASSAGE_LENGTH) throw new Error(BAD_ASK);
+    return { text };
+  });
+  return { question, passages };
+}
+
+/** 发命令前先过一遍入参：ask 不合法就别惊动插件，两种转发路共用。 */
+function outgoingPayload(
+  op: KnowledgeIpcOp,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  return op === 'ask' ? { ...payload, ...askFieldsFrom(payload) } : payload;
+}
+
 /** 从 sendCommandWithState 的回执里认领这一条状态。 */
 function receiptOf(
   reply: unknown,
@@ -59,6 +96,7 @@ export async function forwardKnowledgeIpcCommand(
   payload: Record<string, unknown>,
   send: KnowledgeSend,
 ): Promise<unknown> {
+  const outgoing = outgoingPayload(op, payload);
   const requestId = 'knowledge-' + randomUUID();
   let reply: unknown;
   try {
@@ -66,7 +104,7 @@ export async function forwardKnowledgeIpcCommand(
       type: 'plugin:event',
       pluginId: PLUGIN_ID,
       event: KNOWLEDGE_COMMAND_EVENT,
-      payload: { ...payload, op, requestId },
+      payload: { ...outgoing, op, requestId },
     });
   } catch {
     // 插件不在清单里、基座没连上等：界面只看到「插件没开」这一句。
@@ -121,6 +159,7 @@ export function createKnowledgeForward(
   }
 
   async function forward(op: KnowledgeIpcOp, payload: Record<string, unknown>): Promise<unknown> {
+    const outgoing = outgoingPayload(op, payload);
     const requestId = 'knowledge-' + randomUUID();
     const receipt = new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -135,7 +174,7 @@ export function createKnowledgeForward(
         type: 'plugin:event',
         pluginId: PLUGIN_ID,
         event: KNOWLEDGE_COMMAND_EVENT,
-        payload: { ...payload, op, requestId },
+        payload: { ...outgoing, op, requestId },
       });
     } catch {
       const waiter = waiters.get(requestId);

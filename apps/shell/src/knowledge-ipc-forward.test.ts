@@ -108,8 +108,8 @@ describe('界面资料库通道转给插件', () => {
     });
   });
 
-  it('ask 转给插件，主力模型的回答原样回给界面', async () => {
-    const result0 = { answer: '把按钮左对齐就行', ok: true };
+  it('ask 转给插件，{ ok, answer, reason } 原样回给界面', async () => {
+    const result0 = { ok: true, answer: '把按钮左对齐就行', reason: '' };
     const fake = fakeSend({ op: 'ask', ok: true, result: result0 });
     const result = await forwardKnowledgeIpcCommand(
       'ask',
@@ -123,6 +123,39 @@ describe('界面资料库通道转给插件', () => {
       question: '按钮怎么对齐',
       passages: [{ text: '按钮左对齐' }],
     });
+  });
+
+  it('ask 的纯文本段也按 { text } 转给插件，回包不整形', async () => {
+    const result0 = { ok: false, answer: '', reason: '还没配主力模型' };
+    const fake = fakeSend({ op: 'ask', ok: true, result: result0 });
+    const result = await forwardKnowledgeIpcCommand(
+      'ask',
+      { directory: KB, question: '按钮怎么对齐', passages: ['按钮左对齐'] },
+      fake.send,
+    );
+    expect(result).toEqual(result0);
+    expect(payloadOf(fake.sent[0])['passages']).toEqual([{ text: '按钮左对齐' }]);
+  });
+
+  it('ask 入参不合法：报知识命令格式不对，一条命令也不发给插件', async () => {
+    const valid = { question: '按钮怎么对齐', passages: [{ text: '按钮左对齐' }] };
+    const bad: Record<string, unknown>[] = [
+      { ...valid, question: '' },
+      { ...valid, question: '   ' },
+      { ...valid, question: '问'.repeat(2001) },
+      { ...valid, passages: '按钮左对齐' },
+      { ...valid, passages: Array.from({ length: 21 }, () => ({ text: '一段' })) },
+      { ...valid, passages: [{ text: '段'.repeat(20001) }] },
+      { ...valid, passages: [{ text: 42 }] },
+      { ...valid, passages: [null] },
+    ];
+    for (const payload of bad) {
+      const fake = fakeSend({ op: 'ask', ok: true, result: { ok: true } });
+      await expect(
+        forwardKnowledgeIpcCommand('ask', { directory: KB, ...payload }, fake.send),
+      ).rejects.toThrow('知识命令格式不对');
+      expect(fake.sent).toHaveLength(0);
+    }
   });
 
   it('插件没开（没有状态回执，或命令发不出去）报人话', async () => {
@@ -165,6 +198,41 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
     ).toBe(true);
     await expect(done).resolves.toEqual(result0);
     expect(payloadOf(h.sent[0])).toMatchObject({ op: 'recommend', path: NOTE });
+  });
+
+  it('ask 等回执那条路也原样交回回答，合法入参照发', async () => {
+    const h = harness();
+    const result0 = { ok: true, answer: '番茄先催芽', reason: '' };
+    const done = h.forward.forward('ask', {
+      directory: KB,
+      question: '番茄怎么育苗',
+      passages: [{ text: '苗床保温' }],
+    });
+    expect(payloadOf(h.sent[0])).toMatchObject({
+      op: 'ask',
+      directory: KB,
+      question: '番茄怎么育苗',
+      passages: [{ text: '苗床保温' }],
+    });
+    expect(
+      h.forward.acceptEvent(receipt(h.requestId(), { op: 'ask', ok: true, result: result0 })),
+    ).toBe(true);
+    await expect(done).resolves.toEqual(result0);
+  });
+
+  it('ask 入参不合法：等回执那条路也不发命令、不留等待', async () => {
+    const h = harness();
+    await expect(
+      h.forward.forward('ask', { directory: KB, question: '', passages: [] }),
+    ).rejects.toThrow('知识命令格式不对');
+    await expect(
+      h.forward.forward('ask', {
+        directory: KB,
+        question: '番茄怎么育苗',
+        passages: Array.from({ length: 21 }, () => ({ text: '一段' })),
+      }),
+    ).rejects.toThrow('知识命令格式不对');
+    expect(h.sent).toHaveLength(0);
   });
 
   it('插件回失败状态时把原因交给界面', async () => {
