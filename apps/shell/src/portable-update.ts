@@ -13,6 +13,7 @@ import {
   RELEASE_HISTORY_DIR,
   RELEASE_MANIFEST_NAME,
   readBasePipeAddress,
+  START_MODE_ARG_PREFIX,
   TOKEN_HEADER,
   type BuildInfo,
   type PortableReleaseChoice,
@@ -61,6 +62,13 @@ const USER_AGENT = 'Feng-Updater';
 export const BASE_SHUTDOWN_TIMEOUT_MS = 60_000;
 const BASE_SHUTDOWN_POLL_MS = 200;
 const PREPARE_TIMEOUT_MS = 10_000;
+/**
+ * 命令行动作参数：只对当前这一份启动算数，转给启动器换上的新版后不能带过去，
+ * 否则新版带着 --更新 又查一遍、查不到就退出只剩后台，带着 --退出 则一起来就退。
+ * --启动档= 同样只对当前这一趟有意义（它们的前缀在 @feng/contracts 统一）。
+ */
+const UPDATE_ARG = '--更新';
+const QUIT_ARG = '--退出';
 
 export type UpdateSource =
   | {
@@ -926,7 +934,16 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
         return update({ phase: 'error', message: `根目录的启动器不见了：${launcher}` });
       }
       await quietBaseBeforeUpdate();
-      const pass = deps.argv.slice(1).filter((arg) => arg !== L.finishArg && arg !== L.verifyArg);
+      const pass = deps.argv
+        .slice(1)
+        .filter(
+          (arg) =>
+            arg !== L.finishArg &&
+            arg !== L.verifyArg &&
+            arg !== UPDATE_ARG &&
+            arg !== QUIT_ARG &&
+            !arg.startsWith(START_MODE_ARG_PREFIX),
+        );
       spawnImpl(launcher, [L.finishArg, ...pass], {
         cwd: portableRoot,
         detached: true,

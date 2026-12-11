@@ -443,6 +443,20 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     expect(startsOf(current)).toEqual(['--数据目录=D:\\带 空格\\数据']);
   });
 
+  it('带 --更新 起启动器、已有备好的新版：换上后新版不带 --更新，只有 --更新完成', async () => {
+    const root = makeRoot();
+    program(root, L.programDir, '1.0.0', 'ok');
+    stage(root, '2.0.0', 'ok');
+    expect(await runLauncher(root, ['--更新', '--启动档=last-good', '--数据目录=D:\\数据'])).toBe(
+      0,
+    );
+    const current = join(root, L.programDir);
+    expect(versionIn(current)).toBe('2.0.0');
+    await waitFor(() => startsOf(current).length === 1);
+    // 换上的新版再带 --更新 起来就会重查一遍、查不到新版就退出，只剩后台。
+    expect(startsOf(current)).toEqual(['--数据目录=D:\\数据 ' + L.verifyArg]);
+  });
+
   it('新版起来了：整夹换上新版，旧版删掉，「启动成功」留着，不留结果文件', async () => {
     const root = makeRoot();
     program(root, L.programDir, '1.0.0', 'ok');

@@ -28,6 +28,9 @@ internal static class Launcher
     private const string ResultFile = ".更新结果.json";
     private const string FinishUpdateArg = "--完成更新";
     private const string VerifyArg = "--更新完成";
+    // 命令行动作只对当前这一份启动算数：转给新起的那一版会又查一遍更新、或一起来就退出。
+    private const string UpdateArg = "--更新";
+    private const string StartModeArgPrefix = "--启动档=";
     // 和外壳的 QUIT_ARG（apps/shell/main.ts）是同一个串：换版时请旧版自己退出，窗口关着、只剩后台的那份也收得到。
     private const string QuitArg = "--退出";
     private const string DataDirName = "数据";
@@ -52,7 +55,10 @@ internal static class Launcher
         List<string> pass = new List<string>();
         foreach (string arg in args)
         {
-            if (arg != FinishUpdateArg && arg != VerifyArg) pass.Add(arg);
+            // 和 apps/shell/src/portable-update.ts 的滤法一致：动作参数不带给新起的这一版。
+            if (arg == FinishUpdateArg || arg == VerifyArg || arg == UpdateArg || arg == QuitArg) continue;
+            if (arg.StartsWith(StartModeArgPrefix, StringComparison.Ordinal)) continue;
+            pass.Add(arg);
         }
         Mutex mutex = null;
         bool owned = false;

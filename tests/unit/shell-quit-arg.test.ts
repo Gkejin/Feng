@@ -53,13 +53,31 @@ describe('换版时请旧版退出（--退出）', () => {
     );
   });
 
-  it('风没开着时带 --退出 起来：第一个实例不起界面，直接退', () => {
+  it('风没开着时带 --退出 起来：有活着的同程序根后台先请它收手、等它退，再退自己', () => {
     const guard = between(
       SHELL_MAIN,
       'if (process.argv.includes(QUIT_ARG))',
       "app.setPath('sessionData'",
     );
-    expect(guard).toContain('app.exit(0)');
+    expect(guard).toContain('void quitResidualBaseThenExit()');
+    // 不再第一实例就地 app.exit(0)：那样只有窗口壳没起来，残留后台照旧在跑。
+    expect(guard).not.toContain('app.exit(0)');
+    const helper = between(
+      SHELL_MAIN,
+      'async function quitResidualBaseThenExit(',
+      "app.on('second-instance'",
+    );
+    // 只请这一份程序留下的后台：版本/程序根对不上就不管，免得误退别的风。
+    expect(helper).toContain('matchRunningBase(dataDirs.cache, { programRoot })');
+    expect(helper).toContain("if (found.kind !== 'usable') return;");
+    expect(helper).toContain('/shutdown/prepare');
+    expect(helper).toContain('AbortSignal.timeout(');
+    expect(helper).toContain('retireRunningBase(');
+    expect(helper).toContain('app.exit(0)');
+    expect(helper.indexOf('/shutdown/prepare')).toBeLessThan(helper.indexOf('retireRunningBase('));
+    expect(helper.indexOf('retireRunningBase(')).toBeLessThan(helper.indexOf('app.exit(0)'));
+    // 到点照退，不在 Windows 上用 SIGTERM 强杀正在落盘的后台。
+    expect(helper).toContain('signal: () => undefined');
   });
 
   it('启动器在发 WM_CLOSE 的同一步起一次 风.exe --退出：隐藏窗口、不等它', () => {

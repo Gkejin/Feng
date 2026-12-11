@@ -141,6 +141,7 @@ import {
   type ShellCommand,
 } from './src/base-events';
 import {
+  matchRunningBase,
   retireRunningBase,
   startSupervisedBase,
   type DaemonState,
@@ -968,6 +969,45 @@ if (!app.requestSingleInstanceLock()) {
 }
 /** 启动器换版时请旧版退出的参数：风.exe --退出（窗口关着时 WM_CLOSE 没有窗口可收）。 */
 const QUIT_ARG = '--退出';
+/** 风没开着时带 --退出 起来：请残留后台收手、等它退的上限；到点照退，不强杀正在落盘的后台。 */
+const RESIDUAL_QUIT_TIMEOUT_MS = 60_000;
+const RESIDUAL_QUIT_POLL_MS = 100;
+
+/**
+ * 风没开着时带 --退出 起来：这一份是第一个实例，自己没起窗口和后台，但上一次留下的后台可能还在跑。
+ * 「数据/缓存/运行/基座地址.json」指着同一份程序的后台还活着时，照启动器「请它收手」那条路
+ * （POST /shutdown/prepare 请它停派新活，再请它关停）请它退、等它退，到点照退；
+ * 没有活着的同程序根后台就直接退，和原来一样。
+ */
+async function quitResidualBaseThenExit(): Promise<void> {
+  try {
+    const found = matchRunningBase(dataDirs.cache, { programRoot });
+    if (found.kind !== 'usable') return;
+    const address = found.address;
+    try {
+      const response = await fetch(`http://127.0.0.1:${String(address.port)}/shutdown/prepare`, {
+        method: 'POST',
+        headers: { [TOKEN_HEADER]: address.token },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`基座没答应收手：HTTP ${String(response.status)}`);
+    } catch (error: unknown) {
+      shellLog('[命令行退出] 请残留后台收手没成，照样退出', error);
+      return;
+    }
+    await retireRunningBase(address.pid, {
+      address: { port: address.port, token: address.token },
+      timeoutMs: RESIDUAL_QUIT_TIMEOUT_MS,
+      pollMs: RESIDUAL_QUIT_POLL_MS,
+      // 到点照退，不在 Windows 上用 SIGTERM 强杀正在落盘的后台。
+      signal: () => undefined,
+    });
+  } catch (error: unknown) {
+    shellLog('[命令行退出] 请残留后台收手时出错，照样退出', error);
+  } finally {
+    app.exit(0);
+  }
+}
 // 风已开着时再带 --更新 起一次（命令行里跑 风.exe --更新）：走和「检查更新」「重启完成更新」两个按钮同一套更新服务，
 // 不开窗口；不带这个参数的照旧把窗口叫出来。
 // 启动器换版时起的 风.exe --退出 也走这里：窗口关着、只剩后台的那份风没有窗口可收 WM_CLOSE，
@@ -985,9 +1025,10 @@ app.on('second-instance', (_event, argv) => {
   }
   restoreExistingWindow();
 });
-// 风没开着时这一份就是第一个实例：没有窗口、也没有后台要收拾，不用起界面，直接退。
+// 风没开着时这一份就是第一个实例：没有窗口和后台要起，但上一次留下的后台可能还在跑。
+// 地址文件指着同一份程序的后台还活着时先请它收手、等它退；没有就直接退（这个函数自己收场）。
 if (process.argv.includes(QUIT_ARG)) {
-  app.exit(0);
+  void quitResidualBaseThenExit();
 }
 app.setPath('sessionData', chromiumDir);
 app.setPath('logs', logsDir);
@@ -4089,7 +4130,8 @@ async function updateFromCommandLine(
   const fail = (message: string, error?: unknown): void => {
     shellLog(message, error);
     // 第二实例只是转交：查不到、备不好都不许把正在跑的主实例带走。
-    if (!options.forwarded) process.exit(1);
+    // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「退出风（含后台）」那条路一起收掉。
+    if (!options.forwarded) quitApp();
   };
   try {
     if (!settingsSourceReady) {
@@ -4160,4 +4202,5 @@ app.on('window-all-closed', () => {
   quitShell('close-window');
 });
 
-void start().catch(reportError);
+// 带 --退出 起来的是第一实例要收残留后台的：等 quitResidualBaseThenExit 收完自己退，不再起窗口和后台。
+if (!process.argv.includes(QUIT_ARG)) void start().catch(reportError);

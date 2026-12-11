@@ -230,8 +230,26 @@ describe('命令行更新等设置里的更新来源', () => {
       'async function updateFromCommandLine(',
       'function restoreExistingWindow()',
     );
-    expect(command).toContain('process.exit(1)');
     expect(command).toContain('checkWithSettingsGate(');
-    expect(command).toContain('if (!options.forwarded) process.exit(1)');
+    const fail = between(command, 'const fail = (message: string', 'try {');
+    expect(fail).toContain('if (!options.forwarded) quitApp()');
+    expect(codeOnly(fail)).not.toContain('process.exit(1)');
+  });
+
+  it('查不到新版或没换成：第一实例连后台一起退，转交来的请求只记日志不退出主实例', () => {
+    const command = between(
+      SHELL_MAIN,
+      'async function updateFromCommandLine(',
+      'function restoreExistingWindow()',
+    );
+    const fail = between(command, 'const fail = (message: string', 'try {');
+    // 写进日志的结果看得见，退出走「连后台一起退」那条路而不是裸退留下孤儿后台。
+    expect(fail).toContain('shellLog(message, error)');
+    expect(fail).toContain('if (!options.forwarded) quitApp()');
+    expect(codeOnly(fail)).not.toContain('process.exit(1)');
+    // 查不到、没换成、出错三处都汇到同一个收场，不是某一支漏掉。
+    expect(codeOnly(command)).toContain('fail(`[命令行更新] 没换版：${checked.message}`)');
+    expect(codeOnly(command)).toContain('fail(`[命令行更新] 没换成：${state.message}`)');
+    expect(codeOnly(command)).toContain("fail('[命令行更新] 出错', error)");
   });
 });
