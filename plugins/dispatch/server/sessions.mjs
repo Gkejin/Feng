@@ -7,6 +7,7 @@ import { closeOrphanRunningSessions, isFinishedTaskStatus } from '../session-reg
 import {
   SESSION_PROBE_TIMEOUT_MS,
   SESSION_REGISTRY_FILE,
+  memberCooldownOf,
   parseSessionRegistry,
   reclaimLiveSessions,
   reconcileSessionRegistry,
@@ -394,6 +395,32 @@ export function createSessions(shared) {
     return sessionRegistry.find((item) => item.sessionId === sessionId);
   }
 
+  /**
+   * 这条会话的成员最后一句是不是触限：从 ACP 驱动发来的 acp/state 正文里认。
+   * 驱动把 agent 的末句放在 state.reason 或 state.conversation 末条：二者都看，
+   * 认出来就按触限收口，不让中心把它记成完成待验收。
+   */
+  function quotaReplyOf(payload) {
+    const notice = isRecord(payload) ? payload : {};
+    const state = isRecord(notice['state']) ? notice['state'] : notice;
+    const conversation = Array.isArray(state['conversation']) ? state['conversation'] : [];
+    for (let i = conversation.length - 1; i >= 0; i -= 1) {
+      const turn = conversation[i];
+      const text = isRecord(turn)
+        ? str(turn['text'] ?? turn['content'] ?? turn['body'])
+        : typeof turn === 'string'
+          ? turn
+          : '';
+      if (text.trim() !== '') return text;
+    }
+    return str(state['reason']) || str(notice['body']);
+  }
+
+  /** 成员在额度冷却里时，任务即使点名它也不派；到点自动放行。 */
+  function memberCoolingDown(memberId, now = Date.now()) {
+    return memberCooldownOf(shared.state, memberId, now) !== null;
+  }
+
   /** 这条登记现在还活着吗：pid 认得出就看进程；认不出就看成员回帧、问活的结果。 */
   function entryAliveNow(entry) {
     if (!isRecord(entry)) return false;
@@ -727,6 +754,8 @@ export function createSessions(shared) {
     handleHungEvents,
     handleWatchDecisions,
     registryEntryOf,
+    quotaReplyOf,
+    memberCoolingDown,
     entryAliveNow,
     anyAlive,
     isSessionAlive,

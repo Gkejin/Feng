@@ -1,5 +1,6 @@
 /** M9 派活插件：中心提交跟踪、换人重派与启动失败兜底（从 server/index.mjs 的 apply 闭包里拆出来的一块）。 */
-import { recordDispatchFailure, upsertRunningSession } from '../state.mjs';
+import { recordDispatchFailure, setMemberCooldown, upsertRunningSession } from '../state.mjs';
+import { quotaExhaustionOf, quotaFailureText } from './member-quota.mjs';
 import { isRecord, str } from './util.mjs';
 
 /**
@@ -27,6 +28,15 @@ export function createCenterFollowup(shared) {
     const sessionId = str(record['sessionId']);
     const mirror = shared.centerMirror.get(sessionId);
     if (mirror === undefined) return;
+    // 成员最后一句是额度用完：不按交回/中断收口，件放回队里、这位成员挂上冷却，
+    // 免得同一件退给原会话再撞一次额度（Antigravity 的 quota reached 曾被记成第 1 轮完成）。
+    if (str(record['reason']) === 'completed' && !sessionClosedWithoutResult) {
+      const found = quotaExhaustionOf(record['lastReply'] ?? record['body'], Date.now());
+      if (found.exhausted === true) {
+        handleQuotaExhausted(mirror, sessionId, found.resetAt);
+        return;
+      }
+    }
     // 走自己通道的成员（Marvis）收尾失败时只发 dispatch/notice，不发 member/attention；
     // 会话关了还没交回结果就按作废收尾，别让中心那件一直挂在「在做」、旧队列一直 queued。
     const reason = sessionClosedWithoutResult ? 'aborted' : str(record['reason']);
@@ -119,6 +129,50 @@ export function createCenterFollowup(shared) {
       shared.sessions.forgetUnexpectedExits(mirror.taskId);
     }
     // 这件离手了：名额让出来，立刻按空位再派一轮。
+    shared.runCenter(shared.tickCenter);
+  }
+
+  /**
+   * 额度触限：中心那件回到排队并记失败原因，成员挂冷却到恢复时刻，派活回执和界面都能看到。
+   * 会话关掉、登记撤掉：退回重派只会换人换会话，不会把同一句触限再交回一次。
+   */
+  function handleQuotaExhausted(mirror, sessionId, resetAt) {
+    const memberId = str(mirror['memberId']);
+    const label = shared.memberLabel(memberId);
+    const reason = quotaFailureText(label, resetAt);
+    const now = Date.now();
+    setMemberCooldown(shared.state, memberId, reason, resetAt, now);
+    upsertRunningSession(shared.state, { sessionId, memberId, status: 'closed' });
+    shared.sessions.forgetSessionAlive(sessionId);
+    recordDispatchFailure(shared.state, { taskId: mirror.taskId, memberId, reasons: [reason] });
+    shared.centerMirror.delete(sessionId);
+    shared.mirror.notifyRequester(mirror, `${label}没做完「${mirror.title}」：${reason}`);
+    const center = shared.centerOf();
+    if (center !== null) {
+      const failed = center['sessionFailed']?.(shared.DISPATCHER_ACTOR, {
+        taskId: mirror.taskId,
+        kind: 'quota',
+        message: reason,
+      });
+      if (failed?.ok !== true) {
+        const putBack = center['reassign']?.(shared.SCHEDULER_ACTOR, {
+          taskId: mirror.taskId,
+          memberId: '',
+        });
+        if (putBack?.ok !== true) {
+          shared.mirror.noteCenterStep(
+            center,
+            mirror.taskId,
+            mirror.title,
+            'dispatch_reassign_failed',
+            `放回队里没成：${str(putBack?.error, '没回应')}`,
+          );
+        }
+      }
+    }
+    shared.sessions.forgetUnexpectedExits(mirror.taskId);
+    shared.emitAcp('kill-parent', { sessionId, memberId });
+    shared.emitState();
     shared.runCenter(shared.tickCenter);
   }
 
@@ -230,5 +284,6 @@ export function createCenterFollowup(shared) {
     centerSubmitSummary,
     followCenterMirror,
     handleAcpStartFailed,
+    handleQuotaExhausted,
   };
 }

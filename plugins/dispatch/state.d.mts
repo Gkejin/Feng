@@ -3,6 +3,18 @@ export declare function viewState(state: any): Record<string, unknown>;
 export declare function setToneScript(state: any, scriptPath: unknown): string;
 export declare function setRunningSessions(state: any, sessions: readonly unknown[]): void;
 export declare function setQueuedTasks(state: any, tasks: readonly unknown[]): void;
+export declare function setMemberCooldown(
+  state: any,
+  memberId: unknown,
+  reason: unknown,
+  until: unknown,
+  now?: number,
+): { reason: string; until?: number; at: number } | null;
+export declare function memberCooldownOf(
+  state: any,
+  memberId: unknown,
+  now?: number,
+): { reason: string; until?: number } | null;
 export declare function beginPause(
   state: any,
   now?: number,

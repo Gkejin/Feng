@@ -67,6 +67,8 @@ export function createDispatchState(options = {}) {
     dualPlans: new Map(),
     /** 外壳交来的成员名额（上限、休息、在岗）；还没交来是 null，照默认上限派。 */
     memberQuota: null,
+    /** 成员额度用完的冷却：编号 → { reason, until }，到点自动放行，界面和回执都读得到。 */
+    memberCooldowns: {},
   };
 }
 
@@ -96,6 +98,11 @@ export function viewState(state) {
     decisionRejections: [...state.decisionRejections],
     deferredTaskIds: [...state.deferredDispatches.keys()],
     quotaStamp: state.memberQuota?.stamp ?? null,
+    memberCooldowns: Object.fromEntries(
+      Object.entries(isRecord(state.memberCooldowns) ? state.memberCooldowns : {}).map(
+        ([id, item]) => [id, isRecord(item) ? { ...item } : {}],
+      ),
+    ),
     toneCheck: { ...state.toneCheck },
     mcpServerName: state.mcpServerName,
     mcpServers: state.mcpServers.map((item) => ({
@@ -122,6 +129,36 @@ export function setRunningSessions(state, sessions) {
 }
 
 /** acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 */
+export function setMemberCooldown(state, memberId, reason, until, now = Date.now()) {
+  const id = str(memberId);
+  if (id === '') return null;
+  const text = str(reason);
+  const end = typeof until === 'number' && Number.isFinite(until) && until > now ? until : null;
+  if (!isRecord(state.memberCooldowns)) state.memberCooldowns = {};
+  const entry = {
+    reason: text,
+    ...(end === null ? {} : { until: end }),
+    at: now,
+  };
+  state.memberCooldowns[id] = entry;
+  return entry;
+}
+
+/** 成员是不是还在额度冷却里：带 until 的到点自动过期，没 until 的写「额度恢复前」，得由外部清掉。 */
+export function memberCooldownOf(state, memberId, now = Date.now()) {
+  const entry = isRecord(state.memberCooldowns) ? state.memberCooldowns[str(memberId)] : null;
+  if (!isRecord(entry)) return null;
+  const until = typeof entry['until'] === 'number' ? entry['until'] : null;
+  if (until !== null && now >= until) {
+    delete state.memberCooldowns[str(memberId)];
+    return null;
+  }
+  return {
+    reason: str(entry['reason']),
+    ...(until === null ? {} : { until }),
+  };
+}
+
 export function upsertRunningSession(state, session) {
   const record = {
     sessionId: str(session?.sessionId),

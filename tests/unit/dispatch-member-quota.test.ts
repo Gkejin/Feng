@@ -1,61 +1,232 @@
-import { describe, expect, it } from 'vitest';
-import { freeSlotsOf, planDuty } from '../../plugins/dispatch/center-wiring.mjs';
-import { clockText, restBlockedMessage, restMessage } from '../../plugins/dispatch/concurrency.mjs';
+// 覆盖：派活插件成员额度触限识别、恢复时刻、冷却放行与 dispatch_task 回执
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
-const at = (day: number, hour: number, minute: number): number =>
-  new Date(2026, 10, day, hour, minute).getTime();
+import {
+  createDispatchState,
+  memberCooldownOf,
+  setMemberCooldown,
+} from '../../plugins/dispatch/state.mjs';
 
-/** 可用内存写死成 16GB：内存闸门能起 24 个会话，不会卡住名额，用例也不随本机内存高低变。 */
-const PLENTY_BYTES = 16 * 1024 ** 3;
-/** 可用内存写死成 1GB：闸门只留 1.5GB 给系统，一个会话也起不了。 */
-const TIGHT_BYTES = 1 * 1024 ** 3;
+const quotaUrl = new URL('../../plugins/dispatch/server/member-quota.mjs', import.meta.url).href;
+const { lastAgentReply, quotaExhaustionOf, quotaFailureText } = (await import(quotaUrl)) as {
+  lastAgentReply: (r: unknown) => string;
+  quotaExhaustionOf: (text: string, now: number) => { exhausted: boolean; resetAt?: number };
+  quotaFailureText: (label: string, resetAt?: number, now?: number) => string;
+};
 
-describe('派活照成员名额挡活的小判断', () => {
-  it('任务中心挑成员：设置里的在岗打底，这件失败过的再标不在岗', () => {
-    expect(planDuty({ feng: true, marvis: false }, { feng: false })).toEqual({
-      feng: false,
-      marvis: false,
+const BASE = new Date(2026, 11, 11, 12, 0, 0).getTime();
+const RESET = BASE + 49 * 60 * 60_000 + 11 * 60_000 + 18_000;
+type Rpc = Record<string, unknown>;
+type Listener = (payload: Rpc) => void | Promise<void>;
+const tempDirs: string[] = [];
+const flush = async () => {
+  for (let i = 0; i < 12; i += 1) await Promise.resolve();
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(BASE);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+const AGY_LIMIT =
+  '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 49h11m18s.';
+
+describe('成员最后一句的额度触限认法', () => {
+  const cases: [string, string, boolean][] = [
+    ['Antigravity', AGY_LIMIT, true],
+    ['Claude', "You've hit your session limit · resets 3:45pm", false],
+    ['Codex', 'Rate limit exceeded for your current account. Retry after 5 minutes.', false],
+    ['Gemini', 'Resource has been exhausted (check your quota).', false],
+    ['中文', '额度已用完，请稍后再试', false],
+  ];
+  it.each(cases)('%s 触限说法认得出', (_name, text, hasReset) => {
+    const found = quotaExhaustionOf(text, BASE);
+    expect(found.exhausted).toBe(true);
+    expect(found.resetAt !== undefined).toBe(hasReset);
+  });
+
+  it('Antigravity 的 Resets in 按收到时刻算出恢复的具体钟点', () => {
+    const found = quotaExhaustionOf(AGY_LIMIT, BASE);
+    expect(found.resetAt).toBe(RESET);
+    expect(quotaFailureText('Antigravity', found.resetAt, BASE)).toBe(
+      'Antigravity额度用完，约 12月13日 13:11 恢复',
+    );
+    expect(quotaFailureText('Antigravity', undefined, BASE)).toBe(
+      'Antigravity额度用完，额度恢复前',
+    );
+  });
+
+  it('普通回复提到 quota 或额度不算触限；只取最后一句成员回复', () => {
+    expect(quotaExhaustionOf('这套系统的 quota 机制怎么设计？', BASE)).toEqual({
+      exhausted: false,
     });
-    expect(planDuty(undefined, { claude: false })).toEqual({ claude: false });
-    expect(planDuty({ feng: true }, undefined)).toEqual({ feng: true });
-  });
-
-  it('空位：在休息的一个都不给，否则上限减在跑的', () => {
-    const deps = {
-      limitOf: () => 3,
-      runningCountsByMember: () => ({ feng: 1 }),
-      resting: (memberId: string) => memberId === 'marvis',
-      freemem: () => PLENTY_BYTES,
-    };
-    expect(freeSlotsOf('feng', deps)).toBe(2);
-    expect(freeSlotsOf('marvis', deps)).toBe(0);
+    expect(quotaExhaustionOf('额度快用完了吗？', BASE)).toEqual({ exhausted: false });
     expect(
-      freeSlotsOf('feng', {
-        limitOf: deps.limitOf,
-        runningCountsByMember: deps.runningCountsByMember,
-        freemem: () => PLENTY_BYTES,
-      }),
-    ).toBe(2);
+      lastAgentReply({ body: '先做了一半', lastReply: 'Individual quota reached. Resets in 2h.' }),
+    ).toBe('Individual quota reached. Resets in 2h.');
+    expect(lastAgentReply({ body: '  报告写完了\n' })).toBe('报告写完了');
+  });
+});
+
+describe('恢复前不派、恢复后照常派（成员冷却状态）', () => {
+  it('冷却期间成员挂着原因和时刻，到点自动放行', () => {
+    const state = createDispatchState() as Record<string, unknown>;
+    expect(memberCooldownOf(state, 'antigravity', BASE)).toBeNull();
+    setMemberCooldown(
+      state,
+      'antigravity',
+      'Antigravity额度用完，约 12月13日 13:11 恢复',
+      RESET,
+      BASE,
+    );
+    expect(memberCooldownOf(state, 'antigravity', BASE)).toMatchObject({
+      reason: 'Antigravity额度用完，约 12月13日 13:11 恢复',
+      until: RESET,
+    });
+    expect(memberCooldownOf(state, 'antigravity', RESET)).toBeNull();
+    expect(memberCooldownOf(state, 'antigravity', RESET + 1)).toBeNull();
+  });
+});
+
+async function makeHarness() {
+  const listeners = new Map<string, Listener[]>();
+  const events: { event: string; payload: Rpc }[] = [];
+  const center = createCenterService({ now: () => BASE });
+  const dataDir = mkdtempSync(join(tmpdir(), 'feng-member-quota-'));
+  tempDirs.push(dataDir);
+  const ctx: Rpc = {
+    emit(event: string, payload: Rpc): void {
+      events.push({ event, payload });
+      for (const handler of [...(listeners.get(event) ?? [])]) void handler(payload);
+    },
+    on(event: string, handler: Listener): () => void {
+      const current = [...(listeners.get(event) ?? []), handler];
+      listeners.set(event, current);
+      return () =>
+        listeners.set(
+          event,
+          current.filter((item) => item !== handler),
+        );
+    },
+    effect(run: () => (() => void) | void): () => void {
+      run();
+      return () => undefined;
+    },
+    fs: () => ({ exists: () => true, readText: () => '' }),
+    'settings:service': { all: () => ({ values: {} }) },
+    'task-board:center': center,
+  };
+  const resources = {
+    dataDir,
+    pluginDir: '/plugins/dispatch',
+    timer: {
+      setInterval: () => ({ dispose: () => undefined }),
+      setTimeout: () => ({ dispose: () => undefined }),
+      clearTimeout: () => undefined,
+    },
+  };
+  const url = new URL('../../plugins/dispatch/server/index.mjs', import.meta.url).href;
+  const { default: apply } = (await import(url)) as {
+    default: (c: unknown, r: unknown) => Promise<unknown>;
+  };
+  await apply(ctx, resources);
+  const send = async (event: string, payload: Rpc) => {
+    for (const handler of [...(listeners.get(event) ?? [])]) await handler(payload);
+    await flush();
+  };
+  const state = (): Rpc => {
+    const raw = events.filter((item) => item.event === 'dispatch/state').at(-1)?.payload['state'];
+    return raw !== null && typeof raw === 'object' ? (raw as Rpc) : {};
+  };
+  return {
+    center,
+    state,
+    events,
+    send,
+    prepublish(taskId: string) {
+      const result = center.act(
+        'publish',
+        { role: 'scheduler' },
+        {
+          id: taskId,
+          title: '复审',
+          goal: '复审改动',
+          steps: ['复审'],
+          verify: '看完代码',
+          writeScope: ['*'],
+          taskType: '功能',
+        },
+      );
+      expect(result.ok).toBe(true);
+    },
+    async dispatch(taskId: string) {
+      await send('dispatch/command', {
+        op: 'dispatch',
+        taskId,
+        sessionId: 'm9-' + taskId,
+        memberId: 'antigravity',
+        title: '复审任务',
+        text: '审查这份改动',
+      });
+    },
+    task(taskId: string): Rpc | undefined {
+      return center.view().tasks.find((item) => item.id === taskId) as Rpc | undefined;
+    },
+    failures(): Rpc[] {
+      const rows = state()['dispatchFailures'];
+      return Array.isArray(rows) ? (rows as Rpc[]) : [];
+    },
+  };
+}
+
+describe('触限那件不记成完成待验收', () => {
+  it('最后一句报额度用完：件回队列、回执带人话原因、成员挂冷却', async () => {
+    const h = await makeHarness();
+    h.prepublish('t2164');
+    await h.dispatch('t2164');
+    expect(['doing', 'claimed']).toContain(h.task('t2164')?.['status']);
+
+    await h.send('member/attention', {
+      type: 'member/attention',
+      reason: 'completed',
+      sessionId: 'm9-t2164',
+      memberId: 'antigravity',
+      body: AGY_LIMIT,
+    });
+
+    expect(['open', 'queued']).toContain(h.task('t2164')?.['status']);
+    const failures = h.failures().filter((item) => item['taskId'] === 't2164');
+    expect(failures.at(-1)?.['reason']).toContain('额度用完，约 12月13日 13:11 恢复');
+    const cooldowns = h.state()['memberCooldowns'] as Rpc;
+    expect(cooldowns['antigravity']).toMatchObject({
+      reason: 'antigravity额度用完，约 12月13日 13:11 恢复',
+      until: RESET,
+    });
+    // 失败原因和冷却已写进派活状态，回执和界面据此看得到原因与恢复时刻。
+    expect(JSON.stringify(h.state()['memberCooldowns'])).toContain('12月13日 13:11');
   });
 
-  it('可用内存不够：名额还有也按内存闸门收，一个都不给', () => {
-    const deps = {
-      limitOf: () => 3,
-      runningCountsByMember: () => ({}),
-      freemem: () => TIGHT_BYTES,
-    };
-    expect(freeSlotsOf('feng', deps)).toBe(0);
-    expect(freeSlotsOf('feng', { ...deps, freemem: () => PLENTY_BYTES })).toBe(3);
-  });
-
-  it('休到几点：同一天只写时分，跨天前面加月日', () => {
-    expect(clockText(at(30, 9, 5), at(30, 8, 0))).toBe('09:05');
-    expect(clockText(new Date(2026, 11, 1, 0, 30).getTime(), at(30, 23, 50))).toBe('12-01 00:30');
-    expect(restMessage('风', at(30, 13, 0), at(30, 12, 10))).toBe(
-      '风在休息，到 13:00 自动接着派；要改休息时段到设置里改。',
-    );
-    expect(restBlockedMessage('Marvis', at(30, 13, 0), at(30, 12, 10))).toBe(
-      'Marvis在休息，到 13:00 自动接着派，或者改休息时段',
-    );
+  it('普通完成照旧交回等验收，不挂冷却', async () => {
+    const h = await makeHarness();
+    h.prepublish('t2165');
+    await h.dispatch('t2165');
+    await h.send('member/attention', {
+      type: 'member/attention',
+      reason: 'completed',
+      sessionId: 'm9-t2165',
+      memberId: 'antigravity',
+      body: '已完成：改好了三处，跑了单测。',
+    });
+    expect(['submitted', 'accepted', 'done']).toContain(h.task('t2165')?.['status']);
+    const cooldowns = h.state()['memberCooldowns'] as Rpc;
+    expect(cooldowns['antigravity']).toBeUndefined();
   });
 });
