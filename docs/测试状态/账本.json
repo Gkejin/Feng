@@ -519,11 +519,11 @@
       "commit": "48bfa8f078d9"
     },
     "tests/e2e/s04-session-cleanup.spec.ts": {
-      "result": "没过",
+      "result": "过",
       "ownFingerprint": "58e6f85351118352",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T04:53:25.048Z",
-      "commit": "e0227fb90c5b"
+      "coreFingerprint": "fedfcf1c78e32b67",
+      "at": "2026-12-11T06:35:03.430Z",
+      "commit": "c763ebdf1391"
     },
     "tests/e2e/s29b3-restore-notice-shots.spec.ts": {
       "result": "过",
@@ -778,11 +778,11 @@
       "commit": "e0227fb90c5b"
     },
     "tests/e2e/knowledge-ask.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "c40f04e165bf5104",
-      "coreFingerprint": "fd60c75696228180",
-      "at": "2026-12-11T05:17:35.584Z",
-      "commit": "8bc43e8b1d50"
+      "result": "过",
+      "ownFingerprint": "f8fb5c9fc6c67cea",
+      "coreFingerprint": "fedfcf1c78e32b67",
+      "at": "2026-12-11T06:57:29.560Z",
+      "commit": "3536f84a827e"
     },
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
