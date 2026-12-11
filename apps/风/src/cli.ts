@@ -413,6 +413,24 @@ function centerResultOf(reply: unknown, requestId: string): TaskCommandResult {
   return { ok: false, error: '任务中心没回这件的结果' };
 }
 
+/**
+ * 备副本命令的回执里有没有副本路径：新链路是派活插件发在 dispatch/state 的 workspacePrepared，
+ * 直写桥把回执放在 task-board/state.center（形状同 centerResultOf），两处都认。
+ */
+function workspacePathOf(reply: unknown, requestId: string): string | undefined {
+  const states = isRecord(reply) ? reply['states'] : undefined;
+  const dispatchState = isRecord(states) ? states['dispatch/state'] : undefined;
+  const state = isRecord(dispatchState) ? dispatchState['state'] : undefined;
+  const prepared = isRecord(state) ? state['workspacePrepared'] : undefined;
+  if (isRecord(prepared) && prepared['requestId'] === requestId) {
+    const path = prepared['path'];
+    if (typeof path === 'string' && path !== '') return path;
+  }
+  const result = centerResultOf(reply, requestId);
+  if (result.ok && result.path !== undefined) return result.path;
+  return undefined;
+}
+
 /** 报平安间隔：照方案每 30 秒一次，跟模型轮次、工具执行都无关。 */
 const HEARTBEAT_INTERVAL_MS = 30_000;
 /** 连续发不出去时的退避：按第几次失败取 30/60/120 秒，成功一次就回到常态 30 秒。 */
@@ -420,6 +438,9 @@ const HEARTBEAT_BACKOFF_MS = [30_000, 60_000, 120_000] as const;
 /** 开工那条命令任务库忙着没办成时重发几次、每次隔多久：写盘撞一下不该让这一轮白开。 */
 const START_ATTEMPTS = 3;
 const START_RETRY_MS = 400;
+/** 备工作副本是异步的：回执没到就按同一请求号重发几次，副本建好后再发就能读到回执。 */
+const WORKSPACE_PREPARE_ATTEMPTS = 8;
+const WORKSPACE_PREPARE_RETRY_MS = 500;
 /** 收尾命令（交回、报卡住、放回）没回话或任务库忙时，第几次重发前等多久；用完还不成就照旧落到「会话中断」。 */
 /** 模型额度用完、连不上模型、限流等满次数时写进卡住原因的话：类别加原始报错前 300 字。 */
 export function modelGiveUpReason(
@@ -1366,6 +1387,53 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const result = centerResultOf(reply, requestId);
     log(JSON.stringify({ type: 'task_board', action, ok: result.ok, error: result.error }));
     return result;
+  };
+
+  /**
+   * 自领改码件备工作副本：走派活插件的管道命令（任务中心动作表里没有 prepareWorkspace，
+   * 真正建副本的在派活接线）。只给 scheduler 发、只认这个请求号的回执；副本是异步建的，
+   * 回执没到就按原请求号重发几次（派活那头幂等，副本建好再调直接复用原路径）。
+   */
+  const sendWorkspaceCommand = async (): Promise<string | undefined> => {
+    if (taskBridge === undefined || taskId === undefined) return undefined;
+    const requestId = randomUUID();
+    const command = {
+      pluginId: 'dispatch',
+      event: 'dispatch/command',
+      payload: {
+        op: 'prepareWorkspace',
+        // action 给测试里的假桥认领同一条命令；派活服务端按 op 分派。
+        action: 'prepareWorkspace',
+        actor: { role: 'scheduler', memberId: taskWho },
+        input: { taskId },
+        requestId,
+      },
+    };
+    for (let attempt = 0; attempt < WORKSPACE_PREPARE_ATTEMPTS; attempt += 1) {
+      let reply: unknown;
+      try {
+        reply = await taskBridge.sendCommand(command);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        log(
+          JSON.stringify({
+            type: 'task_board',
+            action: 'prepareWorkspace',
+            ok: false,
+            error: message,
+          }),
+        );
+        return undefined;
+      }
+      const path = workspacePathOf(reply, requestId);
+      if (path !== undefined) return path;
+      if (attempt === WORKSPACE_PREPARE_ATTEMPTS - 1) break;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, WORKSPACE_PREPARE_RETRY_MS);
+        timer.unref?.();
+      });
+    }
+    return undefined;
   };
 
   /**
@@ -2546,8 +2614,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
                     ? prepared.cwd
                     : undefined;
             } else {
-              const prepared = await sendTaskCommand('prepareWorkspace', 'scheduler', {});
-              preparedPath = prepared.path;
+              preparedPath = await sendWorkspaceCommand();
             }
           } catch (error) {
             log(

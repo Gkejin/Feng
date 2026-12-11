@@ -48,4 +48,19 @@ export function wireCenterDispatcher(deps: Record<string, unknown>): ReturnType<
 > & {
   /** 已报在跑的会话号快照；会话收口后不再含它。 */
   reportedSessionIds(): Set<string>;
+  /** 为命令行自领的件建工作副本并登记，回副本路径；内置派活也走同一实现。 */
+  prepareWorkspace(
+    taskId: string,
+    memberId?: string,
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    built?: boolean;
+    existing?: boolean;
+    path?: string;
+    cwd?: string;
+    worktreePath?: string;
+    baseCommit?: string;
+    targetBranch?: string;
+  }>;
 };

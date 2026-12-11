@@ -1137,7 +1137,50 @@ export function createRunCommands(shared) {
     const record = isRecord(payload) ? payload : {};
     const op = str(record['op']);
 
-    if (op === 'state' || op === 'summary') {
+    if (op === 'prepareWorkspace') {
+      // 命令行自领改码件走这条：任务中心动作表里没有 prepareWorkspace，真正建副本的在派活接线。
+      // 只认 scheduler，且只给「自己领着的那件」建（claim.bySelf 且领取人就是发命令的人）。
+      const actor = isRecord(record['actor']) ? record['actor'] : {};
+      const requestId = str(record['requestId']);
+      const actorId = str(actor['memberId']);
+      const taskId = str(isRecord(record['input']) ? record['input']['taskId'] : '');
+      const reject = (error) => {
+        shared.stateEmit.emitState({ workspacePrepared: { requestId, ok: false, error } });
+        return { ok: false, error };
+      };
+      if (str(actor['role']) !== 'scheduler' || actorId === '' || taskId === '') {
+        return reject('只有调度能为自己的件备工作副本');
+      }
+      const center = typeof shared.centerOf === 'function' ? shared.centerOf() : null;
+      const view = typeof center?.view === 'function' ? center.view() : null;
+      const task = (Array.isArray(view?.tasks) ? view.tasks : []).find(
+        (item) => item?.id === taskId,
+      );
+      if (!isRecord(task) || task.claim?.bySelf !== true || str(task.claim?.memberId) !== actorId) {
+        return reject('这件不是你领着的，不能替别人备副本');
+      }
+      void Promise.resolve(shared.centerDispatcher?.prepareWorkspace?.(taskId, actorId))
+        .then((prepared) => {
+          const path =
+            typeof prepared?.path === 'string' && prepared.path !== ''
+              ? prepared.path
+              : typeof prepared?.cwd === 'string' && prepared.cwd !== ''
+                ? prepared.cwd
+                : '';
+          shared.stateEmit.emitState({
+            workspacePrepared:
+              path === ''
+                ? { requestId, ok: false, error: prepared?.error ?? '没拿到工作副本' }
+                : { requestId, ok: true, path },
+          });
+        })
+        .catch((error) => {
+          shared.stateEmit.emitState({
+            workspacePrepared: { requestId, ok: false, error: String(error) },
+          });
+        });
+      return { ok: true };
+    } else if (op === 'state' || op === 'summary') {
       // 只读快照；带 taskId 时顺手问一次任务清单，供 MCP query_task 走同一条壳侧白名单。
       if (typeof record['taskId'] === 'string' && record['taskId'] !== '') {
         shared.emitTaskBoard('state', { taskId: record['taskId'] });

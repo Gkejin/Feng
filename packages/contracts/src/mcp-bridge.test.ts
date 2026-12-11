@@ -56,4 +56,31 @@ describe('任务中心管道白名单：自领改码件备副本这条路', () =
     expect(heartbeat.ok).toBe(false);
     if (!heartbeat.ok) expect(heartbeat.reason).toBe('role-action-not-allowed');
   });
+
+  it('备副本走派活管道：scheduler 带任务编号放行，漏编号或换角色都拒', () => {
+    const command = {
+      type: 'plugin:event',
+      pluginId: 'dispatch',
+      event: 'dispatch/command',
+      payload: {
+        op: 'prepareWorkspace',
+        actor: { role: 'scheduler', memberId: 'feng' },
+        input: { taskId: 't12' } as Record<string, string>,
+      },
+    };
+    expect(explainTaskMcpCommand(command)).toEqual({ ok: true });
+    expect(isTaskMcpCommand(command)).toBe(true);
+    const noTask = structuredClone(command);
+    noTask.payload.input = {};
+    const badRole = structuredClone(command);
+    badRole.payload.actor = { role: 'dispatcher', memberId: 'feng' };
+    for (const [value, reason] of [
+      [noTask, 'bad-action'],
+      [badRole, 'bad-actor'],
+    ] as const) {
+      const check = explainTaskMcpCommand(value);
+      expect(check.ok).toBe(false);
+      if (!check.ok) expect(check.reason).toBe(reason);
+    }
+  });
 });

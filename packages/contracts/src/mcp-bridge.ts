@@ -134,11 +134,33 @@ export function explainTaskMcpCommand(value: unknown): TaskMcpCommandCheck {
   }
 
   if (pluginId === 'dispatch' && event === 'dispatch/command') {
-    if (body['op'] !== 'dispatch') {
+    if (body['op'] !== 'dispatch' && body['op'] !== 'prepareWorkspace') {
       return rejectCommand(
         'bad-op',
-        '派活命令的 op 要写成 dispatch，收到的是 ' + JSON.stringify(body['op']),
+        '派活命令的 op 要写成 dispatch 或 prepareWorkspace，收到的是 ' + JSON.stringify(body['op']),
       );
+    }
+    if (body['op'] === 'prepareWorkspace') {
+      // 备副本只认调度身份，且要带任务编号；服务端再核「是不是自己领着的那件」。
+      const actor = body['actor'];
+      if (
+        typeof actor !== 'object' ||
+        actor === null ||
+        Array.isArray(actor) ||
+        (actor as Record<string, unknown>)['role'] !== 'scheduler'
+      ) {
+        return rejectCommand('bad-actor', '备工作副本只认 scheduler 角色');
+      }
+      const input = body['input'];
+      if (
+        typeof input !== 'object' ||
+        input === null ||
+        Array.isArray(input) ||
+        typeof (input as Record<string, unknown>)['taskId'] !== 'string' ||
+        (input as Record<string, unknown>)['taskId'] === ''
+      ) {
+        return rejectCommand('bad-action', '备工作副本要带任务编号 taskId');
+      }
     }
     return { ok: true };
   }
