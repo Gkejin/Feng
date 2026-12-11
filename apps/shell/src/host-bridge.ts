@@ -186,6 +186,8 @@ async function modelServiceOf(
  * 模型服务密钥代办：三个 op 都只收设置里那项服务的编号，地址、类型、密钥编号由外壳自己查。
  * status/clear 只回状态掩码，test 在本体内存里取明文发一次请求，只把 { ok, models, reason }
  * 回给插件；插件多给的 model 名只当请求参数（回空列表时照它回一个）。
+ * 密钥编号为 0 的免密服务（本机或局域网）密钥库里没有这一项，三个 op 都不去取、不去清：
+ * status 回未配置，clear 直接算清好了，test 不带鉴权头直接取模型列表。
  * 明文绝不放进回包、也不进日志。
  */
 async function runModelServicesSecret(
@@ -198,31 +200,39 @@ async function runModelServicesSecret(
   }
   const service = await modelServiceOf(args, deps);
   const secretRef = service.secretRef;
+  // 0 是免密服务：不占密钥编号，密钥库里根本没有这一项，取不到会误报「还没存密钥」。
+  const noKey = secretRef === 0;
   if (op === 'status') {
+    if (noKey) return { state: 'unconfigured', maskedTail: null };
     const status = await deps.secretStatus({ secretRef });
     return { state: status.state, maskedTail: status.maskedTail };
   }
   if (op === 'clear') {
-    await deps.secretClear({ secretRef });
+    if (!noKey) await deps.secretClear({ secretRef });
     return { cleared: true };
   }
   if (op === 'test') {
     // 插件给的模型名只当请求参数用：不拿它改地址，也不拿它当密钥编号。
     const rawModel = args['model'];
     const model = typeof rawModel === 'string' ? rawModel.trim() : '';
-    const revealed = await deps.secretReveal({ secretRef });
-    if (!revealed.ok) {
-      return {
-        ok: false,
-        reason:
-          revealed.state === 'unconfigured'
-            ? '还没存这个服务的密钥，先存好密钥再测'
-            : '密钥解不开：可能换过系统或口令，重新存一次密钥再测',
-      };
+    // 免密服务没有密钥可取：空密钥，请求里也就不带鉴权头。
+    let apiKey = '';
+    if (!noKey) {
+      const revealed = await deps.secretReveal({ secretRef });
+      if (!revealed.ok) {
+        return {
+          ok: false,
+          reason:
+            revealed.state === 'unconfigured'
+              ? '还没存这个服务的密钥，先存好密钥再测'
+              : '密钥解不开：可能换过系统或口令，重新存一次密钥再测',
+        };
+      }
+      apiKey = revealed.plaintext;
     }
     // 明文只在这一行传给复用做测服务的纯函数，只发一次模型列表请求，不回插件。
     const result = await testModelService(
-      { type: service.type, baseUrl: service.baseUrl, apiKey: revealed.plaintext },
+      { type: service.type, baseUrl: service.baseUrl, apiKey },
       deps.fetch,
     );
     if (result.ok && result.models.length === 0 && model !== '') {

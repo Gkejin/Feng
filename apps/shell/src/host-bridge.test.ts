@@ -35,6 +35,25 @@ function deps(overrides: Partial<HostBridgeDeps> = {}) {
       secretRef: 2,
       enabled: true,
     },
+    // 本机或局域网的免密服务：密钥编号 0，密钥库里没有这一项。
+    'svc-local': {
+      id: 'svc-local',
+      name: '本机 Ollama',
+      type: 'openai-compatible',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      models: [],
+      secretRef: 0,
+      enabled: true,
+    },
+    'svc-local-claude': {
+      id: 'svc-local-claude',
+      name: '局域网 Anthropic 兼容',
+      type: 'anthropic',
+      baseUrl: 'http://192.168.1.9:8080',
+      models: [],
+      secretRef: 0,
+      enabled: true,
+    },
   };
   const modelService = vi.fn((serviceId: string) =>
     Promise.resolve(serviceRows[serviceId] ?? null),
@@ -294,9 +313,10 @@ describe('本体替插件代办', () => {
   });
 
   it('模型服务 test：没密钥或解不开回人话原因，不回显密钥', async () => {
-    const none = deps({
-      secretReveal: () => Promise.resolve({ ok: false as const, state: 'unconfigured' as const }),
-    });
+    const reveal = vi.fn(() =>
+      Promise.resolve({ ok: false as const, state: 'unconfigured' as const }),
+    );
+    const none = deps({ secretReveal: reveal });
     await handleHostRequest(
       request('modelServicesSecret', { op: 'test', serviceId: 'svc-a' }),
       none.base,
@@ -305,8 +325,66 @@ describe('本体替插件代办', () => {
       ok: false,
       reason: '还没存这个服务的密钥，先存好密钥再测',
     });
+    expect(reveal).toHaveBeenCalledWith({ secretRef: 2 });
     expect(JSON.stringify(none.replies[0])).not.toContain('sk-明文密钥-abc123');
     expect(none.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('模型服务 test：免密服务不取密钥、请求不带鉴权头，直接取回模型列表', async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const localFetch = ((url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        text: () => Promise.resolve(JSON.stringify({ data: [{ id: 'llama3' }, { id: 'qwen3' }] })),
+      });
+    }) as unknown as typeof fetch;
+    const d = deps({ fetch: localFetch });
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-local' }),
+      d.base,
+    );
+    // 密钥库里没有编号 0 这一项，压根不去取，否则会误报「还没存密钥」。
+    expect(d.secretReveal).not.toHaveBeenCalled();
+    expect(d.modelService).toHaveBeenCalledWith('svc-local');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('http://127.0.0.1:11434/v1/models');
+    expect(calls[0]?.init.headers).toEqual({});
+    expect(d.replies[0]?.payload['result']).toEqual({
+      ok: true,
+      models: ['llama3', 'qwen3'],
+    });
+
+    // Anthropic 类型的免密服务同样不带 x-api-key，只留版本头。
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'test', serviceId: 'svc-local-claude' }),
+      d.base,
+    );
+    expect(d.secretReveal).not.toHaveBeenCalled();
+    expect(calls[1]?.url).toBe('http://192.168.1.9:8080/v1/models?limit=100');
+    expect(calls[1]?.init.headers).toEqual({ 'anthropic-version': '2023-06-01' });
+    expect(d.replies[1]?.payload['result']).toEqual({
+      ok: true,
+      models: ['llama3', 'qwen3'],
+    });
+  });
+
+  it('模型服务 status/clear：免密服务不碰密钥库，也不会去清编号 0', async () => {
+    const d = deps();
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'status', serviceId: 'svc-local' }),
+      d.base,
+    );
+    expect(d.secretStatus).not.toHaveBeenCalled();
+    expect(d.replies[0]?.payload['result']).toEqual({ state: 'unconfigured', maskedTail: null });
+
+    await handleHostRequest(
+      request('modelServicesSecret', { op: 'clear', serviceId: 'svc-local' }),
+      d.base,
+    );
+    expect(d.secretClear).not.toHaveBeenCalled();
+    expect(d.replies[1]?.payload['result']).toEqual({ cleared: true });
   });
 
   it('没有这项模型服务、没给编号、op 不认识都回错误，不碰密钥', async () => {
