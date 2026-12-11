@@ -395,7 +395,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `handleModelSecretCommand(payload, deps)` | 函数 | 100 | 设密钥：明文只进外壳密钥库，回给界面的只有状态与掩码。 |
 | `FengModelLaunchSyncDeps` | 接口 | 125 | 把启动配置推给基座要用的外部能力，全部可注入。 |
 | `FengModelLaunchSyncOutcome` | 类型 | 135 | set：推上去了；cleared：没选或密钥用不了，已清掉，风走默认；failed：基座没收下。 |
-| `syncFengModelLaunch(deps)` | 函数 | 179 | 把风的模型启动配置推给基座（只放内存），风这个成员、当管家两位各推一份；算不出来就清掉，走默认。回风这个成员那一位的结果，管家那一位没推上也算 failed。失败只回类别，密钥不进返回值、日志和错误。 |
+| `syncFengModelLaunch(deps)` | 函数 | 184 | 把风的模型启动配置推给基座（只放内存），风这个成员、当管家两位各推一份；算不出来就清掉，走默认。回风这个成员那一位的结果，管家那一位没推上也算 failed。失败只回类别，密钥不进返回值、日志和错误。 |
 
 ### `src/model-services-ipc-forward.ts`
 

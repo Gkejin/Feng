@@ -653,8 +653,8 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `BUTLER_GROUP_ID` | 常量 | 337 | 管家群的编号：首次打开时建，管家群里的风按管家那一位起。 |
 | `FENG_MODEL_ENV` | 常量 | 340 | 风的进程认的环境变量名，和 apps/风 里读的一一对应。 |
 | `fengModelLaunchOf(service, model, apiKey)` | 函数 | 347 |  |
-| `parseFengModelLaunch(value)` | 函数 | 361 | 推过来的配置先过一遍：四项都得是非空文字、接口只认两种，不合格当没选。 |
-| `fengModelEnv(launch)` | 函数 | 373 | 启动风的进程时并进去的环境变量；没选就是空对象，风照旧读自己的设置。 |
+| `parseFengModelLaunch(value)` | 函数 | 361 | 推过来的配置先过一遍：接口只认两种、地址模型非空；密钥给了必须是文字，空串是免密启动。 |
+| `fengModelEnv(launch)` | 函数 | 375 | 启动风的进程时并进去的环境变量；没选就是空对象，风照旧读自己的设置。 |
 
 ### `src/plugin-event-owners.ts`
 
