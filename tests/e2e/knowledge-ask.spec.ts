@@ -360,6 +360,26 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     );
     await closeKnowledge(page);
     panel = await openAsk(page);
+    // 提问框和「找原文」排一行：输入框占满左边，高度和按钮相当（不被对话框的竖排表单拉成一块）。
+    const questionBox = panel.getByRole('textbox', { name: '在资料库里提问' });
+    const findButton = panel.getByRole('button', { name: '找原文' });
+    for (const width of [1024, 1440]) {
+      await setWindowWidth(electronApp, width);
+      await questionBox.scrollIntoViewIfNeeded();
+      const box = await questionBox.boundingBox();
+      const button = await findButton.boundingBox();
+      const form = await questionBox.evaluate(
+        (node) => node.parentElement?.getBoundingClientRect().width ?? 0,
+      );
+      expect(box, '提问框没画出来').not.toBeNull();
+      expect(
+        Math.abs((box?.y ?? 0) - (button?.y ?? 0)),
+        `${width} 宽时提问框和找原文不在一行`,
+      ).toBeLessThan(8);
+      expect(box?.height ?? 0, `${width} 宽时提问框被拉高了`).toBeLessThan(60);
+      expect(box?.width ?? 0, `${width} 宽时提问框缩在一角`).toBeGreaterThan(form / 2);
+      await page.screenshot({ path: test.info().outputPath(`问答页顶部-${width}.png`) });
+    }
     await setWindowWidth(electronApp, 1024);
     const answerButton = panel.getByRole('button', { name: '直接回答', exact: true });
     await expect(answerButton).toBeEnabled();
@@ -367,11 +387,18 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     await answerButton.click();
     const answerBox = panel.getByTestId('knowledge-answer');
     await expect(answerBox).toContainText('番茄先催芽再育苗');
+    // 按钮在底下、回答在上面：答到了滚过去、焦点落在回答上。
+    await expect(answerBox).toBeFocused();
+    await expect(answerBox).toBeInViewport();
     // 回答在结果上方。
     const answerTop = (await answerBox.boundingBox())?.y ?? Infinity;
     const headTop = (await head.boundingBox())?.y ?? -Infinity;
     expect(answerTop).toBeLessThan(headTop);
     await page.screenshot({ path: test.info().outputPath('直接回答-答好-1024.png') });
+    await setWindowWidth(electronApp, 1440);
+    await answerBox.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('直接回答-答好-1440.png') });
+    await setWindowWidth(electronApp, 1024);
     // 点【1】跳到送去的第 1 段（没标不用这段，就是列表第 1 段），焦点落在那里。
     await answerBox.getByRole('button', { name: '跳到第 1 段原文' }).click();
     await expect(rows.first()).toBeFocused();
@@ -380,7 +407,10 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     // 出错：只报原因，原文和上一次回答都在。
     fake.chatMode = 'error';
     await answerButton.click();
-    await expect(panel.getByRole('status').filter({ hasText: '没能直接回答' })).toBeVisible();
+    const failedNote = panel.getByRole('status').filter({ hasText: '没能直接回答' });
+    await expect(failedNote).toBeVisible();
+    await expect(failedNote).toBeFocused();
+    await expect(failedNote).toBeInViewport();
     await expect(rows).toHaveCount(5);
     await expect(answerBox).toContainText('番茄先催芽再育苗');
     await page.screenshot({ path: test.info().outputPath('直接回答-出错-1024.png') });

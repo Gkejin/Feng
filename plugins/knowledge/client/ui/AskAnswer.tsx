@@ -70,17 +70,26 @@ export const ANSWER_NEEDS_MODEL = '要先在设置里选好「资料库主力模
 
 /** 答案那块：小标题、正文（引用能点）、一行说明这是按哪几段答的。 */
 export function AskAnswer({
+  id,
   answer,
   count,
   onJump,
 }: {
+  /** 答到了要把焦点挪过来：外面按这个 id 找到它。 */
+  readonly id: string;
   readonly answer: string;
   readonly count: number;
   /** 点了【n】：跳到送去的第 n 段。 */
   readonly onJump: (index: number) => void;
 }) {
   return (
-    <section className="knowledge-answer" aria-label="直接回答" data-testid="knowledge-answer">
+    <section
+      id={id}
+      tabIndex={-1}
+      className="knowledge-answer"
+      aria-label="直接回答"
+      data-testid="knowledge-answer"
+    >
       <h3 className="knowledge-answer-title">直接回答</h3>
       <p className="knowledge-answer-text">
         {answerPieces(answer, count).map((piece, index) =>

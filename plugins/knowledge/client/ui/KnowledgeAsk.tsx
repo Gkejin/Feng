@@ -284,7 +284,24 @@ export function KnowledgeAsk({
     readonly text: string;
   } | null>(null);
   // 正在答的那一次的编号；点「取消」或结果换了就不再等，晚回的丢掉。
+  // 每段的两个按钮同名，读屏说明指向那段的出处；回答块、提示行的 id 也从它派生。
+  const passageId = useId();
   const answering = useRef(0);
+  // 答到了或没答成：按钮在底下、回答在上面，滚到看得见的地方并把焦点挪过去。seq 每次加一，同一处也再挪一次。
+  const [revealAt, setRevealAt] = useState<{
+    readonly target: 'answer' | 'message';
+    readonly seq: number;
+  } | null>(null);
+  useEffect(() => {
+    if (revealAt === null) return;
+    const node = document.getElementById(
+      revealAt.target === 'answer' ? `${passageId}-answer` : `${passageId}-message`,
+    );
+    node?.scrollIntoView({ block: 'nearest' });
+    node?.focus();
+  }, [revealAt, passageId]);
+  const reveal = (target: 'answer' | 'message'): void =>
+    setRevealAt((current) => ({ target, seq: (current?.seq ?? 0) + 1 }));
   const [answerBusy, setAnswerBusy] = useState(false);
   const shownAnswer = answer !== null && answer.ask === last ? answer : null;
   // 结果换了（重新问、再多找、清空、换文件夹）：正在答的那次不再等。
@@ -294,8 +311,6 @@ export function KnowledgeAsk({
   }, [last]);
   const canAnswer = canExit && chatOn !== false;
   const [message, setMessage] = useState('');
-  // 每段的两个按钮同名，读屏说明指向那段的出处。
-  const passageId = useId();
   const noFolder = directory === '';
   // 换了资料文件夹：旧结果已由外面清掉；框里有问题就按新文件夹重找一次。问句和 find 取这一刻的。
   const latest = useRef<{ question: string; find: (text: string, cap: number) => Promise<void> }>({
@@ -417,9 +432,11 @@ export function KnowledgeAsk({
       if (answering.current !== ticket) return;
       if (reply.ok) {
         setAnswer({ ask: forAsk, keys: sources.map((source) => source.key), text: reply.answer });
+        reveal('answer');
       } else {
         // 没答成只报原因，已经找到的原文、上一次的回答都不动。
         setMessage(answerFailureText(reply.reason));
+        reveal('message');
       }
     } catch (error: unknown) {
       if (answering.current !== ticket) return;
@@ -431,6 +448,7 @@ export function KnowledgeAsk({
           '这次没等到回答，下面找到的原文还在，稍后再点一次「直接回答」',
         ),
       );
+      reveal('message');
     } finally {
       if (answering.current === ticket) setAnswerBusy(false);
     }
@@ -562,7 +580,12 @@ export function KnowledgeAsk({
       ) : (
         <>
           {shownAnswer === null ? null : (
-            <AskAnswer answer={shownAnswer.text} count={shownAnswer.keys.length} onJump={jumpTo} />
+            <AskAnswer
+              id={`${passageId}-answer`}
+              answer={shownAnswer.text}
+              count={shownAnswer.keys.length}
+              onJump={jumpTo}
+            />
           )}
           <p className="knowledge-hint" data-testid="knowledge-result-head">
             {resultHead(passages.length, limit)}
@@ -689,7 +712,7 @@ export function KnowledgeAsk({
         </>
       )}
       {message !== '' ? (
-        <p className="knowledge-notice" role="status">
+        <p className="knowledge-notice" role="status" id={`${passageId}-message`} tabIndex={-1}>
           {message}
           {message === MEMORY_OFF ? (
             <>

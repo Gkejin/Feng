@@ -40,6 +40,15 @@
   white-space: nowrap;
 }
 
+/*
+ * 问答页的提问框和「找原文」是一个 form：资料库开在对话框里，外壳的 .dialog form 把表单排成竖列
+ * （类加标签，比 .knowledge-actions 具体），输入框的 180px 基准就成了高度。这里再具体一层排回横行。
+ */
+.knowledge-center form.knowledge-actions {
+  flex-direction: row;
+  gap: var(--space-3);
+}
+
 .knowledge-actions .settings-control {
   flex: 1 1 180px;
   width: auto;
