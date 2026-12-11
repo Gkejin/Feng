@@ -304,8 +304,11 @@ export function submit(center, actor, input, now) {
     memberId: late === null ? task.claim.memberId : str(task.lastMemberId),
     ...(drafts.length > 0 ? { drafts } : {}),
   };
+  // 代际号：每次交回（重新标待核）都递增；异步核对回来时据此认出结果是不是这次交回的，
+  // 免得核的途中被退回又重交时旧结果套到新交回上、让没核过的提交被当成核过。
+  const checkGen = (Number.isFinite(task.commitCheck?.gen) ? task.commitCheck.gen : 0) + 1;
   // 待核提交号：服务层扫到这份标记就用基座执行器异步核，核完调 commitChecked 清掉。
-  task.commitCheck = { pending: true, hashes: pendingHashes };
+  task.commitCheck = { pending: true, hashes: pendingHashes, gen: checkGen };
   task.updatedAt = now;
   const what = summary === '' ? '交了' : `交了：${summary}`;
   return done(task, [
@@ -325,7 +328,12 @@ export function commitChecked(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   // 核的这阵子里这件可能已经被验掉或改掉了：不再动它。
-  if (task.status !== STATUS.submitted || task.commitCheck?.pending !== true) {
+  // 也可能被退回又重新交回（待核标记换成新一代）：对不上当前代际的旧结果当过期丢掉，
+  // 不改状态、不清待核，下一轮按新交回重新核。没带代际的老调用照旧处理。
+  const pending = task.commitCheck;
+  const staleGen =
+    Number.isFinite(record.gen) && Number.isFinite(pending?.gen) && record.gen !== pending.gen;
+  if (staleGen || task.status !== STATUS.submitted || pending?.pending !== true) {
     return { ok: true, error: '', events: [], changed: [] };
   }
   const raw = isRecord(record.check) ? record.check : {};

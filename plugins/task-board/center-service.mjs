@@ -666,6 +666,8 @@ export function createCenterService({
       if (picked === undefined) break;
       tried.add(picked.id);
       const pending = picked.commitCheck;
+      // 记下这次交回的代际：核完一并交给 commitChecked，对不上就当过期结果丢掉。
+      const gen = pending?.gen;
       let check;
       try {
         check = await checkCommits(
@@ -680,7 +682,7 @@ export function createCenterService({
       }
       if (disposed) break;
       const result = commit(undefined, () =>
-        commitChecked(center, { role: 'scheduler' }, { taskId: picked.id, check }, now()),
+        commitChecked(center, { role: 'scheduler' }, { taskId: picked.id, check, gen }, now()),
       );
       // 写盘没成（save 抛错或冲突重试耗尽）：回滚把待核标记留在了原处，再选就是同一件、
       // 再写还是失败——就此停下，绝不无限重选同一任务、绝不撑大结果。

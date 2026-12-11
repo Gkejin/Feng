@@ -49,7 +49,7 @@ interface ActionLike {
 interface TaskView {
   id: string;
   status: string;
-  commitCheck?: { pending: boolean; hashes: string[] } | null;
+  commitCheck?: { pending: boolean; hashes: string[]; gen?: number } | null;
   submission?: {
     commit?: string;
     branch?: string;
@@ -214,6 +214,65 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
       '提交号 a3f9c21 在仓库里不存在',
     );
     expect(taskOf(service, id).submission?.check?.reason).toContain('贴 git log -1 原文重交');
+  });
+
+  it('核的途中被退回又重新交回：旧结果不落到新交回上，下一轮按新交回重新核', async () => {
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let blocked = false;
+    const gatedExec: ExecCapability = {
+      run(command, args, options) {
+        if (!blocked) {
+          blocked = true;
+          return firstGate.then(() => realExec.run(command, args, options));
+        }
+        return realExec.run(command, args, options);
+      },
+    };
+    const service = newService(gatedExec) as unknown as ServiceLike & ActionLike;
+    const id = claimed(service);
+
+    // 第一次交回贴一个不存在的提交号，核对被 gate 卡在第一次 git 调用上。
+    const oldSubmit = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'a3f9c21',
+    });
+    expect(oldSubmit.ok).toBe(true);
+    expect(taskOf(service, id).commitCheck).toMatchObject({ pending: true, gen: 1 });
+
+    // 核的途中退回原人原会话，成员改完直接重新交回一个真提交号：待核标记换成第二代。
+    expect(taskOf(service, id).status).toBe('submitted');
+    expect(service.act('reject', scheduler, { taskId: id, reason: '核的途中退回' }).ok).toBe(true);
+    expect(taskOf(service, id).status).toBe('claimed');
+    const newSubmit = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: insideHash,
+    });
+    expect(newSubmit.ok).toBe(true);
+    expect(taskOf(service, id).commitCheck).toMatchObject({ pending: true, gen: 2 });
+    expect(taskOf(service, id).submission?.commit).toBe(insideHash);
+
+    // 放行第一次核对：旧结果（含旧 reason、旧文件清单）回来，代际对不上，不能落到新交回上。
+    releaseFirst();
+    await oldSubmit.commitCheck!;
+    const stale = taskOf(service, id);
+    expect(stale.submission?.check?.reason).not.toContain('a3f9c21');
+    expect(stale.submission?.check?.verified).not.toBe(true);
+    expect(stale.submission?.commit).toBe(insideHash);
+    expect(stale.commitCheck).toMatchObject({ pending: true, gen: 2 });
+
+    // 下一轮按新交回重新核：同一次交回的结果照旧落上，待核标记清掉。
+    const swept = service.sweep();
+    await swept.commitCheck;
+    const fresh = taskOf(service, id);
+    expect(fresh.submission?.check?.verified).toBe(true);
+    expect(fresh.submission?.check?.reason).toBe('');
+    expect(fresh.submission?.check?.files.map((file) => file.path)).toContain('src/login/a.ts');
+    expect(fresh.commitCheck?.pending).not.toBe(true);
   });
 
   it('核对没过仍留待验收：机器不自动通过，task_accept 能过、task_reject 照常退回', async () => {
