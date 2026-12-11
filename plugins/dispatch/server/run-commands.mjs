@@ -253,7 +253,11 @@ export function createRunCommands(shared) {
       return;
     }
     const taskId = str(record['taskId'], `task-${Date.now()}`);
-    const sessionId = str(record['sessionId'], `m9-${taskId}`);
+    // 会话号是谁起的：调用方显式给了就归调用方管（哪怕它写成 m9- 开头），没给才是派活自己起的
+    // m9-<任务号>、由派活管。不按会话号前缀认：两种来源都可能写成 m9- 开头（t2183）。
+    const requestedSessionId = str(record['sessionId']);
+    const selfStartedSession = requestedSessionId === '';
+    const sessionId = selfStartedSession ? `m9-${taskId}` : requestedSessionId;
     // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
     const cardFieldProblem = shared.planStart.centerCardFieldProblemOf({ taskId, sessionId });
     if (cardFieldProblem !== '') {
@@ -518,9 +522,10 @@ export function createRunCommands(shared) {
       shared.stateEmit.emitState();
       return;
     }
-    // 只登记派活自己起的 m9- 会话：调用方点名的会话（端到端里的 m12-limit-1 这类）
-    // 生命周期归调用方，中心状态离手不代表它已经结束，按它关会话会让同一成员的活误判满额（t2154）。
-    if (sessionId.startsWith('m9-')) {
+    // 只登记派活自己起的会话（调用方没给会话号）：调用方点名的会话（端到端里的 m12-limit-1 这类，
+    // 写成 m9- 开头也一样）生命周期归调用方，中心状态离手不代表它已经结束，
+    // 按它关会话会让同一成员的活误判满额（t2154、t2183）。
+    if (selfStartedSession) {
       directSessions.set(sessionId, { taskId, memberId: plannedMemberId });
     }
     logLine('info', `派活起会话：${taskId} 派给 ${plannedMemberId}（会话 ${sessionId}）`);

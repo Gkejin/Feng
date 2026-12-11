@@ -159,9 +159,9 @@ async function limitOne(h: Harness, memberId = 'antigravity'): Promise<void> {
 }
 
 async function dispatchOne(h: Harness, taskId: string, memberId = 'antigravity'): Promise<void> {
+  // 派活自己起的会话：dispatch_task 不点名会话号，由 run-commands.mjs 生成 m9-<任务号>。
   await h.dispatch({
     taskId,
-    sessionId: `m9-${taskId}`,
     memberId,
     title: `任务 ${taskId}`,
     text: `把 ${taskId} 改好`,

@@ -88,12 +88,18 @@ async function makeHarness(dataDir: string): Promise<Harness> {
   };
 }
 
-/** 和端到端一样：调用方点名的会话号就是任务号本身，不带 m9- 前缀。 */
-async function dispatchOne(h: Harness, taskId: string, memberId: string, text = ''): Promise<void> {
+/** 和端到端一样：调用方点名的会话号默认就是任务号本身，不带 m9- 前缀。 */
+async function dispatchOne(
+  h: Harness,
+  taskId: string,
+  memberId: string,
+  text = '',
+  sessionId = taskId,
+): Promise<void> {
   await h.command(DISPATCH_COMMAND, {
     op: 'dispatch',
     taskId,
-    sessionId: taskId,
+    sessionId,
     memberId,
     title: '任务 ' + taskId,
     text: text === '' ? '把 ' + taskId + ' 改好' : text,
@@ -152,5 +158,100 @@ describe('M12 调用方点名会话不被离手回收', () => {
     expect(
       h.acpOps().some((op) => op['op'] === 'prompt' && op['sessionId'] === 'm12-limit-3'),
     ).toBe(false);
+  });
+});
+
+describe('M12 会话归属按调用方有没有点名会话号认', () => {
+  it('调用方点名的 m9- 会话不登记：中心放回后不关它，名额照旧占着', async () => {
+    const h = await makeHarness('/data/m12-regression-owned-session');
+    await h.command(DISPATCH_COMMAND, {
+      op: 'memberQuota',
+      quota: { members: { claude: { limit: 1, rest: null } }, duty: {} },
+    });
+    // 会话号写成 m9- 开头也是调用方点名的：登记了就会在中心放回后被当直派会话关掉（t2183）。
+    await dispatchOne(h, 'm12-named-1', 'claude', '把 m12-named-1 改好', 'm9-named-1');
+    expect(h.acpOps().some((op) => op['op'] === 'prompt' && op['sessionId'] === 'm9-named-1')).toBe(
+      true,
+    );
+    await h.fire(ACP_STATE, {
+      type: ACP_STATE,
+      memberId: 'claude',
+      sessionId: 'm9-named-1',
+      status: 'running',
+    });
+    const requeued = h.ctx['task-board:center'].requeue(
+      { role: 'dispatcher' },
+      { taskId: 'm12-named-1', reason: '放回' },
+    );
+    expect(requeued.ok).toBe(true);
+    await h.fire(TASK_BOARD_STATE, {
+      pluginId: 'task-board',
+      state: { center: { tasks: [], events: [] }, tasks: [] },
+    });
+    // 关会话这一步是变异点：按前缀认归属时这里会发 close、把调用方管的会话关掉。
+    expect(h.acpOps().filter((op) => op['op'] === 'close')).toHaveLength(0);
+    expect(
+      (h.state()?.['runningSessions'] ?? []).some(
+        (row: any) => row.sessionId === 'm9-named-1' && row.status !== 'closed',
+      ),
+    ).toBe(true);
+    // 名额照旧被这条会话占着：同成员下一件排队，不被误派出去。
+    await dispatchOne(h, 'm12-named-2', 'claude');
+    await vi.waitFor(() => expect(h.state()?.['deferredTaskIds']).toContain('m12-named-2'));
+    expect(
+      h.acpOps().some((op) => op['op'] === 'prompt' && op['sessionId'] === 'm12-named-2'),
+    ).toBe(false);
+  });
+
+  it('派活自己起的会话照登记：中心放回后关掉它，名额让给下一件', async () => {
+    const h = await makeHarness('/data/m12-regression-self-started');
+    await h.command(DISPATCH_COMMAND, {
+      op: 'memberQuota',
+      quota: { members: { claude: { limit: 1, rest: null } }, duty: {} },
+    });
+    // 调用方不给会话号：派活自己起 m9-<任务号>，这条归派活管，中心放回后要让出名额。
+    await h.command(DISPATCH_COMMAND, {
+      op: 'dispatch',
+      taskId: 'm12-self-1',
+      memberId: 'claude',
+      title: '任务 m12-self-1',
+      text: '把 m12-self-1 改好',
+      readOnly: true,
+    });
+    expect(
+      h.acpOps().some((op) => op['op'] === 'prompt' && op['sessionId'] === 'm9-m12-self-1'),
+    ).toBe(true);
+    await h.fire(ACP_STATE, {
+      type: ACP_STATE,
+      memberId: 'claude',
+      sessionId: 'm9-m12-self-1',
+      status: 'running',
+    });
+    const requeued = h.ctx['task-board:center'].requeue(
+      { role: 'dispatcher' },
+      { taskId: 'm12-self-1', reason: '放回' },
+    );
+    expect(requeued.ok).toBe(true);
+    await h.fire(TASK_BOARD_STATE, {
+      pluginId: 'task-board',
+      state: { center: { tasks: [], events: [] }, tasks: [] },
+    });
+    await vi.waitFor(() =>
+      expect(
+        h.acpOps().some((op) => op['op'] === 'close' && op['sessionId'] === 'm9-m12-self-1'),
+      ).toBe(true),
+    );
+    expect(
+      (h.state()?.['runningSessions'] ?? []).some(
+        (row: any) => row.sessionId === 'm9-m12-self-1' && row.status !== 'closed',
+      ),
+    ).toBe(false);
+    // 名额让出来了：同成员下一件直接派出去。
+    await dispatchOne(h, 'm12-self-2', 'claude');
+    await vi.waitFor(() =>
+      expect(
+        h.acpOps().some((op) => op['op'] === 'prompt' && op['sessionId'] === 'm12-self-2'),
+      ).toBe(true),
+    );
   });
 });
