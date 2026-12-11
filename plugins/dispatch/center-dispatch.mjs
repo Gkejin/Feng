@@ -518,6 +518,8 @@ export function createCenterDispatcher(deps) {
   const queueLowNotified = { text: '', at: 0 };
   let ticking = false;
   let again = false;
+  /** 重入次数：起会话跨 await 期间外部叫过 tick（暂停、改卡、退回）就加一，用来判 await 后的旧快照。 */
+  let reentries = 0;
   /** 上一次成功起会话的时刻（deps.now() 值）：没到错开间隔，这一拍先不起后面的件。 */
   let lastStartAt = 0;
   /** 错开间隔到点那一拍的单次定时器：一次只挂一个，关停时清掉。 */
@@ -1423,18 +1425,22 @@ export function createCenterDispatcher(deps) {
       const task = view.tasks.find((item) => item.id === entry.taskId);
       if (task === undefined || task.status !== 'claimed') continue;
       const waiting = waitingTooLong(entry, now);
+      const stopped = pausedTooLong(entry, now);
       const expired =
-        pausedTooLong(entry, now) ||
+        stopped ||
         waiting ||
         (task.claim?.sessionId === sessionId && Number(task.leaseLeftMs ?? 1) <= 0);
       if (!expired) continue;
-      const reason = waiting ? 'waiting_timeout' : 'lease_timeout';
+      // 叫法和任务中心看门狗（sweep.mjs）一致：租约到期两边都叫 lease_expired，叫停超期单列 paused_timeout。
+      // 两边叫法不一样时，同一件事会被当成两条预警来回覆写写盘，还会把上级刚下的「接着等」冲掉。
+      const reason = waiting ? 'waiting_timeout' : stopped ? 'paused_timeout' : 'lease_expired';
       const previous = task.claim?.watchAlert;
+      // 同一条预警在静默期里不重报：别的路（任务中心看门狗）先报过、或者上级刚下了「接着等」顺延，
+      // 都不覆写——上面把叫法统一成一个，才认得出是同一件事。这一拍没真改状态，调用方不必重取整份视图。
       const reported =
         String(previous?.kind ?? '') === reason &&
         String(previous?.reason ?? '') === reason &&
         Number(previous?.snoozeUntil) > now;
-      // 同一条预警在静默期里不重报：这一拍没真改状态，调用方就不必重取整份视图。
       if (reported) continue;
       const detail = waiting
         ? `${WAITING_REASON}，已报上级定夺，会话和工作副本都留着`
@@ -1490,6 +1496,7 @@ export function createCenterDispatcher(deps) {
   async function tick() {
     if (ticking) {
       again = true;
+      reentries += 1;
       return;
     }
     ticking = true;
@@ -1666,8 +1673,12 @@ export function createCenterDispatcher(deps) {
           }
           // 起会话跨了异步等待（最长 START_TIMEOUT_MS）：这期间外部可能暂停、改卡、退回，
           // 成败都置脏，本轮后面和下一轮都不再拿 await 前的旧快照接着派。
+          const reentriesBefore = reentries;
           const started = await startOne(center, task);
           viewDirty = true;
+          // 等待期间外部叫过 tick（暂停、改卡、退回）：旧快照已经不新鲜，起没起来都收住这一轮，
+          // 交给 do…while 下一轮（viewDirty 已置脏）先查暂停、再用新取的那份视图重扫。
+          if (reentries !== reentriesBefore) break;
           if (started) {
             // 记下这次起会话的时刻：这一拍后面还能不能起，按它算。
             lastStartAt = deps.now();
@@ -1679,14 +1690,16 @@ export function createCenterDispatcher(deps) {
             runningModes.push(exclusiveModeOf(task));
             // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
             if (starving !== null && task.id === starving.id) starving = null;
-          } else if (again) {
-            // await 期间有重入（暂停、改卡、退回）；没起来又撞上重入就当场重取一份再派后面的件。
-            // 没有重入时只置脏交给下一轮/跟退回前那次重取：起不来（没空位、预检没过）是常态，
-            // 不能每失败一件就整份拷贝一次，把 1354c9f 省下的那点开销又赔进去。
-            view = center.view();
-            viewDirty = false;
-            if (view.paused) break;
+            // 起会话期间总开关可能已经暂停，刚起过一件后错开间隔也多半没到：同样收住这一轮。
+            if (deps.paused()) break;
+            if (staggerLeftMs() > 0) {
+              round.staggered = true;
+              armStagger();
+              break;
+            }
           }
+          // 没有重入、起不来的（没空位、预检没过）是常态：只置脏交给下一轮/跟退回前那次重取，
+          // 不能每失败一件就整份拷贝一次，把 1354c9f 省下的那点开销又赔进去。
         }
         flushSkips();
         endRound();
@@ -1695,6 +1708,8 @@ export function createCenterDispatcher(deps) {
           view = center.view();
           viewDirty = false;
         }
+        // 这一轮起会话期间外部暂停了：不叫醒会话接着做，收住这一拍，恢复后再来。
+        if (deps.paused()) return;
         followReturns(center, view);
       } while (again && rounds < MAX_TICK_ROUNDS);
     } finally {

@@ -161,17 +161,18 @@ describe('租约到期预警不再一拍一写盘', () => {
     for (let i = 0; i < 20; i += 1) await env.dispatcher.tick();
     expect(env.mem.saves()).toBe(1);
     expect(env.mem.watchEvents()).toHaveLength(1);
-    expect(
-      env.center.view().tasks.find((task) => task.id === TASK_ID)?.claim?.watchAlert?.repeatCount,
-    ).toBe(1);
+    const alert = env.center.view().tasks.find((task) => task.id === TASK_ID)?.claim?.watchAlert;
+    expect(alert?.repeatCount).toBe(1);
+    // 叫法和任务中心看门狗（sweep.mjs）一致：都是 lease_expired，两边才不会来回覆写。
+    expect(alert).toMatchObject({ kind: 'lease_expired', reason: 'lease_expired' });
   });
 
   it('同种同因连报三次还在静默期：不写盘、不加事件、提醒次数不涨', () => {
     const env = setup();
     const input = {
       taskId: TASK_ID,
-      kind: 'lease_timeout',
-      reason: 'lease_timeout',
+      kind: 'lease_expired',
+      reason: 'lease_expired',
       detail: '会话叫停或租约到期，已报上级定夺',
       since: NOW,
     };

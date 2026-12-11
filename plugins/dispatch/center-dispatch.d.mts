@@ -45,7 +45,10 @@ export function integratePrompt(
  * 由一个单次定时器到点再跑一拍接着起，不阻塞事件循环。
  */
 export function createCenterDispatcher(deps: Record<string, unknown>): {
-  /** 跑一拍派活。 */
+  /**
+   * 跑一拍派活。起会话跨 await 期间外部暂停、改卡、退回，或者刚起的件还没到错开间隔：
+   * 这一轮就此收住，下一轮先查暂停、再用新取的那份视图重扫，不拿 await 前的旧快照接着派。
+   */
   tick(): Promise<void>;
   /** 关停：清掉错开起会话挂的定时器，热卸载时不留占用。 */
   stop(): void;
