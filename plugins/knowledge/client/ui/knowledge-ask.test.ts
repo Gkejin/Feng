@@ -7,6 +7,7 @@ import {
   passagesFrom,
   semanticNote,
 } from './KnowledgeAsk';
+import { answerFailureText, answerPayload, answerPieces, answerReplyFrom } from './AskAnswer';
 import { BUTLER_FILLED } from './session';
 
 describe('问答里那句「这次按意思找用没用上」', () => {
@@ -108,5 +109,52 @@ describe('资料库里的说法', () => {
     );
     expect(text).not.toContain('管家');
     expect(text).toContain('【1】');
+  });
+});
+
+describe('直接回答', () => {
+  it('送去的是保留的那几段正文，顺序就是【n】的 n', () => {
+    expect(
+      answerPayload('番茄怎么育苗', [
+        { key: 'a.md:3', text: '甲段' },
+        { key: 'c.md:7', text: '丙段' },
+      ]),
+    ).toEqual({
+      op: 'ask',
+      question: '番茄怎么育苗',
+      passages: [{ text: '甲段' }, { text: '丙段' }],
+    });
+  });
+
+  it('回答里的【1】【2】拆成能点的引用，超出段数的号原样当字', () => {
+    const pieces = answerPieces('先催芽【1】，再保温[2]。另见【9】', 2);
+    expect(pieces).toEqual([
+      { kind: 'text', value: '先催芽' },
+      { kind: 'cite', value: '【1】', index: 1 },
+      { kind: 'text', value: '，再保温' },
+      { kind: 'cite', value: '【2】', index: 2 },
+      { kind: 'text', value: '。另见【9】' },
+    ]);
+  });
+
+  it('回包按外部数据收：答成要 ok 且有字，坏包当没答成', () => {
+    expect(answerReplyFrom({ ok: true, answer: ' 先催芽【1】 ' })).toEqual({
+      ok: true,
+      answer: '先催芽【1】',
+      reason: '',
+    });
+    expect(answerReplyFrom({ ok: true, answer: '' }).ok).toBe(false);
+    expect(answerReplyFrom(null)).toEqual({ ok: false, answer: '', reason: '' });
+    expect(answerReplyFrom({ ok: false, reason: '模型没回或超时，先看检索到的原文' }).reason).toBe(
+      '模型没回或超时，先看检索到的原文',
+    );
+  });
+
+  it('没答成说原因和下一步，写明原文还在；没接主力模型指去设置', () => {
+    const failed = answerFailureText('模型没回或超时，先看检索到的原文');
+    expect(failed).toContain('没能直接回答：模型没回或超时');
+    expect(failed).toContain('下面找到的原文还在');
+    expect(answerFailureText('')).toContain('模型没给出回答');
+    expect(answerFailureText('还没配知识库问答用的主力对话模型')).toContain('「资料库主力模型」');
   });
 });

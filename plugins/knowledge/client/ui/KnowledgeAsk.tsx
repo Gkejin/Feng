@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'rea
 import {
   CHAT_COMPOSER,
   getSettings,
+  knowledgeCommand,
   knowledgePassagesCommand,
   requestMemoryDraft,
   useHost,
@@ -26,6 +27,14 @@ import {
 } from './ask-exclude';
 import { ASK_LIMIT, canFindMore, nextLimit, resultHead } from './ask-paging';
 import { knowledgeFailure } from './knowledge-failure';
+import {
+  ANSWER_NEEDS_MODEL,
+  answerFailureText,
+  answerPayload,
+  answerReplyFrom,
+  AskAnswer,
+  type AnswerSource,
+} from './AskAnswer';
 import {
   announceButlerFilled,
   askBelongsTo,
@@ -268,6 +277,22 @@ export function KnowledgeAsk({
   const toggle = (key: string): void =>
     setMarked({ ask: last, keys: toggleExcluded(excluded, key) });
   const [busy, setBusy] = useState(false);
+  // 直接回答：答案跟着这次结果走（结果换了就不显示），记下送去的是哪几段，【n】按它对回去。
+  const [answer, setAnswer] = useState<{
+    readonly ask: typeof last;
+    readonly keys: readonly string[];
+    readonly text: string;
+  } | null>(null);
+  // 正在答的那一次的编号；点「取消」或结果换了就不再等，晚回的丢掉。
+  const answering = useRef(0);
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const shownAnswer = answer !== null && answer.ask === last ? answer : null;
+  // 结果换了（重新问、再多找、清空、换文件夹）：正在答的那次不再等。
+  useEffect(() => {
+    answering.current += 1;
+    setAnswerBusy(false);
+  }, [last]);
+  const canAnswer = canExit && chatOn !== false;
   const [message, setMessage] = useState('');
   // 每段的两个按钮同名，读屏说明指向那段的出处。
   const passageId = useId();
@@ -372,6 +397,58 @@ export function KnowledgeAsk({
     setQuestion('');
     setRestored(false);
     setMessage('');
+  };
+
+  async function answerDirectly(): Promise<void> {
+    if (!canAnswer || answerBusy) return;
+    const sources: AnswerSource[] = kept.map((passage) => ({
+      key: passageKey(passage),
+      text: passage.text,
+    }));
+    const ticket = answering.current + 1;
+    answering.current = ticket;
+    const forAsk = last;
+    setAnswerBusy(true);
+    setMessage('');
+    try {
+      const reply = answerReplyFrom(
+        await knowledgeCommand({ ...answerPayload(asked, sources), directory }),
+      );
+      if (answering.current !== ticket) return;
+      if (reply.ok) {
+        setAnswer({ ask: forAsk, keys: sources.map((source) => source.key), text: reply.answer });
+      } else {
+        // 没答成只报原因，已经找到的原文、上一次的回答都不动。
+        setMessage(answerFailureText(reply.reason));
+      }
+    } catch (error: unknown) {
+      if (answering.current !== ticket) return;
+      setMessage(
+        knowledgeFailure(
+          '没能直接回答',
+          error,
+          '下面找到的原文还在，稍后再点一次「直接回答」，或点「交给风回答」',
+          '这次没等到回答，下面找到的原文还在，稍后再点一次「直接回答」',
+        ),
+      );
+    } finally {
+      if (answering.current === ticket) setAnswerBusy(false);
+    }
+  }
+
+  // 取消：不再等这一次，晚回的丢掉；后台那次请求不会中途停，回来也不显示。
+  const cancelAnswer = (): void => {
+    answering.current += 1;
+    setAnswerBusy(false);
+  };
+
+  // 点回答里的【n】：跳到送去的第 n 段，焦点落在那段上。
+  const jumpTo = (index: number): void => {
+    const key = shownAnswer?.keys[index - 1];
+    if (key === undefined) return;
+    const row = document.getElementById(`${passageId}-row-${key}`);
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus();
   };
 
   const askButler = (): void => {
@@ -484,6 +561,9 @@ export function KnowledgeAsk({
         </div>
       ) : (
         <>
+          {shownAnswer === null ? null : (
+            <AskAnswer answer={shownAnswer.text} count={shownAnswer.keys.length} onJump={jumpTo} />
+          )}
           <p className="knowledge-hint" data-testid="knowledge-result-head">
             {resultHead(passages.length, limit)}
           </p>
@@ -513,7 +593,7 @@ export function KnowledgeAsk({
                 );
               }
               return (
-                <li key={key}>
+                <li key={key} id={`${passageId}-row-${key}`} tabIndex={-1}>
                   <strong id={sourceId}>{passageSource(passage)}</strong>
                   <span className="knowledge-passage-meta">{passageMetaText(passage)}</span>
                   <ClippedText text={passage.text} limit={240} />
@@ -560,7 +640,28 @@ export function KnowledgeAsk({
               {busy ? '正在找…' : '再多找 5 段'}
             </button>
           ) : null}
+          {/* 主操作只留「直接回答」：不跳走、不用手点发送就看到带出处的回答；交给风回答是想接着聊时用。 */}
           <div className="knowledge-actions">
+            {answerBusy ? (
+              <>
+                <button className="btn btn-primary" type="button" disabled aria-busy="true">
+                  正在回答…
+                </button>
+                <button className="ctl" type="button" onClick={cancelAnswer}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn btn-primary"
+                type="button"
+                disabled={!canAnswer}
+                aria-describedby={chatOn === false ? `${passageId}-answer-why` : undefined}
+                onClick={() => void answerDirectly()}
+              >
+                直接回答
+              </button>
+            )}
             <button className="ctl" type="button" disabled={!canExit} onClick={askButler}>
               交给风回答
             </button>
@@ -577,6 +678,14 @@ export function KnowledgeAsk({
             </button>
             {canExit ? null : <span className="knowledge-passage-meta">{KEEP_ONE}</span>}
           </div>
+          {chatOn === false ? (
+            <p className="knowledge-hint" id={`${passageId}-answer-why`}>
+              {ANSWER_NEEDS_MODEL}{' '}
+              <button className="link-btn" type="button" onClick={openModelServices}>
+                去设置
+              </button>
+            </p>
+          ) : null}
         </>
       )}
       {message !== '' ? (

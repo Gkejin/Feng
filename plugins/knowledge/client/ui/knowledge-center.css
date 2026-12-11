@@ -239,3 +239,36 @@
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
 }
+
+/* 直接回答：结果上方一块，浅底细边和结果区分开；正文保留换行，【n】是能点的链接。 */
+.knowledge-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-secondary);
+}
+
+.knowledge-answer-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-medium);
+}
+
+.knowledge-answer-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-answer-cite {
+  padding: 0 1px;
+}
+
+/* 跳过来的那段：焦点落在整段上，用焦点环标出来。 */
+.knowledge-passages > li:focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+}

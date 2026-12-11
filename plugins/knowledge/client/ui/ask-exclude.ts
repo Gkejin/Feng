@@ -27,7 +27,7 @@ export function keptPassages<T extends PassageLike>(
   return passages.filter((passage) => !excluded.has(passageKey(passage)));
 }
 
-/** 「交给管家回答」「存进记忆」能不能点：至少留一段。 */
+/** 「直接回答」「交给风回答」「存进记忆」「复制原文和出处」能不能点：至少留一段。 */
 export function exitsAllowed(
   passages: readonly PassageLike[],
   excluded: ReadonlySet<string>,
