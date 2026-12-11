@@ -104,6 +104,11 @@ export interface CreateAcpDriverOptions {
   readonly onTrafficFrame?: (frame: AcpTrafficFrame) => void;
   /** 一轮里成员静默多久发一次非破坏性预警：默认 30 分钟，传小值便于用假时钟验证。 */
   readonly idleTimeoutMs?: number;
+  /**
+   * 建会话（session/new）的时限，默认 60 秒；也可用环境变量 ACP_SESSION_NEW_TIMEOUT_MS 调。
+   * initialize 和其他 ACP 调用仍走 10 秒；起不来时不复用原会话号，下次派活必须重新起。
+   */
+  readonly sessionNewTimeoutMs?: number;
 }
 
 export interface AcpDriver {

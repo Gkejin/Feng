@@ -35,6 +35,13 @@ const DEFAULT_MEMBER_ID = 'fake-member';
 /** 只在 driver 内部重放时带上；外部 JSON 载荷无法伪造这个符号。 */
 const REPLAY = Symbol('acp-driver-replay');
 const REQUEST_TIMEOUT_MS = 10000;
+/** 建会话要连上 MCP、准备目录，比普通 ACP 调用慢得多：单独给长时限，可用环境变量调。 */
+const DEFAULT_SESSION_NEW_TIMEOUT_MS = 60000;
+function sessionNewTimeoutMs() {
+  const raw = process.env['ACP_SESSION_NEW_TIMEOUT_MS'];
+  const value = typeof raw === 'string' ? Number(raw) : NaN;
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_SESSION_NEW_TIMEOUT_MS;
+}
 /** 等成员输出时，静默这么久只发一次非破坏性提醒；不取消、不结轮，等显式停止。 */
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 /** 成员进程的 stderr 只留末尾这么多字：起不来时报错要能看出真实原因（比如 Cannot find module）。 */
@@ -508,6 +515,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
   const pausedSessions = new Map();
   /** 进程自己退出过的会话编号：再按这个编号发话要明确报错，不静默重连丢掉上下文。 */
   const deadSessions = new Set();
+  /** 起会话没成的编号：initialize/session/new 失败后不能把这条会话当成起来过再续用。 */
+  const failedStarts = new Set();
   /** 已提醒过「模型覆盖没生效」的「成员 + 会话」：同一条会话不重复播报。 */
   const overrideUnsupportedNotified = new Set();
   let active = null;
@@ -1820,7 +1829,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       // active 只属于启动它的成员，不能把别人的话塞进去。
       return active.memberId === memberId ? active : await start(payload);
     }
-    if (requested !== null && sessions.has(requested)) {
+    if (requested !== null && sessions.has(requested) && !failedStarts.has(requested)) {
       active = sessions.get(requested);
       return active;
     }
@@ -1866,6 +1875,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
     let job;
     let session;
+    const startAt = Date.now();
+    let initAt = 0;
     try {
       const cwdResolution = await resolveStartCwd(payload, sessionId);
       if (startEntry.stopRequested) {
@@ -2045,6 +2056,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
         clientCapabilities: {},
         clientInfo: { name: 'feng', version: '0.0.0' },
       });
+      initAt = Date.now();
       if (startEntry.stopRequested) {
         return await abortStarting(startEntry, session);
       }
@@ -2095,11 +2107,16 @@ export function createAcpDriver(ctx, resources, options = {}) {
           false,
         );
       }
-      created ??= await session.rpc.request('session/new', {
-        cwd,
-        mcpServers: session.mcpServers,
-        ...(sessionMeta !== undefined ? { _meta: sessionMeta } : {}),
-      });
+      const sessionNewAt = Date.now();
+      created ??= await session.rpc.request(
+        'session/new',
+        {
+          cwd,
+          mcpServers: session.mcpServers,
+          ...(sessionMeta !== undefined ? { _meta: sessionMeta } : {}),
+        },
+        sessionNewTimeoutMs(),
+      );
       if (startEntry.stopRequested) {
         return await abortStarting(startEntry, session);
       }
@@ -2114,6 +2131,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
           ...asRecord(option),
         }));
       }
+      if (process.env['ACP_SESSION_NEW_LOG_TIMING'] === '1') {
+        log(
+          'info',
+          `起会话用时：${memberId}，会话 ${sessionId}，initialize ${initAt - startAt} 毫秒，session/new ${Date.now() - sessionNewAt} 毫秒，合计 ${Date.now() - startAt} 毫秒`,
+        );
+      }
+      failedStarts.delete(sessionId);
       await applyConfigOverrides(session);
       if (startEntry.stopRequested) {
         return await abortStarting(startEntry, session);
@@ -2146,6 +2170,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
       return session;
     } catch (error) {
       startEntry.error = error;
+      failedStarts.add(sessionId);
+      if (process.env['ACP_SESSION_NEW_LOG_TIMING'] === '1') {
+        log(
+          'warn',
+          `起会话用时（失败）：${memberId}，会话 ${sessionId}，initialize ${initAt === 0 ? '未完成' : initAt - startAt + ' 毫秒'}，合计 ${Date.now() - startAt} 毫秒：${errorReason(error)}`,
+        );
+      }
       if (job !== undefined && !startEntry.aborted) {
         // 进程起来了但握手没走完（initialize、session/new 失败等）：
         // 杀掉刚起的进程、收掉句柄和流量记录，不把半死的会话留在账上。
@@ -2228,9 +2259,23 @@ export function createAcpDriver(ctx, resources, options = {}) {
     void queueOnSession(session, () => runTurn(session, text, after, firstText));
   }
 
-  /** 一轮结束后按 stopReason 提醒；只有正常说完才报完成。 */
+  /** 一轮结束后按 stopReason 提醒；一个字没回、也没有 stopReason 的一轮按成员没回话处理。 */
   function finishTurn(session, stopReason) {
-    if (stopReason === undefined || stopReason === null || stopReason === 'end_turn') {
+    if (stopReason === undefined || stopReason === null) {
+      if (session.lastReply === '') {
+        attention(
+          session,
+          'aborted',
+          '成员没回话',
+          `第 ${session.round} 轮既没有回应也没有内容，按没回话处理。`,
+          false,
+        );
+        return;
+      }
+      attention(session, 'completed', '成员已完成', `第 ${session.round} 轮完成。`, true);
+      return;
+    }
+    if (stopReason === 'end_turn') {
       attention(session, 'completed', '成员已完成', `第 ${session.round} 轮完成。`, true);
       return;
     }
@@ -2392,6 +2437,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
       const session = sessions.get(requested) ?? null;
       if (session === null) return;
       await killSession(session);
+      return;
+    } else if (op === 'mark-failed-start') {
+      // 派活已把这件放回队里：这条会话号不许再被当成起来过，下次派活必须重新起。
+      const requested = typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
+      if (requested !== '') failedStarts.add(requested);
       return;
     } else if (op === 'pause-all') {
       await pauseAll();
