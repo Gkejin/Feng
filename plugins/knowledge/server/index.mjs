@@ -1075,6 +1075,9 @@ export default function apply(ctx, resources) {
           // 按词兜底召回的命中带弱标记；决定要不要扩词补搜时只数强命中。
           弱命中: hit['弱命中'] === true,
           score: Number(hit['分值'] ?? 0),
+          // 索引命中只回块本身，不带逐段命中词：这里按空数组交回（拿不到命中词就给空数组）。
+          // 界面按 matched 是数组来画，缺了这个字段整块面板会崩（t2085 点「再多找 5 段」）。
+          matched: [],
         });
       });
       // 标题路径、标签在 SQL 里筛过；dir 用用户口径在这里筛，标签多值时逐项验。
@@ -1164,6 +1167,39 @@ export default function apply(ctx, resources) {
       return mcpGraphCache.graph;
     }
     return null;
+  }
+
+  /**
+   * 段落统一整形：字面索引、按词扫图、按意思找三路回来的段落口径不一样
+   * （字面索引那路原先连 matched 都没有，界面读 passage.matched.length 直接抛错）。
+   * 出口这里把必有字段补齐、matched 一律是字符串数组；多出来的字段（弱命中这类）原样留着。
+   */
+  function shapedPassages(list) {
+    if (!Array.isArray(list)) return [];
+    const 文字 = (value) => (typeof value === 'string' ? value : '');
+    const 行号 = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+    return list.map((item) => {
+      const passage = isRecord(item) ? item : {};
+      return {
+        ...passage,
+        path: 文字(passage.path),
+        title: 文字(passage.title),
+        heading: 文字(passage.heading),
+        dir: 文字(passage.dir),
+        titlePath: Array.isArray(passage.titlePath) ? passage.titlePath.map(文字) : [],
+        tags: Array.isArray(passage.tags)
+          ? passage.tags.filter((tag) => typeof tag === 'string')
+          : [],
+        startLine: 行号(passage.startLine),
+        endLine: 行号(passage.endLine),
+        text: 文字(passage.text),
+        deprecated: passage.deprecated === true,
+        score: Number.isFinite(passage.score) ? passage.score : 0,
+        matched: Array.isArray(passage.matched)
+          ? passage.matched.filter((term) => typeof term === 'string')
+          : [],
+      };
+    });
   }
 
   /** 一次搜索先走毫秒级 SQLite 字面加标题索引；命中太少或带 smart 时按需扩词重排，向量仍是选填。 */
@@ -1339,7 +1375,7 @@ export default function apply(ctx, resources) {
         }
       }
       return {
-        passages,
+        passages: shapedPassages(passages),
         semantic: { state: 'off' },
         mode: usedChat ? MODE_CHAT : MODE_LITERAL,
         timings,
@@ -1364,7 +1400,7 @@ export default function apply(ctx, resources) {
       (passage) => `${passage.path}:${passage.startLine}`,
     ).slice(0, wanted);
     return {
-      passages: merged,
+      passages: shapedPassages(merged),
       semantic: semantic.status,
       mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
       timings,
