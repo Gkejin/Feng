@@ -1229,8 +1229,18 @@ function pluginState(reply, key) {
   return isRecord(entry?.state) ? entry.state : null;
 }
 
-/** 派活的结果：派出去了、排着等名额，还是被规则拦下。 */
-function dispatchOutcome(reply, taskId) {
+/** 失败记录里的 at 可能是毫秒数，也可能是 ISO 串；统一折成毫秒，缺的返回 null。 */
+function failureAt(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+/** 派活的结果：派出去了、排着等名额，还是被规则拦下。sentAt 是发命令的时刻，只认这之后记下的失败。 */
+function dispatchOutcome(reply, taskId, sentAt = 0) {
   const state = pluginState(reply, 'dispatch/state');
   if (state === null)
     return {
@@ -1240,7 +1250,12 @@ function dispatchOutcome(reply, taskId) {
   const pick = (list) =>
     (Array.isArray(list) ? list : []).filter((item) => item?.taskId === taskId).at(-1) ?? null;
   const failure = pick(state.dispatchFailures);
-  if (failure !== null) return { value: { taskId, status: 'failed', failure }, isError: true };
+  // 同一件上一次派活留下的失败还留在快照里，不能盖住这次的结果：只认发命令之后才记下的失败。
+  // 没有 at 的手写回执沿用老行为（当成本次的），免得旧调用方突然收不到失败。
+  const at = failure === null ? null : failureAt(failure.at);
+  if (failure !== null && (at === null || at >= sentAt)) {
+    return { value: { taskId, status: 'failed', failure }, isError: true };
+  }
   const queued = Array.isArray(state.deferredTaskIds) && state.deferredTaskIds.includes(taskId);
   const record = pick(state.dispatchRecords);
   return {
@@ -2515,11 +2530,13 @@ export function createMcpServer(options = {}) {
               ? args['taskId']
               : `mcp-${process.pid}-${Date.now()}`;
           // 连不上后台就当场报错：不发命令、不写库、不记待写，免得任务进库却没人起会话。
+          // 记下发命令的时刻：回执里的失败必须是这之后才记下的，上一次重派的旧失败不算。
+          const sentAt = Date.now();
           const reply = await sendDispatch(commandFor(name, { ...args, taskId }, conversationId));
           if (reply === DISPATCH_BACKEND_DOWN) {
             return ok(id, toolResult({ error: DISPATCH_OFFLINE_ERROR }, true));
           }
-          const outcome = dispatchOutcome(reply, taskId);
+          const outcome = dispatchOutcome(reply, taskId, sentAt);
           // 基座回的是发命令那一刻的快照：派活的记录、排队、失败都还没写进去，这时说 sent 等于没说
           // （t2105 就是这样回了 sent，其实会话根本没起来）。没有派活记录就照实说「没确认」，
           // 派活那边 60 秒内没等到会话在跑会把「派出去没起来」写进失败、放回队里，task_wait 当场看得到。
