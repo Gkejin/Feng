@@ -25,7 +25,7 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:977`）
+- `acp/state`（`center-wiring.mjs:992`）
 - `task-board/command`（`server/index.mjs:596`）
 - `acp/command`（`server/index.mjs:600`）
 - `plugin/log`（`server/index.mjs:651`）
@@ -33,9 +33,9 @@
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`center-wiring.mjs:270`）
-- `health/report`（`center-wiring.mjs:286`）
-- `worktrees/state`（`center-wiring.mjs:789`）
+- `dispatch/state`（`center-wiring.mjs:285`）
+- `health/report`（`center-wiring.mjs:301`）
+- `worktrees/state`（`center-wiring.mjs:804`）
 - `shutdown/prepare`（`server/index.mjs:741`）
 - `dispatch/command`（`server/index.mjs:746`）
 - `groups/session-deleted`（`server/index.mjs:759`）
@@ -85,9 +85,10 @@
 | `planDuty(configured, failed)` | 函数 | 154 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
 | `planRequest(card, task, {…})` | 函数 | 162 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
 | `availableMemberIdsOf(registry, env)` | 函数 | 182 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `memorySlots(freeBytes)` | 函数 | 212 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 223 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | 255 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `freeMemoryBytes(env, fallback)` | 函数 | 217 | 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量（名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走 os.freemem。注：Windows 上 os.freemem 与「可用物理内存」口径一致（与 Win32_PerfRawData_PerfOS_Memory 的 AvailableBytes、性能计数器 Available MBytes 同值），本机实测都是 1.8GB 上下。 |
+| `memorySlots(freeBytes)` | 函数 | 227 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 238 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | 270 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 
@@ -170,9 +171,10 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `BUTLER_TOOL_NAMES` | 常量 | 86 |  |
 | `TOOL_NAMES` | 常量 | 107 | 不给角色时（主助手）列出的全部工具。 |
 | `TOOLS` | 常量 | 158 |  |
-| `checkToolArgs(name, args)` | 函数 | 1012 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1048 |  |
-| `createMcpServer(options)` | 函数 | 1419 |  |
+| `isWriteCenterTool(name)` | 函数 | 766 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
+| `checkToolArgs(name, args)` | 函数 | 1044 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1082 |  |
+| `createMcpServer(options)` | 函数 | 1469 |  |
 
 ### `mcp/direct.mjs`
 
@@ -207,9 +209,11 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- | --- |
 | `commandTimeoutMs(command)` | 函数 | 28 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
 | `formatWaitDuration(ms)` | 函数 | 35 | 把等了几毫秒写成给人看的话：不满一分钟按秒写，满一分钟才按分钟写（30 秒别报成 1 分钟）。 |
-| `knowledgeFallback(command, error, direct)` | 函数 | 55 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
-| `defaultTaskMcpPipePath()` | 函数 | 156 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
-| `connectPipeBridge(path, onclose, token)` | 函数 | 170 |  |
+| `isWriteCenterCommand(command)` | 函数 | 54 | 这条管道命令是不是会写任务中心/派活的命令。 |
+| `timeoutError(command, timeoutMs)` | 函数 | 71 | 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，结构化标记让 MCP 那头认得出，回头按请求号查回执、别直接重发一遍。 |
+| `knowledgeFallback(command, error, direct)` | 函数 | 94 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
+| `defaultTaskMcpPipePath()` | 函数 | 200 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
+| `connectPipeBridge(path, onclose, token)` | 函数 | 214 |  |
 
 ### `mcp/wait.mjs`
 

@@ -260,8 +260,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `lastShortcutStatus()` | 函数 | 28 |  |
 | `ShortcutWindow` | 接口 | 33 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
 | `ShortcutWindowHost` | 接口 | 43 | 主进程交给快捷键的窗口能力：取当前窗，没有就现建并等页面加载完。 |
-| `installGlobalShortcut(host, accelerator)` | 函数 | 97 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
-| `updateQuickAskShortcut(accelerator)` | 函数 | 111 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
+| `installGlobalShortcut(host, accelerator)` | 函数 | 116 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
+| `updateQuickAskShortcut(accelerator)` | 函数 | 134 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
 
 ### `src/host-bridge.ts`
 
@@ -709,6 +709,11 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `TaskDeliveryManifest` | 接口 | 5 |  |
 | `TaskDeliveryFileDependencies` | 接口 | 10 |  |
 | `createTaskDeliveryFileValidator(source)` | 函数 | 26 | 「任务交付」来源的文件校验器：标识是「任务编号:仓库内相对路径」。每次都从外壳自己的任务交付清单查工作目录与文件列表，核对真实路径、清单和符号链接；插件传来的只是一个清单里的相对路径，碰不到绝对路径。 |
+| `TaskDeliveryCenter` | 接口 | 67 | 任务中心只读取件的两件事：按编号查（含已结束件）、按页翻已结束件。回执照插件 center.results 的形状。 |
+| `centerResultOf(state, requestId)` | 函数 | 93 | 从 task-board/state 的 center.results 里按请求号认领这一条命令的回执。和界面 center-actions 的 centerReplyOf 同一形状：lastResult 会被别的命令换掉，只认编号对应的槽。 |
+| `findTaskOf(taskId, center)` | 函数 | 109 | 按编号从任务中心取一件任务：广播里只有未结束的件，所以先走 center 的 lookup（含已结束件），没查到再翻 center 的已结束件页兜底。两条都走同一个只读取件入口，不在外壳另起一套查询。 |
+| `manifestOfTask(task)` | 函数 | 133 | 把一件任务拼成交付清单：改动文件和产物路径都算交付，没产物时也交一份空清单给校验器逐文件判。 |
+| `taskDeliveryManifestOf(taskId, center)` | 函数 | 155 | 只读任务快照的交付清单：查不到任务返回 null，文件校验器照原样报「没有交付清单」。 |
 
 ### `src/task-handoff-host.ts`
 

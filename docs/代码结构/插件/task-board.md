@@ -25,17 +25,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:78`）
-- `dispatch/notice`（`server/index.mjs:314`）
-- `task-board/state`（`server/index.mjs:434`）
-- `task-board/log`（`server/index.mjs:476`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:786`）
+- `plugin/log`（`server/index.mjs:94`）
+- `dispatch/notice`（`server/index.mjs:346`）
+- `task-board/state`（`server/index.mjs:466`）
+- `task-board/log`（`server/index.mjs:508`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:857`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:744`）
-- `usage/updated`（`server/index.mjs:811`）
-- `groups/session-deleted`（`server/index.mjs:840`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:815`）
+- `usage/updated`（`server/index.mjs:882`）
+- `groups/session-deleted`（`server/index.mjs:911`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -228,7 +228,7 @@
 | `commitsIn(texts)` | 函数 | 119 | 从几段文字里挑出提交号，重复的只留一个（大小写算同一个）；验收失联件时也用这一套认 note。 |
 | `machineEligible(task, submission, check)` | 函数 | 142 | 交回能不能机器自动通过（纯判定，先不接入）：核真确实核过且通过、写范围和提交改动文件都不碰 apps/ui/ 和记忆仓库、提交里没有删除的文件，才返回 ok。记忆仓库路径从 task.memoryRepoPath 注入，不写死在这。 |
 | `submit(center, actor, input, now)` | 函数 | 176 | 交：按旧版本交的、改了写范围以外文件的都当场退回，原人原会话接着改。退回时 ok 为 false、returned 为 true，error 里是给辅助蜂群看的退回原因。已经被看门狗判失联的件：同一个会话、同一个代际号的补交照样收，转待验收（lateDeliveryOf）。 |
-| `commitChecked(center, actor, input, now)` | 函数 | 321 | 异步核提交号的回调：服务层用基座执行器核完后调这里，把结果挂在交回的 check 上。核出问题不回到在做：命令行是一次性会话，退回原会话没人接；留在待验收，由验收人照原因定。核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。 |
+| `commitChecked(center, actor, input, now)` | 函数 | 324 | 异步核提交号的回调：服务层用基座执行器核完后调这里，把结果挂在交回的 check 上。核出问题不回到在做：命令行是一次性会话，退回原会话没人接；留在待验收，由验收人照原因定。核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。 |
 
 ### `center/sweep.mjs`
 
@@ -633,9 +633,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `usageSessionId(record)` | 函数 | 56 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
-| `publishInputOf(record)` | 函数 | 64 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
-| `default(ctx, resources)` | 函数 | 240 |  |
+| `usageSessionId(record)` | 函数 | 72 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
+| `publishInputOf(record)` | 函数 | 80 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
+| `default(ctx, resources)` | 函数 | 256 |  |
 
 ### `state-payload.mjs`
 
