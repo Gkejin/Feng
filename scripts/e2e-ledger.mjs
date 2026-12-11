@@ -648,11 +648,13 @@ export function ledgerReporterEnv(reportPath) {
   return { FENG_E2E_LEDGER_JSONL: ledgerJsonlPath(reportPath).replaceAll('\\', '/') };
 }
 
-/** 逐条 JSONL 归成和 JSON 报告一样的 { failed, count }：每行是 { file, status }。
- * 收尾报错、工作进程崩了都只丢没跑完的那些，跑完的一条不丢。
+/** 逐条 JSONL 归成和 JSON 报告一样的 { failed, count, incomplete }。
+ * plan 行记每套计划用例数；跑完的条数不够就标 incomplete（没跑完，不记过、要重跑）。
+ * 收尾报错、工作进程崩了都只丢没跑完的那些，跑完的一条不丢；坏行跳过。
  */
 export function resultsFromJsonl(text) {
   const byFile = new Map();
+  const planned = new Map();
   for (const line of String(text ?? '').split('\n')) {
     if (line.trim() === '') continue;
     let entry;
@@ -663,6 +665,13 @@ export function resultsFromJsonl(text) {
     }
     const file = String(entry?.file ?? '');
     if (file === '') continue;
+    if (
+      entry.kind === 'plan' ||
+      (typeof entry.planned === 'number' && entry.status === undefined)
+    ) {
+      planned.set(file, Math.max(0, entry.planned));
+      continue;
+    }
     const status = String(entry?.status ?? '');
     const prev = byFile.get(file) ?? { failed: false, count: 0 };
     byFile.set(file, {
@@ -670,13 +679,35 @@ export function resultsFromJsonl(text) {
       count: prev.count + 1,
     });
   }
+  for (const [file, count] of planned) {
+    const got = byFile.get(file);
+    if (got === undefined) {
+      if (count > 0) byFile.set(file, { failed: false, count: 0, incomplete: true });
+    } else if (got.count < count) {
+      got.incomplete = true;
+    }
+  }
   return byFile;
 }
 
-/** 逐条结果和 JSON 报告合起来：同一个文件两处都有时以逐条为准（收尾出错也写全了）。 */
+/** 逐条结果和 JSON 报告合起来，按保守口径：一边失败就算失败、条数取大、一边没跑完就没跑完。
+ * 不能让逐条写盘失败或坏行跳过后，报告里记的失败被整条覆盖成过（2026-12-11 t2141）。
+ */
 export function mergeResults(jsonl, report) {
-  const merged = new Map(report);
-  for (const [file, got] of jsonl) merged.set(file, got);
+  const merged = new Map();
+  for (const [file, got] of report ?? []) merged.set(file, { ...got });
+  for (const [file, got] of jsonl ?? []) {
+    const prev = merged.get(file);
+    if (prev === undefined) {
+      merged.set(file, { ...got });
+      continue;
+    }
+    merged.set(file, {
+      failed: prev.failed === true || got.failed === true,
+      count: Math.max(Number(prev.count) || 0, Number(got.count) || 0),
+      ...(prev.incomplete === true || got.incomplete === true ? { incomplete: true } : {}),
+    });
+  }
   return merged;
 }
 
@@ -765,12 +796,12 @@ function workerEnv(base) {
   return /^[1-9]\d*$/u.test(value) ? value : '';
 }
 
-/** 判定一组要不要兜底重跑：报告缺 suites、有套没结果、工作进程崩了，任一命中就单 worker 重跑一次。 */
+/** 判定一组要不要兜底重跑：报告缺 suites、有套没结果或没跑完、工作进程崩了，任一命中就单 worker 重跑一次。 */
 function needsSingleWorkerRetry({ status, tail, byFile, group }) {
   const crashed = crashedSpecs(tail, group);
   const missingFromReport = group.filter((spec) => {
     const got = byFile.get(spec);
-    return got === undefined || got.count === 0;
+    return got === undefined || got.count === 0 || got.incomplete === true;
   });
   if (crashed.length > 0 || missingFromReport.length > 0) {
     return { retry: true, crashed, missingFromReport };
@@ -856,7 +887,7 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
   report = readReport();
   const stillMissing = specs.filter((spec) => {
     const got = report.byFile.get(spec);
-    return got === undefined || got.count === 0;
+    return got === undefined || got.count === 0 || got.incomplete === true;
   });
   const brokenAgain = report.error !== undefined || stillMissing.length > 0;
   if (report.error !== undefined) {
@@ -872,7 +903,14 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
   } else if (stillMissing.length > 0) {
     log(label + '重跑后仍没有结果：' + stillMissing.join('、') + '；退出码 ' + second.status);
   }
-  const allPassed = !brokenAgain && specs.every((spec) => report.byFile.get(spec)?.failed !== true);
+  const incomplete = specs.some((spec) => report.byFile.get(spec)?.incomplete === true);
+  const allPassed =
+    !brokenAgain &&
+    !incomplete &&
+    specs.every((spec) => {
+      const got = report.byFile.get(spec);
+      return got !== undefined && got.failed !== true;
+    });
   return {
     status: brokenAgain ? second.status || 1 : allPassed ? 0 : second.status,
     tail: brokenAgain ? first.tail + '\n' + second.tail : second.tail,
@@ -1035,8 +1073,12 @@ export async function runCopy({
       });
       const status = ran.status;
       const byFile = ran.byFile;
-      // 报告和逐条结果都空才算读不到：逐条那条路在收尾报错时也留得住跑完的。
-      const reportMissing = byFile.size === 0;
+      // 这一组里没有「跑完且够数」的套才算读不到；逐条那条路在收尾报错时也留得住跑完的。
+      const usable = (spec) => {
+        const got = byFile.get(spec);
+        return got !== undefined && got.count > 0 && got.incomplete !== true;
+      };
+      const reportMissing = group.every((spec) => !usable(spec));
       if (reportMissing) {
         log(
           `第 ${index + 1} 组读不到测试报告（Playwright 退出码 ${status}），这组照旧留在待测；最后 20 行输出：\n` +
@@ -1048,8 +1090,8 @@ export async function runCopy({
       const results = {};
       const at = new Date().toISOString();
       for (const spec of group) {
+        if (!usable(spec)) continue;
         const got = byFile.get(spec);
-        if (got === undefined || got.count === 0) continue;
         results[spec] = {
           result: got.failed ? '没过' : '过',
           ownFingerprint: prints.own.get(spec),
@@ -1725,7 +1767,11 @@ async function main() {
       log: console.log,
     });
     const byFile = run.byFile;
-    if (byFile.size === 0) {
+    const usable = (spec) => {
+      const got = byFile.get(spec);
+      return got !== undefined && got.count > 0 && got.incomplete !== true;
+    };
+    if (list.every((spec) => !usable(spec))) {
       console.error(
         `读不到这次的测试报告（Playwright 退出码 ${run.status}），账本不记；这些套照旧留在待测。最后 20 行输出：\n` +
           lastLines(run.tail, 20),
@@ -1736,8 +1782,8 @@ async function main() {
     const commit = commitOf(root);
     const results = {};
     for (const spec of list) {
+      if (!usable(spec)) continue;
       const got = byFile.get(spec);
-      if (got === undefined || got.count === 0) continue;
       results[spec] = {
         result: got.failed ? '没过' : '过',
         ownFingerprint: prints.own.get(spec),
