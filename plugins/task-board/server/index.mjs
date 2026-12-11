@@ -438,15 +438,17 @@ export default async function apply(ctx, resources) {
     reportReceiptsToSlim.clear();
     // 每次发状态都按最新的活重挂看门狗：领了活才挂、活都结了当场清掉。
     armWatch(view);
+    // 命令以外的发状态（看门狗到点、后台日记）也把积下的计时取走清零，免得留到下一条命令头上；
+    // 但只有命令路径才把各段记进 commandTimings。
     const timings = typeof center.takeTimings === 'function' ? center.takeTimings() : {};
-    // 量给这一条命令用的：探测、读库、重建、签名、view、统计、广播各段都取走清零。
     if (timingLabel !== '') {
       commandTimings = {
         probe: timings.probe ?? 0,
         load: timings.load ?? 0,
         rebuild: timings.rebuild ?? 0,
         signature: timings.signature ?? 0,
-        view: viewMs + (timings.view ?? 0),
+        // viewMs 已经含 viewCenter 的耗时，不再叠加 center 那边记的 view，免得同一段翻倍。
+        view: viewMs,
         stats: statsMs,
         broadcast: broadcastMs,
         tasks: view.tasks.length,

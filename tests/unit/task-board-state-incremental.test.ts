@@ -1,6 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { createTaskCenterStore, openStore } from '@feng/store';
 
 const NOW = 1_700_000_000_000;
+const migrationsDir = fileURLToPath(new URL('../../packages/store/migrations', import.meta.url));
 
 const { createCenterService } = (await import(
   new URL('../../plugins/task-board/center-service.mjs', import.meta.url).href
@@ -12,7 +18,13 @@ const { createCenterService } = (await import(
     backgroundTasks?: boolean;
   }) => {
     view(): {
-      tasks: { id: string; title?: string; leaseLeftMs?: number | null }[];
+      tasks: {
+        id: string;
+        title?: string;
+        status?: string;
+        parentId?: string;
+        leaseLeftMs?: number | null;
+      }[];
       events: unknown[];
       storeProblem: string;
     };
@@ -231,5 +243,70 @@ describe('任务中心状态增量重读与缓存（t2195）', () => {
     expect(view.tasks.find((task) => task.id === 't301')).toHaveProperty('dependsOn', ['t300']);
     const timings = service.takeTimings();
     expect(timings.rebuild).toBeGreaterThan(0);
+  });
+
+  it('外部改依赖件、父件或只改 meta 后重读，没改的件都还在（真实存档，复审 t2219）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'task-board-incremental-'));
+    const store = openStore(join(dir, 'settings.db'), migrationsDir);
+    try {
+      const centerStore = createTaskCenterStore(store);
+      const seed: {
+        id: string;
+        title: string;
+        status: string;
+        updatedAt: number;
+        order: number;
+        dependsOn?: string[];
+        parentId?: string;
+      }[] = [
+        { id: 't1', title: '父件', status: 'open', updatedAt: 1, order: 1 },
+        { id: 't2', title: '依赖件', status: 'open', updatedAt: 1, order: 2, dependsOn: ['t1'] },
+        { id: 't3', title: '子件', status: 'open', updatedAt: 1, order: 3, parentId: 't1' },
+        { id: 't4', title: '普通件', status: 'open', updatedAt: 1, order: 4 },
+        { id: 't5', title: '做完的', status: 'accepted', updatedAt: 1, order: 5 },
+        { id: 't6', title: '作废的', status: 'cancelled', updatedAt: 1, order: 6 },
+      ];
+      centerStore.save(seed, { seq: 10 }, []);
+      const service = createCenterService({ store: centerStore, now: () => NOW });
+      expect(service.view().tasks.length).toBe(seed.length);
+      service.takeTimings();
+
+      // 外面改一件带 dependsOn 的：依赖件要整份重建，重建后没改的件一件都不能少。
+      centerStore.save(
+        [{ ...seed[1], id: 't2', title: '依赖件改过', updatedAt: 2 }],
+        { seq: 11 },
+        [],
+      );
+      expect(service.reload()).toBe(true);
+      let view = service.view();
+      expect(view.tasks.length).toBe(seed.length);
+      expect(view.tasks.find((task) => task.id === 't2')?.title).toBe('依赖件改过');
+      expect(view.tasks.find((task) => task.id === 't1')?.title).toBe('父件');
+      expect(view.tasks.find((task) => task.id === 't4')?.title).toBe('普通件');
+
+      // 外面改一件带 parentId 的：父件没变，增量接上后别的件照旧在。
+      centerStore.save(
+        [{ ...seed[2], id: 't3', title: '子件改过', updatedAt: 3 }],
+        { seq: 12 },
+        [],
+      );
+      expect(service.reload()).toBe(true);
+      view = service.view();
+      expect(view.tasks.length).toBe(seed.length);
+      expect(view.tasks.find((task) => task.id === 't3')?.title).toBe('子件改过');
+      expect(view.tasks.find((task) => task.id === 't3')?.parentId).toBe('t1');
+      expect(view.tasks.find((task) => task.id === 't4')?.title).toBe('普通件');
+
+      // 同时改 meta 和一件普通件：重读后没改的件一件都不能丢。
+      centerStore.save([{ ...seed[3], id: 't4', updatedAt: 4 }], { seq: 13, paused: false }, []);
+      expect(service.reload()).toBe(true);
+      view = service.view();
+      expect(view.tasks.length).toBe(seed.length);
+      expect(view.tasks.find((task) => task.id === 't4')?.title).toBe('普通件');
+      expect(view.tasks.find((task) => task.id === 't5')?.status).toBe('accepted');
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

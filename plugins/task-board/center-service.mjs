@@ -295,7 +295,12 @@ export function createCenterService({
       if (typeof task.status !== 'string' || !Object.values(STATUS).includes(task.status)) {
         return false;
       }
-      if (typeof task.parentId === 'string' && task.parentId !== '' && !byId.has(task.parentId)) {
+      // 父件在内存中心里就行：增量只带回变了的件，父件没变就不在 byId，不能因此判失败。
+      if (
+        typeof task.parentId === 'string' &&
+        task.parentId !== '' &&
+        !center.tasks.has(task.parentId)
+      ) {
         return false;
       }
     }
@@ -356,10 +361,11 @@ export function createCenterService({
     let nextProblem = '';
     /** 这次读出来、和上次不一样的指纹；全部读成功后才记帐，中途出错不算。 */
     let nextFingerprint = null;
+    /** 这次是不是按件重读的结果：true 时 loaded.tasks 只含变了的几件，整份重建前要补读完整表。 */
+    let usedIncremental = false;
     if (store !== null) {
       try {
         const loadStartedAt = performance.now();
-        let usedIncremental = false;
         // 库变了先试用按件重读：只取 rev 变了的几行，已通过、已作废的件不跟着整份重建。
         // 首次、强制重读、坏档恢复、存档没有按件接口时走整份 load。
         if (
@@ -439,7 +445,7 @@ export function createCenterService({
     recent = nextRecent;
     storeBroken = nextBroken;
     storeProblem = nextProblem;
-    const skipped = Array.isArray(loaded.skipped) ? loaded.skipped : [];
+    let skipped = Array.isArray(loaded.skipped) ? loaded.skipped : [];
     const problems = [];
     if (skipped.length > 0) {
       problems.push(`存档里有 ${skipped.length} 件读不出来（${skipped.join('、')}），原样留着没动`);
@@ -452,7 +458,36 @@ export function createCenterService({
     }
     if (problems.length > 0) storeProblem = problems.join('；');
     // 库变了：能按件接上就只换变了的任务，已通过、已作废的件不跟着重建；接不上才整份重建。
-    const incremental = tryApplyIncremental(nextLoaded, skipped, previousRevs);
+    let incremental = tryApplyIncremental(nextLoaded, skipped, previousRevs);
+    if (!incremental && usedIncremental) {
+      // 增量结果只含变了的几件：拿它整份重建会把没变的件全丢（复审 t2219）。
+      // 先整份重读取完整表，再用完整表重建；taskRevs、指纹、读不出来的编号也按完整表记，能自己恢复。
+      const fullStartedAt = performance.now();
+      nextLoaded = store.load();
+      timings.load += performance.now() - fullStartedAt;
+      lastFullLoadAt = now();
+      lastFingerprint = fingerprintOf(nextLoaded);
+      loaded = nextLoaded;
+      skipped = Array.isArray(nextLoaded.skipped) ? nextLoaded.skipped : [];
+      taskRevs = isRecord(nextLoaded?.taskRevs) ? { ...nextLoaded.taskRevs } : {};
+      metaRev = Number.isFinite(nextLoaded?.metaRev) ? nextLoaded.metaRev : undefined;
+      nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
+      recent = nextRecent;
+      incremental = false;
+      // 读不出来的件和坏 meta 的提示按重读结果重算。
+      problems.length = 0;
+      if (skipped.length > 0) {
+        problems.push(
+          `存档里有 ${skipped.length} 件读不出来（${skipped.join('、')}），原样留着没动`,
+        );
+      }
+      if (loaded.metaBroken === true) {
+        problems.push(
+          '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
+        );
+      }
+      if (problems.length > 0) storeProblem = problems.join('；');
+    }
     const rebuildStartedAt = performance.now();
     if (!incremental) {
       center = createCenter({
@@ -772,7 +807,6 @@ export function createCenterService({
   function view() {
     const at = now();
     if (viewCache === null) {
-      const startedAt = performance.now();
       viewCache = {
         ...viewCenter(center, at, {
           taskViewCache: taskViewEntries,
@@ -781,7 +815,6 @@ export function createCenterService({
         events: recent,
         storeProblem,
       };
-      timings.view += performance.now() - startedAt;
     }
     return refreshViewTimes(viewCache, at);
   }
