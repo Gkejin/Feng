@@ -49,6 +49,21 @@ export function centerReplyOf(event: unknown, requestId: string): CenterActionRe
   return { ok: false, reason: typeof error === 'string' && error !== '' ? error : '原因不明' };
 }
 
+/**
+ * 命令发不出去时界面写的原因：外壳拒了、后端报了原因的照原文写（只留第一行，去掉 Electron 包的前缀），
+ * 什么话都没带的才算真没连上。
+ */
+export function sendFailureReason(error: unknown): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const line =
+    raw
+      .replace(/^Error invoking remote method '[^']*':\s*/u, '')
+      .replace(/^(?:[A-Za-z]*Error:\s*)+/u, '')
+      .split(/\r?\n/u)[0]
+      ?.trim() ?? '';
+  return line === '' ? '任务中心没连上' : line;
+}
+
 function sendCenterAction(
   host: PluginHost,
   action: CenterAction,
@@ -79,7 +94,7 @@ function sendCenterAction(
     cleanups.push(() => clearTimeout(timer));
     host.backend.command({ op: 'center', action, input, requestId }).catch((error: unknown) => {
       host.log.error(`任务中心的「${action}」没发出去`, error);
-      finish({ ok: false, reason: '任务中心没连上' });
+      finish({ ok: false, reason: sendFailureReason(error) });
     });
   });
 }

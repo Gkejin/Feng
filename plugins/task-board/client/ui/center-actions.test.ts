@@ -11,6 +11,7 @@ import {
   lookupTasks,
   releaseTask,
   reportFileOf,
+  sendFailureReason,
   setAutoDispatch,
   stopTask,
 } from './center-actions';
@@ -259,5 +260,30 @@ describe('按编号取任务', () => {
     const { host, command } = fakeCenterHost();
     await expect(lookupTasks(host, [])).resolves.toEqual({ ok: true, tasks: [] });
     expect(command).not.toHaveBeenCalled();
+  });
+});
+
+describe('命令发不出去时写的原因', () => {
+  it('外壳拒了：原因照拒绝原文写，只留第一行、去掉 Electron 包的前缀', async () => {
+    const { host, command } = fakeCenterHost();
+    command.mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'host:plugin-command': Error: 任务中心里界面能做的只有：state、pause\n    at handler",
+      ),
+    );
+    await expect(setAutoDispatch(host, true)).resolves.toEqual({
+      ok: false,
+      reason: '任务中心里界面能做的只有：state、pause',
+    });
+  });
+
+  it('什么消息都没带：才写「任务中心没连上」', async () => {
+    const { host, command } = fakeCenterHost();
+    command.mockRejectedValue(new Error(''));
+    await expect(setAutoDispatch(host, true)).resolves.toEqual({
+      ok: false,
+      reason: '任务中心没连上',
+    });
+    expect(sendFailureReason(undefined)).toBe('任务中心没连上');
   });
 });
