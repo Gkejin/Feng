@@ -478,6 +478,8 @@ export default function apply(ctx, resources) {
     const graph = graphCache.graph;
     if (Date.now() - graphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
       // 不等刷新：本次用旧图，后台补一份；在途去重交给 getKnowledgeGraph。
+      // 过期时别清掉整份缓存：清理定时器见到过期就整份丢掉，下一次搜索会误当从没扫过，
+      // 连着按意思找的那条路也没了（2026-12-11「再多找」回归）。后台刷新成功自然换上新图。
       void getKnowledgeGraph(directory);
     }
     return graph;
@@ -1709,12 +1711,12 @@ export default function apply(ctx, resources) {
         )
       : null;
 
-  // 定期清理过期的扫描图缓存，卸载时一并清掉。
+  // 定期清掉过期的 MCP 扫描图；资料库搜索用的 graphCache 保留旧图给按意思找，卸载时一并清掉。
   const cacheTimer = globalThis.setInterval(() => {
     if (disposed) return;
-    if (graphCache !== null && Date.now() - graphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
-      graphCache = null;
-    }
+    // 不再按 TTL 清 graphCache：搜索按意思找认「这个目录扫过」，清掉后即使后台在重扫，
+    // 下一次搜索也会误当从没扫过而整条路退化成只按字面找（2026-12-11「再多找」回归）。
+    // 图只在刷新成功时换新、卸载时清空，过期状态由 graphIfReady 记在后台刷新里。
     if (mcpGraphCache !== null && Date.now() - mcpGraphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
       mcpGraphCache = null;
     }
