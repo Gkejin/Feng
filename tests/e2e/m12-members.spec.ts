@@ -377,6 +377,9 @@ test('M12 Marvis 假驱动完成一件活，确认卡批准和拒绝各走一遍
       { memberId: 'marvis', maxConcurrent: 2 },
       { memberId: 'fake-member', maxConcurrent: 1 },
     ]);
+    // 这条要的是「人点批准 / 人点拒绝」：自动确认（默认开）600ms 就会自己点掉同一张卡，
+    // 点了之后卡被撤、卡状态不再是 pending，手工批准就成了空点（2026-12-12 抓到的现场就是这样）。
+    await page.evaluate(() => window.fengApp.patchSettings({ 'autoConfirm.marvis': false }));
 
     await dispatch(page, {
       op: 'dispatch',
@@ -437,15 +440,36 @@ test('M12 Marvis 假驱动完成一件活，确认卡批准和拒绝各走一遍
 
       await approval(page, item.op, card!.approvalId, item.taskId);
       // 10 秒是这台机器上满负载时不够用的（t2216 起多套都撞过），决策事件要等成员续跑一轮。
-      await expect
-        .poll(
-          async () => {
-            const decisions = (await readDebug(electronApp))?.approvalDecisions ?? [];
-            return decisions.some((decision) => decision.approvalId === card!.approvalId);
-          },
-          { timeout: 30_000 },
-        )
-        .toBe(true);
+      try {
+        await expect
+          .poll(
+            async () => {
+              const decisions = (await readDebug(electronApp))?.approvalDecisions ?? [];
+              return decisions.some((decision) => decision.approvalId === card!.approvalId);
+            },
+            { timeout: 30_000 },
+          )
+          .toBe(true);
+      } catch (error) {
+        const dump = (await readDebug(electronApp)) as unknown as Record<string, unknown>;
+        const path = test.info().outputPath(`m12-${item.taskId}-dump.json`);
+        writeFileSync(
+          path,
+          JSON.stringify(
+            {
+              card,
+              approvalStates: dump['approvalStates'],
+              approvalDecisions: dump['approvalDecisions'],
+            },
+            null,
+            2,
+          ),
+        );
+        await test
+          .info()
+          .attach(`m12-${item.taskId}-dump`, { path, contentType: 'application/json' });
+        throw error;
+      }
       const rows = (await readDebug(electronApp))?.auditRows ?? [];
       const mine = rows.filter(
         (row) => row.taskId === item.taskId && row.actor === 'member-marvis',
