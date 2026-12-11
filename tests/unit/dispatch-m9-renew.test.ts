@@ -179,7 +179,7 @@ describe('m9 直派会话有动静/还活着就续租', () => {
     env.advance(31 * 60_000);
     await env.dispatcher.tick();
     expect(env.mem.watchEvents()).toHaveLength(1);
-    expect(env.task().claim?.watchAlert?.kind).toBe('lease_timeout');
+    expect(env.task().claim?.watchAlert?.kind).toBe('lease_expired');
 
     // 又有动静：续上租，但刚报的预警留着，不重复报。
     env.advance(60_000);
@@ -189,7 +189,7 @@ describe('m9 直派会话有动静/还活着就续租', () => {
       kind: 'thought',
       text: '又动了',
     });
-    expect(env.task().claim?.watchAlert?.kind).toBe('lease_timeout');
+    expect(env.task().claim?.watchAlert?.kind).toBe('lease_expired');
     await env.dispatcher.tick();
     expect(env.mem.watchEvents()).toHaveLength(1);
   });

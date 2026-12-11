@@ -694,9 +694,10 @@ describe('任务中心派活', () => {
     const task = env.center.view().tasks[0];
     expect(task?.status).toBe('claimed');
     expect(task?.claim?.sessionId).toBe(sessionId);
+    // 叫停超期单列 paused_timeout，租约到期是 lease_expired：和任务中心看门狗一个叫法。
     expect(task?.claim?.watchAlert).toMatchObject({
-      kind: 'lease_timeout',
-      reason: 'lease_timeout',
+      kind: 'paused_timeout',
+      reason: 'paused_timeout',
     });
     expect(
       env.center
@@ -811,8 +812,8 @@ describe('任务中心派活', () => {
     expect(task?.status).toBe('claimed');
     expect(task?.claim?.sessionId).toBe(sessionId);
     expect(task?.claim?.watchAlert).toMatchObject({
-      kind: 'lease_timeout',
-      reason: 'lease_timeout',
+      kind: 'lease_expired',
+      reason: 'lease_expired',
     });
     expect(
       env.center
