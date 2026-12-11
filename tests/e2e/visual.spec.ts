@@ -55,6 +55,16 @@ async function pinWorkCopyName(page: Page): Promise<void> {
   });
 }
 
+/**
+ * 右栏「生成文件 / 改动文件」两组来自「工作副本」插件，它属延后装载组（基座握手后才串行装）：
+ * 不等它装完就拍，右栏会时有时无、基线跟着抖。
+ * t2215（142e314）把空状态的这两组改成整组不画，空对话里等不到它们露出来；
+ * 改成等整栏文字停稳——装完有内容、或有意整组隐藏，都算稳，基线才不抖。
+ */
+async function rightPanelReady(page: Page): Promise<void> {
+  await centerSettled(page);
+}
+
 async function groups(page: Page, payload: Record<string, unknown>): Promise<void> {
   await page.evaluate(async (body) => {
     await (window as unknown as TestWindow).fengApp.groupsCommand(body);
@@ -161,6 +171,7 @@ test.describe('主链路基线', () => {
       await expect(page.locator('section.slip[data-approval-id]')).toBeVisible();
       await timelineSettled(page);
       await pinWorkCopyName(page);
+      await rightPanelReady(page);
       await expect(page).toHaveScreenshot('主链路-审批卡-浅色-1280.png', {
         mask: movingParts(page),
         timeout: 30_000,
@@ -186,6 +197,7 @@ test.describe('主链路基线', () => {
       await turn.locator('.work-toggle').click();
       await expect(turn.locator('[data-kind="plan"]')).toBeInViewport();
       await timelineSettled(page);
+      await rightPanelReady(page);
       await centerSettled(page);
       await expect(page).toHaveScreenshot('主链路-执行条七类-浅色-1280.png', {
         mask: movingParts(page),
@@ -249,6 +261,7 @@ test.describe('主链路基线', () => {
         page.getByRole('log', { name: '对话消息' }).getByText('好，清单列出来之前不动任何文件。'),
       ).toBeVisible();
       await timelineSettled(page);
+      await rightPanelReady(page);
       await expect(page).toHaveScreenshot('主链路-两个群-浅色-1280.png', {
         mask: movingParts(page),
         timeout: 30_000,

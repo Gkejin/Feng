@@ -709,10 +709,10 @@
     },
     "tests/e2e/visual.spec.ts": {
       "result": "没过",
-      "ownFingerprint": "aec5eca2e281daa6",
-      "coreFingerprint": "09e0ed9effd08cdc",
-      "at": "2026-12-11T16:51:50.232Z",
-      "commit": "5f83002a9816"
+      "ownFingerprint": "c54e7e811eec69e8",
+      "coreFingerprint": "3914d2915e043133",
+      "at": "2026-12-11T19:02:11.345Z",
+      "commit": "852f0f1414dc"
     },
     "tests/e2e/wake-lock.spec.ts": {
       "result": "过",
