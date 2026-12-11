@@ -1,6 +1,9 @@
 // 每次模型请求的空闲看门狗：连续 timeoutMs 毫秒没有收到任何流事件就中止本次请求。
-// 首个内容流事件（连接级卡死，只有响应头的 start 不算）一个都不来时，150 秒一到就中止这次请求、
-// 立刻重发同一请求（路由组可能换上游），最多重发 2 次，仍不行才按空闲超时中止；收到首个内容事件后照常计时。
+// 首个内容流事件（只有响应头的 start 不算）一个都不来时，按连接在不在分两路：
+// - 连响应头都没到（连接没建起来、报错断开）：5 分钟一到就中止这次请求、重发同一请求（路由组可能换上游）；
+// - 已收到响应头（连接还在、上游排队）：接着等，满 5 分钟、10 分钟各报一次警，满 15 分钟才中止重问一次。
+// 重问会把整段内容再发一遍、费额度，所以只留一次，再不行只报警不擅停；收到首个内容事件后照常计时，
+// 断流也只报警、不自动重问，要重问由主会话经 retryNow 定夺。
 // 同时在这里管两件跟请求额度有关的事：
 // - 不按猜出来的窗口夹输出额度：窗口交给上游判，输出留一个下限；
 // - 上游返回 length 截断时，带着半截正文自动续写，而不是把半截当收工、也不是按窗口压缩。
@@ -15,16 +18,31 @@ import {
 } from '@earendil-works/pi-ai';
 import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 
-/** 首个流事件超时（连接级卡死，一个流事件都没到）：5 分钟一到就中止这次请求并重发换路由，避免误杀高峰期带工具长排队请求。 */
+/**
+ * 首个流事件超时里「连响应头都没到」那一档：5 分钟一到就中止这次请求并重发换路由。
+ * 连都没连上多半是连接级卡死，接着等没意义；但已经收到响应头的那一档要接着等（见下面两条）。
+ */
 export const FIRST_EVENT_TIMEOUT_MS = 300_000;
 
 /** 每次模型请求的空闲看门狗默认时长：按首个流事件超时 5 分钟算。 */
 export const DEFAULT_WATCHDOG_MS = FIRST_EVENT_TIMEOUT_MS;
 
-/** 首个事件超时最多重发同一请求几次，超过后按现有空闲超时流程走。 */
-export const MAX_FIRST_EVENT_RETRIES = 2;
+/**
+ * 已收到响应头、只是上游还没吐内容时的报警节点：满 5 分钟报一次、满 10 分钟再报一次。
+ * 调查里慢的那一家首包九成在 107 秒内、有的要十几分钟，5 分钟就掐掉重发只会白烧额度。
+ */
+export const FIRST_EVENT_CONNECTED_ALERT_MS = 5 * 60_000;
 
-/** 首包前（连接级卡死，只有响应头 start、没有内容事件）的空闲超时：默认 150 秒。 */
+/** 已收到响应头时接着等的上限：满 15 分钟还没有内容事件才中止、重问一次。 */
+export const FIRST_EVENT_CONNECTED_TIMEOUT_MS = 15 * 60_000;
+
+/** 连接在时每满一个报警节点报一次「还在等」，报满两次（5、10 分钟）就到 15 分钟的重问点。 */
+export const MAX_FIRST_EVENT_WAIT_ALERTS = 2;
+
+/** 首个事件超时最多重问同一请求几次：只重问一次，再不行只报警（重问会把整段内容再发一遍、费额度）。 */
+export const MAX_FIRST_EVENT_RETRIES = 1;
+
+/** 首包前「连响应头都没到」的空闲超时：默认 5 分钟。 */
 export const DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS = DEFAULT_WATCHDOG_MS;
 
 /** 首包后（已经连上、在想）的空闲超时：放宽，避免长思考被误杀成 idle timeout。 */
@@ -220,15 +238,34 @@ export function withLengthContinuation(
 
 /** 报警的完整现场：给上级看为什么报、报的是哪一次尝试、已经等了多久。 */
 export interface WatchdogAlertInfo {
-  kind: 'first_event_retry' | 'post_first_event_idle' | 'retries_exhausted';
+  kind:
+    | 'first_event_retry'
+    /** 首包前连接还在、上游还没吐内容，满 5、10 分钟各报一次「还在等」。 */
+    | 'first_event_waiting'
+    | 'post_first_event_idle'
+    | 'retries_exhausted'
+    /** 主会话调 retryNow「立刻重问这一次」。 */
+    | 'retry_now';
   attempt: number;
   maxAttempts: number;
   elapsedMs: number;
   reason: string;
 }
 
+/**
+ * 看门狗的对外控制口：主会话定夺「只重问这一次」时用（接任务中心定夺的线另走 t2021）。
+ */
+export interface WatchdogControl {
+  /**
+   * 立刻重问这一次：中止当前这次请求。还没吐内容就原样重发同一请求、会话不停；
+   * 已经吐了半截正文就把半截按 retry.ts「回复中途断了」（interrupted）那条路交回会话接着说完，
+   * 不把新回复拼在半截后面。
+   */
+  retryNow: () => void;
+}
+
 export interface WatchdogOptions {
-  /** 首包前的空闲超时：连接级卡死（一个流事件都没到）就中止并重发，默认 150 秒。 */
+  /** 首包前连响应头都没到时的空闲超时：连接级卡死（一个流事件都没到、只有报错断开）就中止并重发，默认 5 分钟。 */
   timeoutMs?: number;
   /** 首包后的空闲超时：已经连上、在想，放宽到这个时长。 */
   postFirstEventTimeoutMs?: number;
@@ -239,11 +276,14 @@ export interface WatchdogOptions {
   /** 首个事件超时、重发同一请求时调用，带第几次重发：调用方在这里报一次动静，上游慢不算失联。 */
   onRetry?: (attempt: number) => void;
   /**
-   * 报警上报（不传就不报）。三种情形都带完整原因：
-   * first_event_retry（首包 150 秒无内容要重发）、post_first_event_idle（首包后周期性空闲）、
-   * retries_exhausted（重发次数用尽要按空闲超时收尾）。
+   * 报警上报（不传就不报）。每种情形都带完整原因：
+   * first_event_waiting（首包前连接还在、5/10 分钟各报一次还在等）、
+   * first_event_retry（到点要重问一次）、post_first_event_idle（首包后周期性空闲，只报警不重问）、
+   * retries_exhausted（重问次数用尽，只报警）、retry_now（主会话要立刻重问这一次）。
    */
   onAlert?: (info: WatchdogAlertInfo) => void;
+  /** 每次请求开始时把这次请求的控制口交出来：主会话定夺时调 retryNow（不传就没有这个入口）。 */
+  onControl?: (control: WatchdogControl) => void;
   /** 首包后每满这个时长没有新事件就报一次警，默认 3 分钟。 */
   postFirstEventAlertMs?: number;
   /**
@@ -276,7 +316,11 @@ function timeoutMessage(model: Parameters<StreamFn>[0]): AssistantMessage {
   };
 }
 
-/** 包住 StreamFn：每个事件都刷新定时器；首个流事件超时中止请求并重发，空闲就回调 onIdle 并结束这次流。 */
+/**
+ * 包住 StreamFn：每个事件都刷新定时器。首包前连响应头都没到就 5 分钟中止重发；已收到响应头就接着等，
+ * 满 5、10 分钟各报警、满 15 分钟才重问一次，重问一次还不行只报警。首包后只报警、不自动重问；
+ * 要重问由主会话经 onControl 给的 retryNow 定夺。空闲超时回调 onIdle 并结束这次流。
+ */
 export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): StreamFn {
   const preFirstEventMs = options.timeoutMs ?? DEFAULT_PRE_FIRST_EVENT_WATCHDOG_MS;
   const postFirstEventMs = options.postFirstEventTimeoutMs ?? DEFAULT_POST_FIRST_EVENT_WATCHDOG_MS;
@@ -290,6 +334,12 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
     let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
     let finished = false;
     let sawFirstEvent = false;
+    /** 已经收到响应头（start）：连接还在，首包前要接着等，别 5 分钟就掐掉重发。 */
+    let sawResponseHeader = false;
+    /** 这次尝试里已经报过几次「还在等」的警（5、10 分钟各一次）。 */
+    let waitAlerts = 0;
+    /** 最近一份流事件自带的半截快照：retryNow 改道时原样交回会话，不和新回复拼接。 */
+    let lastPartial: AssistantMessage | undefined;
     let firstEventRetries = 0;
     let attemptId = 0;
     let attemptAbort: AbortController | undefined;
@@ -308,6 +358,17 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
       });
     };
 
+    /** 首包前连接还在时下一个该醒的点：5 分钟、10 分钟各报一次警，之后是 15 分钟的重问点。 */
+    const nextWaitDelay = (): number => {
+      const elapsed = Date.now() - attemptStartedAt;
+      if (waitAlerts < MAX_FIRST_EVENT_WAIT_ALERTS) {
+        const nextAlertAt = (waitAlerts + 1) * FIRST_EVENT_CONNECTED_ALERT_MS;
+        if (nextAlertAt <= FIRST_EVENT_CONNECTED_TIMEOUT_MS)
+          return Math.max(1, nextAlertAt - elapsed);
+      }
+      return Math.max(1, FIRST_EVENT_CONNECTED_TIMEOUT_MS - elapsed);
+    };
+
     /** 空闲超时（含重发次数用尽后的首个事件超时）：按原流程回调 onIdle 并给代理一个错误事件收尾。 */
     const onIdleTimeout = () => {
       try {
@@ -324,8 +385,10 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
     };
 
     /**
-     * 看门狗定时回调：首包后空闲且 alertOnlyOnIdle 时只周期报警、重挂报警定时；
-     * 其余情形按首事件超时重发或空闲超时收尾。
+     * 看门狗定时回调：
+     * - 首包后：只按 alertMs 周期报警；alertOnlyOnIdle 下连空闲超时都不中止，其余情形到点按空闲超时收尾。
+     * - 首包前连接还在（已收到响应头）：5、10 分钟各报警一次，满 15 分钟才中止重问一次。
+     * - 首包前连响应头都没到：照旧到这个点就中止重发；重问次数用尽后只报警。
      */
     const onTimer = () => {
       if (sawFirstEvent) {
@@ -348,11 +411,39 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
         );
         return;
       }
+      if (sawResponseHeader) {
+        const waited = Date.now() - attemptStartedAt;
+        const nextAlertAt = (waitAlerts + 1) * FIRST_EVENT_CONNECTED_ALERT_MS;
+        if (
+          waitAlerts < MAX_FIRST_EVENT_WAIT_ALERTS &&
+          waited >= nextAlertAt &&
+          nextAlertAt <= FIRST_EVENT_CONNECTED_TIMEOUT_MS
+        ) {
+          // 连接还在、上游只是还没吐内容：报一次警接着等，不掐连接、不重发。
+          waitAlerts += 1;
+          alert(
+            'first_event_waiting',
+            `首个内容事件还没到（已等 ${waited} 毫秒，第 ${waitAlerts} 次报警），连接还在、接着等，满 ${FIRST_EVENT_CONNECTED_TIMEOUT_MS / 60_000} 分钟才重问一次`,
+          );
+          if (timer !== undefined) clearTimer(timer);
+          timer = setTimer(onTimer, nextWaitDelay());
+          return;
+        }
+        if (waited < FIRST_EVENT_CONNECTED_TIMEOUT_MS) {
+          // 还没到 15 分钟的重问点：接着等。
+          if (timer !== undefined) clearTimer(timer);
+          timer = setTimer(onTimer, nextWaitDelay());
+          return;
+        }
+      }
       if (firstEventRetries < MAX_FIRST_EVENT_RETRIES) {
-        // 首个事件超时（连接级卡死）：中止这次请求、立刻重发同一请求（路由组可能换上游）。
+        // 首个事件超时（连接级卡死，或连接在但上游一直不出内容）：中止这次请求、重发同一请求（路由组可能换上游）。
+        const waited = Date.now() - attemptStartedAt;
         alert(
           'first_event_retry',
-          `首个内容事件 ${Date.now() - attemptStartedAt} 毫秒内未到，中止本次请求并重发（第 ${firstEventRetries + 1} 次）`,
+          sawResponseHeader
+            ? `首个内容事件 ${waited} 毫秒内未到（连接一直在、上游只回了响应头），中止本次请求并重问（第 ${firstEventRetries + 1} 次）`
+            : `首个内容事件 ${waited} 毫秒内未到（连接没建起来），中止本次请求并重发（第 ${firstEventRetries + 1} 次）`,
         );
         firstEventRetries += 1;
         options.onLog?.(
@@ -365,6 +456,8 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
         options.onRetry?.(firstEventRetries);
         attemptAbort?.abort();
         sawFirstEvent = false;
+        sawResponseHeader = false;
+        waitAlerts = 0;
         void startAttempt();
         return;
       }
@@ -397,6 +490,9 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
             ? postFirstEventAlertMs
             : Math.min(postFirstEventAlertMs, postFirstEventMs),
         );
+      } else if (sawResponseHeader) {
+        // 首包前连接还在：按 5/10 分钟报警、15 分钟重问的节点接着等，别 5 分钟就掐掉。
+        timer = setTimer(onTimer, nextWaitDelay());
       } else {
         timer = setTimer(onTimer, preFirstEventMs);
       }
@@ -413,6 +509,8 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
           if (id !== attemptId || finished) break;
           arm();
           if (!finished) proxy.push(event);
+          // 记住最近一份半截快照：retryNow 中途改道时把已吐出的内容原样交回会话，不和新回复拼接。
+          if ('partial' in event) lastPartial = event.partial;
           if (event.type === 'done' || event.type === 'error') finished = true;
         }
         if (id === attemptId && !finished) {
@@ -451,9 +549,11 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
         const continued = withLengthContinuation(inner, {
           onStreamEvent: (type) => {
             if (id === attemptId) {
-              // start 只是响应头（网关先回 200、上游一字不回时只有它）：只重新计时，不算首个流事件，
-              // 首个事件超时照常算；内容事件（text/thinking/toolcall 的 start/delta/end，done、error）才算。
-              if (type !== 'start') sawFirstEvent = true;
+              // start 只是响应头（网关先回 200、上游一字不回时只有它）：不算首个流事件，但说明连接还在，
+              // 首包前要接着等（5、10 分钟各报警，15 分钟才重问一次）；内容事件（text/thinking/toolcall
+              // 的 start/delta/end，done、error）才算首包，之后只按首包后的空闲看门狗走。
+              if (type === 'start') sawResponseHeader = true;
+              else sawFirstEvent = true;
               arm();
             }
           },
@@ -480,6 +580,40 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
       }
     };
 
+    /**
+     * 主会话定夺「只重问这一次」时用（接任务中心定夺的线另走 t2021）：
+     * - 还没吐内容：中止当前这次请求、原样重发同一请求，会话不停；
+     * - 已经吐了半截正文：中止当前请求，这次流按 error 收尾、带上那半截，交给 retry.ts「回复中途断了」
+     *   （interrupted）那条路催着接着说完；不把新回复拼在半截后面。
+     */
+    const retryNow = (): void => {
+      if (finished) return;
+      if (sawFirstEvent) {
+        alert('retry_now', '已吐出的半截正文不拼接，这次流按回复中途断了收尾，交给会话接着说完');
+        finished = true;
+        // 先掐掉挂着的那次请求，别让它在后台继续占着上游额度。
+        attemptAbort?.abort();
+        if (timer !== undefined) clearTimer(timer);
+        const message: AssistantMessage = {
+          ...(lastPartial ?? timeoutMessage(model)),
+          stopReason: 'error',
+          errorMessage: '立刻重问这一次：上游只吐了半截正文，按中途断了处理，由会话接着说完',
+          timestamp: Date.now(),
+        };
+        proxy.push({ type: 'error', reason: 'error', error: message });
+        proxy.end(message);
+        return;
+      }
+      alert('retry_now', '中止本次请求并原样重发同一请求，会话不停');
+      options.onLog?.(JSON.stringify({ type: 'retry', reason: 'retry-now' }));
+      attemptAbort?.abort();
+      sawFirstEvent = false;
+      sawResponseHeader = false;
+      waitAlerts = 0;
+      void startAttempt();
+    };
+
+    options.onControl?.({ retryNow });
     void startAttempt();
     return proxy;
   };

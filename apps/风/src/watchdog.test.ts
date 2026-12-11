@@ -13,6 +13,8 @@ import type { AnyApiModel, StreamFn } from '@feng/agent-core';
 import { runCli, type Settings } from './cli.ts';
 import {
   DEFAULT_POST_FIRST_EVENT_ALERT_MS,
+  FIRST_EVENT_CONNECTED_ALERT_MS,
+  FIRST_EVENT_CONNECTED_TIMEOUT_MS,
   FIRST_EVENT_TIMEOUT_MS,
   LENGTH_CONTINUE_NUDGE,
   MAX_LENGTH_CONTINUATIONS,
@@ -20,7 +22,9 @@ import {
   normalizeRequestModel,
   withIdleWatchdog,
   withLengthContinuation,
+  type WatchdogControl,
 } from './watchdog.ts';
+import { classifyTurn } from './retry.ts';
 
 function model(contextWindow = 200000, maxTokens = 384000): AnyApiModel {
   return {
@@ -323,45 +327,6 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(onIdle).not.toHaveBeenCalled();
   });
 
-  it('start 不算首个流事件：先回 start 再挂住，150 秒后仍中止并重发，重发那次成功', async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
-    const onIdle = vi.fn();
-    const logs: string[] = [];
-    let calls = 0;
-    const inner: StreamFn = () => {
-      calls += 1;
-      if (calls === 1) {
-        // 网关先回 200 响应头（start）、上游一字不回：只有 start，没有内容事件。
-        const stream = createAssistantMessageEventStream();
-        queueMicrotask(() => {
-          stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
-        });
-        return stream;
-      }
-      return streamOf(assistantMessage('重发成功', 'stop'));
-    };
-    const stream = await withIdleWatchdog(inner, { onIdle, onLog: (line) => logs.push(line) })(
-      model(),
-      emptyContext(),
-      {},
-    );
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(calls).toBe(1);
-    // start 只是响应头，不算首个流事件：150 秒一到仍中止这次请求并重发。
-    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
-    expect(calls).toBe(2);
-    expect(onIdle).not.toHaveBeenCalled();
-    const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(logged).toEqual([{ type: 'retry', reason: 'first-event-timeout', attempt: 1 }]);
-    await vi.advanceTimersByTimeAsync(0);
-    const result = await collect(stream);
-    expect(result.stopReason).toBe('stop');
-    expect(JSON.stringify(result.content)).toContain('重发成功');
-    expect(onIdle).not.toHaveBeenCalled();
-  });
-
   it('收到内容事件（text_delta）才算首个流事件：之后挂住按首包后 15 分钟走，不重发', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
@@ -401,7 +366,7 @@ describe('空闲看门狗分档与续写保活', () => {
     expect(calls).toBe(1);
   });
 
-  it('首个事件超时重发满 2 次后落回原空闲超时流程', async () => {
+  it('首个事件超时重问满 1 次后落回原空闲超时流程', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const onIdle = vi.fn();
@@ -423,17 +388,14 @@ describe('空闲看门狗分档与续写保活', () => {
     await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
     expect(calls).toBe(2);
     expect(onIdle).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS);
-    expect(calls).toBe(3);
-    expect(onIdle).not.toHaveBeenCalled();
-    // 还差 1 毫秒到第 3 个超时点：还没触发。
+    // 重问只留一次：第二个窗口还不来内容就只报警、按空闲超时收尾，不再重发。
     await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS - 1);
     expect(onIdle).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onIdle).toHaveBeenCalledTimes(1);
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
     const attempts = logs.map((line) => (JSON.parse(line) as { attempt: number }).attempt);
-    expect(attempts).toEqual([1, 2]);
+    expect(attempts).toEqual([1]);
     const result = await collect(stream);
     expect(result.stopReason).toBe('aborted');
     expect(result.errorMessage).toBe('idle timeout');
@@ -485,7 +447,7 @@ function isAbortedOrStopped(result: AssistantMessage): boolean {
 }
 
 describe('看门狗原因上报与只报警挂起', () => {
-  it('首包 150 秒无内容触发重发时 onAlert 带完整原因', async () => {
+  it('首包前连响应头都没到，5 分钟重发时 onAlert 带完整原因', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
     const onIdle = vi.fn();
@@ -512,7 +474,8 @@ describe('看门狗原因上报与只报警挂起', () => {
     };
     expect(info.kind).toBe('first_event_retry');
     expect(info.attempt).toBe(1);
-    expect(info.maxAttempts).toBe(3);
+    // 重问只留一次：一共两次尝试。
+    expect(info.maxAttempts).toBe(2);
     expect(info.elapsedMs).toBe(FIRST_EVENT_TIMEOUT_MS);
     expect(info.reason).toContain('首个内容事件');
     expect(info.reason).toContain('重发');
@@ -532,8 +495,9 @@ describe('看门狗原因上报与只报警挂起', () => {
     })(model(), emptyContext(), {});
 
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS * 3);
-    expect(events).toEqual(['first_event_retry', 'first_event_retry', 'retries_exhausted', 'idle']);
+    // 重问只留一次：第二个窗口还不来内容就 retries_exhausted，再按空闲超时收尾。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS * 2);
+    expect(events).toEqual(['first_event_retry', 'retries_exhausted', 'idle']);
     const result = await collect(stream);
     expect(result.stopReason).toBe('aborted');
   });
@@ -573,7 +537,8 @@ describe('看门狗原因上报与只报警挂起', () => {
     expect(onAlert.mock.calls[0][0]).toMatchObject({
       kind: 'post_first_event_idle',
       attempt: 1,
-      maxAttempts: 3,
+      // 重问只留一次：一共两次尝试，报警里如实带上这个上限。
+      maxAttempts: 2,
     });
     expect((onAlert.mock.calls[0][0] as { reason: string }).reason).toContain('首包后');
     await vi.advanceTimersByTimeAsync(1_000);
@@ -696,7 +661,7 @@ describe('看门狗原因上报与只报警挂起', () => {
     let pushLateReply: (() => void) | undefined;
     const inner: StreamFn = (_m, _c, opts) => {
       calls += 1;
-      const isLast = calls === 3;
+      const isLast = calls === 2;
       if (isLast) {
         opts?.signal?.addEventListener('abort', () => {
           lastAborted = true;
@@ -729,18 +694,18 @@ describe('看门狗原因上报与只报警挂起', () => {
     })(model(), emptyContext(), {});
 
     await vi.advanceTimersByTimeAsync(0);
-    // 前两次重发换路由，第三次重发用尽后再满两个窗口：只周期报 retries_exhausted，不掐连接、不调 onIdle。
+    // 重问只留一次：第二个窗口还不来内容就 retries_exhausted，之后每满一个窗口只报警，不掐连接、不调 onIdle。
     await vi.advanceTimersByTimeAsync(FIRST_EVENT_TIMEOUT_MS * 4);
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
     expect(lastAborted).toBe(false);
     expect(onIdle).not.toHaveBeenCalled();
     expect(onAlert.mock.calls.map((c) => (c[0] as { kind: string }).kind)).toEqual([
       'first_event_retry',
-      'first_event_retry',
+      'retries_exhausted',
       'retries_exhausted',
       'retries_exhausted',
     ]);
-    expect((onAlert.mock.calls[2][0] as { reason: string }).reason).toContain('保持连接');
+    expect((onAlert.mock.calls[1][0] as { reason: string }).reason).toContain('保持连接');
 
     // 上游随后终于吐字，流正常完成。
     await vi.advanceTimersByTimeAsync(10_000);
@@ -748,6 +713,265 @@ describe('看门狗原因上报与只报警挂起', () => {
     const result = await collect(stream);
     expect(result.stopReason).toBe('stop');
     expect(JSON.stringify(result.content)).toContain('排队后吐字');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('首包前收到响应头就接着等：5 分钟、10 分钟各报警一次，不中止、不重发', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      // 网关先回 200 响应头（start）、上游还在排队，一个内容事件都没吐。
+      const stream = createAssistantMessageEventStream();
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+      });
+      return stream;
+    };
+    await withIdleWatchdog(inner, { onIdle, onAlert, onLog: (line) => logs.push(line) })(
+      model(),
+      emptyContext(),
+      {},
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    // 满 5 分钟：只报一次「还在等」，不掐连接、不重发。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_CONNECTED_ALERT_MS);
+    expect(calls).toBe(1);
+    expect(logs).toHaveLength(0);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'first_event_waiting',
+    ]);
+    // 满 10 分钟：再报一次。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_CONNECTED_ALERT_MS);
+    expect(calls).toBe(1);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'first_event_waiting',
+      'first_event_waiting',
+    ]);
+    expect((onAlert.mock.calls[1][0] as { reason: string }).reason).toContain('接着等');
+    // 差 1 毫秒到 15 分钟：仍在等，没重发、没中止。
+    await vi.advanceTimersByTimeAsync(
+      FIRST_EVENT_CONNECTED_TIMEOUT_MS - 2 * FIRST_EVENT_CONNECTED_ALERT_MS - 1,
+    );
+    expect(calls).toBe(1);
+    expect(logs).toHaveLength(0);
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('首包前连接还在：满 15 分钟才中止重问一次，重问那次成功', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    const logs: string[] = [];
+    let calls = 0;
+    const inner: StreamFn = () => {
+      calls += 1;
+      if (calls === 1) {
+        const stream = createAssistantMessageEventStream();
+        queueMicrotask(() => {
+          stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        });
+        return stream;
+      }
+      return streamOf(assistantMessage('重问成功', 'stop'));
+    };
+    const stream = await withIdleWatchdog(inner, {
+      onIdle,
+      onAlert,
+      onLog: (line) => logs.push(line),
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    // 差 1 毫秒到 15 分钟：只报过两次「还在等」，没到重问点。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_CONNECTED_TIMEOUT_MS - 1);
+    expect(calls).toBe(1);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'first_event_waiting',
+      'first_event_waiting',
+    ]);
+    // 满 15 分钟：中止这次请求、重问一次。
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(2);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'first_event_waiting',
+      'first_event_waiting',
+      'first_event_retry',
+    ]);
+    expect((onAlert.mock.calls[2][0] as { reason: string }).reason).toContain('连接一直在');
+    const logged = logs.map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(logged).toEqual([{ type: 'retry', reason: 'first-event-timeout', attempt: 1 }]);
+    await vi.advanceTimersByTimeAsync(0);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('重问成功');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('首包前重问一次还不行就只报警：不掐连接、晚到的上游照样完成', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let calls = 0;
+    let lastAborted = false;
+    let pushLateReply: (() => void) | undefined;
+    const inner: StreamFn = (_m, _c, opts) => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      if (calls === 2) {
+        opts?.signal?.addEventListener('abort', () => {
+          lastAborted = true;
+        });
+      }
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+      });
+      if (calls === 2) {
+        pushLateReply = () => {
+          stream.push({
+            type: 'text_delta',
+            contentIndex: 0,
+            delta: '排队很久后吐字',
+            partial: assistantMessage('排队很久后吐字', 'stop'),
+          });
+          stream.push({
+            type: 'done',
+            reason: 'stop',
+            message: assistantMessage('排队很久后吐字', 'stop'),
+          });
+        };
+      }
+      return stream;
+    };
+
+    const stream = await withIdleWatchdog(inner, {
+      alertOnlyOnIdle: true,
+      onIdle,
+      onAlert,
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    // 第一次：5、10 分钟报「还在等」，15 分钟重问；重问那次再报两次「还在等」，15 分钟到点只报 retries_exhausted。
+    await vi.advanceTimersByTimeAsync(FIRST_EVENT_CONNECTED_TIMEOUT_MS * 2);
+    expect(calls).toBe(2);
+    expect(lastAborted).toBe(false);
+    expect(onIdle).not.toHaveBeenCalled();
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'first_event_waiting',
+      'first_event_waiting',
+      'first_event_retry',
+      'first_event_waiting',
+      'first_event_waiting',
+      'retries_exhausted',
+    ]);
+    expect((onAlert.mock.calls[5][0] as { reason: string }).reason).toContain('保持连接');
+
+    // 上游随后终于吐字，流正常完成。
+    pushLateReply?.();
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('排队很久后吐字');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('retryNow 还没吐内容：中止当前请求、原样重发，会话不停', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let control: WatchdogControl | undefined;
+    let calls = 0;
+    let firstAborted = false;
+    const inner: StreamFn = (_m, _c, opts) => {
+      calls += 1;
+      if (calls > 1) return streamOf(assistantMessage('重问这一次拿到的回复', 'stop'));
+      const stream = createAssistantMessageEventStream();
+      opts?.signal?.addEventListener('abort', () => {
+        firstAborted = true;
+      });
+      return stream;
+    };
+    const stream = await withIdleWatchdog(inner, {
+      onIdle,
+      onAlert,
+      onControl: (given) => {
+        control = given;
+      },
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    control?.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(firstAborted).toBe(true);
+    expect(calls).toBe(2);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'retry_now',
+    ]);
+    const result = await collect(stream);
+    expect(result.stopReason).toBe('stop');
+    expect(JSON.stringify(result.content)).toContain('重问这一次拿到的回复');
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
+  it('retryNow 已吐半截正文：不拼接，按 retry.ts 的中途断了交给会话接着说完', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let control: WatchdogControl | undefined;
+    let calls = 0;
+    let firstAborted = false;
+    const inner: StreamFn = (_m, _c, opts) => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      opts?.signal?.addEventListener('abort', () => {
+        firstAborted = true;
+      });
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '前半截',
+          partial: assistantMessage('前半截', 'stop'),
+        });
+      });
+      // 吐了半截后挂住，不再有事件。
+      return stream;
+    };
+    const stream = await withIdleWatchdog(inner, {
+      onIdle,
+      onAlert,
+      onControl: (given) => {
+        control = given;
+      },
+    })(model(), emptyContext(), {});
+
+    await vi.advanceTimersByTimeAsync(0);
+    control?.retryNow();
+    expect(firstAborted).toBe(true);
+    const result = await collect(stream);
+    // 半截正文原样交回、只出现一次：没把重问的新回复拼在后面。
+    const text = result.content
+      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+      .join('');
+    expect(text).toBe('前半截');
+    expect(result.stopReason).toBe('error');
+    expect(result.errorMessage).not.toContain('idle timeout');
+    // 走的就是 retry.ts「回复中途断了」那条路：会话接着说完，不从头重来。
+    expect(classifyTurn(result)).toBe('interrupted');
+    expect(calls).toBe(1);
+    expect(onAlert.mock.calls.map((call) => (call[0] as { kind: string }).kind)).toEqual([
+      'retry_now',
+    ]);
     expect(onIdle).not.toHaveBeenCalled();
   });
 });
