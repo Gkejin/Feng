@@ -518,7 +518,11 @@ export function createRunCommands(shared) {
       shared.stateEmit.emitState();
       return;
     }
-    directSessions.set(sessionId, { taskId, memberId: plannedMemberId });
+    // 只登记派活自己起的 m9- 会话：调用方点名的会话（端到端里的 m12-limit-1 这类）
+    // 生命周期归调用方，中心状态离手不代表它已经结束，按它关会话会让同一成员的活误判满额（t2154）。
+    if (sessionId.startsWith('m9-')) {
+      directSessions.set(sessionId, { taskId, memberId: plannedMemberId });
+    }
     logLine('info', `派活起会话：${taskId} 派给 ${plannedMemberId}（会话 ${sessionId}）`);
     logLine('info', `派活发首条：${sessionId} 的任务卡已交给 ${plannedMemberId}`);
     if (rulePlan === null) {
