@@ -4,8 +4,8 @@ import { createKnowledgeForward } from '../../apps/shell/src/knowledge-ipc-forwa
 
 const KB = 'C:/临时/知识';
 const NOTE = 'C:/临时/知识/笔记.md';
-const TIMED_OUT = '资料库这次搜得太久，没等到结果';
-const NOT_ENABLED = '资料库插件没开：在设置的插件里打开它';
+const TIMED_OUT = '资料库这次等得太久，没等到结果';
+const NOT_ENABLED = '资料库插件没开：在左栏的「插件中心」打开它';
 
 function payloadOf(command: ShellCommand | undefined): Record<string, unknown> {
   return (command as unknown as { payload: Record<string, unknown> }).payload;

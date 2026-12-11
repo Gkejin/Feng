@@ -9,15 +9,15 @@ import type { ShellCommand } from './base-events';
  */
 
 const PLUGIN_ID = 'knowledge';
-const NOT_ENABLED = '资料库插件没开：在设置的插件里打开它';
+const NOT_ENABLED = '资料库插件没开：在左栏的「插件中心」打开它';
 /**
  * 插件里整次搜索的模型预算有 60 秒（KNOWLEDGE_SEARCH_BUDGET_MS）：外壳要等得比它长，
  * 否则模型一慢外壳先到点，插件随后送来的字面结果兜底收不到，还错报成插件没开。
  */
 export const KNOWLEDGE_FORWARD_TIMEOUT_MS = 75_000;
-const TIMED_OUT = '资料库这次搜得太久，没等到结果';
+const TIMED_OUT = '资料库这次等得太久，没等到结果';
 
-export type KnowledgeIpcOp = 'graph' | 'images' | 'recommend' | 'passages';
+export type KnowledgeIpcOp = 'graph' | 'images' | 'recommend' | 'passages' | 'ask';
 
 export type KnowledgeSend = (command: ShellCommand) => Promise<unknown>;
 

@@ -2277,11 +2277,42 @@ ipcMain.handle(HOST_SCHEDULE_COMMAND_CHANNEL, async (event, payload: unknown) =>
 });
 
 let knowledgeScanDirectory = '';
-const knowledgeIndexedPaths = new Set<string>();
+/** 图片搜索登记过的路径：每次搜图片重写。 */
+const knowledgeImagePaths = new Set<string>();
+/** 刷新资料、找原文登记过的路径：和图片分开存，互不清空。 */
+const knowledgeNotePaths = new Set<string>();
+/** 统一索引里的仓库文档目录（代码结构、机制、测试状态）。 */
+const knowledgeDocumentDirectories = new Set<string>();
 const knowledgeFileValidator = createKnowledgeFileValidator({
   directory: () => knowledgeScanDirectory,
-  indexed: () => knowledgeIndexedPaths,
+  indexed: () => new Set([...knowledgeImagePaths, ...knowledgeNotePaths]),
+  documentDirectories: () => knowledgeDocumentDirectories,
 });
+
+/** 搜索结果里的笔记路径登记进放行集合：图片、图谱、段落三种回包形状都认。 */
+function rememberKnowledgePaths(result: unknown, target: Set<string>): void {
+  const add = (item: unknown): void => {
+    if (isRecord(item) && typeof item['path'] === 'string') target.add(item['path']);
+  };
+  if (Array.isArray(result)) {
+    for (const item of result) add(item);
+    return;
+  }
+  if (isRecord(result)) {
+    for (const item of (result['nodes'] as unknown[]) ?? []) add(item);
+    for (const item of (result['passages'] as unknown[]) ?? []) add(item);
+  }
+}
+
+/** 资料库实际能搜的仓库文档目录：设置里配了源码仓库就收这三份，目录不在也不影响。 */
+function rememberKnowledgeDocumentDirectories(values: Record<string, unknown>): void {
+  knowledgeDocumentDirectories.clear();
+  const root = values['knowledge.repoRoot'];
+  if (typeof root !== 'string' || root.trim() === '') return;
+  for (const sub of ['代码结构', '机制', '测试状态']) {
+    knowledgeDocumentDirectories.add(resolve(root, 'docs', sub));
+  }
+}
 
 ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
@@ -2312,7 +2343,11 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
   }
   const op = payload['op'];
   if (op === 'graph') {
-    return await knowledgeForward.forward('graph', { directory });
+    const result = await knowledgeForward.forward('graph', { directory });
+    knowledgeScanDirectory = directory;
+    rememberKnowledgeDocumentDirectories(settings.values);
+    rememberKnowledgePaths(result, knowledgeNotePaths);
+    return result;
   }
   if (op === 'images') {
     const result = await knowledgeForward.forward('images', {
@@ -2321,16 +2356,11 @@ ipcMain.handle(HOST_KNOWLEDGE_COMMAND_CHANNEL, async (event, payload: unknown) =
       color: typeof payload['color'] === 'string' ? payload['color'] : '',
       style: typeof payload['style'] === 'string' ? payload['style'] : '',
     });
-    // 受控文件命令仍认这次搜索登记过的文件：目录和路径集合在转插件后照旧刷新。
+    // 受控文件命令仍认这次搜索登记过的文件；图片路径每次重写，笔记路径和文档目录照旧留着。
     knowledgeScanDirectory = directory;
-    knowledgeIndexedPaths.clear();
-    if (Array.isArray(result)) {
-      for (const item of result) {
-        if (isRecord(item) && typeof item['path'] === 'string') {
-          knowledgeIndexedPaths.add(item['path']);
-        }
-      }
-    }
+    rememberKnowledgeDocumentDirectories(settings.values);
+    knowledgeImagePaths.clear();
+    rememberKnowledgePaths(result, knowledgeImagePaths);
     return result;
   }
   throw new Error('知识命令格式不对');
@@ -2412,12 +2442,16 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   if (statusOnly !== undefined && typeof statusOnly !== 'boolean') {
     throw new Error('statusOnly 必须是布尔值');
   }
-  return await knowledgeForward.forward('passages', {
+  const result = await knowledgeForward.forward('passages', {
     directory,
     question: payload['question'],
     ...(limit === undefined ? {} : { limit }),
     ...(statusOnly === undefined ? {} : { statusOnly }),
   });
+  knowledgeScanDirectory = directory;
+  rememberKnowledgeDocumentDirectories(settings.values);
+  rememberKnowledgePaths(result, knowledgeNotePaths);
+  return result;
 });
 
 /** 任务中心里的一件任务（只读快照）；找不到是 null。 */

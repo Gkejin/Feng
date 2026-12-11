@@ -108,13 +108,30 @@ describe('界面资料库通道转给插件', () => {
     });
   });
 
+  it('ask 转给插件，主力模型的回答原样回给界面', async () => {
+    const result0 = { answer: '把按钮左对齐就行', ok: true };
+    const fake = fakeSend({ op: 'ask', ok: true, result: result0 });
+    const result = await forwardKnowledgeIpcCommand(
+      'ask',
+      { directory: KB, question: '按钮怎么对齐', passages: [{ text: '按钮左对齐' }] },
+      fake.send,
+    );
+    expect(result).toEqual(result0);
+    expect(payloadOf(fake.sent[0])).toMatchObject({
+      op: 'ask',
+      directory: KB,
+      question: '按钮怎么对齐',
+      passages: [{ text: '按钮左对齐' }],
+    });
+  });
+
   it('插件没开（没有状态回执，或命令发不出去）报人话', async () => {
     await expect(
       forwardKnowledgeIpcCommand('graph', { directory: KB }, fakeSend(null).send),
-    ).rejects.toThrow('资料库插件没开：在设置的插件里打开它');
+    ).rejects.toThrow('资料库插件没开：在左栏的「插件中心」打开它');
     await expect(
       forwardKnowledgeIpcCommand('graph', { directory: KB }, fakeSend(null, true).send),
-    ).rejects.toThrow('资料库插件没开：在设置的插件里打开它');
+    ).rejects.toThrow('资料库插件没开：在左栏的「插件中心」打开它');
   });
 });
 
@@ -162,8 +179,8 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
   it('始终没有回执时报搜得太久，不报插件没开', async () => {
     const h = harness();
     const done = h.forward.forward('recommend', { directory: KB, path: NOTE });
-    await expect(done).rejects.toThrow('资料库这次搜得太久，没等到结果');
-    await expect(done).rejects.not.toThrow('资料库插件没开：在设置的插件里打开它');
+    await expect(done).rejects.toThrow('资料库这次等得太久，没等到结果');
+    await expect(done).rejects.not.toThrow('资料库插件没开：在左栏的「插件中心」打开它');
   });
 
   it('命令根本发不出去时仍报插件没开，和等太久分开', async () => {
@@ -172,7 +189,7 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
       200,
     );
     await expect(forward.forward('graph', { directory: KB })).rejects.toThrow(
-      '资料库插件没开：在设置的插件里打开它',
+      '资料库插件没开：在左栏的「插件中心」打开它',
     );
   });
 });
