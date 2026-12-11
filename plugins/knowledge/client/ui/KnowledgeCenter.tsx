@@ -10,7 +10,13 @@ import {
   requestMemoryDraft,
   usePluginSettingPending,
 } from '@host';
-import { ClippedText, KnowledgeAsk, MEMORY_OFF, openPluginCenter } from './KnowledgeAsk';
+import {
+  ClippedText,
+  KnowledgeAsk,
+  MEMORY_OFF,
+  openPluginCenter,
+  sameFolder,
+} from './KnowledgeAsk';
 import { knowledgeFailure, plainReason, stillShowing } from './knowledge-failure';
 import {
   askBelongsTo,
@@ -221,6 +227,8 @@ export function KnowledgeCenter({
     const ask = lastAsk();
     if (ask !== null && !askBelongsTo(ask, next, previous)) clearLastAsk();
     if (previous === '') return;
+    // 旧文件夹还在刷新、搜图的，按钮先放开；它晚回来的那份会被丢掉。
+    setLoading(false);
     setNodes([]);
     setLinks([]);
     setNotesScanned(false);
@@ -263,15 +271,18 @@ export function KnowledgeCenter({
           nodes: NoteNode[];
           links: NoteLink[];
         };
+        if (!sameFolder(dir, directoryRef.current)) return;
         setNodes(result.nodes);
         setLinks(result.links);
         setNotesScanned(true);
         // 篇数和连接数上面那行已经写着，这里只说做完了。
         setNotice('资料刷新好了');
       } catch (error: unknown) {
+        if (!sameFolder(dir, directoryRef.current)) return;
         failNotice(knowledgeFailure('没能刷新资料', error, FOLDER_HINT));
       } finally {
-        setLoading(false);
+        // 换了文件夹时 applyDirectory 已经放开按钮，晚回的这份不再动它（新文件夹可能正在刷）。
+        if (sameFolder(dir, directoryRef.current)) setLoading(false);
       }
     },
     [directory, setNotice, failNotice],
@@ -302,25 +313,28 @@ export function KnowledgeCenter({
 
   const scanImages = useCallback(async (): Promise<void> => {
     if (directory === '') return;
+    const dir = directory;
     setLoading(true);
     setNotice('');
     try {
       const result = (await knowledgeCommand({
         op: 'images',
-        directory,
+        directory: dir,
         query: imageQuery,
         color,
         style,
       })) as ImageRow[];
+      if (!sameFolder(dir, directoryRef.current)) return;
       setImages(result);
       setImagesSearched(true);
       setImagesFiltered(imageQuery.trim() !== '' || color !== '' || style !== '');
       // 一张没找到时列表那里已经说了怎么办，底下不再报「找到 0 个」。
       setNotice(result.length === 0 ? '' : `找到 ${result.length} 个图片和设计稿`);
     } catch (error: unknown) {
+      if (!sameFolder(dir, directoryRef.current)) return;
       failNotice(knowledgeFailure('没能搜索图片', error, FOLDER_HINT));
     } finally {
-      setLoading(false);
+      if (sameFolder(dir, directoryRef.current)) setLoading(false);
     }
   }, [directory, imageQuery, color, style, setNotice, failNotice]);
 

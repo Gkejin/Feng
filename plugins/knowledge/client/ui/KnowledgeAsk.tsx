@@ -106,6 +106,14 @@ export function isFindMore(last: LastAsk | null, text: string, directory: string
   return last !== null && text === last.question && (last.directory ?? directory) === directory;
 }
 
+/**
+ * 回包回来时文件夹还是发请求时那个才收：等的时候在设置页签换了文件夹，旧文件夹晚回的这份丢掉，
+ * 列表和提示都不动（同 stillShowing 的意思）。
+ */
+export function sameFolder(requested: string, current: string): boolean {
+  return requested === current;
+}
+
 /** 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 */
 export function clipText(
   text: string,
@@ -276,7 +284,10 @@ export function KnowledgeAsk({
   useEffect(() => {
     const previous = shownFolder.current;
     shownFolder.current = directory;
-    if (previous === directory || directory === '') return;
+    if (previous === directory) return;
+    // 旧文件夹那次还在找的，按钮先放开；它晚回来的那份会被丢掉。
+    setBusy(false);
+    if (directory === '') return;
     const current = lastAsk();
     if (current !== null && askBelongsTo(current, directory, previous)) return;
     const text = latest.current.question.trim();
@@ -309,6 +320,8 @@ export function KnowledgeAsk({
         question: text,
         limit: nextCap,
       });
+      // 等的时候换了文件夹：旧文件夹晚回的这份丢掉，新文件夹那边会自己重找。
+      if (!sameFolder(directory, shownFolder.current)) return;
       // 这次实际走了哪几路跟着按意思找的状态一起存，跳走再回来那一行照样写得出。
       const mode = searchModeOf(found);
       const next = {
@@ -322,6 +335,7 @@ export function KnowledgeAsk({
       if (more) setMarked({ ask: next, keys: excluded });
       setRestored(false);
     } catch (error: unknown) {
+      if (!sameFolder(directory, shownFolder.current)) return;
       if (more) {
         setMessage(
           knowledgeFailure(
@@ -344,7 +358,7 @@ export function KnowledgeAsk({
         ),
       );
     } finally {
-      setBusy(false);
+      if (sameFolder(directory, shownFolder.current)) setBusy(false);
     }
   }
 

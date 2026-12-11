@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { clipText, isFindMore } from './KnowledgeAsk';
+import { clipText, isFindMore, sameFolder } from './KnowledgeAsk';
 import {
   askBelongsTo,
   clearLastAsk,
@@ -71,5 +71,16 @@ describe('正文截断', () => {
     expect(clipText('西红柿喜欢阳光', 5)).toEqual({ shown: '西红柿喜欢…', cut: true });
     // 截断处的空白不留在省略号前面。
     expect(clipText('番茄 育苗要点', 3)).toEqual({ shown: '番茄…', cut: true });
+  });
+});
+
+describe('换了文件夹，旧文件夹晚回的回包丢掉', () => {
+  it('在甲点刷新资料，等的时候换成乙：甲的回包到时文件夹已是乙，不收；还是甲才收', () => {
+    let current = 'D:/甲';
+    const requested = current;
+    current = 'D:/乙';
+    expect(sameFolder(requested, current)).toBe(false);
+    expect(sameFolder('D:/乙', current)).toBe(true);
+    expect(sameFolder('', '')).toBe(true);
   });
 });
