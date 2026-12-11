@@ -1,9 +1,9 @@
 // 覆盖：plugins/knowledge apps/ui/src/components/settings
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, normalize } from 'node:path';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
 
@@ -105,6 +105,64 @@ function writeNotes(directory: string): void {
   );
 }
 
+/**
+ * 主进程里打开文件、在文件夹中显示只记一笔，不真开编辑器和资源管理器（写法同 m8-s26-preview.spec.ts）。
+ * 外壳只放行资料库登记过的路径：没登记就拒，这里就记不到。
+ */
+async function mockFileShell(electronApp: ElectronApplication): Promise<void> {
+  await electronApp.evaluate(({ shell }) => {
+    const calls: string[] = [];
+    (globalThis as unknown as { __knowledgeFileCalls?: string[] }).__knowledgeFileCalls = calls;
+    Object.defineProperty(shell, 'openPath', {
+      configurable: true,
+      value: (path: string) => {
+        calls.push('打开：' + path);
+        return Promise.resolve('');
+      },
+    });
+    Object.defineProperty(shell, 'showItemInFolder', {
+      configurable: true,
+      value: (path: string) => {
+        calls.push('在文件夹中显示：' + path);
+      },
+    });
+  });
+}
+
+/** 路径比对用的样子：临时目录可能是 8.3 短名（ADMINI~1），按真实长路径、小写比。 */
+function samePath(path: string): string {
+  return normalize(realpathSync.native(path)).toLowerCase();
+}
+
+async function fileCalls(electronApp: ElectronApplication): Promise<string[]> {
+  const calls = await electronApp.evaluate(
+    () => (globalThis as unknown as { __knowledgeFileCalls?: string[] }).__knowledgeFileCalls ?? [],
+  );
+  return calls.map((call) => {
+    const at = call.indexOf('：');
+    return call.slice(0, at + 1) + samePath(call.slice(at + 1));
+  });
+}
+
+/** 点「打开原文」「在文件夹中显示」：两次都记下这篇笔记的绝对路径，界面上没有报错。 */
+async function openAndReveal(
+  electronApp: ElectronApplication,
+  scope: ReturnType<Page['getByTestId']>,
+  panel: ReturnType<Page['getByTestId']>,
+  path: string,
+): Promise<void> {
+  const before = (await fileCalls(electronApp)).length;
+  const expected = samePath(path);
+  await scope.getByRole('button', { name: '打开原文' }).click();
+  await expect(panel.getByRole('status')).toContainText('已打开「');
+  await scope.getByRole('button', { name: '在文件夹中显示' }).click();
+  await expect(panel.getByRole('status')).toContainText('已在文件夹中显示');
+  await expect
+    .poll(async () => (await fileCalls(electronApp)).slice(before))
+    .toEqual(['打开：' + expected, '在文件夹中显示：' + expected]);
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+}
+
 async function openAsk(page: Page) {
   await page.getByRole('button', { name: '资料库', exact: true }).click();
   const panel = page.getByTestId('knowledge-center');
@@ -141,6 +199,18 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
       (dir) => window.fengApp.patchSettings({ 'knowledge.directory': dir }),
       directory,
     );
+    await mockFileShell(electronApp);
+
+    // 全部资料：刷新资料后点开一篇，点「打开原文」「在文件夹中显示」，外壳放行这篇（c3c6b25 修的那处）。
+    await page.getByRole('button', { name: '资料库', exact: true }).click();
+    const center = page.getByTestId('knowledge-center');
+    await center.getByRole('tab', { name: '全部资料' }).click();
+    await center.getByRole('button', { name: '刷新资料' }).click();
+    await center.getByRole('button', { name: '红果子', exact: true }).click();
+    const detail = center.locator('.knowledge-detail');
+    await expect(detail.getByRole('heading', { name: '红果子' })).toBeVisible();
+    await openAndReveal(electronApp, detail, center, join(directory, '红果子.md'));
+    await closeKnowledge(page);
 
     // 第 7 步先做：按意思找一开，向量没有分数下限，乱问也会给几段，空结果只在只按字面找时出得来。
     let panel = await openAsk(page);
@@ -226,6 +296,12 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     }
     await expect(panel.locator('li[data-excluded="true"]')).toHaveCount(0);
     await expect(panel.getByRole('button', { name: '交给风回答' })).toBeEnabled();
+
+    // 第 3 步之后：找到的第一段点「打开原文」「在文件夹中显示」，记下的是那篇笔记的绝对路径。
+    const firstSource = (await rows.first().locator('strong').textContent()) ?? '';
+    const firstNote = /菜园笔记 (\d+)/u.exec(firstSource)?.[1];
+    expect(firstNote, `第一段的出处认不出是哪篇：${firstSource}`).toBeDefined();
+    await openAndReveal(electronApp, rows.first(), panel, join(directory, `菜园-${firstNote}.md`));
 
     // 第 4 步：再多找 5 段，段数变多；只写「西红柿」的那篇靠按意思找到。
     await panel.getByTestId('knowledge-find-more').click();
