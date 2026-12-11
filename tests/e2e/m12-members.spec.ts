@@ -423,21 +423,28 @@ test('M12 Marvis 假驱动完成一件活，确认卡批准和拒绝各走一遍
       });
       let card: ApprovalCardProbe | undefined;
       await expect
-        .poll(async () => {
-          const states = (await readDebug(electronApp))?.approvalStates ?? [];
-          card = states.flatMap((state) => state.queue).find((row) => row.taskId === item.taskId);
-          return card !== undefined;
-        })
+        .poll(
+          async () => {
+            const states = (await readDebug(electronApp))?.approvalStates ?? [];
+            card = states.flatMap((state) => state.queue).find((row) => row.taskId === item.taskId);
+            return card !== undefined;
+          },
+          { timeout: 30_000 },
+        )
         .toBe(true);
       expect(card!.type).toBe('marvis_confirm');
       expect(card!.command).toContain('选项：1. 确认；2. 取消');
 
       await approval(page, item.op, card!.approvalId, item.taskId);
+      // 10 秒是这台机器上满负载时不够用的（t2216 起多套都撞过），决策事件要等成员续跑一轮。
       await expect
-        .poll(async () => {
-          const decisions = (await readDebug(electronApp))?.approvalDecisions ?? [];
-          return decisions.some((decision) => decision.approvalId === card!.approvalId);
-        })
+        .poll(
+          async () => {
+            const decisions = (await readDebug(electronApp))?.approvalDecisions ?? [];
+            return decisions.some((decision) => decision.approvalId === card!.approvalId);
+          },
+          { timeout: 30_000 },
+        )
         .toBe(true);
       const rows = (await readDebug(electronApp))?.auditRows ?? [];
       const mine = rows.filter(

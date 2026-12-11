@@ -156,6 +156,8 @@ test.describe('视觉基线', () => {
           await pinHealthReport(electronApp, null);
           await prepareShot({ electronApp, page, theme, width });
           await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
+          // 右栏四组是延后装载的插件陆续补的；不等它落稳，同一次跑里有时有、有时没有。
+          await rightPanelReady(page);
           await expect(page).toHaveScreenshot(shotFileName('主窗口', theme, width), {
             mask: movingParts(page),
           });
