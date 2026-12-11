@@ -171,7 +171,8 @@ describe('扫描图缓存过期后的按意思找', () => {
       // 旧图照用：语义这路不能退化成「扫描图还在后台更新，按字面结果」。
       expect(stale.semantic.state).toBe('ready');
       expect(stale.passages.map((passage) => resolve(passage.path))).toContain(resolve(plugin.乙));
-      await sleep(30);
+      // 等后台那次刷新落定：graph(wait) 等的是同一个在途承诺，不靠固定时间。
+      await plugin.service.graph(plugin.notes);
       expect(plugin.listCalls() - before).toBe(1);
 
       // 刷新落地后缓存变新；同样的搜索不该再扫第二遍。
@@ -196,8 +197,8 @@ describe('扫描图缓存过期后的按意思找', () => {
       const paths = result.passages.map((passage) => resolve(passage.path));
       expect(paths).toContain(resolve(plugin.甲));
       expect(paths).not.toContain(resolve(plugin.乙));
-      // 只预热，不当次等待：后台扫完的下一次搜索才用上新图。
-      await sleep(30);
+      // 只预热，不当次等待：等后台扫描那个承诺落定，下一次搜索才用上新图。
+      await plugin.service.graph(plugin.notes);
       const warmed = await searchSettled(plugin.service, plugin.notes);
       expect(warmed.semantic.state).toBe('ready');
       expect(warmed.passages.map((passage) => resolve(passage.path))).toContain(resolve(plugin.乙));
