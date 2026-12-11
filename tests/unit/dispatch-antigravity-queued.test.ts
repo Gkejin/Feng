@@ -139,7 +139,8 @@ function reportAntigravityQuota(harness: Harness, resetAt: number): Promise<void
 describe('派活给额度用完的 Antigravity：不一声不响停在排队', () => {
   it('没起会话，但派活回执、任务中心和通知都写清额度用完和怎么办', async () => {
     const harness = await makeHarness();
-    const resetAt = new Date(2026, 11, 11, 17, 31).getTime();
+    // 闸门拿真时钟比：重置时刻按现在往后推，写死某个钟点过了点就放行，用例会一直挂。
+    const resetAt = Date.now() + 2 * 60 * 60_000;
     await reportAntigravityQuota(harness, resetAt);
     const taskId = 'mcp-26548-1796862272843';
 
@@ -164,7 +165,7 @@ describe('派活给额度用完的 Antigravity：不一声不响停在排队', (
     expect(record?.queued).toBe(true);
     expect(String(record?.reason)).toContain('额度');
     expect(String(record?.reason)).toContain('换人派');
-    expect(String(record?.reason)).toContain('2026');
+    expect(String(record?.reason)).toContain(String(new Date(resetAt).getFullYear()));
 
     // 任务中心那件点开就看得到为什么还没起。
     expect(harness.task(taskId)).toBeDefined();
@@ -187,7 +188,7 @@ describe('派活给额度用完的 Antigravity：不一声不响停在排队', (
 
   it('同一时刻派给额度正常的 Marvis：照常起会话，不被额度那道闸门挡', async () => {
     const harness = await makeHarness();
-    const resetAt = new Date(2026, 11, 11, 17, 31).getTime();
+    const resetAt = Date.now() + 2 * 60 * 60_000;
     await reportAntigravityQuota(harness, resetAt);
     const taskId = 'mcp-26548-1796862277793';
 
