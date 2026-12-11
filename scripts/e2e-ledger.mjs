@@ -342,22 +342,31 @@ export function readFeatures(root = ROOT) {
   }
 }
 
-/** 手测的指纹跟端到端同一套算法：把编号当测试名、覆盖的文件或目录当登记范围。 */
+/** 手测的指纹跟端到端同一套算法：把编号当测试名、覆盖的文件或目录当登记范围，拆出不混 core 的 own 和共用 core。 */
 export function manualFingerprints(hashes, manual) {
   const declarations = new Map();
   for (const [id, entry] of Object.entries(manual ?? {})) {
     declarations.set(id, Array.isArray(entry?.覆盖) ? entry.覆盖 : []);
   }
-  return fingerprints(hashes, declarations);
+  return splitFingerprints(hashes, declarations);
 }
 
-/** 手测要重测的：没记过、上次没过、覆盖的代码变了。跑命令不碰手测。 */
-export function pendingManual(prints, ledger) {
+/** 手测的状态：own 变了要重测；只是 core 变了、冒烟组已过就算有兜底。 */
+function manualStateOf(id, entry, prints, smokeOk) {
+  if (entry === undefined) return '没测过';
+  if (entry.结果 !== '过') return '没过';
+  if (typeof entry.ownFingerprint !== 'string' || entry.ownFingerprint !== prints.own.get(id)) {
+    return '要重测';
+  }
+  if (entry.coreFingerprint === prints.core) return '过且代码没变';
+  return smokeOk ? '过且代码没变' : '要重测';
+}
+
+/** 手测要重测的：没记过、上次没过、自己那份指纹变了；只是共用那份变了由冒烟组兜底。旧条目没分开记 own/core 的照旧重测。 */
+export function pendingManual(prints, ledger, options = {}) {
+  const { smokePassed: smokeOk = false } = options;
   return Object.keys(ledger.manual ?? {})
-    .filter((id) => {
-      const entry = ledger.manual[id];
-      return entry === undefined || entry.结果 !== '过' || entry.fingerprint !== prints.get(id);
-    })
+    .filter((id) => manualStateOf(id, ledger.manual[id], prints, smokeOk) !== '过且代码没变')
     .sort();
 }
 
@@ -452,14 +461,12 @@ function specKeyOf(name) {
 }
 
 /** 一个功能关联了哪些端到端和手测、它们过没过、要不要重测。 */
-export function featureCoverage(feature, prints, manualPrints, ledger) {
+export function featureCoverage(feature, prints, manualPrints, ledger, smokeOk = false) {
   const specs = (feature.端到端 ?? []).map(specKeyOf);
   const ids = feature.手测 ?? [];
   const states = [
-    ...specs.map((spec) => specStateOf(ledger.specs[spec], spec, prints, false)),
-    ...ids.map((id) =>
-      stateOf(ledger.manual?.[id]?.结果, ledger.manual?.[id]?.fingerprint, manualPrints.get(id)),
-    ),
+    ...specs.map((spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk)),
+    ...ids.map((id) => manualStateOf(id, ledger.manual?.[id], manualPrints, smokeOk)),
   ];
   if (states.length === 0) {
     return { 状态: '没测过', 测试情况: '没有任何测试', 要不要重测: '是', 条数: 0 };
@@ -496,7 +503,7 @@ export function queryLedger({ keyword, prints, manualPrints, ledger, declaration
     rows.push({
       类型: '手测',
       名称: id,
-      状态: stateOf(entry?.结果, entry?.fingerprint, manualPrints.get(id)),
+      状态: manualStateOf(id, entry, manualPrints, false),
       依据: entry?.说明 ?? '',
     });
   }
@@ -1150,6 +1157,7 @@ export function summaryMarkdown(ledger, prints, options = {}) {
     smokePassed: smokeOk = false,
   } = options;
   let onlyCore = 0;
+  let onlyCoreManual = 0;
   const rows = [...prints.own.keys()].sort().map((spec) => {
     const entry = ledger.specs[spec];
     let state;
@@ -1173,14 +1181,27 @@ export function summaryMarkdown(ledger, prints, options = {}) {
     .sort()
     .map((id) => {
       const entry = ledger.manual[id];
-      const need =
-        stateOf(entry?.结果, entry?.fingerprint, manualPrints.get(id)) === '过且代码没变'
-          ? '否'
-          : '是';
-      return `| ${id} | ${entry?.说明 ?? ''} | ${entry?.结果 ?? ''} | ${entry?.commit ?? ''} | ${need} |`;
+      let state;
+      if (entry === undefined) state = '没测过';
+      else if (entry.结果 !== '过') state = '没过';
+      else if (
+        typeof entry.ownFingerprint !== 'string' ||
+        entry.ownFingerprint !== manualPrints.own.get(id)
+      )
+        state = '过，代码已改，待重测';
+      else if (entry.coreFingerprint !== manualPrints.core) {
+        if (smokeOk) {
+          state = '过（代码没变）';
+          onlyCoreManual += 1;
+        } else state = '过，共用代码已改，待冒烟组重测';
+      } else state = '过（代码没变）';
+      return `| ${id} | ${entry?.说明 ?? ''} | ${state} | ${entry?.结果 ?? ''} | ${entry?.commit ?? ''} | ${state === '过（代码没变）' ? '否' : '是'} |`;
     });
   const featureRows = features
-    .map((feature) => ({ feature, cov: featureCoverage(feature, prints, manualPrints, ledger) }))
+    .map((feature) => ({
+      feature,
+      cov: featureCoverage(feature, prints, manualPrints, ledger, smokeOk),
+    }))
     .sort(
       (a, b) =>
         a.cov.条数 - b.cov.条数 || String(a.feature.功能).localeCompare(String(b.feature.功能)),
@@ -1211,10 +1232,10 @@ export function summaryMarkdown(ledger, prints, options = {}) {
     '',
     '## 手测',
     '',
-    `共 ${manualRows.length} 条（编号、说明、结果、测时提交、要不要重测，按覆盖代码指纹判）：`,
+    `共 ${manualRows.length} 条（编号、说明、状态、结果、测时提交、要不要重测，按覆盖代码 own/core 指纹判）：其中只动了共用代码、冒烟组已过 ${onlyCoreManual} 条。`,
     '',
-    '| 编号 | 说明 | 结果 | 测时提交 | 要不要重测 |',
-    '| --- | --- | --- | --- | --- |',
+    '| 编号 | 说明 | 状态 | 结果 | 测时提交 | 要不要重测 |',
+    '| --- | --- | --- | --- | --- | --- |',
     ...manualRows,
     '',
     '## 功能覆盖',
@@ -1666,18 +1687,24 @@ async function main() {
     for (const path of 覆盖) {
       if (!existsSync(join(root, path))) throw new Error(`记手测的覆盖 ${path} 不存在`);
     }
-    const print = fingerprints(fileHashes(root), new Map([[id, 覆盖]])).get(id) ?? '';
+    const hashes = fileHashes(root);
+    const split = manualFingerprints(hashes, { [id]: { 覆盖 } });
+    const own = split.own.get(id) ?? '';
+    const core = split.core;
+    const print = fingerprints(hashes, new Map([[id, 覆盖]])).get(id) ?? '';
     const entry = {
       说明,
       覆盖,
       fingerprint: print,
+      ownFingerprint: own,
+      coreFingerprint: core,
       结果,
       ...(证据 === '' ? {} : { 证据 }),
       at: new Date().toISOString(),
       commit: commitOf(root),
     };
     recordManual(root, id, entry);
-    console.log(`记下手测 ${id}：${结果}，覆盖 ${覆盖.join('、')}，指纹 ${print}`);
+    console.log(`记下手测 ${id}：${结果}，覆盖 ${覆盖.join('、')}，指纹 own ${own}、core ${core}`);
     return;
   }
   const prints = currentPrints(root);
@@ -1700,12 +1727,13 @@ async function main() {
   }
   if (command === '待测') {
     const ledger = readLedger(root);
+    const smokeOk = smokePassed(prints, ledger);
     const list = pending(prints, ledger, {
       all: rest.includes('--全'),
-      smokePassed: smokePassed(prints, ledger),
+      smokePassed: smokeOk,
     });
     const manualPrints = manualFingerprints(fileHashes(root), ledger.manual);
-    const manualList = pendingManual(manualPrints, ledger);
+    const manualList = pendingManual(manualPrints, ledger, { smokePassed: smokeOk });
     // prints 是 splitFingerprints 拆出的 { own, core, smoke }，套数按 own 里登记的测试文件数（d3c88d8 拆分后这里还在读 Map 的 size，打出「共 undefined 套」）
     console.log(`待测 ${list.length} 套（共 ${prints.own.size} 套）`);
     for (const spec of list) console.log(spec);

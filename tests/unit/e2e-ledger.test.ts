@@ -452,11 +452,14 @@ describe('手测也记账、按指纹判重测', () => {
 
   it('记手测后覆盖代码没变不进待测，改了就进；上次没过的也进', () => {
     const prints = manualFingerprints(hashes, manual);
-    const fp = prints.get('M-并发') ?? '';
-    expect(fp).not.toBe('');
+    expect(prints.core).toMatch(/^[0-9a-f]{16}$/u);
+    const own = prints.own.get('M-并发') ?? '';
+    expect(own).not.toBe('');
     const ledger: Ledger = {
       specs: {},
-      manual: { 'M-并发': { ...manual['M-并发']!, fingerprint: fp } },
+      manual: {
+        'M-并发': { ...manual['M-并发']!, ownFingerprint: own, coreFingerprint: prints.core },
+      },
     };
     expect(pendingManual(manualFingerprints(hashes, ledger.manual), ledger)).toEqual([]);
     const changed = new Map([...hashes, ['plugins/dispatch/server/index.mjs', 'd2']]);
@@ -465,17 +468,77 @@ describe('手测也记账、按指纹判重测', () => {
     expect(pendingManual(manualFingerprints(hashes, ledger.manual), ledger)).toEqual(['M-并发']);
   });
 
-  it('手测指纹跟端到端同一套算法：改人人都用的代码也重测', () => {
+  it('手测指纹拆 own/core：改人人都用的代码 own 不变、core 变', () => {
     const prints = manualFingerprints(hashes, manual);
     const changed = new Map([...hashes, ['apps/shell/main.ts', 'm2']]);
-    expect(manualFingerprints(changed, manual).get('M-并发')).not.toBe(prints.get('M-并发'));
+    const after = manualFingerprints(changed, manual);
+    expect(after.core).not.toBe(prints.core);
+    expect(after.own.get('M-并发')).toBe(prints.own.get('M-并发'));
+  });
+
+  it('只 core 变了：冒烟组在当前 core 上过了就不列手测，没过就列', () => {
+    const before = manualFingerprints(hashes, manual);
+    const changed = new Map([...hashes, ['apps/shell/main.ts', 'm2']]);
+    const after = manualFingerprints(changed, manual);
+    const ledger: Ledger = {
+      specs: {},
+      manual: {
+        'M-并发': {
+          ...manual['M-并发']!,
+          ownFingerprint: before.own.get('M-并发') ?? '',
+          coreFingerprint: before.core,
+        },
+      },
+    };
+    expect(pendingManual(after, ledger, { smokePassed: true })).toEqual([]);
+    expect(pendingManual(after, ledger, { smokePassed: false })).toEqual(['M-并发']);
+    const ownChanged = manualFingerprints(
+      new Map([...changed, ['plugins/dispatch/server/index.mjs', 'd2']]),
+      manual,
+    );
+    expect(pendingManual(ownChanged, ledger, { smokePassed: true })).toEqual(['M-并发']);
+  });
+
+  it('旧账本只有合并指纹的手测照旧进待测', () => {
+    const prints = manualFingerprints(hashes, manual);
+    const legacy: Ledger = {
+      specs: {},
+      manual: { 'M-并发': { ...manual['M-并发']!, fingerprint: 'old-combined' } },
+    };
+    expect(pendingManual(prints, legacy, { smokePassed: true })).toEqual(['M-并发']);
+  });
+
+  it('记手测落盘 own/core 两份指纹', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      const split = manualFingerprints(hashes, manual);
+      const own = split.own.get('M-并发') ?? '';
+      const entry: ManualEntry = {
+        ...manual['M-并发']!,
+        ownFingerprint: own,
+        coreFingerprint: split.core,
+      };
+      recordManual(dir, 'M-并发', entry);
+      const reread = readLedger(dir);
+      expect(reread.manual?.['M-并发']?.ownFingerprint).toBe(own);
+      expect(reread.manual?.['M-并发']?.coreFingerprint).toBe(split.core);
+      expect(reread.manual?.['M-并发']?.结果).toBe('过');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('汇总有手测节、功能覆盖节、生成提交和时间，没测试的功能排最前', () => {
     const mprints = manualFingerprints(hashes, manual);
     const ledger: Ledger = {
       specs: {},
-      manual: { 'M-并发': { ...manual['M-并发']!, fingerprint: mprints.get('M-并发') ?? '' } },
+      manual: {
+        'M-并发': {
+          ...manual['M-并发']!,
+          ownFingerprint: mprints.own.get('M-并发') ?? '',
+          coreFingerprint: mprints.core,
+        },
+      },
     };
     const features: Feature[] = [
       { 功能: '派活上限', 入口: '设置页', 端到端: [], 手测: ['M-并发'] },
@@ -500,6 +563,35 @@ describe('手测也记账、按指纹判重测', () => {
     expect(tested).toBeGreaterThan(-1);
     expect(none).toBeLessThan(tested);
     expect(md).toContain('| M-并发 |');
+    expect(md).toContain(
+      '| M-并发 | 设置页把并发改成 2，派活只同时跑 2 件 | 过（代码没变） | 过 | abc | 否 |',
+    );
+  });
+
+  it('汇总手测只 core 变了：冒烟组过了不重测、没过写待冒烟组重测', () => {
+    const before = manualFingerprints(hashes, manual);
+    const changed = new Map([...hashes, ['apps/shell/main.ts', 'm2']]);
+    const after = manualFingerprints(changed, manual);
+    const ledger: Ledger = {
+      specs: {},
+      manual: {
+        'M-并发': {
+          ...manual['M-并发']!,
+          ownFingerprint: before.own.get('M-并发') ?? '',
+          coreFingerprint: before.core,
+        },
+      },
+    };
+    const split = { own: new Map(), core: 'x', smoke: [] };
+    const safe = summaryMarkdown(ledger, split, { manualPrints: after, smokePassed: true });
+    expect(safe).toContain(
+      '| M-并发 | 设置页把并发改成 2，派活只同时跑 2 件 | 过（代码没变） | 过 | abc | 否 |',
+    );
+    expect(safe).toContain('只动了共用代码、冒烟组已过 1 条');
+    const unsafe = summaryMarkdown(ledger, split, { manualPrints: after, smokePassed: false });
+    expect(unsafe).toContain(
+      '| M-并发 | 设置页把并发改成 2，派活只同时跑 2 件 | 过，共用代码已改，待冒烟组重测 | 过 | abc | 是 |',
+    );
   });
 
   it('查一个关键词同时查到端到端、手测和功能，各自带状态', () => {
@@ -528,7 +620,13 @@ describe('手测也记账、按指纹判重测', () => {
           coreFingerprint: prints.core,
         },
       },
-      manual: { 'M-设置': { ...m['M-设置']!, fingerprint: mprints.get('M-设置') ?? '' } },
+      manual: {
+        'M-设置': {
+          ...m['M-设置']!,
+          ownFingerprint: mprints.own.get('M-设置') ?? '',
+          coreFingerprint: mprints.core,
+        },
+      },
     };
     const features: Feature[] = [
       {
@@ -619,24 +717,37 @@ describe('手测也记账、按指纹判重测', () => {
       core: 'c',
       smoke: [],
     };
-    const mprints = new Map([['M1', 'f']]);
     const ledger: Ledger = {
       specs: {
         'tests/e2e/a.spec.ts': { result: '过', ownFingerprint: 'f', coreFingerprint: 'c' },
       },
       manual: {
-        M1: { 说明: '手测', 覆盖: [], fingerprint: 'f', 结果: '没过' },
+        M1: { 说明: '手测', 覆盖: [], ownFingerprint: 'f', coreFingerprint: 'c', 结果: '没过' },
       },
     };
     const cov = featureCoverage(
       { 功能: 'X', 入口: 'Y', 端到端: ['a.spec.ts'], 手测: ['M1'] },
       prints,
-      mprints,
+      { own: new Map([['M1', 'f']]), core: 'c', smoke: [] },
       ledger,
     );
     expect(cov.状态).toBe('没过');
     expect(cov.要不要重测).toBe('是');
     expect(cov.条数).toBe(2);
+  });
+
+  it('功能覆盖里手测只是 core 变了、冒烟组已过就算过且代码没变', () => {
+    const prints = { own: new Map(), core: 'c', smoke: [] };
+    const manualPrints = { own: new Map([['M1', 'f']]), core: 'new-core', smoke: [] };
+    const ledger: Ledger = {
+      specs: {},
+      manual: {
+        M1: { 说明: '手测', 覆盖: [], ownFingerprint: 'f', coreFingerprint: 'c', 结果: '过' },
+      },
+    };
+    const feature: Feature = { 功能: 'X', 入口: 'Y', 手测: ['M1'] };
+    expect(featureCoverage(feature, prints, manualPrints, ledger, true).要不要重测).toBe('否');
+    expect(featureCoverage(feature, prints, manualPrints, ledger, false).要不要重测).toBe('是');
   });
 });
 

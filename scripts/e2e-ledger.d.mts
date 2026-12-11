@@ -14,7 +14,10 @@ export interface SplitFingerprints {
 export interface ManualEntry {
   说明: string;
   覆盖: string[];
-  fingerprint: string;
+  /** 旧账本里的合并指纹，只有这一份的条目照旧当要重测。 */
+  fingerprint?: string;
+  ownFingerprint?: string;
+  coreFingerprint?: string;
   结果: '过' | '没过';
   证据?: string;
   at?: string;
@@ -56,9 +59,13 @@ export function readLedger(root?: string): Ledger;
 export function readFeatures(root?: string): Feature[];
 export function manualFingerprints(
   hashes: ReadonlyMap<string, string>,
-  manual: Readonly<Record<string, ManualEntry>> | undefined,
-): Map<string, string>;
-export function pendingManual(prints: ReadonlyMap<string, string>, ledger: Ledger): string[];
+  manual: Readonly<Record<string, { 覆盖?: readonly string[] }>> | undefined,
+): SplitFingerprints;
+export function pendingManual(
+  prints: SplitFingerprints,
+  ledger: Ledger,
+  options?: { smokePassed?: boolean },
+): string[];
 export function recordManual(root: string, id: string, entry: ManualEntry): void;
 export function stateOf(
   result: string | undefined,
@@ -68,13 +75,14 @@ export function stateOf(
 export function featureCoverage(
   feature: Feature,
   prints: SplitFingerprints,
-  manualPrints: ReadonlyMap<string, string>,
+  manualPrints: SplitFingerprints,
   ledger: Ledger,
+  smokePassed?: boolean,
 ): Coverage;
 export function queryLedger(options: {
   keyword: string;
   prints: SplitFingerprints;
-  manualPrints: ReadonlyMap<string, string>;
+  manualPrints: SplitFingerprints;
   ledger: Ledger;
   declarations: ReadonlyMap<string, readonly string[] | '全部'>;
   features: readonly Feature[];
@@ -110,7 +118,7 @@ export function summaryMarkdown(
   ledger: Ledger,
   prints: SplitFingerprints,
   options?: {
-    manualPrints?: ReadonlyMap<string, string>;
+    manualPrints?: SplitFingerprints;
     features?: readonly Feature[];
     commit?: string;
     generatedAt?: string;
