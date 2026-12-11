@@ -10,7 +10,11 @@ import {
   setToneScript,
   upsertRunningSession,
 } from '../state.mjs';
-import { releaseFinishedDirectSessions, waitSessionStartConfirm } from '../session-registry.mjs';
+import {
+  releaseFinishedDirectSessions,
+  sessionStartAnswer,
+  waitSessionStartConfirm,
+} from '../session-registry.mjs';
 import { checkToneCard } from '../tone-check.mjs';
 import { normalizeGroupMembers, resolveMentions } from '../../groups/mentions.mjs';
 import { isRecord, str } from './util.mjs';
@@ -542,22 +546,49 @@ export function createRunCommands(shared) {
   /** 到点核对的定时器：会话号 → 定时器；确认起来了就清掉，插件重载后旧的到点不再动新状态。 */
   const startConfirms = new Map();
 
+  /** 撤掉一条会话的到点核对定时器：重派、补派再 arm 前先撤，旧的那拍不许拿新现场判。 */
+  function clearStartConfirm(sessionId) {
+    const pending = startConfirms.get(sessionId);
+    if (pending === undefined) return;
+    globalThis.clearTimeout(pending);
+    startConfirms.delete(sessionId);
+  }
+
+  /** 插件卸载：到点核对的定时器全部撤掉，卸载后再到点会拿新插件（或空）的状态判，误报没起来。 */
+  function dispose() {
+    for (const timer of startConfirms.values()) globalThis.clearTimeout(timer);
+    startConfirms.clear();
+  }
+
+  /**
+   * 起会话最多等这么久，和任务中心起会话的规格一致（docs/机制/派活/起会话和判卡住.md 第 9 步 120 秒）。
+   * 冷启动慢的成员（Antigravity 首次拉起）60 秒才刚起来，65 秒就判没起来会把它白白关掉。
+   */
+  const START_CONFIRM_TOTAL_MS = 120_000;
+
   /**
    * 派出以后到点核一次：会话报到在跑就记一行「已建起并收到首条」；一直没起来就把件放回队里、
    * 记一笔派活失败（回执据此报 failed 带原因），不留在「在做」里等看门狗报「30 分钟没动静」。
    */
   function armStartConfirm({ taskId, sessionId, memberId }) {
-    const timeoutMs =
+    // 同一会话再 arm（重派、补派）先把旧的撤掉：旧的那拍到点会拿新派活的现场判，误报没起来。
+    clearStartConfirm(sessionId);
+    const firstCheckMs =
       typeof shared.durationFromResources === 'function'
         ? shared.durationFromResources('dispatchStartConfirmMs', 60_000)
         : 60_000;
+    // 先按配置等一段再开始核，核到总共等满 START_CONFIRM_TOTAL_MS 为止：两段加起来是 120 秒。
+    const totalMs = Math.max(firstCheckMs, START_CONFIRM_TOTAL_MS);
+    const armedAt = Date.now();
     const check = () => {
       startConfirms.delete(sessionId);
       if (!directSessions.has(sessionId)) return;
+      const waitedMs = Math.max(0, Date.now() - armedAt);
       void waitSessionStartConfirm({
-        timeoutMs: 5_000,
+        timeoutMs: Math.max(1_000, totalMs - waitedMs),
         pollMs: 500,
-        probe: () => sessionStartProbe(sessionId, taskId),
+        elapsedMs: waitedMs,
+        probe: () => sessionStartProbe(sessionId, taskId, armedAt),
       })
         .then((confirmed) => {
           if (!directSessions.has(sessionId)) return;
@@ -565,7 +596,7 @@ export function createRunCommands(shared) {
             logLine('info', `派活会话已建起并收到首条：${sessionId}（${memberId}）`);
             return;
           }
-          if (sessionStartProbe(sessionId, taskId).failed === true) return;
+          if (sessionStartProbe(sessionId, taskId, armedAt).failed === true) return;
           failDispatchStart({
             taskId,
             sessionId,
@@ -575,26 +606,24 @@ export function createRunCommands(shared) {
         })
         .catch(() => undefined);
     };
-    const timer = globalThis.setTimeout(check, timeoutMs);
+    const timer = globalThis.setTimeout(check, firstCheckMs);
     timer?.unref?.();
     startConfirms.set(sessionId, timer);
   }
 
-  /** 会话起没起来：在跑表里记着这条会话且没收口，就算起来了；派活已记失败就带着原因回。 */
-  function sessionStartProbe(sessionId, taskId) {
-    const failure = (
-      Array.isArray(shared.state.dispatchFailures) ? shared.state.dispatchFailures : []
-    ).find((item) => isRecord(item) && str(item['taskId']) === taskId);
-    if (failure !== undefined) {
-      return { failed: true, reason: str(failure['reason'], '没起来，没拿到原因') };
-    }
-    const row = (
-      Array.isArray(shared.state.runningSessions) ? shared.state.runningSessions : []
-    ).find((item) => isRecord(item) && str(item['sessionId']) === sessionId);
-    if (row !== undefined && str(row['status']) !== 'closed' && str(row['status']) !== 'idle') {
-      return { started: true };
-    }
-    return {};
+  /**
+   * 会话起没起来：在跑表里记着这条会话且没收口，就算起来了；派活已记失败就带着原因回。
+   * 失败记录只认这次派活之后写下的（sinceMs）：同一个任务编号重派过，上一次的失败记录还在表里，
+   * 只按任务编号找会一上来就命中旧记录，真没起来也不放回队里（12-11 t2116）。
+   */
+  function sessionStartProbe(sessionId, taskId, sinceMs = 0) {
+    return sessionStartAnswer({
+      sessionId,
+      taskId,
+      sinceMs,
+      failures: shared.state.dispatchFailures,
+      runningSessions: shared.state.runningSessions,
+    });
   }
 
   /**
@@ -603,11 +632,7 @@ export function createRunCommands(shared) {
    */
   function failDispatchStart({ taskId, sessionId, memberId, reason }) {
     directSessions.delete(sessionId);
-    const pending = startConfirms.get(sessionId);
-    if (pending !== undefined) {
-      globalThis.clearTimeout(pending);
-      startConfirms.delete(sessionId);
-    }
+    clearStartConfirm(sessionId);
     shared.emitAcp('close', { sessionId, memberId });
     shared.emitAcp('mark-failed-start', { sessionId, memberId, reason: 'cannot_start' });
     upsertRunningSession(shared.state, { sessionId, memberId, status: 'closed' });
@@ -636,14 +661,33 @@ export function createRunCommands(shared) {
    * 再按空位把同一成员排着的活补派出去。不补派的话，名额一直被一条没用的会话占着，
    * 下一条派给同一成员的活永远排不到（t2105）。
    */
-  function releaseFinishedDirectSessionsOnCenter(tasks) {
-    const statusById = new Map(
-      (Array.isArray(tasks) ? tasks : []).map((task) => [str(task?.['id']), str(task?.['status'])]),
+  function releaseFinishedDirectSessionsOnCenter() {
+    // 状态照任务中心内存里的真状态读，不看旧任务队列：旧队列只在验收通过、作废时才改 completed，
+    // 交回待验收、待重排、失联、卡住时还写着 queued，照它判会话永远不让位（12-11 t2116 07:55 实测）。
+    // 任务中心发给界面的 tasks 也不能用：那里滤掉了已结束的件，交回的那件根本不在里面。
+    const center = shared.centerOf();
+    let rows = null;
+    if (center !== null && typeof center['lightView'] === 'function') {
+      try {
+        rows = center['lightView']();
+      } catch {
+        rows = null;
+      }
+    }
+    if (!Array.isArray(rows)) return [];
+    const rowById = new Map(
+      rows.filter((row) => isRecord(row)).map((row) => [str(row['id']), row]),
     );
     return releaseFinishedDirectSessions({
       runningSessions: shared.state.runningSessions,
       directSessions,
-      taskStatusOf: (taskId) => statusById.get(taskId) ?? '',
+      taskStatusOf: (taskId) => {
+        const row = rowById.get(taskId);
+        // 中心里已经没有这件（删掉了）：会话也不必再占着名额。
+        return row === undefined ? 'submitted' : str(row['status']);
+      },
+      // 中心记的领取会话号：换人、另起了会话，这条旧会话就该让位。
+      claimSessionOf: (taskId) => str(rowById.get(taskId)?.['claim']?.['sessionId']),
     });
   }
 
@@ -1182,5 +1226,6 @@ export function createRunCommands(shared) {
     stopTaskCommand,
     normalizeGroupMembers,
     releaseFinishedDirectSessions: releaseFinishedDirectSessionsOnCenter,
+    dispose,
   };
 }

@@ -974,7 +974,9 @@ export default async function apply(ctx, resources) {
       // 直派会话（dispatch_task 起的）在任务离手后要让出成员名额：会话交回一轮以后进程还活着，
       // 在跑表里一直记着 running，名额满了以后同一成员的新活只能排着没人取（t2105 卡成这样）。
       // 先关会话、再按空位补派，别让名额被一条用不上的会话占着。
-      for (const item of shared.runCommands.releaseFinishedDirectSessions?.(tasks) ?? []) {
+      // 离没离手照任务中心内存里的真状态判，不传这一帧里的旧队列 tasks：交回待验收时旧队列还写着 queued，
+      // 会话就永远不让位（12-11 t2116 交回待验收后再派，90 秒没建会话）。
+      for (const item of shared.runCommands.releaseFinishedDirectSessions?.() ?? []) {
         shared.emitAcp('close', { sessionId: item.sessionId, memberId: item.memberId });
         shared.sessions.forgetSessionAlive(item.sessionId);
         shared.sessions.forgetSession(item.sessionId);
@@ -1151,6 +1153,8 @@ export default async function apply(ctx, resources) {
       stopBoard?.();
       stopWorktrees?.();
       stopHandoff?.();
+      // 派活到点核对的定时器先撤：卸载后再到点会拿新插件（或空）的状态判，误报「派出去没起来」。
+      shared.runCommands.dispose?.();
       // 等停下的定时器和等它的人、问活的定时器一并收掉：插件关了不再占着会话，也不留悬着的 Promise。
       shared.sessions.dispose();
       clearSessionScan();

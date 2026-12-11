@@ -4,17 +4,23 @@ import { countRunningSessions } from '../../plugins/dispatch/concurrency.mjs';
 
 // 会话登记表没有 .d.mts：照别的单测那样按 URL 动态引，顺手把用到的两个函数标上类型。
 const registryUrl = new URL('../../plugins/dispatch/session-registry.mjs', import.meta.url).href;
-const { releaseFinishedDirectSessions, waitSessionStartConfirm } = (await import(registryUrl)) as {
-  releaseFinishedDirectSessions: (options: Record<string, unknown>) => {
-    sessionId: string;
-    memberId: string;
-    taskId: string;
-  }[];
-  waitSessionStartConfirm: (options: Record<string, unknown>) => Promise<{
-    ok: boolean;
-    reason?: string;
-  }>;
-};
+const { releaseFinishedDirectSessions, sessionStartAnswer, waitSessionStartConfirm } =
+  (await import(registryUrl)) as {
+    releaseFinishedDirectSessions: (options: Record<string, unknown>) => {
+      sessionId: string;
+      memberId: string;
+      taskId: string;
+    }[];
+    sessionStartAnswer: (options: Record<string, unknown>) => {
+      started?: boolean;
+      failed?: boolean;
+      reason?: string;
+    };
+    waitSessionStartConfirm: (options: Record<string, unknown>) => Promise<{
+      ok: boolean;
+      reason?: string;
+    }>;
+  };
 
 /** t2101 交回以后还活着的会话（Antigravity 上限 1，这一条一直占着名额）。 */
 function runningRow(sessionId: string, memberId: string, status = 'running') {
@@ -85,6 +91,62 @@ describe('派活会话起没起来的确认', () => {
     });
     expect(result.ok).toBe(false);
     expect(String(result.reason)).toContain('派出去没起来');
+  });
+
+  it('重派后不再认上一次派活留下的失败记录', () => {
+    const stale = [
+      { taskId: 't2116', memberId: 'antigravity', reason: '上一次派活没起来', at: 1_000 },
+    ];
+    // 12-11 07:57 重派：新会话还在起来，旧那次的失败记录不该当场把它判成没起来。
+    expect(
+      sessionStartAnswer({
+        sessionId: 'm9-t2116',
+        taskId: 't2116',
+        sinceMs: 5_000,
+        failures: stale,
+        runningSessions: [runningRow('m9-t2116', 'antigravity')],
+      }),
+    ).toEqual({ started: true });
+    // 这一次真没起来（记录写在这回派活之后）：带着原因回，调用方照旧放回队里。
+    expect(
+      sessionStartAnswer({
+        sessionId: 'm9-t2116',
+        taskId: 't2116',
+        sinceMs: 5_000,
+        failures: [...stale, { taskId: 't2116', reason: '会话 m9-t2116 没起来', at: 6_000 }],
+        runningSessions: [],
+      }),
+    ).toEqual({ failed: true, reason: '会话 m9-t2116 没起来' });
+  });
+
+  it('领着这件的是另起的会话：这条旧会话让出名额', () => {
+    const runningSessions = [runningRow('m9-t2116', 'antigravity')];
+    const directSessions = new Map([['m9-t2116', { taskId: 't2116', memberId: 'antigravity' }]]);
+    const released = releaseFinishedDirectSessions({
+      runningSessions,
+      directSessions,
+      taskStatusOf: () => 'claimed',
+      claimSessionOf: () => 'm9-t2116-b',
+    });
+    expect(released).toEqual([{ sessionId: 'm9-t2116', memberId: 'antigravity', taskId: 't2116' }]);
+    expect(countRunningSessions(runningSessions, 'antigravity')).toBe(0);
+  });
+
+  it('总等待对齐 120 秒：报错写从派出去算起实际等了多久', async () => {
+    let clock = 0;
+    const result = await waitSessionStartConfirm({
+      // 先等掉的 60 秒加上这一轮再等 60 秒：一共 120 秒，报错照总时长写。
+      elapsedMs: 60_000,
+      timeoutMs: 60_000,
+      pollMs: 1,
+      sleep: () => {
+        clock += 500;
+      },
+      now: () => clock,
+      probe: () => ({}),
+    });
+    expect(result.ok).toBe(false);
+    expect(String(result.reason)).toContain('等了 120 秒');
   });
 
   it('会话报到在跑就算起来了，不再干等', async () => {

@@ -222,11 +222,21 @@ export function releaseFinishedDirectSessions(options = {}) {
     record['directSessions'] instanceof Map ? record['directSessions'] : new Map();
   const taskStatusOf =
     typeof record['taskStatusOf'] === 'function' ? record['taskStatusOf'] : () => '';
+  /** 任务中心记的领取会话号：换人、另起会话以后就不是这条了。 */
+  const claimSessionOf =
+    typeof record['claimSessionOf'] === 'function' ? record['claimSessionOf'] : () => '';
   const released = [];
   for (const [sessionId, entry] of [...directSessions]) {
     if (str(sessionId) === '' || !isRecord(entry)) continue;
     const taskId = str(entry['taskId']);
-    if (taskId === '' || !isReleasedTaskStatus(taskStatusOf(taskId))) continue;
+    if (taskId === '') continue;
+    // 这件已经离手（交回待验收、通过、作废、卡住、放回队里），或者领着它的已经不是这条会话：
+    // 两种都算离手，会话让出成员名额。
+    const claimSessionId = str(claimSessionOf(taskId));
+    const leftTask =
+      isReleasedTaskStatus(taskStatusOf(taskId)) ||
+      (claimSessionId !== '' && claimSessionId !== sessionId);
+    if (!leftTask) continue;
     const memberId = str(entry['memberId'], 'fake-member');
     const row = runningSessions.find(
       (item) => isRecord(item) && str(item['sessionId']) === sessionId,
@@ -239,6 +249,34 @@ export function releaseFinishedDirectSessions(options = {}) {
 }
 
 /**
+ * 这条会话起没起来：在跑表里记着它、又没收口，就算起来了；派活已经记了失败就带着原因回。
+ * 失败记录只认这次派活之后写下的（sinceMs）：同一个任务编号重派过，上一次的失败记录还留在表里，
+ * 只按任务编号找会一上来就命中旧记录，真没起来也不放回队里（12-11 t2116）。
+ */
+export function sessionStartAnswer(options = {}) {
+  const record = isRecord(options) ? options : {};
+  const sessionId = str(record['sessionId']);
+  const taskId = str(record['taskId']);
+  const sinceMs = Number(record['sinceMs']) > 0 ? Number(record['sinceMs']) : 0;
+  const failures = Array.isArray(record['failures']) ? record['failures'] : [];
+  const failure = failures.find((item) => {
+    if (!isRecord(item) || str(item['taskId']) !== taskId) return false;
+    const at = Number(item['at']);
+    // 没记时刻的老记录认不出是不是这次派的：只有不设起点时才认它。
+    return Number.isFinite(at) ? at >= sinceMs : sinceMs === 0;
+  });
+  if (failure !== undefined) {
+    return { failed: true, reason: str(failure['reason'], '没起来，没拿到原因') };
+  }
+  const runningSessions = Array.isArray(record['runningSessions']) ? record['runningSessions'] : [];
+  const row = runningSessions.find(
+    (item) => isRecord(item) && str(item['sessionId']) === sessionId,
+  );
+  if (row !== undefined && !isClosedStatus(str(row['status']))) return { started: true };
+  return {};
+}
+
+/**
  * 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。
  * probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。
  * 到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。
@@ -247,13 +285,16 @@ export async function waitSessionStartConfirm(options = {}) {
   const record = isRecord(options) ? options : {};
   const probe = typeof record['probe'] === 'function' ? record['probe'] : () => ({});
   const timeoutMs = Number(record['timeoutMs']) > 0 ? Number(record['timeoutMs']) : 60_000;
+  // 这一轮之前已经等掉的时间：报错要写从派出去算起实际等了多久，不是这一轮等了多久。
+  const elapsedMs = Number(record['elapsedMs']) > 0 ? Number(record['elapsedMs']) : 0;
   const pollMs = Number(record['pollMs']) > 0 ? Number(record['pollMs']) : 500;
   const sleep =
     typeof record['sleep'] === 'function'
       ? record['sleep']
       : (ms) => new Promise((resolve) => globalThis.setTimeout(resolve, ms));
   const now = typeof record['now'] === 'function' ? record['now'] : () => Date.now();
-  const deadline = now() + timeoutMs;
+  const startedAt = now();
+  const deadline = startedAt + timeoutMs;
   const maxPolls = Math.max(1, Math.ceil(timeoutMs / pollMs));
   for (let poll = 0; poll < maxPolls; poll += 1) {
     const answer = probe();
@@ -265,9 +306,10 @@ export async function waitSessionStartConfirm(options = {}) {
     if (now() >= deadline) break;
     await sleep(pollMs);
   }
+  const waitedMs = elapsedMs + Math.max(0, now() - startedAt);
   return {
     ok: false,
-    reason: `派出去没起来：等了 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒还没收到会话在跑的回执`,
+    reason: `派出去没起来：等了 ${Math.max(1, Math.round(waitedMs / 1000))} 秒还没收到会话在跑的回执`,
   };
 }
 
