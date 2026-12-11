@@ -459,14 +459,28 @@ export function viewCenter(center, now, options = {}) {
   // 下级和计数一遍建好，下面每件只查表：别再一件件扫全表。
   const viewIndex = indexForView(center);
   const deepFinished = options?.deepFinished === true;
+  // 已结束的件算好的视图项可以按件存着复用（options.taskViewCache 由调用方管着何时作废）：
+  // 件数一多，每次变动整表重算视图项是主要开销；终态件不再改，原件对象没换就照旧用。
+  const itemCache = options?.taskViewCache;
+  // 排队原因跟的字段没变（签名相同）时，没结束的件也能照旧用算好的视图项；心跳只改租约不算变。
+  const blockingSignature = options?.blockingSignature ?? '';
   const tasks = [...center.tasks.values()]
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
     .map((task) => {
+      const finished = isFinishedTask(task);
+      const cached = itemCache?.get(task.id);
+      if (
+        cached !== undefined &&
+        cached.task === task &&
+        (finished || cached.blocking === blockingSignature)
+      ) {
+        return cached.entry;
+      }
       const open = task.status === STATUS.open;
       const detail = open ? blockedDetail(center, task, '', viewIndex) : { kind: '', refs: [] };
       // 已结束件（作废、通过且改动已并回）是终态：浅拷贝即可，不必每件都 JSON.parse(JSON.stringify)。
       const base = !deepFinished && isFinishedTask(task) ? { ...task } : clone(task);
-      return {
+      const entry = {
         ...base,
         needsSplit: task.needsSplit === true,
         // 停下放回的件：右栏这一行给「接着派」，别处不领。
@@ -484,6 +498,8 @@ export function viewCenter(center, now, options = {}) {
         // 老存档里没有 claim 字段时是 undefined，也得当成没领：不然取 leaseUntil 会报错。
         leaseLeftMs: task.claim == null ? null : Math.max(0, task.claim.leaseUntil - now),
       };
+      itemCache?.set(task.id, { task, entry, blocking: blockingSignature });
+      return entry;
     });
   return {
     tasks,

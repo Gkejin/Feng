@@ -10,6 +10,8 @@ import {
   commanderBeat,
   commanderRelease,
   commanderTake,
+  COMMANDER_IDLE_MS,
+  SCHEDULER_AWAY_MS,
   createCenter,
   current,
   edit,
@@ -42,6 +44,10 @@ import {
 } from './center.mjs';
 import { checkCommits, runGitWith } from './server/commit-check.mjs';
 import { commitsIn } from './center/submit.mjs';
+import { normalizeCommander, normalizeTask, seqOfId } from './center/core.mjs';
+
+/** 计时用基座的 performance：本地声明一下，免得 eslint 当未定义全局。 */
+const performance = globalThis.performance;
 
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
@@ -173,6 +179,14 @@ export function createCenterService({
   /** 外部 signal：只有卸载/收尾才终止还在跑的验收进程，超时本身不发终止信号。 */
   const verifyAbort = new globalThis.AbortController();
   let center;
+  /** 库版本：库或内存里的中心变一次就加一；看视图、统计要不要重算都按它。 */
+  let centerVersion = 0;
+  /** 缓存的那份整份视图：库没变就一直用，只把按此刻算的字段（租约剩余等）换新。 */
+  let viewCache = null;
+  /** 每件已结束的件算好的视图项（键是编号，值带当时那件对象）：终态不再改，变动时按件作废。 */
+  let taskViewEntries = new Map();
+  /** 每段耗时（毫秒）：给基座日志一行看时间花在哪，takeTimings 取走后清零。 */
+  const timings = { probe: 0, load: 0, rebuild: 0, signature: 0, view: 0 };
   /** 同一请求的重放回执：带 requestId 的请求只应用一次，重复的回上次结果，不重跑、不重复记事件。 */
   const appliedResults = new Map();
   /** 读库时一并存下的行版本，写盘时按它做条件写；不带 rev 的存档（老代码/替身）这两样是空。 */
@@ -195,6 +209,122 @@ export function createCenterService({
       return null;
     }
   }
+  /** 库或内存里的中心变了：版本加一，缓存的那份视图作废；
+   *  给了动过的编号就连带作废这几件的视图项（以及它们的上级、下级，那几件的「上级/下级」跟着变）。 */
+  function bumpVersion(changedIds = null) {
+    centerVersion += 1;
+    viewCache = null;
+    if (changedIds === null) {
+      taskViewEntries.clear();
+      return;
+    }
+    if (changedIds.length === 0) return;
+    const drop = new Set(changedIds);
+    for (const id of changedIds) {
+      const task = center.tasks.get(id);
+      if (task !== undefined && typeof task.parentId === 'string' && task.parentId !== '') {
+        drop.add(task.parentId);
+      }
+      for (const other of center.tasks.values()) {
+        if (other.parentId === id) drop.add(other.id);
+      }
+    }
+    for (const id of drop) taskViewEntries.delete(id);
+  }
+
+  /** 排队原因（能不能领、为什么领不了、下级是谁）只跟这些字段有关：拼一份签名，签名没变、
+   *  这件也没换对象的，视图项就照旧用；心跳只改租约的不算变动。 */
+  function blockingSignatureOf() {
+    let text = center.paused ? '1' : '0';
+    for (const task of center.tasks.values()) {
+      const flags = `${task.container === true ? 1 : 0}${task.held === true ? 1 : 0}${task.needsSplit === true ? 1 : 0}${task.proposal ? 1 : 0}`;
+      text += `|${task.id}:${task.status}:${task.parentId}:${task.title}:${task.taskType}:${task.pinnedMember}:${flags}:${task.merge?.status ?? ''}:${(task.dependsOn ?? []).join(',')}:${(task.writeScope ?? []).join(',')}`;
+    }
+    return text;
+  }
+
+  /** 按此刻换新视图里随时间变的几个字段：租约剩余、主脑多久没露面、在岗指挥闲了多久。
+   *  其余字段（能不能领、为什么领不了、下级、计数）跟库内容和版本走，库没变就不用重算。 */
+  function refreshViewTimes(view, at) {
+    const tasks = view.tasks.map((task) =>
+      task.claim == null ? task : { ...task, leaseLeftMs: Math.max(0, task.claim.leaseUntil - at) },
+    );
+    return {
+      ...view,
+      tasks,
+      schedulerAway: at - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
+      commander:
+        center.commander === null
+          ? null
+          : {
+              ...center.commander,
+              idle: at - center.commander.lastBeatAt >= COMMANDER_IDLE_MS,
+            },
+    };
+  }
+
+  /**
+   * 库变了以后按件接上：编号集合和读不出来的行都没变、变了的件都不带依赖时，只换这几件，
+   * 已通过、已作废的那些件一个都不重建。接不上回 false，由调用方整份重建。
+   * 读哪几件由存档给的 taskRevs 定：rev 没变的件内容就是旧的那份，不必再解析一遍。
+   */
+  function tryApplyIncremental(nextLoaded, skipped, previousRevs) {
+    if (center === undefined || storeBroken) return false;
+    const nextRevs = isRecord(nextLoaded?.taskRevs) ? nextLoaded.taskRevs : {};
+    const nextIds = Object.keys(nextRevs);
+    if (nextIds.length !== Object.keys(previousRevs).length) return false;
+    if (skipped.length !== center.reservedIds.size) return false;
+    for (const id of skipped) if (!center.reservedIds.has(id)) return false;
+    const byId = new Map();
+    for (const task of Array.isArray(nextLoaded.tasks) ? nextLoaded.tasks : []) {
+      if (isRecord(task) && typeof task.id === 'string') byId.set(task.id, task);
+    }
+    // 增量重读只带回变了的几行：byId 里只该有这几件，不能要求它凑齐全表。
+    const changed = [];
+    for (const id of nextIds) {
+      if (!Object.hasOwn(previousRevs, id)) return false;
+      if (previousRevs[id] !== nextRevs[id]) changed.push(id);
+    }
+    // 一次改这么多件（批量导入、编号整批换）就不按件接了：逐件判断的收益反而不如整份重建。
+    if (changed.length === 0 || changed.length > 300) return false;
+    for (const id of changed) {
+      const task = byId.get(id);
+      if (!isRecord(task)) return false;
+      // 带依赖的件一改就可能牵扯别的件的成环判断：留给整份重建，别漏报。
+      if (Array.isArray(task.dependsOn) && task.dependsOn.length > 0) return false;
+      if (typeof task.status !== 'string' || !Object.values(STATUS).includes(task.status)) {
+        return false;
+      }
+      if (typeof task.parentId === 'string' && task.parentId !== '' && !byId.has(task.parentId)) {
+        return false;
+      }
+    }
+    for (const id of changed) center.tasks.set(id, normalizeTask(byId.get(id)));
+    // 读出来的 meta（暂停、序号、露面时间、在岗）跟着换：这几样不重建任务表。
+    const meta = isRecord(nextLoaded.meta) ? nextLoaded.meta : {};
+    let highest = 0;
+    for (const id of center.tasks.keys()) highest = Math.max(highest, seqOfId(id));
+    center.seq = Math.max(Number.isFinite(meta.seq) ? meta.seq : 0, highest);
+    center.paused = nextLoaded.metaBroken === true || meta.paused === true;
+    center.pausedBy = typeof meta.pausedBy === 'string' ? meta.pausedBy : '';
+    center.pausedAt = Number.isFinite(meta.pausedAt) ? meta.pausedAt : 0;
+    center.schedulerSeenAt = Number.isFinite(meta.schedulerSeenAt) ? meta.schedulerSeenAt : 0;
+    center.autoAcceptCount =
+      Number.isFinite(meta.autoAcceptCount) && meta.autoAcceptCount > 0
+        ? Math.trunc(meta.autoAcceptCount)
+        : 0;
+    center.commander = normalizeCommander(meta.commander);
+    // 换掉的这几件（和它们的上级、下级）视图项跟着作废：变了的件已经是新对象，上面的判断会重算。
+    bumpVersion(changed);
+    // 换掉的这几件原来报的毛病跟着收掉：它们现在读得出来、状态也认得。
+    if (Array.isArray(center.problems) && center.problems.length > 0) {
+      center.problems = center.problems.filter(
+        (line) => !changed.some((id) => line.includes(`任务 ${id} `)),
+      );
+    }
+    return true;
+  }
+
   /** 重读存档：先做便宜探测（只读最近一条事件的序号），序号没变就整份 load 都不做、不重建、不发事件；
    *  序号变了才整份重读、重建内存里的中心（直写桥在后台写进库的任务要重读才看得见）；读不出来时留住现有内存。
    *  force=true 时跳过便宜探测、一定整份重读：写盘撞车后重跑动作前用，那一次必须拿到最新库。 */
@@ -202,7 +332,9 @@ export function createCenterService({
     const wasBroken = storeBroken;
     // 便宜探测：只读最近一条事件的序号。序号没变就说明自上次整份重读后库没动过，
     // 整份 load（读并解析全部任务行）是这条只读快照的主要开销，跳过它状态命令就不再被库读拖住。
+    const probeStartedAt = performance.now();
     const probeSeq = probeSeqNow();
+    timings.probe += performance.now() - probeStartedAt;
     const fresh = lastFullLoadAt !== null && now() - lastFullLoadAt < FULL_RELOAD_FALLBACK_MS;
     if (
       !force &&
@@ -216,7 +348,8 @@ export function createCenterService({
       // 库没动：不整份重读、不重建 center、不读事件、不发状态。
       return false;
     }
-    const before = center === undefined ? null : viewSignature(loaded.tasks, taskRevs, metaRev);
+    const before =
+      center === undefined ? null : viewSignature([...center.tasks.values()], taskRevs, metaRev);
     let nextLoaded = { meta: null, tasks: [], skipped: [] };
     let nextRecent = [];
     let nextBroken = false;
@@ -225,17 +358,66 @@ export function createCenterService({
     let nextFingerprint = null;
     if (store !== null) {
       try {
-        nextLoaded = store.load();
-        lastFullLoadAt = now();
-        const fingerprint = fingerprintOf(nextLoaded);
-        if (fingerprint === lastFingerprint && !storeBroken) {
-          // 库没变：不重建 center、不读事件、不发状态。
-          // 刚才是坏档（storeBroken）时不早退：这次读出来了要把坏档状态清掉，界面才能继续接改动。
-          lastProbeSeq = probeSeq;
-          return false;
+        const loadStartedAt = performance.now();
+        let usedIncremental = false;
+        // 库变了先试用按件重读：只取 rev 变了的几行，已通过、已作废的件不跟着整份重建。
+        // 首次、强制重读、坏档恢复、存档没有按件接口时走整份 load。
+        if (
+          center !== undefined &&
+          !force &&
+          !storeBroken &&
+          typeof store.loadSince === 'function' &&
+          Object.keys(taskRevs).length > 0 &&
+          Array.isArray(loaded?.tasks)
+        ) {
+          const since = store.loadSince(taskRevs);
+          timings.load += performance.now() - loadStartedAt;
+          if (
+            since.idsChanged !== true &&
+            isRecord(since.taskRevs) &&
+            Object.keys(since.taskRevs).length === Object.keys(taskRevs).length
+          ) {
+            const fingerprint = fingerprintOf({
+              metaRev: since.metaRev,
+              taskRevs: since.taskRevs,
+              tasks: loaded.tasks,
+            });
+            if (fingerprint === lastFingerprint && !storeBroken) {
+              // 事件序号变了但每件的内容没变：不重建、不读事件，和整份 load 的老行为一致。
+              lastProbeSeq = probeSeq;
+              return false;
+            }
+            // 变了的行里有读不出来的：退回整份重读，按老规矩保留原来的坏行。
+            if (!Array.isArray(since.skipped) || since.skipped.length === 0) {
+              nextLoaded = {
+                meta: since.meta,
+                tasks: since.tasks,
+                skipped: [...center.reservedIds],
+                taskRevs: since.taskRevs,
+                ...(Number.isFinite(since.metaRev) ? { metaRev: since.metaRev } : {}),
+                ...(since.metaBroken === true ? { metaBroken: true } : {}),
+              };
+              nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
+              nextFingerprint = fingerprint;
+              usedIncremental = true;
+            }
+          }
+          lastFullLoadAt = now();
         }
-        nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
-        nextFingerprint = fingerprint;
+        if (!usedIncremental) {
+          nextLoaded = store.load();
+          timings.load += performance.now() - loadStartedAt;
+          lastFullLoadAt = now();
+          const fingerprint = fingerprintOf(nextLoaded);
+          if (fingerprint === lastFingerprint && !storeBroken) {
+            // 库没变：不重建 center、不读事件、不发状态。
+            // 刚才是坏档（storeBroken）时不早退：这次读出来了要把坏档状态清掉，界面才能继续接改动。
+            lastProbeSeq = probeSeq;
+            return false;
+          }
+          nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
+          nextFingerprint = fingerprint;
+        }
       } catch (error) {
         nextBroken = true;
         nextProblem = `任务中心存档读不出来（${error instanceof Error ? error.message : String(error)}），先不接任何改动，重启应用再试`;
@@ -250,6 +432,8 @@ export function createCenterService({
     lastFingerprint = nextFingerprint;
     lastProbeSeq = probeSeq;
     loaded = nextLoaded;
+    // 上一回各件的行版本：增量接上时要按它看出哪几件真变了（赋值以后 taskRevs 就是新的了）。
+    const previousRevs = taskRevs;
     taskRevs = isRecord(nextLoaded?.taskRevs) ? { ...nextLoaded.taskRevs } : {};
     metaRev = Number.isFinite(nextLoaded?.metaRev) ? nextLoaded.metaRev : undefined;
     recent = nextRecent;
@@ -267,18 +451,29 @@ export function createCenterService({
       );
     }
     if (problems.length > 0) storeProblem = problems.join('；');
-    center = createCenter({
-      ...(isRecord(loaded.meta) ? loaded.meta : {}),
-      ...(loaded.metaBroken === true ? { paused: true } : {}),
-      tasks: loaded.tasks,
-      reservedIds: skipped,
-    });
-    // 载入查出来的毛病（非法状态、依赖成环）和读不出来的并在一起报给界面，任务本身原样留着。
-    if (Array.isArray(center.problems) && center.problems.length > 0) {
-      problems.push(...center.problems);
+    // 库变了：能按件接上就只换变了的任务，已通过、已作废的件不跟着重建；接不上才整份重建。
+    const incremental = tryApplyIncremental(nextLoaded, skipped, previousRevs);
+    const rebuildStartedAt = performance.now();
+    if (!incremental) {
+      center = createCenter({
+        ...(isRecord(loaded.meta) ? loaded.meta : {}),
+        ...(loaded.metaBroken === true ? { paused: true } : {}),
+        tasks: loaded.tasks,
+        reservedIds: skipped,
+      });
+      // 载入查出来的毛病（非法状态、依赖成环）和读不出来的并在一起报给界面，任务本身原样留着。
+      if (Array.isArray(center.problems) && center.problems.length > 0) {
+        problems.push(...center.problems);
+      }
+      if (problems.length > 0) storeProblem = problems.join('；');
     }
-    if (problems.length > 0) storeProblem = problems.join('；');
-    const after = viewSignature(loaded.tasks, taskRevs, metaRev);
+    timings.rebuild += performance.now() - rebuildStartedAt;
+    const signatureStartedAt = performance.now();
+    const after = viewSignature([...center.tasks.values()], taskRevs, metaRev);
+    timings.signature += performance.now() - signatureStartedAt;
+    // 库动过：缓存的那份视图作废，下一条命令按新库现算一次。
+    // 按件接上时上面已经按动过的编号作废过视图项，这里不再整份清掉。
+    if (!incremental) bumpVersion();
     // 坏档刚恢复（storeBroken 从真变假）也算变：签名里没有 storeProblem，不比这个界面上的
     // 「读不出来」提示不会清掉。
     return before === null || before !== after || wasBroken !== storeBroken;
@@ -294,6 +489,7 @@ export function createCenterService({
   /** 退回动作前的内存：存档没写成，库里就是动作前那样，按快照重建一份内存中心。 */
   function restoreCenter(snapshot) {
     center = createCenter(snapshot);
+    bumpVersion();
   }
 
   /** 写盘失败的回报：给调用方一句中文原因，不把裸异常抛出去。 */
@@ -369,6 +565,8 @@ export function createCenterService({
           if (metaRev !== undefined) metaRev += 1;
         }
         recent = [...recent, ...result.events].slice(-RECENT_EVENT_LIMIT);
+        // 内存里的中心刚动过：缓存的那份视图作废，界面看到的是这次动作后的样子。
+        bumpVersion(result.changed);
         if (key !== '') appliedResults.set(key, result);
         // 自己刚写的事件不算外部改动：探测序号跟上，下一条命令不必整份重读。
         if (result.events.length > 0) lastProbeSeq = probeSeqNow() ?? lastProbeSeq;
@@ -377,7 +575,8 @@ export function createCenterService({
         else onChange(view(), result);
         return result;
       }
-      // 空动作不写盘、不惊动界面；重复请求的回执也记一下。
+      // 空动作不写盘、不惊动界面；重复请求的回执也记一下。视图项的缓存留着（什么都没动）。
+      bumpVersion([]);
       if (key !== '') appliedResults.set(key, result);
       return result;
     }
@@ -568,8 +767,23 @@ export function createCenterService({
     });
   }
 
+  /** 整份视图：库没变就复用上次算好的那份（只按此刻换新租约剩余这类随时变的字段），
+   *  变了才现算。心跳、只读命令只跟着发状态，不再每条都整份重算一遍。 */
   function view() {
-    return { ...viewCenter(center, now()), events: recent, storeProblem };
+    const at = now();
+    if (viewCache === null) {
+      const startedAt = performance.now();
+      viewCache = {
+        ...viewCenter(center, at, {
+          taskViewCache: taskViewEntries,
+          blockingSignature: blockingSignatureOf(),
+        }),
+        events: recent,
+        storeProblem,
+      };
+      timings.view += performance.now() - startedAt;
+    }
+    return refreshViewTimes(viewCache, at);
   }
 
   function act(name, actor, input, requestId, checked = false) {
@@ -698,6 +912,16 @@ export function createCenterService({
         changed: [],
       }));
     },
+    /** 库版本：变一次加一；上层拿它判断统计要不要重算。 */
+    revision() {
+      return centerVersion;
+    },
+    /** 取走这一阵每段耗时（毫秒），取完清零：给基座日志看一条命令的时间花在哪。 */
+    takeTimings() {
+      const snapshot = { ...timings };
+      for (const key of Object.keys(timings)) timings[key] = 0;
+      return snapshot;
+    },
     sweep(requestId) {
       if (storeBroken) {
         return { ok: false, error: storeProblem, events: [], changed: [], autoAccept: null };
@@ -724,6 +948,8 @@ export function createCenterService({
     /** 只查不写的动作（列板、翻已结束的页、按编号查）也算主脑露面：和状态机里记在场一个口径，界面不误标「主脑不在」。 */
     touchScheduler(actor) {
       touchScheduler(center, actor, now());
+      // 露面时间算视图里的「主脑不在」：刷新时间字段就够，不必整份重算。
+      bumpVersion();
     },
   };
   for (const name of Object.keys(ACTIONS)) {

@@ -27,9 +27,13 @@ import {
   parseGroupsSessionDeletedEvent,
 } from '@feng/contracts';
 
+/** 计时用基座的 performance：本地声明一下，免得 eslint 当未定义全局。 */
+const performance = globalThis.performance;
 const TASK_BOARD_COMMAND_EVENT = 'task-board/command';
 const TASK_BOARD_STATE_EVENT = 'task-board/state';
 const TASK_BOARD_LOG_EVENT = 'task-board/log';
+/** 插件不写 console：留痕经 plugin/log 交基座写进自己的日志（照常脱敏）。 */
+const PLUGIN_LOG_EVENT = 'plugin/log';
 const USAGE_UPDATED_EVENT = 'usage/updated';
 const PLUGIN_ID = 'task-board';
 const TASK_CENTER_STORE_SERVICE = 'task-center:store';
@@ -67,6 +71,11 @@ export function publishInputOf(record) {
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 插件不写 console：留痕经 plugin/log 交基座写日志，基座按级别记一行。 */
+function logPlugin(ctx, level, message) {
+  ctx.emit(PLUGIN_LOG_EVENT, { type: PLUGIN_LOG_EVENT, pluginId: PLUGIN_ID, level, message });
 }
 
 function str(value, fallback = '') {
@@ -258,6 +267,14 @@ export default async function apply(ctx, resources) {
   const receipts = new Map();
   /** 刚发出去的 report 回执：全文只在这一次广播里带，广播完换成不带全文的回执。 */
   const reportReceiptsToSlim = new Set();
+  /** 统计按库版本缓存：库没变、没有别的动作时不再每次重算 members/byType。 */
+  let statsRevision = -1;
+  let cachedStats = null;
+  /** 只有一条命令超过 500 毫秒才写一行分段计时：高频心跳平时不写，免得日志撑大。 */
+  const SLOW_COMMAND_MS = 500;
+  let commandStartedAt = 0;
+  let commandLabel = '';
+  let commandTimings = null;
 
   /** 把这条命令的回执按编号留下，超过上限先丢最早的。 */
   function rememberReceipt(result) {
@@ -385,9 +402,19 @@ export default async function apply(ctx, resources) {
   }
 
   /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
-  function emitState() {
+  function emitState(timingLabel = '') {
+    const startedAt = performance.now();
+    const revision = typeof center.revision === 'function' ? center.revision() : -1;
     const view = center.view();
-    ctx.emit(TASK_BOARD_STATE_EVENT, {
+    const viewMs = performance.now() - startedAt;
+    const statsStartedAt = performance.now();
+    // 统计按库版本缓存：心跳连发时库没变就不重算；running 件的时长按分钟显示，差一分钟内不碍事。
+    if (cachedStats === null || statsRevision !== revision) {
+      cachedStats = buildReportStats(view);
+      statsRevision = revision;
+    }
+    const statsMs = performance.now() - statsStartedAt;
+    const statePayload = {
       type: TASK_BOARD_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
@@ -399,15 +426,45 @@ export default async function apply(ctx, resources) {
           ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
         // 三份全文不再随状态广播和每条管道回包发：这里只留统计，全文按 kind 用 report 命令现算。
-        reports: { stats: buildReportStats(view) },
+        reports: { stats: cachedStats },
         handoff: lastHandoff,
       },
-    });
+    };
+    const broadcastStartedAt = performance.now();
+    ctx.emit(TASK_BOARD_STATE_EVENT, statePayload);
+    const broadcastMs = performance.now() - broadcastStartedAt;
     // report 全文只在这一次广播里带：发完换成不带全文的回执，之后的心跳不再重复这份大文本。
     for (const receipt of reportReceiptsToSlim) slimDeliveredReport(receipt);
     reportReceiptsToSlim.clear();
     // 每次发状态都按最新的活重挂看门狗：领了活才挂、活都结了当场清掉。
     armWatch(view);
+    const timings = typeof center.takeTimings === 'function' ? center.takeTimings() : {};
+    // 量给这一条命令用的：探测、读库、重建、签名、view、统计、广播各段都取走清零。
+    if (timingLabel !== '') {
+      commandTimings = {
+        probe: timings.probe ?? 0,
+        load: timings.load ?? 0,
+        rebuild: timings.rebuild ?? 0,
+        signature: timings.signature ?? 0,
+        view: viewMs + (timings.view ?? 0),
+        stats: statsMs,
+        broadcast: broadcastMs,
+        tasks: view.tasks.length,
+      };
+    }
+  }
+
+  /** 一条命令收尾时：超过 500 毫秒才写一行，平时不碰日志。 */
+  function logSlowCommand() {
+    const total = performance.now() - commandStartedAt;
+    if (commandLabel === '' || total <= SLOW_COMMAND_MS || commandTimings === null) return;
+    const part = (value) => (Number.isFinite(value) ? value : 0).toFixed(1);
+    const timing = commandTimings;
+    logPlugin(
+      ctx,
+      'info',
+      `任务中心计时 op=${commandLabel} 总=${part(total)}ms 探测=${part(timing.probe)}ms 读库解析=${part(timing.load)}ms 重建=${part(timing.rebuild)}ms 签名=${part(timing.signature)}ms view=${part(timing.view)}ms 统计=${part(timing.stats)}ms 广播=${part(timing.broadcast)}ms 件=${timing.tasks}`,
+    );
   }
 
   function emitLog(log) {
@@ -685,8 +742,13 @@ export default async function apply(ctx, resources) {
     const stopCommand = ctx.on(TASK_BOARD_COMMAND_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       const op = str(record['op']);
+      // 计时日志只认状态快照和心跳这两条高频命令：其余命令不逐条记，免得把日志撑大。
+      const timingLabel = op === 'state' ? 'state' : op === 'center' ? str(record['action']) : '';
       inCommandHandler = true;
       commandIsHeartbeat = op === 'center' && str(record['action']) === 'heartbeat';
+      commandStartedAt = performance.now();
+      commandLabel = timingLabel;
+      commandTimings = null;
       try {
         if (op === 'exportHandoff') {
           void exportHandoffCommand(record);
@@ -737,7 +799,11 @@ export default async function apply(ctx, resources) {
         inCommandHandler = false;
         commandIsHeartbeat = false;
       }
-      emitState();
+      emitState(timingLabel);
+      logSlowCommand();
+      commandStartedAt = 0;
+      commandLabel = '';
+      commandTimings = null;
     });
 
     const stopUsage = ctx.on(USAGE_UPDATED_EVENT, (payload) => {

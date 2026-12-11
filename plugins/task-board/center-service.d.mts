@@ -33,6 +33,16 @@ export interface CenterService {
    * force=true 跳过便宜探测、一定整份重读（写盘撞车后重跑动作前用）。返回这次有没有重建。
    */
   reload(force?: boolean): boolean;
+  /** 库版本：库或内存里的中心变一次加一；上层拿它判断视图和统计要不要重算。 */
+  revision(): number;
+  /** 取走这一阵每段耗时（毫秒：探测、读库解析、重建、签名、view），取完清零。 */
+  takeTimings(): {
+    probe: number;
+    load: number;
+    rebuild: number;
+    signature: number;
+    view: number;
+  };
   commanderTake(actor: Actor, input: unknown): ActionResult;
   commanderRelease(actor: Actor, input: unknown): ActionResult;
   commanderBeat(actor: Actor, input: unknown): ActionResult;

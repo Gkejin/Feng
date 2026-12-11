@@ -1,13 +1,19 @@
 import {
   TASK_CENTER_STORE_SERVICE,
   type TaskCenterEventRecord,
+  type TaskCenterIncrementalLoaded,
   type TaskCenterLoaded,
   type TaskCenterStore,
 } from '@feng/contracts';
 import type { Store } from './db.js';
 
 export { TASK_CENTER_STORE_SERVICE };
-export type { TaskCenterEventRecord, TaskCenterLoaded, TaskCenterStore };
+export type {
+  TaskCenterEventRecord,
+  TaskCenterIncrementalLoaded,
+  TaskCenterLoaded,
+  TaskCenterStore,
+};
 
 /** 存档按编号整份写回的任务：至少要编号和更新时间，别的字段原样存。 */
 export interface TaskCenterSaveTask {
@@ -102,6 +108,9 @@ function eventOf(row: EventRow): TaskCenterEventRecord {
 export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
   const db = store.db;
   const selectTasks = db.prepare('SELECT id, data, rev FROM task_center_tasks ORDER BY rowid');
+  // 按件读：先轻量读全表编号+版本（不读 data 大字段），再只查 rev 变了的几行的 data。
+  const selectTaskRevs = db.prepare('SELECT id, rev FROM task_center_tasks');
+  const selectTaskById = db.prepare('SELECT id, data, rev FROM task_center_tasks WHERE id = ?');
   const selectMeta = db.prepare('SELECT data, rev FROM task_center_meta WHERE slot = 1');
   // 没给旧 rev 的老调用方走这里：整行覆盖，rev 照常往前加一。
   const upsertTask = db.prepare(`
@@ -150,6 +159,52 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
   };
 
   return {
+    // 按件重读：编号集合和读不出来的行都没变时，只查 rev 变了的几件，别的件连行都不读。
+    loadSince(revs) {
+      const metaRow = selectMeta.get() as MetaRow | undefined;
+      const meta = metaRow === undefined ? null : parsed(metaRow.data);
+      const metaOk = meta?.ok === true && typeof meta.value === 'object' && meta.value !== null;
+      // 全表只读编号和 rev：不读、不解析 data，这是比整份 load 省下的大头。
+      const rows = selectTaskRevs.all() as unknown as { id: string; rev: number }[];
+      const taskRevs: Record<string, number> = {};
+      const changedIds: string[] = [];
+      for (const row of rows) {
+        taskRevs[row.id] = row.rev;
+        if (!Object.hasOwn(revs, row.id) || revs[row.id] !== row.rev) changedIds.push(row.id);
+      }
+      // 件数变了（新增或删件）：编号集合对不上，整份重读，不猜漏了哪件。
+      if (
+        rows.length !== Object.keys(revs).length ||
+        changedIds.some((id) => !Object.hasOwn(revs, id))
+      ) {
+        return { ...this.load(), idsChanged: true };
+      }
+      const tasks: unknown[] = [];
+      const skipped: string[] = [];
+      // 只查变了的那几行的 data；没变的件连行都不读。
+      for (const id of changedIds) {
+        const row = selectTaskById.get(id) as TaskRow | undefined;
+        if (row === undefined) continue;
+        const value = parsed(row.data);
+        const task = value.ok ? value.value : null;
+        const shaped =
+          typeof task === 'object' &&
+          task !== null &&
+          !Array.isArray(task) &&
+          (task as { id?: unknown }).id === id;
+        if (shaped) tasks.push(task);
+        else skipped.push(id);
+      }
+      return {
+        meta: metaOk ? meta.value : null,
+        tasks,
+        skipped,
+        taskRevs,
+        idsChanged: false,
+        ...(meta !== null && !metaOk ? { metaBroken: true } : {}),
+        ...(metaOk && metaRow !== undefined ? { metaRev: metaRow.rev } : {}),
+      };
+    },
     // 某一行读不出来不连累别的：跳过它、报出编号，那一行原样留着。
     load() {
       const metaRow = selectMeta.get() as MetaRow | undefined;

@@ -114,3 +114,58 @@ describe('任务中心已应用台账', () => {
     }
   });
 });
+
+describe('任务中心按件重读', () => {
+  it('loadSince 只回 rev 变了的任务和完整的 taskRevs，没变的件不回', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'task-center-since-'));
+    const store = openStore(join(dir, 'settings.db'), migrationsDir);
+    try {
+      const center = createTaskCenterStore(store);
+      center.save(
+        [
+          { id: 'a', updatedAt: 1 },
+          { id: 'b', updatedAt: 1 },
+        ],
+        { seq: 1 },
+      );
+      const first = center.load();
+      expect(first.taskRevs).toEqual({ a: 1, b: 1 });
+      center.save([{ id: 'a', updatedAt: 2, title: '改了' }], { seq: 2 });
+      const since = center.loadSince(first.taskRevs);
+      expect(since.idsChanged).toBe(false);
+      expect(since.tasks).toEqual([{ id: 'a', updatedAt: 2, title: '改了' }]);
+      expect(since.taskRevs).toEqual({ a: 2, b: 1 });
+      expect(since.meta).toEqual({ seq: 2 });
+      expect(center.loadSince(since.taskRevs).tasks).toEqual([]);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('新增或删件时 loadSince 报 idsChanged，整份重读补上', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'task-center-since-'));
+    const store = openStore(join(dir, 'settings.db'), migrationsDir);
+    try {
+      const center = createTaskCenterStore(store);
+      center.save([{ id: 'a', updatedAt: 1 }], { seq: 1 });
+      const first = center.load();
+      center.save(
+        [
+          { id: 'a', updatedAt: 1 },
+          { id: 'b', updatedAt: 1 },
+        ],
+        { seq: 2 },
+      );
+      const since = center.loadSince(first.taskRevs);
+      expect(since.idsChanged).toBe(true);
+      expect(since.tasks).toEqual([
+        { id: 'a', updatedAt: 1 },
+        { id: 'b', updatedAt: 1 },
+      ]);
+      expect(since.taskRevs).toEqual({ a: 2, b: 1 });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
