@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:42`）
-- `knowledge/log-error`（`server/index.mjs:1505`）
+- `knowledge/log-error`（`server/index.mjs:1507`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:1703`）
+- `knowledge/command`（`server/index.mjs:1705`）
 
 ## 文件
 
@@ -78,8 +78,9 @@
 | `chatModelOn(values)` | 函数 | 42 | 设置里接没接资料库主力模型：跟服务端同一口径，不是文字或是空串都算没接，其余（默认 feng 是和风一样）都算接了。设置读不到（null）就是不知道，那一行不提主力模型。 |
 | `semanticNote(status)` | 函数 | 49 | 这次按意思找用没用上，一句话告诉用户。 |
 | `MODEL_SERVICES_TARGET` | 常量 | 64 | 没接资料库主力模型时那颗按钮：落点是设置「模型服务」一节里的「资料库主力模型」那一行。 |
-| `AskStatusLine` | 接口 | 69 |  |
-| `askStatusLine(status, searched, chat)` | 函数 | 90 | 那一行写什么：searched 为 false 是进页时问到的（按意思找的状态加上设置里接没接主力模型）， true 是这次搜完回包里的（照回包的 mode 写实际走了哪几路，旧版没带 mode 时按按意思找的状态推）。 chat 是设置里接没接资料库主力模型，null 是不知道；还没问到状态（status 为 null）不出这一行。 |
+| `EMBEDDING_MODEL_TARGET` | 常量 | 70 | 按意思找没成时那颗按钮：落点是设置「模型服务」一节里的「资料库按意思找用的模型」那一行。 |
+| `AskStatusLine` | 接口 | 75 |  |
+| `askStatusLine(status, searched, chat)` | 函数 | 98 | 那一行写什么：searched 为 false 是进页时问到的（按意思找的状态加上设置里接没接主力模型）， true 是这次搜完回包里的（照回包的 mode 写实际走了哪几路，旧版没带 mode 时按按意思找的状态推）。 chat 是设置里接没接资料库主力模型，null 是不知道；还没问到状态（status 为 null）不出这一行。 |
 
 ### `client/ui/index.ts`
 
@@ -91,36 +92,41 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `knowledgeFailure(what, error, hint)` | 函数 | 12 | what 是「没能刷新资料」这类开头；hint 是原因说不清时接在后面的下一步。 |
-| `stillShowing(requestedId, openId)` | 函数 | 20 | 相关笔记回来时，点开的还是要它的那一篇才显示；连点了别的，晚回的这份丢掉。 |
+| `plainReason(raw, empty)` | 函数 | 15 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能打开：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
+| `knowledgeFailure(what, error, hint, retry)` | 函数 | 41 | what 是「没能刷新资料」这类开头；hint 是原因说不清时接在后面的下一步；retry 是等太久时说的话，默认「等太久没有回话，稍后再试」。超时不接 hint：等太久不是资料没扫过，不引人去刷新资料。英文原文不往界面上贴，经 plainReason 换成人话。 |
+| `stillShowing(requestedId, openId)` | 函数 | 54 | 相关笔记回来时，点开的还是要它的那一篇才显示；连点了别的，晚回的这份丢掉。 |
 
 ### `client/ui/KnowledgeAsk.tsx`
 
-资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。
+资料库的问答：本机按问题找出最相关的几段原文，再交给风按这几段回答。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMORY_OFF` | 常量 | 33 | 「存进记忆」没人接：记忆管理插件关着。 |
-| `Passage` | 接口 | 35 |  |
-| `passagesFrom(raw)` | 函数 | 52 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
-| `semanticNote、SemanticStatus` | 转出 | 81 | 从 ./ask-status |
-| `passageMetaText(passage)` | 函数 | 84 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
-| `passageSource(passage)` | 函数 | 89 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
-| `butlerPrompt(question, passages)` | 函数 | 107 | 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 |
-| `KnowledgeAsk({…})` | 函数 | 116 |  |
+| `MEMORY_OFF` | 常量 | 42 | 「存进记忆」没人接：记忆管理插件关着。插件开关在左栏的「插件中心」。 |
+| `openPluginCenter()` | 函数 | 49 | 「去插件中心」：打开左栏的插件中心整页。 |
+| `Passage` | 接口 | 53 |  |
+| `passagesFrom(raw)` | 函数 | 70 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
+| `semanticNote、SemanticStatus` | 转出 | 99 | 从 ./ask-status |
+| `isFindMore(last, text, directory)` | 函数 | 105 | 这次找是不是「再多找」：同一个文件夹里同一个问句又找一次。是的话已标的「不用这段」带过去，失败也不清掉已经找到的那几段。 |
+| `clipText(text, limit)` | 函数 | 110 | 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 |
+| `ClippedText({…})` | 函数 | 120 | 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 |
+| `passageMetaText(passage)` | 函数 | 144 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
+| `passageSource(passage)` | 函数 | 149 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
+| `butlerPrompt(question, passages)` | 函数 | 183 | 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 |
+| `KnowledgeAsk({…})` | 函数 | 192 |  |
 
 ### `client/ui/KnowledgeCenter.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `fileActionFailure(what, raw)` | 函数 | 46 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
-| `KnowledgeCenter({…})` | 函数 | 163 | onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 |
+| `fileActionFailure(what, raw)` | 函数 | 30 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
+| `KnowledgeCenter({…})` | 函数 | 155 | onNavigate：从资料库跳去别处（比如和风的对话）时，由外面关掉资料库。 |
 
 ### `client/ui/KnowledgeDialog.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `KnowledgeDialog()` | 函数 | 6 | 资料库对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |
+| `KnowledgeDialog()` | 函数 | 44 | 资料库对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |
 
 ### `client/ui/session.ts`
 
@@ -128,11 +134,19 @@
 | --- | --- | --- | --- |
 | `useKnowledgeUi(selector)` | 函数 | 15 |  |
 | `LastAsk` | 接口 | 20 | 问答页上一次问的：问句、找到的段、按意思找的状态、这次上限。 |
-| `rememberAsk(ask)` | 函数 | 33 |  |
-| `lastAsk()` | 函数 | 37 |  |
-| `clearLastAsk()` | 函数 | 41 |  |
-| `useLastAsk()` | 函数 | 45 |  |
-| `startKnowledge(host)` | 函数 | 50 | 装上：登记「打开资料库」命令；左栏入口（写「资料库」）和命令面板都读这一条。 |
+| `rememberAsk(ask)` | 函数 | 35 |  |
+| `lastAsk()` | 函数 | 39 |  |
+| `clearLastAsk()` | 函数 | 43 |  |
+| `askBelongsTo(ask, directory, previous)` | 函数 | 51 | 记下的这次问答是不是这个文件夹的：存了文件夹的照文件夹比；旧版没存的，只在文件夹没换过（刚打开时从空读到设置值，或者就是这个）时算数。 |
+| `useLastAsk()` | 函数 | 56 |  |
+| `BUTLER_FILLED` | 常量 | 61 | 交给风回答以后的那句：只填进输入框，不替人发。 |
+| `announceButlerFilled()` | 函数 | 68 |  |
+| `useButlerHint()` | 函数 | 72 |  |
+| `KnowledgeTab` | 类型 | 77 | 资料库的页签：全部资料、问答、图片搜索、设置。 |
+| `rememberTab(tab)` | 函数 | 86 |  |
+| `initialTab()` | 函数 | 90 |  |
+| `forgetTab()` | 函数 | 95 | 重开读过那一页就清掉（放在挂载后做：严格模式下初值会算两次）。 |
+| `startKnowledge(host)` | 函数 | 100 | 装上：登记「打开资料库」命令；左栏入口（写「资料库」）和命令面板都读这一条。 |
 
 ### `server/commands.mjs`
 

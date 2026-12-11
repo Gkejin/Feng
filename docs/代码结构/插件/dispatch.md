@@ -171,7 +171,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `TOOLS` | 常量 | 151 |  |
 | `checkToolArgs(name, args)` | 函数 | 1004 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
 | `toolNamesFor(role, options)` | 函数 | 1040 |  |
-| `createMcpServer(options)` | 函数 | 1396 |  |
+| `createMcpServer(options)` | 函数 | 1411 |  |
 
 ### `mcp/direct.mjs`
 

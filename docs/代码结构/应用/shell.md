@@ -297,7 +297,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- | --- |
 | `KnowledgeFileCheckDependencies` | 接口 | 9 |  |
 | `KnowledgeFileSource` | 接口 | 14 |  |
-| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 25 | 「知识库」来源的受控文件校验：只放行图片索引里登记过、确实在知识目录里、且不是符号链接的文件；其余一律拒绝并说明原因。 |
+| `createKnowledgeFileValidator(source, dependencies)` | 函数 | 27 | 「知识库」来源的受控文件校验：只放行搜索登记过、确实在资料文件夹或统一索引文档目录里、且不是符号链接的文件；其余一律拒绝并说明原因。 |
 
 ### `src/knowledge-ipc-forward.ts`
 
