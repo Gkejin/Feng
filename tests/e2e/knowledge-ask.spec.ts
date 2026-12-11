@@ -1,10 +1,10 @@
 // 覆盖：plugins/knowledge apps/ui/src/components/settings
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { launchApp } from './helpers/appWindow';
+import { launchApp, setWindowWidth } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
 
 /**
@@ -36,7 +36,26 @@ function vectorOf(text: string): number[] {
   return vector;
 }
 
-async function startFakeEmbeddings(): Promise<{ server: Server; baseUrl: string }> {
+/** 「直接回答」用的假对话：答好、回出错、拖着不回（等到资料库那边超时）。 */
+type ChatMode = 'ok' | 'error' | 'slow';
+
+/** 假回答：带【1】【2】，点了跳到送去的第 1、2 段。 */
+const FAKE_ANSWER = '番茄先催芽再育苗【1】，苗床要保温、出苗后逐步通风【2】。';
+
+interface FakeService {
+  readonly server: Server;
+  readonly baseUrl: string;
+  chatMode: ChatMode;
+  /** 收到过几次对话请求。 */
+  chatCalls: number;
+  /** 掐掉拖着没回的请求。 */
+  readonly dropHeld: () => void;
+}
+
+async function startFakeEmbeddings(): Promise<FakeService> {
+  // 拖着不回的那几个请求：收尾时一起掐掉，不让服务关不掉。
+  const held = new Set<ServerResponse>();
+  const fake = { chatMode: 'ok' as ChatMode, chatCalls: 0 };
   const server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => {
@@ -64,13 +83,41 @@ async function startFakeEmbeddings(): Promise<{ server: Server; baseUrl: string 
         );
         return;
       }
+      if (request.method === 'POST' && request.url?.endsWith('/chat/completions') === true) {
+        fake.chatCalls += 1;
+        if (fake.chatMode === 'slow') {
+          held.add(response);
+          return;
+        }
+        if (fake.chatMode === 'error') {
+          response.statusCode = 500;
+          response.end(JSON.stringify({ error: { message: 'fake chat broke' } }));
+          return;
+        }
+        response.end(
+          JSON.stringify({
+            id: 'chat-1',
+            object: 'chat.completion',
+            model: MODEL,
+            choices: [{ index: 0, message: { role: 'assistant', content: FAKE_ANSWER } }],
+          }),
+        );
+        return;
+      }
       response.statusCode = 404;
       response.end('{}');
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
-  return { server, baseUrl: `http://127.0.0.1:${port}/v1` };
+  return Object.assign(fake, {
+    server,
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    dropHeld: (): void => {
+      for (const response of held) response.destroy();
+      held.clear();
+    },
+  });
 }
 
 /** 9 篇笔记：番茄相关的段落分散在 7 篇里（够翻一页），一篇只写西红柿，一篇无关。 */
@@ -184,7 +231,7 @@ async function ask(page: Page, question: string): Promise<void> {
 }
 
 test('资料库问答：字面加按意思找、不用这段和撤销、再多找 5 段、交给风、存进记忆、空结果引导', async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   const fixture = makeFengHome();
   const directory = join(fixture.root, '资料');
   mkdirSync(directory, { recursive: true });
@@ -303,6 +350,71 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     expect(firstNote, `第一段的出处认不出是哪篇：${firstSource}`).toBeDefined();
     await openAndReveal(electronApp, rows.first(), panel, join(directory, `菜园-${firstNote}.md`));
 
+    // 直接回答：主力模型指到假服务，重开问答（结果原样摆回、重读设置），按保留的几段作答。
+    const chatBefore = await page.evaluate(
+      async () => (await window.fengApp.getSettings()).values['knowledge.chatModel'],
+    );
+    await page.evaluate(
+      (value) => window.fengApp.patchSettings({ 'knowledge.chatModel': value }),
+      `${serviceId}/${MODEL}`,
+    );
+    await closeKnowledge(page);
+    panel = await openAsk(page);
+    await setWindowWidth(electronApp, 1024);
+    const answerButton = panel.getByRole('button', { name: '直接回答', exact: true });
+    await expect(answerButton).toBeEnabled();
+    fake.chatMode = 'ok';
+    await answerButton.click();
+    const answerBox = panel.getByTestId('knowledge-answer');
+    await expect(answerBox).toContainText('番茄先催芽再育苗');
+    // 回答在结果上方。
+    const answerTop = (await answerBox.boundingBox())?.y ?? Infinity;
+    const headTop = (await head.boundingBox())?.y ?? -Infinity;
+    expect(answerTop).toBeLessThan(headTop);
+    await page.screenshot({ path: test.info().outputPath('直接回答-答好-1024.png') });
+    // 点【1】跳到送去的第 1 段（没标不用这段，就是列表第 1 段），焦点落在那里。
+    await answerBox.getByRole('button', { name: '跳到第 1 段原文' }).click();
+    await expect(rows.first()).toBeFocused();
+    await page.screenshot({ path: test.info().outputPath('直接回答-跳到第1段-1024.png') });
+
+    // 出错：只报原因，原文和上一次回答都在。
+    fake.chatMode = 'error';
+    await answerButton.click();
+    await expect(panel.getByRole('status').filter({ hasText: '没能直接回答' })).toBeVisible();
+    await expect(rows).toHaveCount(5);
+    await expect(answerBox).toContainText('番茄先催芽再育苗');
+    await page.screenshot({ path: test.info().outputPath('直接回答-出错-1024.png') });
+
+    // 拖着不回：按钮写「正在回答…」、能取消；再点一次等到资料库那边超时，说没答成，原文照旧在。
+    fake.chatMode = 'slow';
+    await answerButton.click();
+    await expect(panel.getByRole('button', { name: '正在回答…' })).toBeDisabled();
+    await page.screenshot({ path: test.info().outputPath('直接回答-正在回答-1024.png') });
+    await panel.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(answerButton).toBeEnabled();
+    await answerButton.click();
+    await expect(panel.getByRole('status').filter({ hasText: '没能直接回答' })).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(rows).toHaveCount(5);
+    fake.dropHeld();
+    fake.chatMode = 'ok';
+
+    // 没配主力模型：按钮置灰，下面一句原因带「去设置」。
+    await page.evaluate(() => window.fengApp.patchSettings({ 'knowledge.chatModel': '' }));
+    await closeKnowledge(page);
+    panel = await openAsk(page);
+    await expect(answerButton).toBeDisabled();
+    await expect(panel).toContainText('要先在设置里选好「资料库主力模型」才能直接回答');
+    await expect(panel.getByRole('button', { name: '去设置', exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('直接回答-没配模型-1024.png') });
+    await page.evaluate(
+      (value) => window.fengApp.patchSettings({ 'knowledge.chatModel': value }),
+      typeof chatBefore === 'string' ? chatBefore : 'feng',
+    );
+    await closeKnowledge(page);
+    panel = await openAsk(page);
+
     // 第 4 步：再多找 5 段，段数变多；只写「西红柿」的那篇靠按意思找到。
     await panel.getByTestId('knowledge-find-more').click();
     await expect.poll(() => rows.count()).toBeGreaterThan(5);
@@ -338,6 +450,7 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     await expect(memoryPage.getByTestId('memory-doc-content')).toHaveValue(/【1】.*菜园笔记/);
   } finally {
     await electronApp.close();
+    fake.dropHeld();
     await new Promise<void>((resolve) => fake.server.close(() => resolve()));
   }
 });
