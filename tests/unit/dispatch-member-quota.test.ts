@@ -1,7 +1,7 @@
 // 覆盖：派活插件成员额度触限识别、恢复时刻、冷却放行与 dispatch_task 回执
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
@@ -27,6 +27,35 @@ const tempDirs: string[] = [];
 const flush = async () => {
   for (let i = 0; i < 12; i += 1) await Promise.resolve();
 };
+/** 把一次派活收尾当作真的驱动帧：member/update 先送额度原文，member/attention 再送完成帧（body 固定「第 N 轮完成。」）。 */
+async function sendRealDriverTurn(
+  send: (event: string, payload: Rpc) => Promise<void>,
+  sessionId: string,
+  memberId: string,
+  round: number,
+  lastReply: string,
+): Promise<void> {
+  await send('member/update', {
+    type: 'member/update',
+    memberId,
+    sessionId,
+    round,
+    kind: 'message',
+    text: lastReply,
+  });
+  await send('member/attention', {
+    type: 'member/attention',
+    reason: 'completed',
+    sessionId,
+    memberId,
+    round,
+    title: '成员已完成',
+    body: `第 ${round} 轮完成。`,
+    taskComplete: true,
+    // 真驱动 projectUpdate 记下本轮末句，finishTurn 放进完成帧的 lastReply；收尾层从它认触限。
+    lastReply,
+  });
+}
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -106,12 +135,12 @@ describe('恢复前不派、恢复后照常派（成员冷却状态）', () => {
   });
 });
 
-async function makeHarness() {
+async function makeHarness(dataDirOverride?: string) {
   const listeners = new Map<string, Listener[]>();
   const events: { event: string; payload: Rpc }[] = [];
   const center = createCenterService({ now: () => BASE });
-  const dataDir = mkdtempSync(join(tmpdir(), 'feng-member-quota-'));
-  tempDirs.push(dataDir);
+  const dataDir = dataDirOverride ?? mkdtempSync(join(tmpdir(), 'feng-member-quota-'));
+  if (dataDirOverride === undefined) tempDirs.push(dataDir);
   const ctx: Rpc = {
     emit(event: string, payload: Rpc): void {
       events.push({ event, payload });
@@ -130,7 +159,26 @@ async function makeHarness() {
       run();
       return () => undefined;
     },
-    fs: () => ({ exists: () => true, readText: () => '' }),
+    // 冷却随插件数据目录落盘：读写走真文件系统，重启重建时照它读回。
+    fs: () => ({
+      exists: (path: string) => {
+        try {
+          readFileSync(path, 'utf8');
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      readText: (path: string) => readFileSync(path, 'utf8'),
+      writeText: (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text, 'utf8');
+      },
+      writeTextAtomic: (path: string, text: string) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, text, 'utf8');
+      },
+    }),
     'settings:service': { all: () => ({ values: {} }) },
     'task-board:center': center,
   };
@@ -159,6 +207,7 @@ async function makeHarness() {
   return {
     center,
     state,
+    dataDir,
     events,
     send,
     prepublish(taskId: string) {
@@ -204,13 +253,8 @@ describe('触限那件不记成完成待验收', () => {
     await h.dispatch('t2164');
     expect(['doing', 'claimed']).toContain(h.task('t2164')?.['status']);
 
-    await h.send('member/attention', {
-      type: 'member/attention',
-      reason: 'completed',
-      sessionId: 'm9-t2164',
-      memberId: 'antigravity',
-      body: AGY_LIMIT,
-    });
+    // 走真的驱动帧形状：额度原文是 member/update 的成员末句，完成帧 body 固定「第 1 轮完成。」。
+    await sendRealDriverTurn(h.send, 'm9-t2164', 'antigravity', 1, AGY_LIMIT);
 
     expect(['open', 'queued']).toContain(h.task('t2164')?.['status']);
     const failures = h.failures().filter((item) => item['taskId'] === 't2164');
@@ -224,17 +268,40 @@ describe('触限那件不记成完成待验收', () => {
     expect(JSON.stringify(h.state()['memberCooldowns'])).toContain('12月13日 13:11');
   });
 
+  it('重启后冷却还在；过了恢复时刻的读回时丢掉', async () => {
+    const first = await makeHarness();
+    first.prepublish('t2166');
+    await first.dispatch('t2166');
+    await sendRealDriverTurn(first.send, 'm9-t2166', 'antigravity', 1, AGY_LIMIT);
+    expect((first.state()['memberCooldowns'] as Rpc)['antigravity']).toMatchObject({
+      until: RESET,
+    });
+
+    // 模拟重启：同一份数据目录重新建派活状态、从盘上读回冷却。
+    const second = await makeHarness(first.dataDir);
+    const reloaded = (second.state()['memberCooldowns'] as Rpc)['antigravity'] as Rpc | undefined;
+    expect(reloaded).toMatchObject({
+      reason: 'antigravity额度用完，约 12月13日 13:11 恢复',
+      until: RESET,
+    });
+
+    // 恢复时刻已过：读回时当场丢掉，旧件不再被挡。
+    vi.setSystemTime(RESET + 1);
+    const third = await makeHarness(first.dataDir);
+    expect((third.state()['memberCooldowns'] as Rpc)['antigravity']).toBeUndefined();
+  });
+
   it('普通完成照旧交回等验收，不挂冷却', async () => {
     const h = await makeHarness();
     h.prepublish('t2165');
     await h.dispatch('t2165');
-    await h.send('member/attention', {
-      type: 'member/attention',
-      reason: 'completed',
-      sessionId: 'm9-t2165',
-      memberId: 'antigravity',
-      body: '已完成：改好了三处，跑了单测。',
-    });
+    await sendRealDriverTurn(
+      h.send,
+      'm9-t2165',
+      'antigravity',
+      1,
+      '已完成：改好了三处，跑了单测。',
+    );
     expect(['submitted', 'accepted', 'done']).toContain(h.task('t2165')?.['status']);
     const cooldowns = h.state()['memberCooldowns'] as Rpc;
     expect(cooldowns['antigravity']).toBeUndefined();

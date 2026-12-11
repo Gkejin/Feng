@@ -4,5 +4,11 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext"
   },
-  "include": ["checkpoint.ts", "checkpoint.test.ts", "session-env.test.ts", "session-cwd.test.ts"]
+  "include": [
+    "checkpoint.ts",
+    "checkpoint.test.ts",
+    "session-env.test.ts",
+    "session-cwd.test.ts",
+    "driver-last-reply.test.ts"
+  ]
 }

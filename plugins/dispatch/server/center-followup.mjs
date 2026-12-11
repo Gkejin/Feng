@@ -142,6 +142,8 @@ export function createCenterFollowup(shared) {
     const reason = quotaFailureText(label, resetAt);
     const now = Date.now();
     setMemberCooldown(shared.state, memberId, reason, resetAt, now);
+    // 冷却写进插件数据目录：风重启后还在，不会又把额度没恢复的成员点名派一次。
+    shared.persistCooldowns?.();
     upsertRunningSession(shared.state, { sessionId, memberId, status: 'closed' });
     shared.sessions.forgetSessionAlive(sessionId);
     recordDispatchFailure(shared.state, { taskId: mirror.taskId, memberId, reasons: [reason] });

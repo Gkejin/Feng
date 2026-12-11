@@ -17,6 +17,15 @@ export declare function memberCooldownOf(
 ): { reason: string; until?: number } | null;
 /** 当前还在额度冷却里的成员编号；到点的条目顺手清掉。 */
 export declare function memberCooldownIds(state: any, now?: number): string[];
+/** 插件数据目录里存成员冷却的文件名：风重启后照它读回，过恢复时刻的丢掉。 */
+export declare const MEMBER_COOLDOWNS_FILE: string;
+/** 冷却写盘用的正文：过恢复时刻的条目当场丢掉。 */
+export declare function serializeMemberCooldowns(state: any, now?: number): string;
+/** 读回冷却：过恢复时刻的、缺原因的条目丢掉；坏文件按没有冷却处理。 */
+export declare function parseMemberCooldowns(
+  text: unknown,
+  now?: number,
+): Record<string, { reason: string; until?: number; at: number }>;
 export declare function beginPause(
   state: any,
   now?: number,

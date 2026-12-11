@@ -29,6 +29,9 @@ export {
 /** 跳过表最多留这么多条（派活那边也按这个数截）：只看最近为什么没派，不攒成流水。 */
 const SKIPPED_LIMIT = 50;
 
+/** 插件数据目录里存成员冷却的文件：风重启后照它恢复，过恢复时刻的读回时丢掉。 */
+export const MEMBER_COOLDOWNS_FILE = '派活成员冷却.json';
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -338,6 +341,44 @@ export function setReadOnly(state, value) {
   state.readOnly = value === true;
   state.readOnlyPending = false;
   return state.readOnly;
+}
+
+/** 冷却写盘：过恢复时刻的当场丢掉，不在盘上攒过期条目。 */
+export function serializeMemberCooldowns(state, now = Date.now()) {
+  const rows = isRecord(state?.memberCooldowns) ? state.memberCooldowns : {};
+  const kept = {};
+  for (const [id, item] of Object.entries(rows)) {
+    if (id === '' || !isRecord(item)) continue;
+    const until =
+      typeof item['until'] === 'number' && Number.isFinite(item['until']) ? item['until'] : null;
+    if (until !== null && now >= until) continue;
+    kept[id] = { ...item };
+  }
+  return JSON.stringify({ version: 1, cooldowns: kept });
+}
+
+/** 读回冷却：过恢复时刻的丢掉；只认带原因的条目，坏数据不整盘拖垮。 */
+export function parseMemberCooldowns(text, now = Date.now()) {
+  let data;
+  try {
+    data = JSON.parse(typeof text === 'string' ? text : '');
+  } catch {
+    return {};
+  }
+  const rows = isRecord(data) ? (isRecord(data['cooldowns']) ? data['cooldowns'] : {}) : {};
+  const result = {};
+  for (const [id, item] of Object.entries(rows)) {
+    if (id === '' || !isRecord(item) || str(item['reason']) === '') continue;
+    const until =
+      typeof item['until'] === 'number' && Number.isFinite(item['until']) ? item['until'] : null;
+    if (until !== null && now >= until) continue;
+    result[id] = {
+      reason: str(item['reason']),
+      ...(until === null ? {} : { until }),
+      at: typeof item['at'] === 'number' && Number.isFinite(item['at']) ? item['at'] : now,
+    };
+  }
+  return result;
 }
 
 export function recordOperation(state, payload) {

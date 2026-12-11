@@ -50,6 +50,20 @@ export interface AcpDriverContext {
   fs?: (scope?: AcpDriverFsScope) => AcpDriverScopedFs;
 }
 
+/** 成员提醒帧（member/attention）：正常说完那一帧带本轮成员最后一句，派活从 lastReply 认额度用完。 */
+export interface AcpMemberAttention {
+  readonly memberId: string;
+  readonly sessionId: string;
+  readonly conversationId?: string;
+  readonly round: number;
+  readonly reason: string;
+  readonly title: string;
+  readonly body: string;
+  readonly taskComplete: boolean;
+  /** 这一轮成员最后一条 kind=message 的正文；只有 completed 帧、且本轮说过话时才带。 */
+  readonly lastReply?: string;
+}
+
 export interface AcpDriverLaunch {
   readonly command: string;
   readonly args: readonly string[];

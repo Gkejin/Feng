@@ -881,6 +881,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       title,
       body,
       taskComplete,
+      ...(reason === 'completed' && session.lastReply ? { lastReply: session.lastReply } : {}),
     });
   }
 
@@ -905,6 +906,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
     if (kind === 'message' && text !== '') {
       session.conversation.push({ role: 'agent', text });
+      // 额度提示走 member/update，不进完成帧的 body：末句单独记着，结轮时放进 lastReply。
+      session.lastReply = text;
     }
     if (kind === 'usage') {
       const costValue = record['cost'];
@@ -1975,6 +1978,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
         cwd,
         round: 0,
         conversation: [],
+        /** 这一轮成员最后一条 kind=message 的正文：完成帧据此带出，派活从它认额度用完。 */
+        lastReply: '',
         attentionSent: new Set(),
         /** 这一会话里已经记过日志的坏行与时间：短时间重复的横幅不再刷屏。 */
         malformedLines: new Map(),
@@ -2231,6 +2236,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
 
   async function runTurn(session, text, after = 0, firstText = null) {
     const outgoing = firstText ?? text;
+    // 上一轮的末句不能带到这一轮的完成帧：额度认法只认本轮成员最后一句。
+    session.lastReply = '';
     session.round = Math.max(session.round, after);
     session.round += 1;
     session.conversation.push({ role: 'user', text });

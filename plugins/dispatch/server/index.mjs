@@ -12,12 +12,15 @@ import {
 } from '@feng/contracts';
 import { join } from 'node:path';
 import {
+  MEMBER_COOLDOWNS_FILE,
   SESSION_REGISTRY_FILE,
   closeSessionRegistry,
   createDispatchState,
   endPause,
   memberCooldownIds,
   memberCooldownOf,
+  parseMemberCooldowns,
+  serializeMemberCooldowns,
   serializeSessionRegistry,
   setReadOnly,
   setQueuedTasks,
@@ -228,6 +231,49 @@ export default async function apply(ctx, resources) {
       // 写盘失败不影响名额：内存里已经收口。
     }
   }
+  /**
+   * 成员额度冷却跟着插件数据目录存盘：风重启后照它恢复，额度没恢复的成员不再被点名派一次。
+   * 和会话登记同一个做法：经 ctx.fs 原子写，写不进去只丢重启后的记忆，不影响内存里已挡住的派活。
+   */
+  const cooldownsPath = join(pluginDataDir, MEMBER_COOLDOWNS_FILE);
+  let cooldownWrites = Promise.resolve();
+  /** 挂上冷却、读回时调用：过恢复时刻的当场丢掉，不在盘上攒过期条目。 */
+  function persistCooldowns() {
+    const fs = typeof ctx.fs === 'function' ? ctx.fs() : null;
+    if (fs === null || typeof fs.writeTextAtomic !== 'function') return;
+    let text;
+    try {
+      text = serializeMemberCooldowns(state);
+    } catch {
+      return;
+    }
+    cooldownWrites = cooldownWrites.then(async () => {
+      try {
+        await fs.writeTextAtomic(cooldownsPath, text);
+      } catch {
+        // 写盘失败不影响派活闸门：内存里那份照旧挡着。
+      }
+    });
+  }
+  shared.persistCooldowns = persistCooldowns;
+
+  /** 起来时读回冷却：读不出来就按没有冷却起，别让坏文件挡住全部派活。 */
+  async function restoreCooldowns() {
+    const fs = typeof ctx.fs === 'function' ? ctx.fs() : null;
+    if (fs === null || typeof fs.readText !== 'function') return;
+    let text;
+    try {
+      text = await fs.readText(cooldownsPath);
+    } catch {
+      return;
+    }
+    if (typeof text !== 'string' || text.trim() === '') return;
+    const loaded = parseMemberCooldowns(text);
+    state.memberCooldowns = loaded;
+    // 过恢复时刻的读回时已经丢掉：盘上那份跟着收一遍，界面也不会看到已经过期的条目。
+    persistCooldowns();
+  }
+
   /** 进程判活：单测注入 pidIsAlive，生产用进程表；认不出的按不在处理。 */
   const isPidAlive =
     isRecord(resources) && typeof resources['pidIsAlive'] === 'function'
@@ -316,6 +362,8 @@ export default async function apply(ctx, resources) {
   shared.armSessionScan = armSessionScan;
   // 起来先对一次账：读回会话登记，认领还活着的成员会话，没进程的问成员判活。
   await shared.sessions.restore();
+  // 再读回成员额度冷却：挑人闸门和回执在下面接线时就读到恢复前的名单。
+  await restoreCooldowns();
   // 重启对账：经 dispatch_task 派出的会话（m9-<任务号>）没标关、又没有活进程的登记一律标 closed，
   // 别留着空占名额。成员自己起、按会话号问成员判活的那类（pid 0 的如 Marvis）照旧走问活，不动它们。
   closeRegistrySessions((entry) => {
