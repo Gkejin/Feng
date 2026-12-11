@@ -856,7 +856,7 @@ describe('看门狗', () => {
     expect(aborted).toBe(true);
   });
 
-  it('看门狗首包重发两次都超时时退出码非 0', async () => {
+  it('看门狗首包重问一次还超时时退出码非 0', async () => {
     let calls = 0;
     const streamFn: StreamFn = () => {
       calls += 1;
@@ -874,9 +874,9 @@ describe('看门狗', () => {
       },
     );
 
-    // 一轮 = 原请求 + 最多两次重发 = 3 次请求；超时催一轮后又是 3 次，共 6 次。
+    // 一轮 = 原请求 + 最多一次重问 = 2 次请求；超时催一轮后又是 2 次，共 4 次。
     expect(code).toBe(1);
-    expect(calls).toBe(6);
+    expect(calls).toBe(4);
     const events = lines.map(parseLog);
     expect(events.filter((event) => event.type === 'timeout')).toHaveLength(2);
     expect(events.filter((event) => event.type === 'nudge')).toHaveLength(1);
