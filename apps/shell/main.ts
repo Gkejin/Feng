@@ -764,40 +764,89 @@ function syncDispatchQuota(state: DispatchStateView): void {
   }
 }
 
-/** 把「设置 > 成员」的名册交给分工规则：名册里的新帮手按默认补进名单，移出的不派。 */
-let rosterPushInFlight = false;
-let lastRosterPush: { stamp: string | null; at: number } | null = null;
+/** BEGIN 名册推送：主进程拿到已装载清单才把名册交给分工规则；这段由单测直接取源码验行为。 */
+const DISPATCH_RULES_PLUGIN_ID = 'dispatch-rules';
+
+interface RosterQuota {
+  readonly stamp: string;
+  readonly members: Readonly<Record<string, { readonly limit: number | null }>>;
+}
+interface RosterEvent {
+  readonly type: string;
+  readonly pluginId?: string;
+}
+interface DispatchRosterDeps {
+  readonly send: (payload: Record<string, unknown>) => Promise<unknown>;
+  readonly quota: () => RosterQuota | null;
+  readonly removed: () => readonly string[];
+  readonly now: () => number;
+  readonly warn: (error: unknown) => void;
+  readonly repushMs: number;
+}
+
+function createDispatchRosterPush(deps: DispatchRosterDeps) {
+  let loaded: ReadonlySet<string> | null = null;
+  let inFlight = false;
+  let last: { stamp: string | null; at: number } | null = null;
+  function ready(): boolean {
+    return loaded?.has(DISPATCH_RULES_PLUGIN_ID) === true;
+  }
+  function push(): void {
+    if (!ready() || inFlight) return;
+    const quota = deps.quota();
+    const stamp = quota?.stamp ?? null;
+    if (last !== null && last.stamp === stamp && deps.now() - last.at < deps.repushMs) return;
+    inFlight = true;
+    const members: Record<string, number | null> = {};
+    for (const [memberId, entry] of Object.entries(quota?.members ?? {})) {
+      members[memberId] = entry.limit;
+    }
+    void Promise.resolve(deps.send({ op: 'roster', members, removed: deps.removed(), stamp }))
+      .then(
+        () => {
+          last = { stamp, at: deps.now() };
+        },
+        (error: unknown) => {
+          // 没交成功就别记已交：否则 QUOTA_REPUSH_MS 会把下一次补交挡掉。
+          last = null;
+          deps.warn(error);
+        },
+      )
+      .finally(() => {
+        inFlight = false;
+      });
+  }
+  function setLoaded(ids: readonly string[]): void {
+    loaded = new Set(ids);
+    if (ready()) push();
+  }
+  function onPluginEvent(event: RosterEvent): void {
+    if (event.type === 'plugin/loaded' && event.pluginId === DISPATCH_RULES_PLUGIN_ID) {
+      loaded ??= new Set();
+      if (!loaded.has(DISPATCH_RULES_PLUGIN_ID)) setLoaded([...loaded, DISPATCH_RULES_PLUGIN_ID]);
+      return;
+    }
+    if (event.type === 'plugin/unloaded' && event.pluginId === DISPATCH_RULES_PLUGIN_ID) {
+      loaded = null;
+      last = null;
+    }
+  }
+  return { push, setLoaded, onPluginEvent, ready };
+}
+/** END 名册推送 */
+
+const dispatchRoster = createDispatchRosterPush({
+  send: (payload) => sendM7PluginCommand('dispatch-rules', DISPATCH_RULES_COMMAND_EVENT, payload),
+  quota: () => currentDispatchQuota(),
+  removed: () => [...readRemovedExecutions(dispatchConfigFile())],
+  now: () => Date.now(),
+  warn: (error) => console.warn('成员名册没交给分工规则：', error),
+  repushMs: QUOTA_REPUSH_MS,
+});
 
 function pushDispatchRoster(): void {
-  if (baseEvents === null || rosterPushInFlight) return;
-  const quota = currentDispatchQuota();
-  const stamp = quota?.stamp ?? null;
-  if (
-    lastRosterPush !== null &&
-    lastRosterPush.stamp === stamp &&
-    Date.now() - lastRosterPush.at < QUOTA_REPUSH_MS
-  ) {
-    return;
-  }
-  rosterPushInFlight = true;
-  lastRosterPush = { stamp, at: Date.now() };
-  const members: Record<string, number | null> = {};
-  for (const [memberId, entry] of Object.entries(quota?.members ?? {})) {
-    members[memberId] = entry.limit;
-  }
-  const removed = [...readRemovedExecutions(dispatchConfigFile())];
-  void sendM7PluginCommand('dispatch-rules', DISPATCH_RULES_COMMAND_EVENT, {
-    op: 'roster',
-    members,
-    removed,
-    stamp,
-  })
-    .catch((error: unknown) => {
-      console.warn('成员名册没交给分工规则：', error);
-    })
-    .finally(() => {
-      rosterPushInFlight = false;
-    });
+  if (baseEvents === null) return;
+  dispatchRoster.push();
 }
 
 /** 分工规则报来的名册指纹和配置对不上（刚装好、重载过），就再交一次。 */
@@ -1442,6 +1491,7 @@ function onShellEvent(event: PluginEvent): void {
   ) {
     acceptHealthReport(null);
   }
+  dispatchRoster.onPluginEvent(event);
   if (event.type === RENDER_RUN_STATE_EVENT) {
     recordDebug('renderRunStates', event.state);
   }
@@ -1652,6 +1702,7 @@ function onHandshake(handshake: Handshake): void {
       }
     },
     (plugins) => {
+      dispatchRoster.setLoaded(plugins.map((entry) => entry.pluginId));
       sendToWindow(HOST_PLUGINS_CHANNEL, plugins);
     },
     onShellEvent,
