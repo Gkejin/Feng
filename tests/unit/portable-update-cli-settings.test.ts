@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ReleaseManifest } from '@feng/contracts';
 import { PORTABLE_LAYOUT as L } from '../../apps/shell/src/portable-layout';
 import {
+  checkWithSettingsGate,
   createPortableUpdateService,
   type PortableUpdateDeps,
 } from '../../apps/shell/src/portable-update';
@@ -118,6 +119,21 @@ function service(root: string, extra: Partial<PortableUpdateDeps> = {}) {
   });
 }
 
+/** 取 start 到 end 之间那一段；任一处找不到给空串，断言当场变红。 */
+function between(text: string, start: string, end: string): string {
+  const at = text.indexOf(start);
+  if (at < 0) return '';
+  const stop = text.indexOf(end, at + start.length);
+  return stop < 0 ? '' : text.slice(at, stop);
+}
+
+/** 只留代码、去掉注释：断言不会被解释文字里的名字骗过去。 */
+function codeOnly(text: string): string {
+  return text.replace(/\/\/.*$/gmu, '').replace(/\/\*[\s\S]*?\*\//gu, '');
+}
+
+const SHELL_MAIN = readFileSync(join(__dirname, '..', '..', 'apps', 'shell', 'main.ts'), 'utf8');
+
 describe('命令行更新等设置里的更新来源', () => {
   it('设置晚到、来源从空变成发布目录时，命令行那次 check(true) 按目录查出新版并备好', async () => {
     const { root, publishDir } = setup();
@@ -146,5 +162,75 @@ describe('命令行更新等设置里的更新来源', () => {
       version: VERSION,
       builtAt: NEW_AT,
     });
+  });
+
+  it('--更新 启动后设置一直不到：两分钟兜底记日志并按失败退出，命令行不再永远挂着', () => {
+    // 两条通道都得留在源码里：等待中的命令行到了上限要收场，不能等人等到天荒地老。
+    const apply = between(SHELL_MAIN, 'function applyShellSettings(', 'app.enableSandbox()');
+    expect(apply).toContain('startupUpdatePending');
+    const queue = between(
+      SHELL_MAIN,
+      'function queueStartupUpdate(',
+      'function applyShellSettings(',
+    );
+    // 挂起时真置等待标记，并起超时兜底；两分钟没等到设置就记日志、按失败退出。
+    expect(queue).toContain('startupUpdatePending = true');
+    expect(queue).toContain('setTimeout(');
+    const timeoutConst = between(SHELL_MAIN, 'const STARTUP_UPDATE_TIMEOUT_MS =', ';');
+    expect(timeoutConst).toBe('const STARTUP_UPDATE_TIMEOUT_MS = 120_000');
+    expect(queue).toContain('STARTUP_UPDATE_TIMEOUT_MS');
+    expect(queue).toContain('shellLog(');
+    expect(queue).toContain('设置一直没到，--更新 没法查新版');
+    expect(queue).toContain('按失败退出');
+    expect(codeOnly(queue)).toContain('process.exit(1)');
+    // 设置真到了就取消兜底：applyShellSettings 调的时候还没取消会白记一条超时。
+    expect(apply.indexOf('clearStartupUpdateTimeout()')).toBeLessThan(
+      apply.indexOf('void updateFromCommandLine()'),
+    );
+  });
+
+  it('没等到设置时转交门不查新版、不交失败状态，等设置到了才把 staged 结果交回', async () => {
+    const { root, publishDir } = setup();
+    await publish(publishDir);
+    let source = '';
+    let ready = false;
+    const update = service(root, { source: () => source, settingsReady: () => ready });
+    let checked = 0;
+    const countingCheck = (manual: boolean) => {
+      checked += 1;
+      return update.check(manual);
+    };
+    const gate = checkWithSettingsGate({ ready: () => ready, check: countingCheck }, true);
+    // 设置没到：门把请求挡住，既没查新版，也没交回会让主实例退出的失败结果。
+    expect(checked).toBe(0);
+    expect(await gate).toMatchObject({ phase: 'idle', message: '' });
+    // 设置到了：同一扇门把真正查到的 staged 结果交回。
+    source = publishDir;
+    ready = true;
+    const staged = await checkWithSettingsGate({ ready: () => ready, check: countingCheck }, true);
+    // 两次请求里只有第二次（设置到了）真进了 check；第一次在门口就被挡住。
+    expect(checked).toBe(1);
+    expect(staged.phase).toBe('staged');
+    expect(readFileSync(join(root, L.stagedDir, L.readyMarker), 'utf8')).toContain(NEW_AT);
+  });
+
+  it('第二实例转交 --更新 时设置没到：先挂起等设置，绝不调用 process.exit(1)', () => {
+    const handler = between(SHELL_MAIN, "app.on('second-instance'", "app.setPath('sessionData'");
+    const branch = between(handler, 'if (argv.includes(UPDATE_ARG))', 'restoreExistingWindow()');
+    // 设置没到时只置等待标记，设置到了再查再换；主实例不能被第二实例的失败结果退出。
+    expect(branch).toContain('settingsSourceReady');
+    expect(branch).toContain('queueStartupUpdate()');
+    // 设置已到才查；设置没到这一支既不起会退出主实例的更新流程，也不直接 exit。
+    expect(branch).toContain('void updateFromCommandLine({ forwarded: true })');
+    expect(codeOnly(branch)).not.toContain('process.exit(1)');
+    // 主实例自己的那次命令行更新：结果不是 staged 才退出（正常地在自己进程里查、自己收场）。
+    const command = between(
+      SHELL_MAIN,
+      'async function updateFromCommandLine(',
+      'function restoreExistingWindow()',
+    );
+    expect(command).toContain('process.exit(1)');
+    expect(command).toContain('checkWithSettingsGate(');
+    expect(command).toContain('if (!options.forwarded) process.exit(1)');
   });
 });

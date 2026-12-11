@@ -146,7 +146,7 @@ import {
   type DaemonState,
   type SupervisedDaemon,
 } from './src/daemon';
-import { createPortableUpdateService } from './src/portable-update';
+import { checkWithSettingsGate, createPortableUpdateService } from './src/portable-update';
 import { createShellLog } from './src/shell-log';
 import { PORTABLE_LAYOUT, portableRootOf } from './src/portable-layout';
 import { createKnowledgeFileValidator } from './src/knowledge-file-validator';
@@ -822,10 +822,36 @@ let settingsValues: Readonly<Record<string, unknown>> = {};
 /** 设置从基座读到之前，更新来源只是一张空牌：命令行更新和自动查新版都先等着。 */
 let settingsSourceReady = false;
 
+/**
+ * 命令行更新等设置的上限：设置插件没装上、getSettings 一直失败时，给命令行一个明确的失败收场，
+ * 不让 --更新 永远挂着（两分钟够正常启动取设置，又不至于把命令行卡到天荒地老）。
+ */
+const STARTUP_UPDATE_TIMEOUT_MS = 120_000;
+let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearStartupUpdateTimeout(): void {
+  if (startupUpdateTimer === null) return;
+  clearTimeout(startupUpdateTimer);
+  startupUpdateTimer = null;
+}
+
+/** 挂起一次启动时的 --更新 转交；设置没到要等，到了就取消兜底。 */
+function queueStartupUpdate(): void {
+  startupUpdatePending = true;
+  if (startupUpdateTimer !== null) return;
+  startupUpdateTimer = setTimeout(() => {
+    startupUpdateTimer = null;
+    startupUpdatePending = false;
+    shellLog('[命令行更新] 设置一直没到，--更新 没法查新版：等了两分钟，按失败退出');
+    process.exit(1);
+  }, STARTUP_UPDATE_TIMEOUT_MS);
+}
+
 function applyShellSettings(view: SettingsView): void {
   const previousHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
   settingsValues = view.values;
   settingsSourceReady = true;
+  clearStartupUpdateTimeout();
   if (startupUpdatePending) {
     startupUpdatePending = false;
     void updateFromCommandLine();
@@ -945,7 +971,9 @@ app.on('second-instance', (_event, argv) => {
     return;
   }
   if (argv.includes(UPDATE_ARG)) {
-    void updateFromCommandLine();
+    // 第二实例只转交请求：设置没到就挂起，设置到了也走转交路径，失败绝不退出主实例。
+    if (settingsSourceReady) void updateFromCommandLine({ forwarded: true });
+    else queueStartupUpdate();
     return;
   }
   restoreExistingWindow();
@@ -1531,7 +1559,7 @@ function onHandshake(handshake: Handshake): void {
     // 风没开时直接带 --更新 起来：先记着，设置到了再走命令行更新。
     if (process.argv.includes(UPDATE_ARG)) {
       if (settingsSourceReady) void updateFromCommandLine();
-      else startupUpdatePending = true;
+      else queueStartupUpdate();
     }
   }
   startModeReason = handshake.startModeReason ?? '';
@@ -1589,7 +1617,10 @@ function onHandshake(handshake: Handshake): void {
   );
   void getSettings(handshake.port, handshake.token)
     .then(applyShellSettings)
-    .catch((error: unknown) => console.error(error));
+    .catch((error: unknown) => {
+      shellLog('[命令行更新] 取设置没成，命令行更新接着等设置', error);
+      console.error(error);
+    });
 }
 
 // 风没开时主会话记下的任务中心改动：连上基座后补写。任务清单插件可能比连上晚一点起来，
@@ -4033,12 +4064,26 @@ const UPDATE_ARG = '--更新';
  * （portableUpdate.apply，和「重启完成更新」按钮同一个函数），风自己退出等启动器换上新版再起来。
  * 结果写进外壳日志；换没换成看启动器日志和 程序版本.json。
  */
-async function updateFromCommandLine(): Promise<void> {
+async function updateFromCommandLine(
+  options: { readonly forwarded?: boolean } = {},
+): Promise<void> {
+  const fail = (message: string, error?: unknown): void => {
+    shellLog(message, error);
+    // 第二实例只是转交：查不到、备不好都不许把正在跑的主实例带走。
+    if (!options.forwarded) process.exit(1);
+  };
   try {
-    const checked = await portableUpdate.check(true);
+    if (!settingsSourceReady) {
+      queueStartupUpdate();
+      return;
+    }
+    const checked = await checkWithSettingsGate(
+      { ready: () => settingsSourceReady, check: (manual) => portableUpdate.check(manual) },
+      true,
+    );
     if (checked.phase !== 'staged') {
-      shellLog(`[命令行更新] 没换版：${checked.message}`);
-      process.exit(1);
+      fail(`[命令行更新] 没换版：${checked.message}`);
+      return;
     }
     shellLog(`[命令行更新] 查到新版：${checked.message}`);
     const state = await portableUpdate.apply();
@@ -4047,11 +4092,9 @@ async function updateFromCommandLine(): Promise<void> {
       setImmediate(() => quitApp());
       return;
     }
-    shellLog(`[命令行更新] 没换成：${state.message}`);
-    process.exit(1);
+    fail(`[命令行更新] 没换成：${state.message}`);
   } catch (error: unknown) {
-    shellLog('[命令行更新] 出错', error);
-    process.exit(1);
+    fail('[命令行更新] 出错', error);
   }
 }
 

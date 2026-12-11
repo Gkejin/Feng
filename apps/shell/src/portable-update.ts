@@ -140,6 +140,24 @@ interface LauncherResult {
   readonly reason: string;
 }
 
+/**
+ * 命令行更新等设置的那一扇门：等到了就查新版，没等到只报「设置还没到」，由外壳决定挂起或按失败收场。
+ * 这样第二实例只负责转交，不会在查不到设置时让主实例 process.exit(1)。
+ */
+export interface StartupUpdateSettingsGate {
+  /** 设置到了照旧查新版；没到就不查，也不给主实例一个失败结果去退出。 */
+  readonly ready: () => boolean;
+  readonly check: (manual: boolean) => Promise<PortableUpdateState>;
+}
+
+/** 查新版前先看设置到没到；没到就只回一句等待，绝不进会按失败退出主实例的流程。 */
+export function checkWithSettingsGate(
+  gate: StartupUpdateSettingsGate,
+  manual: boolean,
+): Promise<PortableUpdateState> {
+  return gate.ready() ? gate.check(manual) : Promise.resolve(EMPTY_PORTABLE_UPDATE_STATE);
+}
+
 export interface PortableUpdateDeps {
   /** 「程序」文件夹：打包后是主程序所在的文件夹。 */
   readonly programRoot: string;
