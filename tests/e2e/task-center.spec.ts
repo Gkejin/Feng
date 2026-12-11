@@ -198,7 +198,9 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
         return String(error);
       }
     });
-    expect(forged).toContain('任务中心里界面能做的只有');
+    expect(forged).toContain(
+      '任务中心里界面能做的只有：state、pause、resume、publish、cancel、reassign、reopen、finishedPage、watchDecision、report、release、lookup',
+    );
 
     await region.getByRole('button', { name: '打开', exact: true }).click();
     await expect(region.getByText('自动派给成员：开')).toBeVisible();

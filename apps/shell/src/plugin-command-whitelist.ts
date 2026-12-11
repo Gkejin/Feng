@@ -56,7 +56,8 @@ export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
 export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deliveryFile'] as const;
 
 /**
- * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员、要快照，
+ * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员，
+ * 停住的件接着派、按编号查已结束的件，
  * 外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话），
  * 以及「工作统计与导出」那三个按钮要的三份报告全文（report 只读，按 kind 现算，不写库）。
  * 主进程只转这几个，并且不带身份，身份由后端按 role user 卡。
@@ -72,6 +73,8 @@ export const TASK_CENTER_USER_ACTIONS = [
   'finishedPage',
   'watchDecision',
   'report',
+  'release',
+  'lookup',
 ] as const;
 
 /** 工作统计与导出那三个按钮：只读导出三份报告，kind 只认这三种。 */
@@ -81,6 +84,9 @@ export type TaskCenterReportKind = (typeof TASK_CENTER_REPORT_KINDS)[number];
 
 /** 看门狗处置只认这三种；顺延时长和留言不从界面收，跟后台默认。 */
 const WATCH_DECISIONS: readonly string[] = ['continue', 'stop_command', 'stop_session'];
+
+/** 按编号查已结束的件，一次最多查这些，免得界面拿超长编号表把回包撑大。 */
+const LOOKUP_MAX_IDS = 200;
 
 export type TaskCenterUserAction = (typeof TASK_CENTER_USER_ACTIONS)[number];
 
@@ -123,9 +129,20 @@ export function taskCenterUserInput(
       return picked;
     }
     case 'reassign':
-    case 'reopen': {
+    case 'reopen':
+    case 'release': {
       const taskId = pickString('taskId');
       return taskId !== undefined ? { taskId } : {};
+    }
+    case 'lookup': {
+      // 只读查件：只收编号数组，空的、非字符串的、超过上限的都不带下去，让任务中心自己按空表回。
+      const raw = record['taskIds'];
+      if (!Array.isArray(raw)) return {};
+      const ids = raw
+        .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+        .map((id) => id.trim())
+        .slice(0, LOOKUP_MAX_IDS);
+      return ids.length > 0 ? { taskIds: ids } : {};
     }
     case 'watchDecision': {
       const picked: Record<string, unknown> = {};

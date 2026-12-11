@@ -240,12 +240,10 @@ describe('界面发给主进程的命令都在外壳放行名单里', () => {
     expect([...sent.keys()], '任务中心界面一个动作都没扫到，扫描正则可能失效了').toContain(
       'report',
     );
-    // 已知还没放行的两条（另件在办）：界面「接着派」的 release、查已结束详情的 lookup。
-    const pending = new Set(['release', 'lookup']);
+    for (const action of ['release', 'lookup']) {
+      expect(sent.has(action), action + ' 界面有按钮却没扫到').toBe(true);
+    }
     for (const action of sent.keys()) {
-      if (pending.has(action)) {
-        continue;
-      }
       expect(
         isTaskCenterUserAction(action),
         action +

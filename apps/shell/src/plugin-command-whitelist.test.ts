@@ -129,6 +129,8 @@ describe('任务中心命令白名单', () => {
       'finishedPage',
       'watchDecision',
       'report',
+      'release',
+      'lookup',
     ]);
     for (const action of ['edit', 'accept', 'reject', 'claim', 'submit', '']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
@@ -141,6 +143,49 @@ describe('任务中心命令白名单', () => {
     for (const action of ['edit', 'accept', 'reject', 'approveProposal', 'requeue', 'submit']) {
       expect(isTaskCenterUserAction(action)).toBe(false);
     }
+  });
+
+  it('「接着派」和「查已结束详情」在外壳放行，改任务的动作仍不放行', () => {
+    expect(isTaskCenterUserAction('release')).toBe(true);
+    expect(isTaskCenterUserAction('lookup')).toBe(true);
+    for (const action of ['edit', 'accept', 'reject', 'requeue', 'claim', 'submit']) {
+      expect(isTaskCenterUserAction(action)).toBe(false);
+    }
+  });
+
+  it('接着派只收任务编号；查已结束详情只收编号表、限 200 个，其他字段和身份都丢掉', () => {
+    expect(
+      taskCenterUserInput('release', {
+        taskId: ' t-1 ',
+        reason: '接着做',
+        actor: 'user',
+        role: 'user',
+        memberId: 'm1',
+      }),
+    ).toEqual({ taskId: 't-1' });
+    expect(taskCenterUserInput('release', { taskId: 123 })).toEqual({});
+    expect(taskCenterUserInput('release', {})).toEqual({});
+
+    const ids = Array.from({ length: 205 }, (_, index) => 't' + index);
+    expect(
+      taskCenterUserInput('lookup', {
+        taskIds: [' t-1 ', '', 't-2', 7, ...ids],
+        taskId: 't-x',
+        page: 3,
+        actor: 'user',
+        role: 'scheduler',
+      }),
+    ).toEqual({ taskIds: ['t-1', 't-2', ...ids.slice(0, 198)] });
+    expect(taskCenterUserInput('lookup', { taskIds: [' ', 7, null] })).toEqual({});
+    expect(taskCenterUserInput('lookup', { taskIds: 't-1' })).toEqual({});
+    expect(taskCenterUserInput('lookup', {})).toEqual({});
+  });
+
+  it('主进程拒绝时照白名单列可做的动作，新增动作不用另改文案', () => {
+    expect(mainSource).toContain(
+      "'任务中心里界面能做的只有：' + TASK_CENTER_USER_ACTIONS.join('、')",
+    );
+    expect(mainSource).toContain('TASK_CENTER_USER_ACTIONS,');
   });
 
   it('导出报告的载荷只收 kind，三种之外不带下去，文件名和身份丢掉', () => {

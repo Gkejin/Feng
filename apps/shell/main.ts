@@ -250,6 +250,7 @@ import {
   isTaskBoardCommandOp,
   isTaskCenterUserAction,
   taskCenterUserInput,
+  TASK_CENTER_USER_ACTIONS,
 } from './src/plugin-command-whitelist';
 import { buildHostStatus, DAEMON_STATUS_CHANNEL, HOST_STATUS_CHANNEL } from './src/host-status';
 import { TITLE_BAR_COLORS_CHANNEL, TITLE_BAR_HEIGHT, titleBarColorsOf } from './src/title-bar';
@@ -2072,9 +2073,7 @@ ipcMain.handle(HOST_TASK_BOARD_COMMAND_CHANNEL, async (event, payload: unknown) 
   if (op === 'center') {
     const action = payload['action'];
     if (!isTaskCenterUserAction(action)) {
-      throw new Error(
-        '任务中心里界面能做的只有：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员',
-      );
+      throw new Error('任务中心里界面能做的只有：' + TASK_CENTER_USER_ACTIONS.join('、'));
     }
     const requestId = payload['requestId'];
     command = {
