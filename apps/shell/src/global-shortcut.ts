@@ -93,9 +93,32 @@ function register(host: ShortcutWindowHost, accelerator: string): boolean {
   return true;
 }
 
+/**
+ * e2e 不注册全局快捷键的闸：测试窗口和用户本机开着的风会抢同一个键（Ctrl+Shift+Space），
+ * 这边注册失败，界面就出「被别的软件占用」提示条、整页往下推，截图基线全挂。
+ * 留一个顶掉的开关：专门测快捷键的那套给 FENG_E2E_SHORTCUT=1，照旧真注册。
+ */
+function shortcutRegistrationSkipped(): boolean {
+  if (process.env['FENG_E2E_NO_SHORTCUT'] !== '1') return false;
+  return process.env['FENG_E2E_SHORTCUT'] !== '1';
+}
+
+/**
+ * 被闸拦住时按「注册成功」记账：界面照常显示键位、不弹提示条，但这个键没真占住。
+ * currentAccelerator 清空，改键时不会去注销一个从没注册的键。
+ */
+function pretendRegistered(host: ShortcutWindowHost, accelerator: string): void {
+  currentAccelerator = null;
+  pushShortcutStatus(host, accelerator, true);
+}
+
 /** 启动时按设置里的键注册快捷键；返回是否注册成功。 */
 export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: string): boolean {
   currentHost = host;
+  if (shortcutRegistrationSkipped()) {
+    pretendRegistered(host, accelerator);
+    return true;
+  }
   const ok = register(host, accelerator);
   if (ok) {
     currentAccelerator = accelerator;
@@ -110,6 +133,11 @@ export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: str
 /** 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 */
 export function updateQuickAskShortcut(accelerator: string): boolean {
   const host = currentHost;
+  if (shortcutRegistrationSkipped()) {
+    // 改键也走同一道闸：没真注册过，不必注销旧键，界面照常看到新键在位。
+    pretendRegistered(host, accelerator);
+    return true;
+  }
   const old = currentAccelerator;
   if (old !== null) {
     try {

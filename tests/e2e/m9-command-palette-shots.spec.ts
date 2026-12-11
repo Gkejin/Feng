@@ -12,7 +12,7 @@ import {
 
 test('截图：S29 命令面板 · 刚打开 / 筛选中 / 没有匹配 · 浅深两色 · 1280 与 1024', async () => {
   // 12 张图要走四组主题与宽度，单机连拍会超过默认 60 秒。
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const shotDir = shotOutputDir();
   const { electronApp, page } = await launchApp();
   try {

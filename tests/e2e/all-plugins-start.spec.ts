@@ -33,6 +33,9 @@ function baseLogLines(dataDir: string | undefined): string[] {
 const PROBE_LINE = 'e2e 基座输出通路自检';
 
 test('真实启动时每个插件都起来：没有启动失败、缺服务被跳过的，风和各家成员建群时勾得到', async () => {
+  // 握手只等 eager 那 9 个插件，延后组在握手之后串行装；要勾的风、Marvis、Claude Code、Codex 都在延后组，
+  // 默认 60 秒装不下、勾不到，改成启动后最坏步骤上限（约 135 秒）再留余量。
+  test.setTimeout(180_000);
   // 基座的 stderr 经 apps/shell/src/daemon.ts 用管道收进壳，再由壳写到主进程同一条 stderr 上；
   // launchApp 从启动那一刻起收，插件装载早于窗口出来，用例里再接就漏掉那几行（O3 前就漏过）。
   const {

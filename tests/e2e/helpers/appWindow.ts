@@ -374,6 +374,9 @@ export async function launchApp(
   launchEnv['FENG_ALLOW_SOURCE_CLIENT'] = '1';
   // 让 shell 用隐藏窗口启动：不弹屏、不抢焦点，但仍渲染，page.screenshot 可用。
   launchEnv['FENG_E2E_HIDDEN'] = '1';
+  // e2e 不注册全局快捷键：用户本机开着的风占着 Ctrl+Shift+Space，这边注册失败会多出「被别的软件占用」
+  // 提示条、把整页往下推，视觉基线全挂。专门测快捷键的那套自己给 FENG_E2E_SHORTCUT=1 顶掉。
+  launchEnv['FENG_E2E_NO_SHORTCUT'] = '1';
   // 隐藏窗口永远不在前台，成员告警都会被当成后台事件弹系统通知；e2e 一律只记进调试状态，不弹真通知。
   launchEnv['FENG_TEST_NOTIFY'] = '1';
   // 示例面板只在测试里加载；出给人看的基线可以显式关掉，走正式启动的插件集合。

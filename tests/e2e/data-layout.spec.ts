@@ -57,9 +57,17 @@ test('运行数据落在仓库内，%APPDATA% 不新建应用目录', async () =
       .toBe(true);
     // 数据文件夹第一层只有 我的、设置、缓存 三块，外加应用启动自己写的 运行/（基座地址.json 这类
     // 运行时文件，每次启动重写、不算程序另放的东西）；除这些之外不在外面放东西。
-    const outside = readdirSync(join(repoRoot, '运行数据')).filter(
-      (name) => !['我的', '设置', '缓存', '运行'].includes(name),
-    );
+    // 两个例外都有出处：
+    //   私人词.txt —— 维护者本机的私人词表，2e0e8db 定在第一层、不进 Git（scripts/check-private-paths.mjs
+    //     读的就是 运行数据/私人词.txt）；它不是程序另放的东西，是维护者自己放的。
+    //   临时 —— 换版解压的工作目录（portable-update 的 tempRoot），用完即删；只允许空壳留着，
+    //     里面有东西说明上次换版没收干净，仍算放错了。
+    const dataRoot = join(repoRoot, '运行数据');
+    const outside = readdirSync(dataRoot).filter((name) => {
+      if (['我的', '设置', '缓存', '运行', '私人词.txt'].includes(name)) return false;
+      if (name === '临时') return readdirSync(join(dataRoot, name)).length > 0;
+      return true;
+    });
     expect(outside, '运行数据 第一层只该有 我的、设置、缓存、运行').toEqual([]);
 
     // %APPDATA% 下没有新建以应用名字命名的文件夹：
