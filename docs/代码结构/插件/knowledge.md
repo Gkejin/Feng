@@ -25,12 +25,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `knowledge/state`（`server/commands.mjs:42`）
-- `knowledge/log-error`（`server/index.mjs:1633`）
+- `knowledge/state`（`server/commands.mjs:43`）
+- `knowledge/log-error`（`server/index.mjs:1653`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:1831`）
+- `knowledge/command`（`server/index.mjs:1851`）
 
 ## 文件
 
@@ -156,7 +156,7 @@
 | `KNOWLEDGE_PLUGIN_ID` | 常量 | 7 |  |
 | `KNOWLEDGE_COMMAND_EVENT` | 常量 | 8 |  |
 | `KNOWLEDGE_STATE_EVENT` | 常量 | 9 |  |
-| `handleKnowledgeCommand(ctx, service, payload, dependencies)` | 函数 | 51 | 处理一条资料库命令：先按旧 IPC 的口径校验，再转给 service。结果按旧 IPC 的形状放在 result 里；失败按命令事件的惯例发一条带错误文案的状态，不往外抛（宿主用 cordis emit 不会 await 监听器，抛出去只会变成无人接的拒绝）。 |
+| `handleKnowledgeCommand(ctx, service, payload, dependencies)` | 函数 | 52 | 处理一条资料库命令：先按旧 IPC 的口径校验，再转给 service。结果按旧 IPC 的形状放在 result 里；失败按命令事件的惯例发一条带错误文案的状态，不往外抛（宿主用 cordis emit 不会 await 监听器，抛出去只会变成无人接的拒绝）。 |
 
 ### `server/index.mjs`
 
@@ -192,8 +192,8 @@
 | --- | --- | --- | --- |
 | `passageKey(text)` | 函数 | 33 |  |
 | `embedTexts(target, texts, fetchImpl, timeoutMs, hostCall)` | 函数 | 50 | 一批段落算向量；失败给人话原因，不回显服务商原文。免密服务由插件自己发；带密钥的服务插件拿不到明文，改经 hostCall 请外壳补鉴权头代发。 |
-| `createKnowledgeIndexer(deps)` | 函数 | 128 |  |
-| `mergeByRank(lists, keyOf, k)` | 函数 | 275 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
+| `createKnowledgeIndexer(deps)` | 函数 | 129 |  |
+| `mergeByRank(lists, keyOf, k)` | 函数 | 276 | 按词找和按意思找各一份排名，合成一份：两边都排得靠前的放最前面（倒数排名相加，k 取 60）。同一段在两份里只留第一次出现的那个对象。 |
 
 ### `server/knowledge-mcp.mjs`
 

@@ -25,16 +25,16 @@
 
 发出的事件（`ctx.emit`）：
 
-- `dispatch/notice`（`server/index.mjs:286`）
-- `task-board/state`（`server/index.mjs:379`）
-- `task-board/log`（`server/index.mjs:406`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:692`）
+- `dispatch/notice`（`server/index.mjs:297`）
+- `task-board/state`（`server/index.mjs:390`）
+- `task-board/log`（`server/index.mjs:417`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:722`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:657`）
-- `usage/updated`（`server/index.mjs:709`）
-- `groups/session-deleted`（`server/index.mjs:738`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:685`）
+- `usage/updated`（`server/index.mjs:743`）
+- `groups/session-deleted`（`server/index.mjs:772`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -358,7 +358,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CenterDetail({…})` | 函数 | 92 | 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。 section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。 |
+| `CenterDetail({…})` | 函数 | 93 | 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。 section 是这件现在真正的状态（展开时挪了组也按真状态给动作），rowText 是行里那句。「停下」点了就停、不弹确认，由上层发命令并记着「正在停」，收起再展开也还在。 |
 
 ### `client/ui/CenterFinished.tsx`
 
@@ -561,28 +561,29 @@
 
 ### `client/ui/watch-alert.ts`
 
-看门狗预警：后台在在做的那件的领取记录上写 claim.watchAlert（命令久没输出、很久没动静这类），只预警、不改状态；处置由本人在任务详情里点「继续等」「停掉这条命令」「停下」。这里只管认字段、拼给人看的话、判这条该不该露出来；按钮和样子在 WatchAlertBar.tsx。
+看门狗预警：后台在在做的那件的领取记录上写 claim.watchAlert（命令久没输出、很久没动静这类），只预警、不改状态；处置由本人在任务详情里点「继续等」「只重问这一次」「停掉这条命令」「停下」。这里只管认字段、拼给人看的话、判这条该不该露出来；按钮和样子在 WatchAlertBar.tsx。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `WATCH_ALERT_REPEAT_MS` | 常量 | 8 | 后台给新预警的重复提醒间隔，和 plugins/task-board/center/constants.mjs 的 WATCH_ALERT_REPEAT_MS 一致。 |
 | `TAIL_LINES` | 常量 | 11 | 展开里的最后几行输出最多留几行：再多就是刷屏，看全文去对话里。 |
-| `WatchDecision` | 类型 | 13 |  |
-| `WatchAlert` | 接口 | 15 |  |
-| `parseWatchAlert(claim)` | 函数 | 41 | 从领取记录里认预警；没有、或者形状不对回 null。 |
-| `watchAlertShown(alert)` | 函数 | 64 | 这条预警要不要露出来。后台新报的预警顺延 5 分钟；本人点了「继续等」，后台按默认顺延 10 分钟、预警留在原处。所以顺延比新报的长，就是本人说过继续等：收起来，等后台过了顺延再报一次才重新露出。 |
-| `quietMinutes(alert, now)` | 函数 | 71 | 已经静了多久：后台量好的优先，没有按起始时刻现算；不到 1 分钟按 1 分钟说。 |
-| `watchAlertHeadline(alert, now)` | 函数 | 84 | 条上第一句：说现象，不说「请上级定夺」这类给调度看的话。 |
-| `WATCH_ALERT_HINT` | 常量 | 103 | 第二句：都一样，告诉人这不一定是坏了。 |
-| `watchAlertRowText(alert, now)` | 函数 | 106 | 进行中那一行的小字：「3 分钟没动静」。 |
-| `tailLines(output)` | 函数 | 112 | 展开里的最后几行输出：只留末尾 TAIL_LINES 行。 |
+| `WatchDecision` | 类型 | 14 | retry_request：中止卡住的那次模型请求原样重发，会话和已读的内容都留着。 |
+| `WatchAlert` | 接口 | 16 |  |
+| `parseWatchAlert(claim)` | 函数 | 42 | 从领取记录里认预警；没有、或者形状不对回 null。 |
+| `watchAlertShown(alert)` | 函数 | 65 | 这条预警要不要露出来。后台新报的预警顺延 5 分钟；本人点了「继续等」，后台按默认顺延 10 分钟、预警留在原处。所以顺延比新报的长，就是本人说过继续等：收起来，等后台过了顺延再报一次才重新露出。 |
+| `quietMinutes(alert, now)` | 函数 | 72 | 已经静了多久：后台量好的优先，没有按起始时刻现算；不到 1 分钟按 1 分钟说。 |
+| `watchAlertHeadline(alert, now)` | 函数 | 85 | 条上第一句：说现象，不说「请上级定夺」这类给调度看的话。 |
+| `WATCH_ALERT_HINT` | 常量 | 104 | 第二句：都一样，告诉人这不一定是坏了。 |
+| `WATCH_RETRY_HINT` | 常量 | 107 | 「只重问这一次」旁那句：什么时候点、点了会怎样。 |
+| `watchAlertRowText(alert, now)` | 函数 | 111 | 进行中那一行的小字：「3 分钟没动静」。 |
+| `tailLines(output)` | 函数 | 117 | 展开里的最后几行输出：只留末尾 TAIL_LINES 行。 |
 
 ### `client/ui/WatchAlertBar.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `WatchPending` | 类型 | 11 | 正在发的处置；没在发为空串。 |
-| `WatchAlertBar({…})` | 函数 | 24 | 任务详情里的看门狗预警条：一句现象、一句判断、收起的命令和最后几行输出，再给「继续等」「停掉这条命令」和挪进来的「停下」。一屏只有这一个「停下」。处置都能挽回，不弹确认；发出去前按钮写「正在…」并禁用，没成在条里写原因。 |
+| `WatchPending` | 类型 | 12 | 正在发的处置；没在发为空串。 |
+| `WatchAlertBar({…})` | 函数 | 26 | 任务详情里的看门狗预警条：一句现象、一句判断、收起的命令和最后几行输出，再给「继续等」「只重问这一次」「停掉这条命令」和挪进来的「停下」。一屏只有这一个「停下」。处置都能挽回，不弹确认；发出去前按钮写「正在…」并禁用，没成在条里写原因。 |
 
 ### `report.mjs`
 
