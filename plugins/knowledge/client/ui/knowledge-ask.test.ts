@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { passageMetaText, passageSource, passagesFrom, semanticNote } from './KnowledgeAsk';
+import {
+  butlerPrompt,
+  MEMORY_OFF,
+  passageMetaText,
+  passageSource,
+  passagesFrom,
+  semanticNote,
+} from './KnowledgeAsk';
+import { BUTLER_FILLED } from './session';
 
 describe('问答里那句「这次按意思找用没用上」', () => {
   it('没接、整理完、正在整理、出错各说一句人话', () => {
@@ -59,5 +67,46 @@ describe('回包段落按外部数据收', () => {
     expect(passages).toHaveLength(1);
     expect(passageMetaText(passages[0]!)).toBe('包含关键词：番茄、育苗');
     expect(passagesFrom(undefined)).toEqual([]);
+  });
+
+  it('出处：标题和小标题一样只写一次，两个都空拿文件名兜底，行号小于等于 0 不写', () => {
+    const one = (extra: Partial<typeof base>) => passageSource({ ...base, matched: [], ...extra });
+    expect(one({ heading: '番茄' })).toBe('番茄 · 第 3–8 行');
+    expect(one({ title: '', heading: '' })).toBe('番茄 · 第 3–8 行');
+    expect(one({ title: '', heading: '', path: 'D:\\资料\\红果子.md' })).toBe('红果子 · 第 3–8 行');
+    expect(one({ title: '', heading: '育苗' })).toBe('育苗 · 第 3–8 行');
+    expect(one({ startLine: 0, endLine: 0 })).toBe('番茄 · 育苗');
+    expect(one({ startLine: 5, endLine: 5 })).toBe('番茄 · 育苗 · 第 5 行');
+  });
+});
+
+describe('资料库里的说法', () => {
+  it('记忆管理关着时指到左栏的插件中心', () => {
+    expect(MEMORY_OFF).toBe(
+      '没能存进记忆：「记忆管理」插件关着。到左栏的「插件中心」打开它，再点一次',
+    );
+  });
+
+  it('交给风回答以后只说填好了，要人自己点发送', () => {
+    expect(BUTLER_FILLED).toBe('已填进输入框，核对后点发送');
+  });
+
+  it('交给风的那段话不再写管家', () => {
+    const text = butlerPrompt(
+      '番茄怎么育苗',
+      passagesFrom([
+        {
+          path: 'D:/资料/番茄.md',
+          title: '番茄',
+          heading: '育苗',
+          startLine: 3,
+          endLine: 8,
+          text: '番茄育苗先催芽',
+          score: 0.5,
+        },
+      ]),
+    );
+    expect(text).not.toContain('管家');
+    expect(text).toContain('【1】');
   });
 });

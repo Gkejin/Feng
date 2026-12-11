@@ -181,6 +181,12 @@ export const DISPATCH_INDEX = [
     aliases: ['风的模型', '风成员模型', '路由组'],
   },
   {
+    key: 'knowledge.chatModel',
+    groupName: '模型服务',
+    name: '资料库主力模型',
+    aliases: ['资料库模型', '问答模型', '补词重排', '知识问答模型'],
+  },
+  {
     key: 'knowledge.embeddingModel',
     groupName: '模型服务',
     name: '资料库按意思找用的模型',

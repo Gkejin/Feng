@@ -4,15 +4,14 @@ import {
   getSettings,
   knowledgeCommand,
   knowledgeRecommendCommand,
-  messageOf,
   patchSettings,
   pickFolder,
   PluginSettings,
   requestMemoryDraft,
   usePluginSettingPending,
 } from '@host';
-import { ClippedText, KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
-import { knowledgeFailure, stillShowing } from './knowledge-failure';
+import { ClippedText, KnowledgeAsk, MEMORY_OFF, openPluginCenter } from './KnowledgeAsk';
+import { knowledgeFailure, plainReason, stillShowing } from './knowledge-failure';
 import {
   askBelongsTo,
   clearLastAsk,
@@ -26,30 +25,6 @@ import './knowledge-center.css';
 
 /** 资料文件夹相关的报错说不清原因时，接在后面的下一步。 */
 const FOLDER_HINT = '点上面的「换一个文件夹」看看选对没有';
-const HAN = /[一-鿿]/u;
-const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
-
-/**
- * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能打开：英文报错」这种只换冒号
- * 后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。
- */
-function plainReason(raw: unknown, empty = '原因不明'): string {
-  const text = messageOf(raw)
-    .trim()
-    .replace(/[。.！!？?；;，,]+$/u, '');
-  if (text === '') return empty;
-  const cut = text.indexOf('：');
-  if (cut > 0 && HAN.test(text.slice(0, cut).replace(PATHS, ''))) {
-    // 冒号前的人话留着，只换后面那段；「（原因：…）」收尾的右括号也留着。
-    const tail = text.slice(cut + 1);
-    const close = /[）)」]*$/u.exec(tail)?.[0] ?? '';
-    return text.slice(0, cut + 1) + plainReason(tail.slice(0, tail.length - close.length)) + close;
-  }
-  const bare = text.replace(PATHS, '').trim();
-  if (HAN.test(bare)) return text;
-  const plain = messageOf(bare);
-  return HAN.test(plain) ? plain : '出了没认出来的错';
-}
 
 /** 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 */
 export function fileActionFailure(what: string, raw: unknown): string {
@@ -176,7 +151,7 @@ function insideFolder(directory: string, path: string): string {
   return /^[\\/]/u.test(rest) ? rest.replace(/^[\\/]+/u, '') : path;
 }
 
-/** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
+/** onNavigate：从资料库跳去别处（比如和风的对话）时，由外面关掉资料库。 */
 export function KnowledgeCenter({
   onNavigate: closeDialog,
 }: { readonly onNavigate?: () => void } = {}) {
@@ -269,7 +244,7 @@ export function KnowledgeCenter({
       .catch((error: unknown) => {
         if (!alive) return;
         failNotice(
-          `没能读到资料文件夹的设置：${messageOf(error)}。点上面的「选择文件夹」重新选一次`,
+          `没能读到资料文件夹的设置：${plainReason(error)}。点上面的「选择文件夹」重新选一次`,
         );
       });
     return () => {
@@ -309,7 +284,7 @@ export function KnowledgeCenter({
       chosen = await pickFolder('选放资料的文件夹');
     } catch (error: unknown) {
       failNotice(
-        `没能打开选文件夹的窗口：${messageOf(error)}。再点一次「${directory === '' ? '选择文件夹' : '换一个文件夹'}」试试`,
+        `没能打开选文件夹的窗口：${plainReason(error)}。再点一次「${directory === '' ? '选择文件夹' : '换一个文件夹'}」试试`,
       );
       return;
     }
@@ -318,7 +293,7 @@ export function KnowledgeCenter({
     try {
       await patchSettings({ 'knowledge.directory': chosen });
     } catch (error: unknown) {
-      failNotice(`没能记下这个文件夹：${messageOf(error)}。再点一次「换一个文件夹」试试`);
+      failNotice(`没能记下这个文件夹：${plainReason(error)}。再点一次「换一个文件夹」试试`);
       return;
     }
     applyDirectory(chosen);
@@ -380,7 +355,7 @@ export function KnowledgeCenter({
       await navigator.clipboard.writeText(text);
       setNotice('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
-      failNotice('没能复制任务卡：剪贴板暂时用不了。点「打开原文」复制正文，再发给主助手');
+      failNotice('没能复制：剪贴板暂时用不了。点标题打开后再复制');
     }
   };
 
@@ -772,6 +747,21 @@ export function KnowledgeCenter({
           role={notice.error ? 'alert' : 'status'}
         >
           {notice.text}
+          {notice.text === MEMORY_OFF ? (
+            <>
+              {' '}
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  onNavigate?.();
+                  openPluginCenter();
+                }}
+              >
+                去插件中心
+              </button>
+            </>
+          ) : null}
         </p>
       ) : null}
     </section>

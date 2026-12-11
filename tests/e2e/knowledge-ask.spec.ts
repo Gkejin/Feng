@@ -11,7 +11,7 @@ import { makeFengHome } from './helpers/fengHome';
  * 资料库问答（测试计划「资料库问答」一节）：隔离的临时资料库放 9 篇带多级标题的中文笔记，
  * 本机环回起一个假的 OpenAI 兼容服务（/v1/models、/v1/embeddings），向量按主题词定死，
  * 只有一篇「西红柿」笔记跟问题「番茄」一个字都不沾，只能靠按意思找到。
- * 七步：进问答、搜、不用这段和撤销、全排除置灰、再多找 5 段、交给管家、存进记忆、空结果引导。
+ * 七步：进问答、搜、不用这段和撤销、全排除置灰、再多找 5 段、交给风、存进记忆、空结果引导。
  */
 
 const MODEL = 'fake-embed';
@@ -125,7 +125,7 @@ async function ask(page: Page, question: string): Promise<void> {
   await expect(panel.getByRole('button', { name: '找原文' })).toBeEnabled();
 }
 
-test('资料库问答：字面加按意思找、不用这段和撤销、再多找 5 段、交给管家、存进记忆、空结果引导', async () => {
+test('资料库问答：字面加按意思找、不用这段和撤销、再多找 5 段、交给风、存进记忆、空结果引导', async () => {
   test.setTimeout(240_000);
   const fixture = makeFengHome();
   const directory = join(fixture.root, '资料');
@@ -213,7 +213,7 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
       await kept().first().getByRole('button', { name: '不用这段' }).click();
     }
     await expect(panel.locator('li[data-excluded="true"]')).toHaveCount(5);
-    for (const name of ['交给管家回答', '存进记忆', '复制为任务']) {
+    for (const name of ['交给风回答', '存进记忆', '复制原文和出处']) {
       await expect(panel.getByRole('button', { name })).toBeDisabled();
     }
     await expect(panel).toContainText('至少留一段');
@@ -225,7 +225,7 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
         .click();
     }
     await expect(panel.locator('li[data-excluded="true"]')).toHaveCount(0);
-    await expect(panel.getByRole('button', { name: '交给管家回答' })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: '交给风回答' })).toBeEnabled();
 
     // 第 4 步：再多找 5 段，段数变多；只写「西红柿」的那篇靠按意思找到。
     await panel.getByTestId('knowledge-find-more').click();
@@ -235,9 +235,14 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     await expect(semanticOnly).toHaveCount(1);
     await expect(semanticOnly).toContainText('按意思找到的');
 
-    // 第 5 步：交给管家回答，回到主对话、输入框预填带【1】和出处的那段话；重开问答，上次的问题和结果还在。
-    await panel.getByRole('button', { name: '交给管家回答' }).click();
+    // 第 5 步：交给风回答，回到主对话、输入框预填带【1】和出处的那段话；重开问答，上次的问题和结果还在。
+    await panel.getByRole('button', { name: '交给风回答' }).click();
     await expect(page.getByTestId('knowledge-center')).toBeHidden();
+    // 跳回对话后出一条轻提示：只填进输入框，要人自己点发送。
+    // 提示条经门户放进提示栈，不在资料库那层的 DOM 里，按类名找。
+    await expect(page.locator('.knowledge-butler-hint[role="status"]')).toContainText(
+      '已填进输入框，核对后点发送',
+    );
     const composer = page.getByRole('textbox', { name: '消息输入框' });
     await expect(composer).toHaveValue(/请只根据下面几段原文回答：番茄怎么育苗/);
     await expect(composer).toHaveValue(/【1】.*菜园笔记/);

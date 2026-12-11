@@ -27,6 +27,7 @@ import {
 import { ASK_LIMIT, canFindMore, nextLimit, resultHead } from './ask-paging';
 import { knowledgeFailure } from './knowledge-failure';
 import {
+  announceButlerFilled,
   askBelongsTo,
   clearLastAsk,
   lastAsk,
@@ -35,10 +36,19 @@ import {
   type LastAsk,
 } from './session';
 
-/** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
+/** 资料库的问答：本机按问题找出最相关的几段原文，再交给风按这几段回答。 */
 
-/** 「存进记忆」没人接：记忆管理插件关着。 */
-export const MEMORY_OFF = '没能存进记忆：「记忆管理」插件关着。到设置的「插件」里打开它，再点一次';
+/** 「存进记忆」没人接：记忆管理插件关着。插件开关在左栏的「插件中心」。 */
+export const MEMORY_OFF =
+  '没能存进记忆：「记忆管理」插件关着。到左栏的「插件中心」打开它，再点一次';
+
+/** 外壳接「打开插件中心」的窗口事件（和「这次没打开插件」卡上那颗按钮同一个）。 */
+const OPEN_PLUGIN_CENTER_EVENT = 'feng-open-plugin-center';
+
+/** 「去插件中心」：打开左栏的插件中心整页。 */
+export function openPluginCenter(): void {
+  window.dispatchEvent(new CustomEvent(OPEN_PLUGIN_CENTER_EVENT));
+}
 
 export interface Passage {
   readonly path: string;
@@ -137,15 +147,31 @@ export function passageMetaText(passage: Passage): string {
 
 /** 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 */
 export function passageSource(passage: Passage): string {
-  const heading = passage.heading === '' ? '' : ` · ${passage.heading}`;
+  const title = passage.title.trim();
+  const heading = passage.heading.trim();
+  // 标题和小标题一样只写一次；两个都空拿文件名兜底，不拼出孤零零的圆点。
+  const names = [title, heading === title ? '' : heading].filter((part) => part !== '');
+  if (names.length === 0) names.push(fileNameOf(passage.path));
   const lines =
-    passage.startLine === passage.endLine
-      ? `第 ${passage.startLine} 行`
-      : `第 ${passage.startLine}–${passage.endLine} 行`;
-  return `${passage.title}${heading} · ${lines}`;
+    passage.startLine <= 0
+      ? ''
+      : passage.endLine <= passage.startLine
+        ? `第 ${passage.startLine} 行`
+        : `第 ${passage.startLine}–${passage.endLine} 行`;
+  return [...names, lines].filter((part) => part !== '').join(' · ');
 }
 
-/** 几段原文带序号和出处，交给管家和存进记忆都用这一份。 */
+/** 路径里最后那段文件名，去掉 .md。 */
+function fileNameOf(path: string): string {
+  const name =
+    path
+      .split(/[\\/]/u)
+      .filter((part) => part !== '')
+      .at(-1) ?? path;
+  return name.replace(/\.md$/iu, '') || '没有标题的笔记';
+}
+
+/** 几段原文带序号和出处，交给风和存进记忆都用这一份。 */
 function passageBlocks(passages: readonly Passage[]): readonly string[] {
   return passages.map(
     (passage, index) =>
@@ -153,7 +179,7 @@ function passageBlocks(passages: readonly Passage[]): readonly string[] {
   );
 }
 
-/** 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 */
+/** 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 */
 export function butlerPrompt(question: string, passages: readonly Passage[]): string {
   return [
     `请只根据下面几段原文回答：${question}`,
@@ -172,7 +198,7 @@ export function KnowledgeAsk({
 }: {
   readonly directory: string;
   readonly onFileAction: (path: string, action: FileAction, done: string) => Promise<void>;
-  /** 跳到管家对话后关掉资料库，免得对话框挡住输入框。 */
+  /** 跳到和风的对话后关掉资料库，免得对话框挡住输入框。 */
   readonly onNavigate?: () => void;
   /** 找不到时「去「全部资料」」：切到全部资料页去点刷新。 */
   readonly onRescan?: () => void;
@@ -210,7 +236,7 @@ export function KnowledgeAsk({
       alive = false;
     };
   }, []);
-  // 上一次问的存在插件会话里：跳去管家、记忆再回来，问句和结果原样摆回。
+  // 上一次问的存在插件会话里：跳去风、记忆再回来，问句和结果原样摆回。
   const last = useLastAsk();
   const [question, setQuestion] = useState(() => lastAsk()?.question ?? '');
   // 是不是重开时摆回来的那一次：是就在头上写「上次问的」，这次页里再问一次就不写了。
@@ -302,6 +328,7 @@ export function KnowledgeAsk({
             '没能再多找几段',
             error,
             '已经找到的几段还在，过一会儿再点一次「再多找 5 段」',
+            '这次没等到，已经找到的几段还在，稍后再点一次「再多找 5 段」',
           ),
         );
         return;
@@ -313,6 +340,7 @@ export function KnowledgeAsk({
           '没能找原文',
           error,
           '资料可能还没扫过：先到「全部资料」点「刷新资料」，再回来点「找原文」',
+          '这次没等到，稍后再点一次「找原文」',
         ),
       );
     } finally {
@@ -336,9 +364,12 @@ export function KnowledgeAsk({
     if (kept.length === 0) return;
     if (composer?.askButler(butlerPrompt(asked, kept)) === true) {
       onNavigate?.();
+      announceButlerFilled();
       return;
     }
-    setMessage('还没有管家对话：先新建一个有「风」的帮手小组，再来点这里');
+    setMessage(
+      '还没有能交给风的对话：先新建一个有「风」的帮手小组，或在有「风」的小组里新建一条对话，再来点这里',
+    );
   };
 
   // 记忆管理接住了就关掉资料库，让出记忆页：这几段已经填进一条新便签，确认后点「保存」。
@@ -355,9 +386,9 @@ export function KnowledgeAsk({
     if (kept.length === 0) return;
     try {
       await navigator.clipboard.writeText(`# ${asked}\n\n${butlerPrompt(asked, kept)}`);
-      setMessage('任务卡已复制，粘贴发给主助手即可发布');
+      setMessage('已复制，可以粘贴到任何对话里');
     } catch {
-      setMessage('没能复制任务卡：剪贴板暂时用不了。手动选中原文复制，再发给主助手');
+      setMessage('没能复制：剪贴板暂时用不了。手动选中原文复制');
     }
   };
 
@@ -377,7 +408,7 @@ export function KnowledgeAsk({
       </form>
       {noFolder ? <p className="knowledge-empty">先在上面选一个放资料的文件夹</p> : null}
       <p className="knowledge-hint">
-        先找出最相关的几段原文，再交给管家按这几段回答；原文一个字都不改。
+        先找出最相关的几段原文，再交给风按这几段回答；原文一个字都不改。
       </p>
       {restored && last !== null ? (
         <p className="knowledge-hint" data-testid="knowledge-last-ask">
@@ -447,7 +478,7 @@ export function KnowledgeAsk({
               const sourceId = `${passageId}-${index}`;
               const key = passageKey(passage);
               if (excluded.has(key)) {
-                // 不用的这段收成一行灰字：不交给管家、不存进记忆，点「撤销」放回来。
+                // 不用的这段收成一行灰字：不交给风、不存进记忆，点「撤销」放回来。
                 return (
                   <li key={key} data-excluded="true">
                     <span className="knowledge-passage-meta" id={sourceId}>
@@ -517,7 +548,7 @@ export function KnowledgeAsk({
           ) : null}
           <div className="knowledge-actions">
             <button className="ctl" type="button" disabled={!canExit} onClick={askButler}>
-              交给管家回答
+              交给风回答
             </button>
             <button className="ctl" type="button" disabled={!canExit} onClick={remember}>
               存进记忆
@@ -528,7 +559,7 @@ export function KnowledgeAsk({
               disabled={!canExit}
               onClick={() => void copyTask()}
             >
-              复制为任务
+              复制原文和出处
             </button>
             {canExit ? null : <span className="knowledge-passage-meta">{KEEP_ONE}</span>}
           </div>
@@ -537,6 +568,21 @@ export function KnowledgeAsk({
       {message !== '' ? (
         <p className="knowledge-notice" role="status">
           {message}
+          {message === MEMORY_OFF ? (
+            <>
+              {' '}
+              <button
+                className="link-btn"
+                type="button"
+                onClick={() => {
+                  onNavigate?.();
+                  openPluginCenter();
+                }}
+              >
+                去插件中心
+              </button>
+            </>
+          ) : null}
         </p>
       ) : null}
     </div>

@@ -88,6 +88,7 @@ export const RETIRED_NAMES = Object.freeze({
   全部清掉: '全部删除',
   对话复盘: '对话复查',
   笔记网络: '全部资料',
+  交给管家回答: '交给风回答',
   旁问一句: '顺便问一句',
   网页版助手: '网页帮手',
   '接进 Magpie': 'Magpie 换模型',

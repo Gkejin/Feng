@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { knowledgeFailure, stillShowing } from './knowledge-failure';
+import { knowledgeFailure, plainReason, stillShowing } from './knowledge-failure';
 
 const HINT = '点上面的「换一个文件夹」看看选对没有';
 
@@ -31,6 +31,30 @@ describe('知识库出错说真实原因', () => {
       HINT,
     );
     expect(text).toBe(`没能刷新资料：找不到这个文件或文件夹。${HINT}`);
+  });
+});
+
+describe('超时和英文原文', () => {
+  it('后台说搜得太久、等得太久也认成超时，不引去刷新资料，说调用方给的那句', () => {
+    for (const reason of ['这次搜得太久，先停下了', '等得太久没有回话']) {
+      const text = knowledgeFailure(
+        '没能找原文',
+        new Error(reason),
+        '先到「全部资料」点「刷新资料」',
+        '这次没等到，稍后再点一次「找原文」',
+      );
+      expect(text).toBe('没能找原文：这次没等到，稍后再点一次「找原文」');
+      expect(text).not.toContain('刷新资料');
+    }
+  });
+
+  it('认不出的英文报错不往界面上贴原文', () => {
+    const text = knowledgeFailure('没能刷新资料', new Error('Something broke badly'), HINT);
+    expect(text).toBe(`没能刷新资料：出了没认出来的错。${HINT}`);
+    expect(plainReason(new Error('没能读设置：Something broke'))).toBe(
+      '没能读设置：出了没认出来的错',
+    );
+    expect(plainReason(new Error('资料文件夹不存在'))).toBe('资料文件夹不存在');
   });
 });
 

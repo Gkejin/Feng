@@ -27,7 +27,7 @@ export interface LastAsk {
 }
 
 /**
- * 「交给管家回答」「存进记忆」会关掉资料库跳走；上一次问的存在这里，重开问答页原样摆回。
+ * 「交给风回答」「存进记忆」会关掉资料库跳走；上一次问的存在这里，重开问答页原样摆回。
  * 只在这次开着风时有效，不跨重启；插件卸下时清掉。
  */
 const asks = createStore<{ readonly last: LastAsk | null }>(() => ({ last: null }));
@@ -57,6 +57,22 @@ export function useLastAsk(): LastAsk | null {
   return useStore(asks, (state) => state.last);
 }
 
+/** 交给风回答以后的那句：只填进输入框，不替人发。 */
+export const BUTLER_FILLED = '已填进输入框，核对后点发送';
+
+/**
+ * 刚交给风：资料库关掉跳回对话后，由资料库对话框那层出一条轻提示。记的是第几次，连点两次也重新出。
+ */
+const butlerHints = createStore<{ readonly seq: number }>(() => ({ seq: 0 }));
+
+export function announceButlerFilled(): void {
+  butlerHints.setState((state) => ({ seq: state.seq + 1 }));
+}
+
+export function useButlerHint(): number {
+  return useStore(butlerHints, (state) => state.seq);
+}
+
 /** 资料库的页签：全部资料、问答、图片搜索、设置。 */
 export type KnowledgeTab = 'notes' | 'ask' | 'images' | 'settings';
 
@@ -84,7 +100,19 @@ export function forgetTab(): void {
 export function startKnowledge(host: PluginHost): Disposer {
   const stopCommand = host.commands.register('knowledge.open', {
     label: '打开资料库',
-    keywords: ['笔记', '知识库', '关联', '图片', '颜色', '风格', '搜索'],
+    keywords: [
+      '笔记',
+      '知识库',
+      '关联',
+      '图片',
+      '颜色',
+      '风格',
+      '搜索',
+      '问答',
+      '提问',
+      '找原文',
+      '查资料',
+    ],
     sideShortcut: { icon: 'books', testId: 'open-knowledge-center', sideLabel: '资料库' },
     run: () => ui.getState().setOpen(true),
   });
@@ -93,5 +121,6 @@ export function startKnowledge(host: PluginHost): Disposer {
     ui.getState().setOpen(false);
     clearLastAsk();
     tabs.setState({ tab: null });
+    butlerHints.setState({ seq: 0 });
   };
 }
