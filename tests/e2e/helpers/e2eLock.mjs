@@ -1,5 +1,15 @@
 /* global process, setTimeout */
-import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
@@ -117,31 +127,133 @@ function releaseFileLock(path) {
   }
 }
 
-async function waitForLock({ tryAcquire, readOwner, pollMs, logMs, timeoutMs, label, startedAt }) {
+/**
+ * 排队记录放在系统临时目录，一把锁一个目录；文件名前面的时间戳就是排队先后，
+ * 同毫秒再按进程号和随机串排，保证同一台机器上的申请者顺序一致。
+ */
+function queueDir(name) {
+  const safe = name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  return join(tmpdir(), `feng-e2e-queue-${safe}`);
+}
+
+function unlinkIfExists(path) {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+function registerQueue(dir) {
+  mkdirSync(dir, { recursive: true });
+  const stamp = Date.now().toString().padStart(16, '0');
+  const path = join(dir, `${stamp}-${String(process.pid).padStart(10, '0')}-${randomUUID()}.json`);
+  const enqueuedAt = Date.now();
+  writeFileSync(path, JSON.stringify({ pid: process.pid, enqueuedAt }), { flag: 'wx' });
+  return { dir, path, pid: process.pid, enqueuedAt };
+}
+
+function unregisterQueue(record) {
+  unlinkIfExists(record.path);
+  try {
+    rmdirSync(record.dir);
+  } catch {
+    // 还有别人的排队记录，或者刚好有人在高这个目录里写；留着不碍事。
+  }
+}
+
+/** 列出还活着的排队者；死掉和损坏的记录当场清掉。 */
+function listQueue(dir) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  const waiting = [];
+  for (const name of names) {
+    if (!name.endsWith('.json')) continue;
+    const path = join(dir, name);
+    let record;
+    try {
+      record = JSON.parse(readFileSync(path, 'utf8'));
+    } catch {
+      unlinkIfExists(path);
+      continue;
+    }
+    if (
+      !Number.isInteger(record?.pid) ||
+      record.pid <= 0 ||
+      typeof record?.enqueuedAt !== 'number'
+    ) {
+      unlinkIfExists(path);
+      continue;
+    }
+    if (!processAlive(record.pid)) {
+      unlinkIfExists(path);
+      continue;
+    }
+    waiting.push({ path, pid: record.pid, enqueuedAt: record.enqueuedAt, name });
+  }
+  waiting.sort((a, b) => a.name.localeCompare(b.name) || a.enqueuedAt - b.enqueuedAt);
+  return waiting;
+}
+
+async function waitForLock({
+  tryAcquire,
+  readOwner,
+  pollMs,
+  logMs,
+  timeoutMs,
+  label,
+  startedAt,
+  queue,
+}) {
+  let record = registerQueue(queue);
   let nextLogAt = startedAt + logMs;
-  while (true) {
-    const acquired = await tryAcquire();
-    if (acquired) return acquired;
-    const now = Date.now();
-    if (now >= nextLogAt) {
-      const owner = await readOwner();
-      process.stdout.write(
-        `等 ${label}：前面是进程 ${owner ?? '未知'}，已等 ${((now - startedAt) / 60_000).toFixed(1)} 分钟\n`,
-      );
-      nextLogAt = now + logMs;
+  try {
+    while (true) {
+      let waiting = listQueue(queue);
+      let index = waiting.findIndex((item) => item.path === record.path);
+      if (index < 0) {
+        // 记录莫名丢了就重新排到队尾，不自作主张插队。
+        unregisterQueue(record);
+        record = registerQueue(queue);
+        waiting = listQueue(queue);
+        index = waiting.findIndex((item) => item.path === record.path);
+      }
+      const ahead = Math.max(0, index);
+      // 只有排在最前、进程还活着的那个可以尝试拿锁；后面的连试都不试。
+      if (ahead === 0) {
+        const acquired = await tryAcquire();
+        if (acquired) return acquired;
+      }
+      const now = Date.now();
+      if (now >= nextLogAt) {
+        const owner = await readOwner();
+        process.stdout.write(
+          `等 ${label}：前面还有 ${ahead} 个，持锁的是进程 ${owner ?? '未知'}，已等 ${((now - startedAt) / 60_000).toFixed(1)} 分钟\n`,
+        );
+        nextLogAt = now + logMs;
+      }
+      const elapsed = now - startedAt;
+      if (elapsed >= timeoutMs) {
+        const owner = await readOwner();
+        throw new Error(
+          `等 ${label}超时（${timeoutMs / 60_000} 分钟）：前面还有 ${ahead} 个，持锁的是进程 ${owner ?? '未知'}`,
+        );
+      }
+      await delay(Math.max(1, Math.min(pollMs, timeoutMs - elapsed)));
     }
-    const elapsed = now - startedAt;
-    if (elapsed >= timeoutMs) {
-      const owner = await readOwner();
-      throw new Error(
-        `等 ${label}超时（${timeoutMs / 60_000} 分钟）：前面是进程 ${owner ?? '未知'}`,
-      );
-    }
-    await delay(Math.max(1, Math.min(pollMs, timeoutMs - elapsed)));
+  } finally {
+    // 拿到或放弃都删自己那条，后面的才轮得到。
+    unregisterQueue(record);
   }
 }
 
 export async function acquireMachineE2ELock(options = {}) {
+  // 同一进程释放后立刻重新申请也要重新排队，不能靠着上一次的位置插队。
   if (activeRelease !== null) {
     throw new Error('当前进程已经持有 e2e 全机锁');
   }
@@ -152,6 +264,7 @@ export async function acquireMachineE2ELock(options = {}) {
   const platform = options.platform ?? process.platform;
   const label = options.label ?? 'e2e 名额';
   const startedAt = Date.now();
+  const queue = queueDir(name);
 
   if (platform === 'win32') {
     const path = pipePath(name);
@@ -163,6 +276,7 @@ export async function acquireMachineE2ELock(options = {}) {
       timeoutMs,
       label,
       startedAt,
+      queue,
     });
     let released = false;
     const release = async () => {
@@ -183,6 +297,7 @@ export async function acquireMachineE2ELock(options = {}) {
     timeoutMs,
     label,
     startedAt,
+    queue,
   });
   let released = false;
   const release = async () => {
