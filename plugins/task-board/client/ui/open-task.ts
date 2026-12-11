@@ -21,7 +21,7 @@ export function taskFocusOf(taskId: string): string {
 }
 
 /** 叫过来的那件按编号也找不到时，整页上写的话。 */
-export const TASK_GONE = '没找到这件任务，可能已经清掉了';
+export const TASK_GONE = '没找到这件任务，可能已经清掉了；做完和取消的在「已结束」里按标题找';
 
 export interface OpenTaskService {
   readonly open: (taskId: string) => boolean;

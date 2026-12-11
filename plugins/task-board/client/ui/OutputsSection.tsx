@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useHost } from '@host';
 import { deliveryFile } from './handoff';
+import { withNextStep } from './center-actions';
 import { useTaskBoard, type CenterTaskItem } from './session';
 
 /** 右栏只列最近几份，全部的在任务中心各项任务的「详细要求和改动」里。 */
@@ -81,7 +82,11 @@ export function OutputsSection() {
               </button>
               {error?.key === row.key && (
                 <p className="side-error" role="status">
-                  没能打开：{error.reason}
+                  {withNextStep(
+                    '没能打开',
+                    error.reason,
+                    '到任务中心这件任务的「详细要求和改动」里点「复制位置」核对',
+                  )}
                 </p>
               )}
             </li>

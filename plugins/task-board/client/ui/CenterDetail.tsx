@@ -9,6 +9,7 @@ import {
   reopenTask,
   requeueTask,
   type CenterActionResult,
+  withNextStep,
 } from './center-actions';
 import { changedCountText, doerOf, type SectionKey } from './center-view';
 import { watchAlertShown, type WatchDecision } from './watch-alert';
@@ -143,7 +144,13 @@ export function CenterDetail({
     else result = await reopenTask(host, task.id);
     setBusy('');
     if (!result.ok) {
-      setProblem(`没能${ACTION_TEXT[kind]}：${result.reason}`);
+      setProblem(
+        withNextStep(
+          `没能${ACTION_TEXT[kind]}`,
+          result.reason,
+          `再点一次「${ACTION_TEXT[kind]}」试试`,
+        ),
+      );
       return;
     }
     if (kind === 'cancel') onCancelled(task);
@@ -156,7 +163,7 @@ export function CenterDetail({
     const result = await decideWatch(host, task.id, decision);
     setWatchPending('');
     if (!result.ok) {
-      setWatchProblem(`${WATCH_FAILED[decision]}：${result.reason}`);
+      setWatchProblem(withNextStep(WATCH_FAILED[decision], result.reason, '再点一次试试'));
       return;
     }
     if (decision === 'stop_command') setWatchDone('已让它停掉这条命令');
@@ -245,13 +252,13 @@ export function CenterDetail({
           )}
           {task.verify !== '' && (
             <>
-              <dt>怎么验</dt>
+              <dt>怎么验收</dt>
               <dd>{task.verify}</dd>
             </>
           )}
           {task.submissionCommit !== '' && (
             <>
-              <dt>提交号</dt>
+              <dt>改动编号</dt>
               <dd>
                 <code>{task.submissionCommit.slice(0, 7)}</code>
               </dd>

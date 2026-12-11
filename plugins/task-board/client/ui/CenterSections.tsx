@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { dayLabel, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
 import { cardTarget } from './approval-target';
-import { exportReport, REPORT_INFO, REPORT_KINDS, type ReportKind } from './center-actions';
+import {
+  exportReport,
+  REPORT_INFO,
+  REPORT_KINDS,
+  reportMemberName,
+  type ReportKind,
+} from './center-actions';
 import type { CenterData, CenterTaskItem, DecisionItem, TaskItem } from './session';
 import { PlainRow, Preview, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import {
@@ -303,7 +309,14 @@ function download(name: string, text: string): void {
  * 工作统计与导出：收在最底；没统计到的用量和费用不写。
  * 三份全文点了导出才向任务中心要：等回执时那个按钮写「正在准备…」点不了，拿不到在按钮下面写原因。
  */
-export function ReportPanel({ reports }: { readonly reports: CenterData['reports'] }) {
+export function ReportPanel({
+  reports,
+  labelOf,
+}: {
+  readonly reports: CenterData['reports'];
+  /** 成员编号换显示名：统计行不露 feng、claude 这类内部编号。 */
+  readonly labelOf: (id: string) => string;
+}) {
   const host = useHost();
   const [preparing, setPreparing] = useState<ReadonlySet<ReportKind>>(() => new Set());
   const [problems, setProblems] = useState<Partial<Record<ReportKind, string>>>({});
@@ -320,7 +333,7 @@ export function ReportPanel({ reports }: { readonly reports: CenterData['reports
       {reports.stats.byMember.map((row) => (
         <p key={row.name}>
           {[
-            `${row.name}：${String(row.tasks)} 件，通过 ${String(row.accepted)} 件`,
+            `${reportMemberName(row.name, labelOf)}：${String(row.tasks)} 件，通过 ${String(row.accepted)} 件`,
             row.duration === '' ? '' : `做了 ${row.duration}`,
             row.tokenReported ? `用量 ${amountText(row.input)}` : '',
             row.costReported ? costText(row.cost, row.currency) : '',

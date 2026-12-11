@@ -64,6 +64,23 @@ export function sendFailureReason(error: unknown): string {
   return line === '' ? '任务中心没连上' : line;
 }
 
+/**
+ * 报错写成「没能做成什么：原因。下一步」：原因里已经说了怎么办（再试、再点、稍后、重新、去哪里）就不再补，
+ * 只补用户真能做的那一步，不加空话。
+ */
+export function withNextStep(head: string, reason: string, next: string): string {
+  const text = reason.trim().replace(/[。.！!；;，,]+$/u, '') || '原因不明';
+  return /再试|再点|稍后|重新|去「/u.test(text) ? `${head}：${text}` : `${head}：${text}。${next}`;
+}
+
+/** 工作统计按成员那几行的名字：「主助手自做」「未派」原样，别的换成成员显示名，认不出的写「未知成员」。 */
+export function reportMemberName(name: string, labelOf: (id: string) => string): string {
+  if (name === '主助手自做' || name === '未派') return name;
+  const id = name.trim();
+  const label = id === '' ? '' : labelOf(id).trim();
+  return label !== '' && label !== id ? label : '未知成员';
+}
+
 function sendCenterAction(
   host: PluginHost,
   action: CenterAction,
@@ -185,7 +202,7 @@ export async function lookupTasks(host: PluginHost, taskIds: readonly string[]):
   return { ok: true, tasks: parseCenterTaskList(result.reply['tasks']) };
 }
 
-/** 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 */
+/** 「工作统计与导出」的三份全文：全部任务汇总、改动清单、今日工作记录。 */
 export type ReportKind = 'handoff' | 'changes' | 'diary';
 
 /** 三个导出按钮的先后。 */
@@ -196,7 +213,7 @@ export const REPORT_INFO: Readonly<
   Record<ReportKind, { readonly name: string; readonly filename: string }>
 > = {
   handoff: { name: '全部任务汇总', filename: '风-全部任务汇总.md' },
-  changes: { name: '改动清单', filename: '风-完工改动清单.md' },
+  changes: { name: '改动清单', filename: '风-改动清单.md' },
   diary: { name: '今日工作记录', filename: '风-今日工作记录.md' },
 };
 
@@ -210,10 +227,10 @@ export function reportFileOf(kind: ReportKind, report: unknown): ReportFile {
   if (kind !== 'diary') {
     return typeof report === 'string'
       ? { ok: true, filename, text: report }
-      : { ok: false, reason: '任务中心回的报告缺了正文' };
+      : { ok: false, reason: `任务中心返回的「导出${REPORT_INFO[kind].name}」缺了正文` };
   }
   if (!isRecord(report) || typeof report['text'] !== 'string') {
-    return { ok: false, reason: '任务中心回的日报缺了正文' };
+    return { ok: false, reason: `任务中心返回的「导出${REPORT_INFO[kind].name}」缺了正文` };
   }
   const named = report['filename'];
   return {

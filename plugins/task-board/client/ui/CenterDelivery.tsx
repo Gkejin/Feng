@@ -4,6 +4,7 @@ import type { CenterTaskItem } from './session';
 import { COPIED_MS, deliveryActions, EMPTY_DELIVERY } from './delivery-actions';
 import { deliveryFile, exportHandoff, type DeliveryFileAction } from './handoff';
 import { padLatin } from './center-view';
+import { withNextStep } from './center-actions';
 
 /** 交回的内容：程序核过的改动、新生成的文件、几份初稿；右栏太窄，初稿要并排比就开宽弹窗。 */
 export function Delivery({
@@ -212,10 +213,10 @@ export function HandoffExport({ taskId }: { readonly taskId: string }) {
             : '';
         setNote(`已导出到 ${result.folder}，复制了 ${String(result.copied)} 个文件${missing}`);
       } else if (result.canceled !== true) {
-        setNote(`没导出：${result.reason}`);
+        setNote(withNextStep('没导出', result.reason, '再点一次「打包导出这项任务的资料」试试'));
       }
     } catch (error: unknown) {
-      setNote(`没导出：${messageOf(error)}`);
+      setNote(withNextStep('没导出', messageOf(error), '再点一次「打包导出这项任务的资料」试试'));
     } finally {
       setBusy(false);
     }

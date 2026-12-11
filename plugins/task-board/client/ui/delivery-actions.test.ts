@@ -19,7 +19,7 @@ describe('交回文件那几个按钮', () => {
       problem: '文件不在了',
     });
     expect(done.busy['a.ts']).toBeUndefined();
-    expect(done.errors['a.ts']).toBe('没能打开：文件不在了');
+    expect(done.errors['a.ts']).toBe('没能打开：文件不在了。点「复制位置」核对文件还在不在');
   });
 
   it('复制位置没成要说出来，不再悄悄什么都不写', () => {

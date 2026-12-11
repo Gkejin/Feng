@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { dayLabel, messageOf, useHost } from '@host';
-import { setAutoDispatch } from './center-actions';
+import { setAutoDispatch, withNextStep } from './center-actions';
 
 /**
  * 头部两个开关并排，各写一句管什么：「自动派给成员」只停新派；「全部暂停」停新派、在跑的也停。
@@ -34,7 +34,7 @@ export function CenterSwitches({
     setBusy(kind);
     onFail('');
     send()
-      .catch((error: unknown) => onFail(`${failText}：${messageOf(error)}`))
+      .catch((error: unknown) => onFail(withNextStep(failText, messageOf(error), '再点一次试试')))
       .finally(() => setBusy(''));
   }
 

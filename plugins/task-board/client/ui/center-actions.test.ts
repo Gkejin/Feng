@@ -11,7 +11,9 @@ import {
   lookupTasks,
   releaseTask,
   reportFileOf,
+  reportMemberName,
   sendFailureReason,
+  withNextStep,
   setAutoDispatch,
   stopTask,
 } from './center-actions';
@@ -214,11 +216,11 @@ describe('导出报告：点了才要全文', () => {
   it('回执里缺正文算没拿到；日报没给文件名用默认的', () => {
     expect(reportFileOf('handoff', undefined)).toEqual({
       ok: false,
-      reason: '任务中心回的报告缺了正文',
+      reason: '任务中心返回的「导出全部任务汇总」缺了正文',
     });
     expect(reportFileOf('diary', { filename: '风-日记.md' })).toEqual({
       ok: false,
-      reason: '任务中心回的日报缺了正文',
+      reason: '任务中心返回的「导出今日工作记录」缺了正文',
     });
     expect(reportFileOf('diary', { filename: ' ', text: '今天' })).toEqual({
       ok: true,
@@ -285,5 +287,25 @@ describe('命令发不出去时写的原因', () => {
       reason: '任务中心没连上',
     });
     expect(sendFailureReason(undefined)).toBe('任务中心没连上');
+  });
+});
+
+describe('工作统计里的成员名和报错的下一步', () => {
+  it('统计行写成员显示名：认得的换名字，主助手自做、未派原样，认不出的写未知成员', () => {
+    const labelOf = (id: string): string => (id === 'claude' ? 'Claude Code' : id);
+    expect(reportMemberName('claude', labelOf)).toBe('Claude Code');
+    expect(reportMemberName('主助手自做', labelOf)).toBe('主助手自做');
+    expect(reportMemberName('未派', labelOf)).toBe('未派');
+    expect(reportMemberName('feng', labelOf)).toBe('未知成员');
+  });
+
+  it('报错补一句下一步；原因里已经说了怎么办就不重复', () => {
+    expect(withNextStep('没能停下', '成员没回话。', '再点一次「停下」试试')).toBe(
+      '没能停下：成员没回话。再点一次「停下」试试',
+    );
+    expect(withNextStep('没能停下', '任务中心一直没回话，再试一次', '再点一次「停下」试试')).toBe(
+      '没能停下：任务中心一直没回话，再试一次',
+    );
+    expect(withNextStep('没能取消', '', '再点一次')).toBe('没能取消：原因不明。再点一次');
   });
 });

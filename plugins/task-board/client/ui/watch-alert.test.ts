@@ -69,7 +69,7 @@ describe('看门狗预警', () => {
       '「跑端到端」7 分钟没进展',
     );
     expect(watchAlertHeadline(alertOf({ kind: 'hung', since: NOW - 20_000 }), NOW)).toBe(
-      '1 分钟没报平安',
+      '1 分钟联系不上',
     );
     expect(watchAlertHeadline(alertOf({ kind: 'max_claim', since: NOW - 150 * MINUTE }), NOW)).toBe(
       '这一段做了 2 小时 30 分钟还没交',

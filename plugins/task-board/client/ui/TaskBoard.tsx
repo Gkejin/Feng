@@ -32,7 +32,7 @@ import {
 import { RunningSection } from './CenterRunning';
 import { FinishedSection } from './CenterFinished';
 import { CenterSwitches } from './CenterSwitches';
-import { lookupTasks, reopenTask, stopTask } from './center-actions';
+import { lookupTasks, reopenTask, stopTask, withNextStep } from './center-actions';
 import { blockedText } from './capacity';
 import { cardTarget, toggleOpen } from './approval-target';
 import { APPROVAL_GONE, CENTER_APPROVAL_FOCUS, openApprovalPlan } from './open-approval';
@@ -348,7 +348,11 @@ export function TaskBoard() {
       if (seq !== locateSeq.current) return;
       const task = result.ok ? result.tasks.find((item) => item.id === focusTask) : undefined;
       if (task === undefined) {
-        setNote(result.ok ? TASK_GONE : `没能找到这件任务：${result.reason}`);
+        setNote(
+          result.ok
+            ? TASK_GONE
+            : withNextStep('没能找到这件任务', result.reason, '可以到「已结束」里按标题找'),
+        );
         return;
       }
       setLocated(task);
@@ -397,7 +401,7 @@ export function TaskBoard() {
         next.delete(task.id);
         return next;
       });
-      setNote(`没能停下：${result.reason}`);
+      setNote(withNextStep('没能停下', result.reason, '再点一次「停下」试试'));
     });
   }
 
@@ -567,7 +571,7 @@ export function TaskBoard() {
                   onOpenCard={jumpCard}
                   located={located}
                 />
-                <ReportPanel reports={center.reports} />
+                <ReportPanel reports={center.reports} labelOf={labelOf} />
               </div>
             </div>
           </>

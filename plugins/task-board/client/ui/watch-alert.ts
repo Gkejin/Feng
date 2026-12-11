@@ -89,7 +89,7 @@ export function watchAlertHeadline(alert: WatchAlert, now: number): string {
       return alert.reason === '' ? `这一步 ${span}没进展` : `「${alert.reason}」${span}没进展`;
     case 'heartbeat_lost':
     case 'hung':
-      return `${span}没报平安`;
+      return `${span}联系不上`;
     case 'max_claim':
       return `这一段做了 ${span}还没交`;
     case 'release_timeout':

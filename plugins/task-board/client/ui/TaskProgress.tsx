@@ -105,7 +105,7 @@ export function rowText(
   }
   if (task.status === 'lost') {
     const span = task.updatedAt > 0 ? spanText(now - task.updatedAt) : '';
-    return line(`失联${title}：${span === '' ? '刚' : span}没动静`, true);
+    return line(`失联${title}：${span === '' ? '刚刚' : span}没动静`, true);
   }
   if (task.status === 'claimed') {
     const meta = runningMeta(task, now);

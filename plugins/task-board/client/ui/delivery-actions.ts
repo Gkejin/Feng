@@ -3,8 +3,16 @@
  * 同一个文件等回执时再点不再发；没成的原因写在那个文件下；复制成了先写「已复制位置」，过一会儿换回来。
  */
 import type { DeliveryFileAction } from './handoff';
+import { withNextStep } from './center-actions';
 
 /** 打开、在文件夹里显示、复制位置没成时各自的说法。 */
+/** 没成以后能做的下一步：打不开、显示不了先核对文件还在不在；复制没成的原因里已经写了怎么办。 */
+const NEXT_STEP: Readonly<Record<DeliveryFileAction, string>> = {
+  open: '点「复制位置」核对文件还在不在',
+  reveal: '点「复制位置」核对文件还在不在',
+  copyPath: '',
+};
+
 export const FAILED: Readonly<Record<DeliveryFileAction, string>> = {
   open: '没能打开',
   reveal: '没能在文件夹里显示',
@@ -55,7 +63,13 @@ export function deliveryActions(state: DeliveryState, event: DeliveryEvent): Del
     case 'finish': {
       const busy = { ...state.busy };
       delete busy[file];
-      const error = event.problem === '' ? '' : `${FAILED[event.action]}：${event.problem}`;
+      const next = NEXT_STEP[event.action];
+      const error =
+        event.problem === ''
+          ? ''
+          : next === ''
+            ? `${FAILED[event.action]}：${event.problem}`
+            : withNextStep(FAILED[event.action], event.problem, next);
       return { ...state, busy, errors: { ...state.errors, [file]: error } };
     }
     case 'copied':
