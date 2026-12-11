@@ -155,11 +155,11 @@
       "commit": "cc62f8bc92ac"
     },
     "tests/e2e/m12-members.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "7e673db206fd1c97",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T04:08:01.766Z",
-      "commit": "e0227fb90c5b"
+      "result": "过",
+      "ownFingerprint": "026ba9c5e776729d",
+      "coreFingerprint": "fd60c75696228180",
+      "at": "2026-12-11T05:19:20.558Z",
+      "commit": "8bc43e8b1d50"
     },
     "tests/e2e/m13-audit-export.spec.ts": {
       "result": "过",
@@ -781,8 +781,8 @@
       "result": "没过",
       "ownFingerprint": "c40f04e165bf5104",
       "coreFingerprint": "fd60c75696228180",
-      "at": "2026-12-11T05:15:58.150Z",
-      "commit": "7dc914705b49"
+      "at": "2026-12-11T05:17:35.584Z",
+      "commit": "8bc43e8b1d50"
     },
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
