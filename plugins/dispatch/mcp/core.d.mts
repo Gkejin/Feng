@@ -33,6 +33,21 @@ export interface TaskMcpPushSubscription {
   readonly alive?: boolean;
 }
 
+/** 写命令超时回包：命令已送出、基座还没回话，可能已经生效，按请求号查结果或原样重试。 */
+export interface WriteCommandTimeoutResult {
+  readonly commandSent: true;
+  readonly requestId: string;
+  readonly note: string;
+}
+
+/** query_task 带 requestId 时按请求号查写命令结果：命中 found:true 并带那次的 result。 */
+export interface ReceiptQueryResult {
+  readonly requestId: string;
+  readonly found: boolean;
+  readonly result?: unknown;
+  readonly error?: string;
+}
+
 export interface McpServer {
   handleMessage(message: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 }

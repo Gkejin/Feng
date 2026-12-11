@@ -44,7 +44,23 @@ const WATCH_FLOOR_MS = 1_000;
  * 只读取件这几样动作管道不放行（白名单里只有 op=state 和几个写动作）：MCP 借 op=state
  * 这条只读通道进来，这里照 op=center 那条路分派，回执仍按 requestId 放进 results 槽。
  */
-const READ_ONLY_CENTER_ACTIONS = new Set(['lookup', 'finishedPage', 'report']);
+const READ_ONLY_CENTER_ACTIONS = new Set(['lookup', 'finishedPage', 'report', 'receipt']);
+/** 写命令按请求号去重的窗口：10 分钟，够覆盖基座忙一轮排队；超窗的请求号当新命令。 */
+const IDEMPOTENT_WINDOW_MS = 10 * 60 * 1000;
+/** 去重台账最多留多少条写命令回执：几百条，够一轮繁忙的任务中心。 */
+const WRITE_RECEIPTS_LIMIT = 512;
+/** 会改任务中心、要按请求号去重的动作（心跳、续期这类高频的不进台账）。 */
+const IDEMPOTENT_ACTIONS = new Set([
+  'publish',
+  'edit',
+  'accept',
+  'reject',
+  'reassign',
+  'cancel',
+  'startBySelf',
+  'propose',
+  'approveProposal',
+]);
 /** 已结束件一页最多给多少：要得再大也不一次把载荷撑回原来的样子。 */
 const MAX_FINISHED_PAGE_SIZE = 200;
 /** 回执按请求编号留最近几条：回执只在这一阵并发里认领用，不必长留（和直写桥同一个上限）。 */
@@ -265,6 +281,22 @@ export default async function apply(ctx, resources) {
    * 分槽，调用方（命令行、MCP）才认得到自己这次的结果，不会把别人的成功当成自己领上了。
    */
   const receipts = new Map();
+  /**
+   * 最近写命令的回执按请求号留一份：管道超时后调用方原样重发同一请求号，这里直接回上次的结果，
+   * 不再把 publish/edit 跑第二遍（12-11 那次重发把版本从 2 抬到 3、发卡发两回）。
+   */
+  const writeReceipts = new Map();
+  function pruneWriteReceipts() {
+    const cutoff = Date.now() - IDEMPOTENT_WINDOW_MS;
+    for (const [id, entry] of writeReceipts) {
+      if (entry['at'] < cutoff) writeReceipts.delete(id);
+    }
+    while (writeReceipts.size > WRITE_RECEIPTS_LIMIT) {
+      const oldest = writeReceipts.keys().next();
+      if (oldest.done === true) break;
+      writeReceipts.delete(oldest.value);
+    }
+  }
   /** 刚发出去的 report 回执：全文只在这一次广播里带，广播完换成不带全文的回执。 */
   const reportReceiptsToSlim = new Set();
   /** 统计按库版本缓存：库没变、没有别的动作时不再每次重算 members/byType。 */
@@ -594,15 +626,32 @@ export default async function apply(ctx, resources) {
    */
   function centerCommand(record) {
     const action = str(record['action']);
+    const requestId = str(record['requestId']);
+    const idempotent = IDEMPOTENT_ACTIONS.has(action) && requestId !== '';
+    if (idempotent) {
+      const prior = writeReceipts.get(requestId);
+      if (isRecord(prior?.['result']) && Date.now() - prior['at'] < IDEMPOTENT_WINDOW_MS) {
+        // 同一笔已办过：原样回上次那份，别再动库；回执仍进分槽，调用方按号认得出。
+        lastResult = prior['result'];
+        rememberReceipt(lastResult);
+        return;
+      }
+    }
     try {
       runCenterCommand(record, action);
     } catch (error) {
       lastResult = {
-        requestId: str(record['requestId']),
+        requestId,
         action,
         ok: false,
         error: `任务中心这次没办成（${error instanceof Error ? error.message : String(error)}）`,
       };
+      rememberReceipt(lastResult);
+    }
+    // 成功、失败都留一份：同一请求号再来回同一份，不去重跑（失败也不该莫名其妙跑成另一结果）。
+    if (idempotent) {
+      writeReceipts.set(requestId, { at: Date.now(), result: lastResult });
+      pruneWriteReceipts();
     }
   }
 
@@ -650,6 +699,28 @@ export default async function apply(ctx, resources) {
       // 只查不写也算主脑在场：界面「主脑不在」看的是最后一次露面时间。
       center.touchScheduler(actor);
       result = { ok: true, error: '', events: [], changed: [] };
+    } else if (action === 'receipt') {
+      // 写命令超时后按请求号查那一笔的结果：借 op=state 的只读通道进来，不重做命令。
+      center.touchScheduler(actor);
+      const wanted = str(input['requestId']);
+      const entry = writeReceipts.get(wanted);
+      const fromSlots = receipts.get(wanted);
+      const foundResult = isRecord(entry?.['result'])
+        ? entry['result']
+        : isRecord(fromSlots)
+          ? fromSlots
+          : null;
+      lastResult = {
+        requestId: str(record['requestId']),
+        action,
+        ok: true,
+        error: '',
+        found: foundResult !== null,
+        queriedRequestId: wanted,
+        result: foundResult === null ? null : foundResult,
+      };
+      rememberReceipt(lastResult);
+      return;
     } else if (action === 'finishedPage') {
       // 已结束的件不在 emitState 那份载荷里：右栏翻到哪页要哪页，页里的件照旧带完整字段。
       center.touchScheduler(actor);

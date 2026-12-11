@@ -37,10 +37,49 @@ export function formatWaitDuration(ms) {
   return `${Math.round(ms / 60000)} 分钟`;
 }
 
-/** 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。 */
-function timeoutError(command, timeoutMs) {
+/** 会改任务中心的写动作：这些命令超时后照样可能生效，不能只说「超时」让调用方盲重试。 */
+const WRITE_CENTER_ACTIONS = new Set([
+  'publish',
+  'edit',
+  'accept',
+  'reject',
+  'reassign',
+  'cancel',
+  'startBySelf',
+  'propose',
+  'approveProposal',
+]);
+
+/** 这条管道命令是不是会写任务中心/派活的命令。 */
+export function isWriteCenterCommand(command) {
+  const payload = isRecord(command) && isRecord(command['payload']) ? command['payload'] : {};
+  return payload['op'] === 'dispatch' || WRITE_CENTER_ACTIONS.has(payload['action']);
+}
+
+/** 任务中心的请求号：写命令超时回包要带着它，调用方好按它查回执或原样重试。 */
+function centerRequestIdOf(command) {
+  const payload = isRecord(command) && isRecord(command['payload']) ? command['payload'] : {};
+  const value = payload['requestId'];
+  return typeof value === 'string' ? value : '';
+}
+
+/**
+ * 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。
+ * 写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，
+ * 结构化标记让 MCP 那头认得出，回头按请求号查回执、别直接重发一遍。
+ */
+export function timeoutError(command, timeoutMs) {
   const type = isRecord(command) ? command['type'] : undefined;
   const waited = formatWaitDuration(timeoutMs);
+  if (isWriteCenterCommand(command)) {
+    const requestId = centerRequestIdOf(command);
+    const error = new Error(
+      `命令已送出、基座还没回话，可能已经生效${requestId === '' ? '' : `（请求号 ${requestId}）`}；先按请求号查结果，别直接重试`,
+    );
+    error.writeTimeout = true;
+    error.requestId = requestId;
+    return error;
+  }
   // 普通插件命令的 type 是 plugin:event，报给人看没意义，就不带类型了。
   if (type === 'knowledge') {
     return new Error(`任务中心管道超时（${type}，等了 ${waited}）`);
@@ -124,7 +163,12 @@ async function connectBaseBridge(port, token) {
       return await new Promise((resolveCommand, rejectCommand) => {
         const timer = setTimeout(() => {
           pending.delete(requestId);
-          rejectCommand(new Error(`插件命令超时（等了 ${formatWaitDuration(timeoutMs)}）`));
+          // 基座 WebSocket 那条写命令也照管道一样说「可能已经生效」并带请求号。
+          if (isWriteCenterCommand(command)) {
+            rejectCommand(timeoutError(command, timeoutMs));
+          } else {
+            rejectCommand(new Error(`插件命令超时（等了 ${formatWaitDuration(timeoutMs)}）`));
+          }
         }, timeoutMs);
         pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
         socket.send(

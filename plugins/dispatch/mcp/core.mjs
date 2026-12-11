@@ -184,6 +184,10 @@ export const TOOLS = [
       type: 'object',
       properties: {
         taskId: { type: 'string' },
+        idempotencyKey: {
+          type: 'string',
+          description: '写命令超时回包里带的请求号；原样带回重试，任务中心不会重复执行',
+        },
       },
     },
   },
@@ -743,6 +747,25 @@ const CENTER_ACTIONS = {
   commander_release: 'commanderRelease',
 };
 
+/** 会改任务中心的写工具：它们超时后回「可能已生效 + 请求号」，不当成失败。 */
+const WRITE_CENTER_NAMES = new Set([
+  'task_publish',
+  'task_edit',
+  'task_accept',
+  'task_reject',
+  'task_reassign',
+  'task_cancel',
+  'task_start',
+]);
+
+/** 管道报的是不是「命令已送出、基座没回话」这类写超时。 */
+function isWriteTimeout(error) {
+  return (
+    (isRecord(error) && error['writeTimeout'] === true) ||
+    (error instanceof Error && error.message.includes('可能已经生效'))
+  );
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -1029,7 +1052,9 @@ export function checkToolArgs(name, args) {
   for (const [field, value] of Object.entries(args)) {
     if (value === undefined) continue;
     // __commanderBeatWho 是调度工具顺带刷在岗动静的内部标记，不是给人填的参数：不校验、也不挡。
-    if (field === '__commanderBeatWho') continue;
+    // idempotencyKey 是写命令超时回包带出来、调用方原样带回的重试号，各工具都收。
+    if (field === '__commanderBeatWho' || field === 'idempotencyKey') continue;
+    if (name === 'query_task' && field === 'requestId') continue;
     const fieldSchema = properties[field];
     if (!isRecord(fieldSchema)) {
       problems.push(
@@ -1400,6 +1425,22 @@ function lookupRequestOf(input, actor) {
   };
 }
 
+/**
+ * 按请求号查一次写命令的结果：借 op=state 这条只读通道过管道（action 照写 receipt），
+ * 任务中心按 requestId 找最近那次写命令的回执，回得来就说明命令真生效了。
+ */
+function receiptRequestOf(wanted, actor) {
+  const requestId = `mcp-receipt-${randomUUID()}`;
+  return {
+    requestId,
+    command: {
+      pluginId: 'task-board',
+      event: 'task-board/command',
+      payload: { op: 'state', action: 'receipt', actor, input: { requestId: wanted }, requestId },
+    },
+  };
+}
+
 /** 发群消息只报送到没有，不回整份插件快照。 */
 function groupOutcome(reply) {
   return { ok: reply !== null && reply !== undefined };
@@ -1544,25 +1585,48 @@ export function createMcpServer(options = {}) {
         name !== 'commander_take' &&
         name !== 'commander_release';
       const callInput = beatOn ? { ...args, __commanderBeatWho: owner } : args;
-      // 请求编号每次随机：同一进程里重开服务、两个进程同时起都不会撞号，台账才不会把两件事认成一件。
-      const requestId = `mcp-center-${randomUUID()}`;
+      // 请求编号：调用方从超时回包带回的就原样沿用，任务中心按它认「这是同一笔」不会重复执行；
+      // 没带才自己起一个随机号，保证不同进程、重开服务都不撞号。
+      const givenRequestId =
+        typeof args['idempotencyKey'] === 'string' && args['idempotencyKey'] !== ''
+          ? args['idempotencyKey']
+          : '';
+      const requestId = givenRequestId || `mcp-center-${randomUUID()}`;
       const action = CENTER_ACTIONS[name];
       // 群聊里由风登记的任务也一样带派活方那段对话号：中心存进 sourceConversationId 再发给界面。
       // 不是对话里登记的（命令行直连 MCP）没这个号，就不带。
       const requester =
         name === 'task_publish' ? requesterConversationOf(args, conversationId) : '';
-      const reply = await sendCommand({
-        pluginId: 'task-board',
-        event: 'task-board/command',
-        payload: {
-          op: 'center',
-          action,
-          actor: name === 'task_propose' ? memberActor : actor,
-          input: callInput,
-          ...(requester === '' ? {} : { requesterConversationId: requester }),
-          requestId,
-        },
-      });
+      let reply;
+      try {
+        reply = await sendCommand({
+          type: 'plugin:event',
+          pluginId: 'task-board',
+          event: 'task-board/command',
+          payload: {
+            op: 'center',
+            action,
+            actor: name === 'task_propose' ? memberActor : actor,
+            input: callInput,
+            ...(requester === '' ? {} : { requesterConversationId: requester }),
+            requestId,
+          },
+        });
+      } catch (error) {
+        // 写命令已送进基座排着、只是没等到回话：回「可能已生效」带请求号，让调用方先查再决定，
+        // 不要报成失败——报失败它就会原样重试，任务中心虽能按请求号去重，仍白白多走一趟管道。
+        if (WRITE_CENTER_NAMES.has(name) && isWriteTimeout(error)) {
+          return {
+            value: {
+              commandSent: true,
+              requestId,
+              note: '命令已送出、基座还没回话，可能已经生效：先用 query_task 带这个 requestId 查结果；要重试就带同一个 requestId，任务中心不会重复执行',
+            },
+            isError: false,
+          };
+        }
+        throw error;
+      }
       absorbReceipts(centerOfReply(reply), centerReceipts);
       const { center, result } = centerResultOf(reply, requestId, centerReceipts);
       const duty = onDutyOf(center);
@@ -2563,11 +2627,38 @@ export function createMcpServer(options = {}) {
           }
           return ok(id, toolResult(outcome.value, outcome.isError));
         }
-        const reply = await sendCommand(commandFor(name, args, conversationId));
         if (name === 'query_task') {
+          const askedReceipt = typeof args['requestId'] === 'string' && args['requestId'] !== '';
+          const receiptCall = askedReceipt ? receiptRequestOf(args['requestId'], actor) : null;
+          const reply = await sendCommand(
+            receiptCall !== null ? receiptCall.command : commandFor(name, args, conversationId),
+          );
+          if (receiptCall !== null) {
+            const { result } = centerResultOf(reply, receiptCall.requestId, centerReceipts);
+            const found = isRecord(result) && result['found'] === true;
+            const receiptValue = isRecord(result) ? result['result'] : null;
+            return ok(
+              id,
+              toolResult(
+                found
+                  ? {
+                      requestId: args['requestId'],
+                      found: true,
+                      result: isRecord(receiptValue) ? receiptValue : null,
+                    }
+                  : {
+                      requestId: args['requestId'],
+                      found: false,
+                      error: '这个请求号还没查到结果：命令可能还在基座排队，稍后再查',
+                    },
+                !found,
+              ),
+            );
+          }
           const { value, isError } = await boardOutcome(reply, args['taskId'], lookUpOne);
           return ok(id, toolResult(value, isError));
         }
+        const reply = await sendCommand(commandFor(name, args, conversationId));
         return ok(id, toolResult(groupOutcome(reply)));
       } catch (error) {
         return ok(
