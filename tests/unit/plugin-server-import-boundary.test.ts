@@ -17,6 +17,9 @@ const pluginsRoot = join(repoRoot, 'plugins');
 /** 钩子快照读到一半的索引时，写清哪个路径读到了什么，再改读工作区，别误拦提交。 */
 const snapshotFallbackMessages: string[] = [];
 
+/** 扫一遍插件服务端的结果留着给两例对照用，别各扫一遍整棵插件树。 */
+let violationKeysCache: { readonly keys: Set<string>; readonly violations: string[] } | null = null;
+
 function fallbackFromSnapshot(label: string, error: unknown): void {
   const reason = error instanceof Error ? error.message : String(error);
   if (process.env[STAGED_ENV] !== '1') throw error;
@@ -26,6 +29,7 @@ function fallbackFromSnapshot(label: string, error: unknown): void {
   delete process.env[STAGED_ENV];
   delete process.env['GIT_INDEX_FILE'];
   repoFiles.clearCache();
+  violationKeysCache = null;
 }
 
 function listDirEntries(dir: string) {
@@ -273,6 +277,7 @@ const SAFE_SAMPLES: readonly string[] = [
 
 /** 扫一遍插件服务端，把命中的越界按「路径:行号:模块名」收成集合；登记表与实际代码的对照都用它。 */
 function collectViolationKeys(): { readonly keys: Set<string>; readonly violations: string[] } {
+  if (violationKeysCache !== null) return violationKeysCache;
   const keys = new Set<string>();
   const violations: string[] = [];
   for (const file of collectPluginServerFiles()) {
@@ -287,18 +292,19 @@ function collectViolationKeys(): { readonly keys: Set<string>; readonly violatio
       }
     }
   }
-  return { keys, violations };
+  violationKeysCache = { keys, violations };
+  return violationKeysCache;
 }
 
 describe('插件服务端导入边界', () => {
   it('插件根目录 .mjs 与 server 代码没有新增禁用模块导入', () => {
     expect(collectViolationKeys().violations).toEqual([]);
-  });
+  }, 120_000);
 
   it('登记表里的每一条都还对应真实越界：修好一处要顺手删登记，行号变了要重新登记', () => {
     const { keys } = collectViolationKeys();
     expect([...KNOWN_VIOLATIONS].filter((key) => !keys.has(key))).toEqual([]);
-  });
+  }, 120_000);
 
   describe('扫描规则样本', () => {
     it.each(BLOCKED_SAMPLES)('该拦下：%s', (label, code) => {

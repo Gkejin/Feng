@@ -14,6 +14,12 @@ import { dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const VITEST = 'npx vitest run --config config/vitest.config.ts';
+// 三份插件静态单测要扫整个插件目录，还要用 ESLint 的 lintText 加载整份 eslint 配置和类型解析器，
+// 机器忙时（几个会话的单测、端到端一起跑）单例超过 config/vitest.config.ts 的 30 秒上限，做完的件
+// 提交不进去（12-11 t2160 两次提交被挡在 o3-plugin-deps/plugin-boundaries/plugin-server-import-boundary
+// 的 TestTimeoutError，t2158 也在 plugin-boundaries 超时）。钩子里只把跑这三份的那条命令放到 120 秒，
+// 别的检查照旧。
+const STATIC_TEST_TIMEOUT = '--testTimeout=120000';
 const PLUGIN_BOUNDARY_TESTS = [
   'tests/unit/plugin-server-import-boundary.test.ts',
   'tests/unit/o3-plugin-deps.test.ts',
@@ -62,7 +68,11 @@ export function copyAndStaticTests(files) {
     // 的暂存快照。手动跑 vitest 时没有这个变量，照旧扫工作区。命令字符串不能写 VAR=1 前缀：
     // lint-staged 用 parseArgsStringToArgv 解析命令，前缀会被当成程序名。
     globalThis.process.env['FENG_LINT_STAGED_SNAPSHOT'] = '1';
-    commands.push(`${VITEST} ${targets.join(' ')}`);
+    // 只带三份插件边界单测时放宽超时；只跑外壳放行那条照旧用 config 里的 30 秒。
+    const timeout = PLUGIN_BOUNDARY_TESTS.some((test) => targets.includes(test))
+      ? ' ' + STATIC_TEST_TIMEOUT
+      : '';
+    commands.push(`${VITEST}${timeout} ${targets.join(' ')}`);
   }
   // 外壳 src 下加了新文件：本体范围检查（scripts/check-shell-scope.mjs）只在 lint 里跑，提交时漏过一次
   // （2026-12-09 t1794 新加 shell-log.ts 没登记就进了主线），改到外壳 src 的提交当场查，一秒内结束。

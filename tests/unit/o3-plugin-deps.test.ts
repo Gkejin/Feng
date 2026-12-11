@@ -24,6 +24,12 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** 钩子快照读到一半的索引时，写清哪个路径读到了什么，再改读工作区，别误拦提交。 */
 const snapshotFallbackMessages: string[] = [];
 
+/**
+ * 扫插件服务端源码的结果按插件缓存：四例看的是同一批文件，原来每例都把整棵插件树重读一遍
+ * （忙机上每遍一秒多，四例叠起来就顶到 30 秒上限）。
+ */
+let sourcesCache: Map<string, Source[]> | null = null;
+
 function fallbackFromSnapshot(label: string, error: unknown): void {
   const reason = error instanceof Error ? error.message : String(error);
   if (process.env[STAGED_ENV] !== '1') throw error;
@@ -33,6 +39,7 @@ function fallbackFromSnapshot(label: string, error: unknown): void {
   delete process.env[STAGED_ENV];
   delete process.env['GIT_INDEX_FILE'];
   repoFiles.clearCache();
+  sourcesCache = null;
 }
 
 function listDirEntries(dir: string) {
@@ -87,6 +94,9 @@ interface Source {
 
 /** 插件服务端的源码：界面（client）和测试不算，它们拿不到插件上下文。 */
 function sourcesOf(pluginId: string): Source[] {
+  sourcesCache ??= new Map();
+  const cached = sourcesCache.get(pluginId);
+  if (cached !== undefined) return cached;
   const sources: Source[] = [];
   const walk = (dir: string): void => {
     for (const entry of listDirEntries(dir)) {
@@ -104,6 +114,7 @@ function sourcesOf(pluginId: string): Source[] {
     }
   };
   walk(join(PLUGINS_DIR, pluginId));
+  sourcesCache.set(pluginId, sources);
   return sources;
 }
 
@@ -150,7 +161,7 @@ describe('插件清单写全服务依赖', () => {
       }
     }
     expect(problems).toEqual([]);
-  });
+  }, 120_000);
 
   it('插件取的服务都写进清单 requires 或 optional；不写清单的只有带兜底的可选依赖', async () => {
     const problems: string[] = [];
@@ -198,7 +209,7 @@ describe('插件清单写全服务依赖', () => {
       }
     }
     expect(problems).toEqual([]);
-  });
+  }, 120_000);
 
   it('按真实清单排装载顺序：要的服务由别的插件提供时，提供方排在前面', async () => {
     const ordered = orderByDependencies(await scanPluginManifests(PLUGINS_DIR));
@@ -224,7 +235,7 @@ describe('插件清单写全服务依赖', () => {
       }
     }
     expect(late).toEqual([]);
-  });
+  }, 120_000);
 });
 
 /** 已知未声明的依赖：已全部补进对应插件的清单，留空数组让检查继续生效，别删整段。 */
@@ -273,7 +284,7 @@ describe('插件运行时能找到自己导入的东西', () => {
       }
     }
     expect(problems).toEqual([]);
-  });
+  }, 120_000);
 
   it('插件里就地写的事件名、服务名和契约包、存储包里的同名常量同值', async () => {
     const exported = PACKAGE_CONSTANTS;
@@ -290,7 +301,7 @@ describe('插件运行时能找到自己导入的东西', () => {
       }
     }
     expect(problems).toEqual([]);
-  });
+  }, 120_000);
 });
 
 type Listener = (payload: Record<string, unknown>) => void;

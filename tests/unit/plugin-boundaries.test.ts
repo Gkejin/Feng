@@ -137,7 +137,7 @@ describe('插件服务端不直接引用别的插件', () => {
     const gone = SERVER_BASELINE.filter((line) => !found.has(line));
     expect(added, '新加的跨插件 import：改成经服务或消息拿').toEqual([]);
     expect(gone, '基线里这几条已经改掉了，从 SERVER_BASELINE 删掉').toEqual([]);
-  });
+  }, 120_000);
 });
 
 const UI_ALLOWED: ReadonlySet<string> = new Set(['react', '@host']);
@@ -220,7 +220,7 @@ describe('界面插件只经宿主跟外界打交道', () => {
     expect(clientProblems(files), '别的库从 @host 拿，别的插件的东西经服务、命令、插槽拿').toEqual(
       [],
     );
-  });
+  }, 120_000);
 
   it('故意放一个越界样例会红，拿掉样例就绿', () => {
     const ok = {
@@ -305,8 +305,8 @@ describe('界面插件只经宿主跟外界打交道', () => {
       .filter(({ text }) => text.includes('client/ui/index.ts'))
       .map(({ file }) => toPosix(relative(ROOT, file)));
     expect(finders).toEqual(['apps/ui/src/host/discover.ts']);
-    // 扫描 93 个源文件是真读盘，机器忙时放宽到 20 秒，足够又不至于掩盖卡死。
-  });
+    // 扫描 93 个源文件是真读盘，几个会话一起跑时放宽到 120 秒，真卡死照样报（12-11 t2160 提交被挡）。
+  }, 120_000);
 });
 
 const FORBIDDEN_CLIENT_SAMPLES = [
@@ -356,7 +356,8 @@ describe('插件客户端 lint 边界', () => {
         true,
       );
     },
-    30_000,
+    // ESLint 的 lintText 要加载整份 eslint 配置和类型解析器，忙机上头一例就二十多秒，给到 120 秒。
+    120_000,
   );
 
   it('React 输入值设值那样的正当 DOM 反射可以过', async () => {
@@ -366,12 +367,12 @@ describe('插件客户端 lint 边界', () => {
       Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(input, 'next');
     `;
     expect(await clientBoundaryMessages(code)).toEqual([]);
-  }, 30_000);
+  }, 120_000);
 
   it('决策卡现有的 React 输入值设值不触边界规则', async () => {
     const code = readRepoFile(CLIENT_LINT_FILE);
     expect(await clientBoundaryMessages(code)).toEqual([]);
-  }, 30_000);
+  }, 120_000);
 
   it('快照索引坏掉时读工作区，并写明读不到哪个文件、读到了什么', () => {
     const previousSnapshot = process.env[STAGED_ENV];

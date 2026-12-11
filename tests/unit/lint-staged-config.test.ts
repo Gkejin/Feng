@@ -13,6 +13,8 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const abs = (...parts: readonly string[]): string => resolve(repoRoot, ...parts);
 const COPY = 'node scripts/check-copy.mjs --files';
 const VITEST = 'npx vitest run --config config/vitest.config.ts';
+// 三份插件静态单测扫整个插件目录、跑 ESLint，忙机上单例超过 30 秒，钩子里给这条命令放宽到 120 秒。
+const STATIC_TIMEOUT = '--testTimeout=120000';
 const BOUNDARY =
   'tests/unit/plugin-server-import-boundary.test.ts tests/unit/o3-plugin-deps.test.ts tests/unit/plugin-boundaries.test.ts';
 const SHELL = 'tests/unit/shell-allowed-ops.test.ts';
@@ -27,7 +29,7 @@ describe('提交钩子按暂存的绝对路径挑静态单测', () => {
   it('插件 .mjs 出三份边界单测，文案检查只带上暂存的那一个文件', () => {
     expect(copyAndStaticTests([abs('plugins', 'task-board', 'center-service.mjs')])).toEqual([
       COPY + ' plugins/task-board/center-service.mjs',
-      VITEST + ' ' + BOUNDARY,
+      VITEST + ' ' + STATIC_TIMEOUT + ' ' + BOUNDARY,
     ]);
   });
 
@@ -36,11 +38,11 @@ describe('提交钩子按暂存的绝对路径挑静态单测', () => {
     const backslash = abs('plugins', 'render-run', 'server', 'index.mjs').split('/').join('\\');
     expect(copyAndStaticTests([backslash])).toEqual([
       COPY + ' plugins/render-run/server/index.mjs',
-      VITEST + ' ' + BOUNDARY,
+      VITEST + ' ' + STATIC_TIMEOUT + ' ' + BOUNDARY,
     ]);
   });
 
-  it('插件 client 的 .tsx 出外壳放行单测', () => {
+  it('插件 client 的 .tsx 出外壳放行单测：只跑外壳放行，不跟着放宽超时', () => {
     expect(
       copyAndStaticTests([abs('plugins', 'render-run', 'client', 'ui', 'ExecutionBar.tsx')]),
     ).toEqual([COPY + ' plugins/render-run/client/ui/ExecutionBar.tsx', VITEST + ' ' + SHELL]);
@@ -73,7 +75,7 @@ describe('提交钩子按暂存的绝对路径挑静态单测', () => {
     ]);
     expect(commands).toHaveLength(2);
     expect(commands.filter((command: string) => command.startsWith(VITEST))).toEqual([
-      VITEST + ' ' + BOUNDARY + ' ' + SHELL,
+      VITEST + ' ' + STATIC_TIMEOUT + ' ' + BOUNDARY + ' ' + SHELL,
     ]);
   });
 
