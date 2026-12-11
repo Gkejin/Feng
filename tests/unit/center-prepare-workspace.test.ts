@@ -21,20 +21,6 @@ afterEach(async () => {
   await rm(tempRoot, { recursive: true, force: true });
 });
 
-interface Prepared {
-  ok: boolean;
-  error?: string;
-  built?: boolean;
-  path?: string;
-  worktreePath?: string;
-  baseCommit?: string;
-  targetBranch?: string;
-  existing?: boolean;
-  cwd?: string;
-}
-type DispatcherWithPrep = ReturnType<typeof wireCenterDispatcher> & {
-  prepareWorkspace: (taskId: string, memberId?: string) => Promise<Prepared>;
-};
 interface Row {
   taskId: string;
   repoPath: string;
@@ -97,7 +83,7 @@ function harness(center: unknown = null) {
     dispatchRulesService: () => null,
     runningCountsByMember: () => ({}),
     log: () => undefined,
-  }) as DispatcherWithPrep;
+  });
   return { center: service, dispatcher, emits };
 }
 

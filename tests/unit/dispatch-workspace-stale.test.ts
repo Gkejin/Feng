@@ -22,22 +22,6 @@ interface PreparedTask {
   claim: { memberId: string; sessionId: string; worktreePath: string };
 }
 
-interface Prepared {
-  ok: boolean;
-  error?: string;
-  built?: boolean;
-  existing?: boolean;
-  path?: string;
-  cwd?: string;
-  worktreePath?: string;
-  baseCommit?: string;
-  targetBranch?: string;
-}
-
-type DispatcherWithPrep = ReturnType<typeof wireCenterDispatcher> & {
-  prepareWorkspace: (taskId: string, memberId?: string) => Promise<Prepared>;
-};
-
 const tempDirs: string[] = [];
 afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
@@ -134,7 +118,7 @@ function harness(task: PreparedTask, rows: Row[], createdPath: string, withFs = 
     dispatchRulesService: () => null,
     runningCountsByMember: () => ({}),
     log: () => undefined,
-  }) as DispatcherWithPrep;
+  });
   return { dispatcher, emits, center };
 }
 

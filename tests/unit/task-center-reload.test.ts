@@ -349,7 +349,7 @@ interface ServiceLike extends CenterService {
 
 /** 运行时服务比声明多这两个能力；收窄到测试接口，不改行为。 */
 function asServiceLike(service: CenterService): ServiceLike {
-  return service as ServiceLike;
+  return service;
 }
 
 /** 同一库文件上起两个独立实例；先落一行 meta，两实例都读到同一个 rev。 */
