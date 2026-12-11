@@ -10,6 +10,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
@@ -144,12 +145,58 @@ function unlinkIfExists(path) {
   }
 }
 
-function registerQueue(dir) {
-  mkdirSync(dir, { recursive: true });
+// 进程启动时刻允许的误差：本进程用「现在减运行时长」估，别的进程用系统查到的，差几秒属正常。
+const START_TIME_TOLERANCE_MS = 10_000;
+const START_TIME_CACHE_MS = 10_000;
+const startTimeCache = new Map();
+
+/** 本进程的启动时刻（毫秒时间戳），写进排队记录当进程身份标记。 */
+function ownStartTime() {
+  return Math.round(Date.now() - process.uptime() * 1000);
+}
+
+/** 向系统查别的进程的启动时刻；查不到（非 Windows、命令失败）返回 null，按只认进程号处理。 */
+function queryStartTime(pid) {
+  if (process.platform !== 'win32') return null;
+  const cached = startTimeCache.get(pid);
+  if (cached !== undefined && Date.now() - cached.at < START_TIME_CACHE_MS) return cached.value;
+  let value = null;
+  try {
+    const out = execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { [DateTimeOffset]::new($p.StartTime).ToUnixTimeMilliseconds() }`,
+      ],
+      { encoding: 'utf8', timeout: 5_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const parsed = Number(out.trim());
+    if (Number.isFinite(parsed) && parsed > 0) value = parsed;
+  } catch {
+    value = null;
+  }
+  startTimeCache.set(pid, { at: Date.now(), value });
+  return value;
+}
+
+function registerQueue(dir, options = {}) {
   const stamp = Date.now().toString().padStart(16, '0');
   const path = join(dir, `${stamp}-${String(process.pid).padStart(10, '0')}-${randomUUID()}.json`);
   const enqueuedAt = Date.now();
-  writeFileSync(path, JSON.stringify({ pid: process.pid, enqueuedAt }), { flag: 'wx' });
+  const body = JSON.stringify({ pid: process.pid, enqueuedAt, startedAt: ownStartTime() });
+  // 别的进程的 unregisterQueue 可能在 mkdir 和写文件之间把空目录删掉，遇 ENOENT 重建再写，最多 3 次。
+  for (let attempt = 1; ; attempt += 1) {
+    mkdirSync(dir, { recursive: true });
+    options.beforeWrite?.(attempt);
+    try {
+      writeFileSync(path, body, { flag: 'wx' });
+      break;
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || attempt >= 3) throw error;
+    }
+  }
   return { dir, path, pid: process.pid, enqueuedAt };
 }
 
@@ -163,7 +210,8 @@ function unregisterQueue(record) {
 }
 
 /** 列出还活着的排队者；死掉和损坏的记录当场清掉。 */
-function listQueue(dir) {
+function listQueue(dir, options = {}) {
+  const startTimeOf = options.startTimeOf ?? queryStartTime;
   let names;
   try {
     names = readdirSync(dir);
@@ -193,6 +241,18 @@ function listQueue(dir) {
     if (!processAlive(record.pid)) {
       unlinkIfExists(path);
       continue;
+    }
+    // 新格式记录带启动时刻：进程号活着但启动时刻对不上，是进程号被别的进程复用了，当死记录清掉。
+    // 旧格式没有标记，照旧只按进程号判；查不到启动时刻时也不冒险清。
+    if (record.pid !== process.pid && typeof record.startedAt === 'number') {
+      const actual = startTimeOf(record.pid);
+      if (
+        typeof actual === 'number' &&
+        Math.abs(actual - record.startedAt) > START_TIME_TOLERANCE_MS
+      ) {
+        unlinkIfExists(path);
+        continue;
+      }
     }
     waiting.push({ path, pid: record.pid, enqueuedAt: record.enqueuedAt, name });
   }
@@ -251,6 +311,9 @@ async function waitForLock({
     unregisterQueue(record);
   }
 }
+
+/** 仅供单测：直接驱动排队记录的写入和清理。 */
+export const __queueForTest = { registerQueue, unregisterQueue, listQueue, queueDir };
 
 export async function acquireMachineE2ELock(options = {}) {
   // 同一进程释放后立刻重新申请也要重新排队，不能靠着上一次的位置插队。

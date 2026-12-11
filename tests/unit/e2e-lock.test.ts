@@ -1,5 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { QueueApiForTest } from '../e2e/helpers/e2eLock.mjs';
 import {
   APP_COLD_START_LIMIT_MS,
   APP_START_QUEUE_TIMEOUT_MS,
@@ -226,6 +230,97 @@ describe('e2e 全机锁', { timeout: 4 * WAIT_LIMIT_MS }, () => {
     expect(APP_COLD_START_LIMIT_MS).toBe(3 * 60_000);
     // 前面那个可能正在冷启动：排队上限比冷启动上限多一分钟。
     expect(APP_START_QUEUE_TIMEOUT_MS).toBe(APP_COLD_START_LIMIT_MS + 60_000);
+  });
+
+  describe('排队记录', () => {
+    async function queueApi(): Promise<QueueApiForTest> {
+      const mod = (await import(/* @vite-ignore */ helperUrl)) as {
+        __queueForTest: QueueApiForTest;
+      };
+      return mod.__queueForTest;
+    }
+    function tempDir() {
+      return join(mkdtempSync(join(tmpdir(), 'feng-e2e-queue-unit-')), 'q');
+    }
+
+    it('登记时目录被别的进程删空，遇 ENOENT 重建后仍写得进', async () => {
+      const api = await queueApi();
+      const dir = tempDir();
+      try {
+        let removed = 0;
+        const record = api.registerQueue(dir, {
+          beforeWrite: (attempt: number) => {
+            if (attempt <= 2) {
+              rmSync(dir, { recursive: true, force: true });
+              removed += 1;
+            }
+          },
+        });
+        expect(removed).toBe(2);
+        expect(existsSync(record.path)).toBe(true);
+        const saved: unknown = JSON.parse(readFileSync(record.path, 'utf8'));
+        expect(saved).toMatchObject({ pid: process.pid, startedAt: expect.any(Number) as unknown });
+        // 连着被删 3 次就不再重试，如实抛出。
+        expect(() =>
+          api.registerQueue(dir, {
+            beforeWrite: () => rmSync(dir, { recursive: true, force: true }),
+          }),
+        ).toThrow(/ENOENT/);
+      } finally {
+        rmSync(join(dir, '..'), { recursive: true, force: true });
+      }
+    });
+
+    it('进程号活着但启动时刻对不上的记录当死记录清掉，对得上的留着', async () => {
+      const api = await queueApi();
+      const dir = tempDir();
+      mkdirSync(dir, { recursive: true });
+      try {
+        const alivePid = process.ppid;
+        const write = (file: string, startedAt: number) =>
+          writeFileSync(
+            join(dir, file),
+            JSON.stringify({ pid: alivePid, enqueuedAt: 1, startedAt }),
+          );
+        write('0000000000000001-a.json', 1_000);
+        write('0000000000000002-b.json', 5_000_000);
+        const waiting = api.listQueue(dir, { startTimeOf: () => 5_000_000 });
+        expect(waiting.map((item) => item.name)).toEqual(['0000000000000002-b.json']);
+        expect(existsSync(join(dir, '0000000000000001-a.json'))).toBe(false);
+      } finally {
+        rmSync(join(dir, '..'), { recursive: true, force: true });
+      }
+    });
+
+    it('旧格式没有启动时刻的记录照旧按进程号判，新旧同时排队互不挡死', async () => {
+      const api = await queueApi();
+      const dir = tempDir();
+      mkdirSync(dir, { recursive: true });
+      try {
+        const alivePid = process.ppid;
+        const startTimeOf = () => 999_999_999;
+        writeFileSync(
+          join(dir, '0000000000000001-old-alive.json'),
+          JSON.stringify({ pid: alivePid, enqueuedAt: 1 }),
+        );
+        writeFileSync(
+          join(dir, '0000000000000002-old-dead.json'),
+          JSON.stringify({ pid: 2_147_483_000, enqueuedAt: 2 }),
+        );
+        writeFileSync(
+          join(dir, '0000000000000003-new-self.json'),
+          JSON.stringify({ pid: process.pid, enqueuedAt: 3, startedAt: 1 }),
+        );
+        const waiting = api.listQueue(dir, { startTimeOf });
+        expect(waiting.map((item) => item.name)).toEqual([
+          '0000000000000001-old-alive.json',
+          '0000000000000003-new-self.json',
+        ]);
+        expect(existsSync(join(dir, '0000000000000002-old-dead.json'))).toBe(false);
+      } finally {
+        rmSync(join(dir, '..'), { recursive: true, force: true });
+      }
+    });
   });
 
   it('等待时按间隔打印前面几人、持锁进程和已等待分钟数', async () => {
