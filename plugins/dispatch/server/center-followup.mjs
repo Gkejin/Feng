@@ -126,9 +126,9 @@ export function createCenterFollowup(shared) {
    * 成员会话没起来（acp-driver 那条「ACP 命令失败」的 attention，reason 是 aborted）：
    * 派活记着在跑的这条标成已关、记一笔派活失败（dispatch_task 回执据此报 failed 带原因），
    * 中心那件放回队里——syncCenterMirrors 看不到在跑的会话，不再替它续租。
-   * 在跑表里没有这条会话的不理：别把别处的失败算到派活头上。
+   * 派活没派过的会话不理：别把别处的失败算到派活头上。
    */
-  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来、ACP 命令失败、stdout 已关闭、OpenProcess 失败等。别的一律当会话中途出毛病，照原来的路收口。 */
+  /** 起会话当场就失败的那些说法：没启动、连不上、进程起不来、ACP 命令失败、stdout 已关闭、OpenProcess 失败等。只在老驱动没写 startFailed 时用来猜；写明了 startFailed 的照它认，不靠文案。 */
   const START_FAILURE_TEXT =
     /没启动|起不来|连不上|启动失败|无法启动|找不到命令|ENOENT|spawn|ACP 命令失败|stdout 已关闭|OpenProcess|EACCES|ETIMEDOUT/iu;
 
@@ -137,12 +137,24 @@ export function createCenterFollowup(shared) {
     if (str(attention['reason']) !== 'aborted') return false;
     const sessionId = str(attention['sessionId']);
     if (sessionId === '') return false;
+    // 驱动在载荷里写明是哪条命令失败（op）、是不是起会话那一步（startFailed）：
+    // 中途切模型、取消、发话这类命令报一次错不是「会话没起来」，照旧收口会把还在跑的会话标成已关、
+    // 杀进程、放回队里、吞掉后面的话（t2144；4c87a91 只改了驱动和 acp-driver 这头，这里漏了）。
+    const startFailedFlag = attention['startFailed'];
+    const op = str(attention['op']);
+    if (startFailedFlag === false) return false;
+    if (op !== '' && op !== 'start') return false;
     const running = shared.state.runningSessions.find((item) => item.sessionId === sessionId);
     const mirror = shared.centerMirror.get(sessionId);
     const startFailure = START_FAILURE_TEXT.test(
       `${str(attention['title'])}\n${str(attention['body'])}`,
     );
-    if (running === undefined) {
+    if (startFailedFlag === true || op === 'start') {
+      // 写明了是 start 那一步失败（startFailed 为 true，或 op 是 start）：按起会话失败收口。
+      // 派活既没有这条会话、也没有派出去的那件：别把别处的失败算到派活头上。
+      if (running === undefined && mirror === undefined) return false;
+    } else if (running === undefined) {
+      // 老驱动、Marvis 起不来的提醒都不带 startFailed 和 op：一字不改走原来的认法。
       // 会话当场就没起来（ACP 命令失败、stdout 已关闭、OpenProcess 失败等）：在跑表里还没有这条，
       // 但派活自己派出去的那件有镜像、一轮都没跑过，就不靠文案猜，按起会话失败收口。
       if (mirror === undefined) return false;
