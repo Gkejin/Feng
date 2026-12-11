@@ -4,7 +4,9 @@
  *
  * 每套端到端记两份指纹：own = 测试文件本身 + 它第一行「// 覆盖：」登记的各块代码；core = 人人都用的那部分代码
  * （按 affected-checks.mjs 的 e2eUnitOf 归成 all 的文件，含 apps/ui/src/App.tsx）。都取已提交的文件内容哈希，
- * 工作区/暂存区没提交的改动不算进来，免得别人正在改的活把账本冲掉。
+ * 工作区/暂存区没提交的改动不算进来，免得别人正在改的活把账本冲掉。套件清单也只认 HEAD 里已提交的 spec：
+ * 工作区里临时建的排查 spec 跳过并报名字；单份覆盖行不合法只把那份标「登记有误」，不挡其余套件。
+ * 副本跑每组先把原始结果留到 .cache/副本跑并回/，并回失败后用「补并 <路径>」事后再并，不用重跑。
  * own 变了、上次没过、从没跑过的才跑；只是 core 变了、冒烟组（affected-checks.mjs 的 SMOKE_E2E）在当前 core
  * 上都过了的，由冒烟组兜底，不列待测；冒烟组没过或没跑就只列冒烟组那几套。「待测 --全」照旧全列。
  *
@@ -18,6 +20,7 @@
  *                                              手测按覆盖文件算同一套指纹、进账本，换会话认账
  *   node scripts/e2e-ledger.mjs 查 <关键词>       在端到端文件名和覆盖、手测说明、功能清单里找，列状态
  *   node scripts/e2e-ledger.mjs 并入 <账本路径>   把副本账本里更新的条目（含手测）并进本仓账本、重写汇总
+ *   node scripts/e2e-ledger.mjs 补并 <原始结果路径>  并回失败后，把当时留下的那组原始结果补并进本仓，不用重跑
  *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
  *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
  *                                              在途按六种状态用 detail: full 翻页查全；
@@ -35,13 +38,14 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SMOKE_E2E, e2eUnitOf, readDeclarations } from './affected-checks.mjs';
+import { SMOKE_E2E, e2eUnitOf } from './affected-checks.mjs';
 import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -177,21 +181,90 @@ function failedWithPending(root, patch, error) {
   });
 }
 
-/** 仓库里每个文件已提交的内容哈希：取 HEAD 的树，工作区/暂存区没提交的改动都不算。 */
-export function fileHashes(root = ROOT) {
-  const git = (args) =>
-    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
-      cwd: root,
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  const hashes = new Map();
-  const out = git(['ls-tree', '-r', '-z', 'HEAD']);
+/** HEAD 树里每个 blob 的路径 → 内容哈希：工作区/暂存区没提交的改动都不算。 */
+function headTree(root) {
+  const out = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-tree', '-r', '-z', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const entries = new Map();
   for (const line of out.split('\0')) {
     const match = /^\d+ blob ([0-9a-f]+)\t(.+)$/u.exec(line);
-    if (match !== null) hashes.set(match[2], match[1]);
+    if (match !== null) entries.set(match[2], match[1]);
   }
-  return hashes;
+  return entries;
+}
+
+/** 仓库里每个文件已提交的内容哈希：取 HEAD 的树，工作区/暂存区没提交的改动都不算。 */
+export function fileHashes(root = ROOT) {
+  return headTree(root);
+}
+
+/**
+ * 覆盖登记和套件清单只认 HEAD 里已提交的 spec：覆盖行也从 HEAD 的 blob 读，工作区正在改的那份不算。
+ * 工作区里多出来、没提交的排查 spec 列进 skipped；单份登记有误只进 problems，不挡其余套件。
+ * @param {string} root
+ * @returns {{ declarations: Map<string, string[] | '全部'>, problems: string[], skipped: string[] }}
+ */
+export function readCommittedDeclarations(root = ROOT) {
+  const tree = headTree(root);
+  const e2eDir = 'tests/e2e/';
+  const committed = [...tree.keys()]
+    .filter(
+      (path) =>
+        path.startsWith(e2eDir) &&
+        path.endsWith('.spec.ts') &&
+        !path.slice(e2eDir.length).includes('/'),
+    )
+    .sort();
+  const skipped = readdirSync(join(root, e2eDir))
+    .filter((name) => name.endsWith('.spec.ts'))
+    .map((name) => e2eDir + name)
+    .filter((spec) => !tree.has(spec))
+    .sort();
+  const declarations = new Map();
+  const problems = [];
+  for (const spec of committed) {
+    let text;
+    try {
+      text = execFileSync('git', ['cat-file', 'blob', tree.get(spec)], {
+        cwd: root,
+        encoding: 'utf8',
+        maxBuffer: 16 * 1024 * 1024,
+      });
+    } catch (error) {
+      problems.push(spec + ' 登记有误：读不到 HEAD 里的内容（' + messageOf(error) + '）');
+      continue;
+    }
+    const first = text.split(/\r?\n/u)[0] ?? '';
+    const match = /^\/\/ 覆盖：(.+)$/u.exec(first);
+    if (match === null) {
+      problems.push(
+        spec + ' 登记有误：第一行没写「// 覆盖：」（写它测的插件或界面路径，人人都用的写「全部」）',
+      );
+      continue;
+    }
+    const value = (match[1] ?? '').trim();
+    if (value === '全部') {
+      declarations.set(spec, '全部');
+      continue;
+    }
+    const prefixes = value.split(/\s+/u);
+    const missing = prefixes.filter(
+      (prefix) =>
+        prefix === '' ||
+        prefix.startsWith('/') ||
+        prefix.includes('..') ||
+        !existsSync(join(root, prefix)),
+    );
+    if (missing.length > 0) {
+      problems.push(spec + ' 登记有误：登记的 ' + missing.join('、') + ' 不存在');
+      continue;
+    }
+    declarations.set(spec, prefixes);
+  }
+  return { declarations, problems, skipped };
 }
 
 function digest(entries) {
@@ -549,6 +622,51 @@ class CopyBusyError extends Error {
     super(message);
     this.name = 'CopyBusyError';
   }
+}
+
+/** 每组跑出来的原始账本片段留在这里：并回失败也能照路径补并，不用再跑一遍端到端。 */
+export function copyResultDir(root) {
+  return join(root, '.cache', '副本跑并回');
+}
+
+/** 把一组的结果先按提交、组号、时间留盘；失败日志会打出完整路径。 */
+export function stashCopyResult(root, results, head, index, now = Date.now()) {
+  const dir = copyResultDir(root);
+  mkdirSync(dir, { recursive: true });
+  const stamp = String(now);
+  const file = join(dir, '组' + (index + 1) + '-' + head.slice(0, 12) + '-' + stamp + '.json');
+  const ledger = { specs: results, manual: {} };
+  atomicWriteFileSync(file, JSON.stringify(ledger, null, 2) + '\n', 'utf8');
+  return file;
+}
+
+/** 把留盘的原始结果补并进账本：并回失败时打出的命令走这条。 */
+export function restoreCopyResult(root, path, log = () => {}) {
+  let raw;
+  try {
+    raw = readFileSync(path, 'utf8');
+  } catch (error) {
+    throw new Error(
+      '读不到副本跑的原始结果 ' +
+        path +
+        '：' +
+        (error instanceof Error ? error.message : String(error)),
+      { cause: error },
+    );
+  }
+  let other;
+  try {
+    other = JSON.parse(raw);
+  } catch (error) {
+    throw new Error(
+      '副本跑的原始结果 ' +
+        path +
+        ' 不是合法 JSON：' +
+        (error instanceof Error ? error.message : String(error)),
+      { cause: error },
+    );
+  }
+  return mergeIntoMain(root, other, log);
 }
 
 function lockHolder(path) {
@@ -934,7 +1052,7 @@ export function runE2eGroup({ deps, dir, specs, reportPath, label, log = () => {
 /**
  * 把另一份账本并进本仓：现成的「并入」命令和「副本跑」每组并账共用这一套。
  */
-function mergeIntoMain(root, other, log = () => {}) {
+export function mergeIntoMain(root, other, log = () => {}) {
   if (
     other === null ||
     typeof other !== 'object' ||
@@ -1119,7 +1237,24 @@ export async function runCopy({
         continue;
       }
       record(target, results);
-      const { merged } = mergeIntoMain(root, readLedger(target), log);
+      const savedAt = stashCopyResult(root, results, head, index, deps.now?.() ?? Date.now());
+      log('第 ' + (index + 1) + ' 组原始结果留在 ' + savedAt);
+      let merged;
+      try {
+        ({ merged } = deps.mergeIntoMain
+          ? deps.mergeIntoMain(root, readLedger(target), log)
+          : mergeIntoMain(root, readLedger(target), log));
+      } catch (error) {
+        log(
+          '第 ' +
+            (index + 1) +
+            ' 组并回失败，原始结果已留在 ' +
+            savedAt +
+            '；不用重跑，事后执行：node scripts/e2e-ledger.mjs 补并 ' +
+            savedAt,
+        );
+        throw error;
+      }
       recorded.push(...Object.keys(results));
       const groupFailed = Object.entries(results)
         .filter(([, entry]) => entry.result !== '过')
@@ -1268,8 +1403,10 @@ function writeSummary(root, prints) {
 }
 
 function currentPrints(root) {
-  const { declarations, problems } = readDeclarations(root);
-  if (problems.length > 0) throw new Error(problems.join('\n'));
+  const { declarations, problems, skipped } = readCommittedDeclarations(root);
+  if (skipped.length > 0)
+    console.log('跳过工作区未提交的 spec ' + skipped.length + ' 份：' + skipped.join('、'));
+  for (const problem of problems) console.log('登记有误：' + problem);
   return splitFingerprints(fileHashes(root), declarations);
 }
 
@@ -1530,7 +1667,7 @@ async function main() {
       ''
     ).trim();
     const ledger = readLedger(root);
-    const { declarations } = readDeclarations(root);
+    const { declarations } = readCommittedDeclarations(root);
     let client = null;
     try {
       client = await taskCenterClient(dataRoot, root);
@@ -1663,6 +1800,12 @@ async function main() {
     mergeIntoMain(root, other, console.log);
     return;
   }
+  if (command === '补并') {
+    const path = (rest[0] ?? '').trim();
+    if (path === '') throw new Error('补并要给出副本跑留下的原始结果路径：补并 <路径>');
+    restoreCopyResult(root, path, console.log);
+    return;
+  }
   if (command === '记手测') {
     const id = (rest[0] ?? '').trim();
     if (id === '') throw new Error('记手测要给编号：记手测 <编号> --说明 ...');
@@ -1712,7 +1855,7 @@ async function main() {
     const keyword = (rest[0] ?? '').trim();
     if (keyword === '') throw new Error('查要给关键词：查 <关键词>');
     const ledger = readLedger(root);
-    const { declarations } = readDeclarations(root);
+    const { declarations } = readCommittedDeclarations(root);
     const rows = queryLedger({
       keyword,
       prints,
@@ -1831,7 +1974,7 @@ async function main() {
     return;
   }
   console.error(
-    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 副本跑 [文件名…] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径>',
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 副本跑 [文件名…] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径> | 补并 <副本跑原始结果路径>',
   );
   process.exitCode = 2;
 }

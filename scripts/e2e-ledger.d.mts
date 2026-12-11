@@ -46,6 +46,30 @@ export interface QueryRow {
   依据: string;
 }
 export function fileHashes(root?: string): Map<string, string>;
+export interface CommittedDeclarations {
+  declarations: Map<string, string[] | '全部'>;
+  problems: string[];
+  skipped: string[];
+}
+export function readCommittedDeclarations(root?: string): CommittedDeclarations;
+export function copyResultDir(root: string): string;
+export function stashCopyResult(
+  root: string,
+  results: Record<string, LedgerEntry>,
+  head: string,
+  index: number,
+  now?: number,
+): string;
+export function mergeIntoMain(
+  root: string,
+  other: Ledger,
+  log?: (message: string) => void,
+): { merged: string[] };
+export function restoreCopyResult(
+  root: string,
+  path: string,
+  log?: (message: string) => void,
+): { merged: string[] };
 export function fingerprints(
   hashes: ReadonlyMap<string, string>,
   declarations: ReadonlyMap<string, readonly string[] | '全部'>,
@@ -189,6 +213,11 @@ export interface CopyRunOptions {
     git(args: string[], cwd: string): string;
     install(dir: string): void;
     build(dir: string): void;
+    mergeIntoMain?(
+      root: string,
+      other: Ledger,
+      log?: (message: string) => void,
+    ): { merged: string[] };
     env?: Record<string, string | undefined>;
     runTests(options: {
       dir: string;

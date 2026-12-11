@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { SMOKE_E2E } from '../../scripts/affected-checks.mjs';
 import { tmpdir } from 'node:os';
@@ -7,11 +7,17 @@ import { describe, expect, it } from 'vitest';
 import {
   cardsToPublish,
   featureCoverage,
+  fileHashes,
   fingerprints,
   listInFlightTasks,
   manualFingerprints,
+  mergeIntoMain,
   mergeLedgerEntries,
   pending,
+  readCommittedDeclarations,
+  restoreCopyResult,
+  runCopy,
+  stashCopyResult,
   pendingManual,
   queryLedger,
   smokePassed,
@@ -866,6 +872,209 @@ describe('共用代码指纹与冒烟组兜底', () => {
     const md = summaryMarkdown(ledger, split, { smokePassed: true });
     expect(md).not.toContain('过过');
     expect(md).toContain('| 过（代码没变） |');
+  });
+});
+
+describe('覆盖登记只认 HEAD 已提交的 spec', () => {
+  const entry = () => ({ result: '过' as const, ownFingerprint: 'f1', coreFingerprint: 'c1' });
+  const scratch = () => mkdtempSync(join(tmpdir(), 'e2e-ledger-head-'));
+  const git = (args: string[], dir: string) =>
+    execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+  it('工作区多一份未提交、覆盖行不合法的 spec：跳过它，其余照常列待测、账本正常并回', () => {
+    const dir = scratch();
+    try {
+      git(['init', '-q'], dir);
+      git(['config', 'user.email', 'someone@example.com'], dir);
+      git(['config', 'user.name', '某人'], dir);
+      mkdirSync(join(dir, 'tests/e2e'), { recursive: true });
+      mkdirSync(join(dir, 'plugins/dispatch'), { recursive: true });
+      mkdirSync(join(dir, 'docs/测试状态'), { recursive: true });
+      writeFileSync(join(dir, 'plugins/dispatch/index.mjs'), 'ok', 'utf8');
+      writeFileSync(join(dir, 'tests/e2e/a.spec.ts'), '// 覆盖：plugins/dispatch\n', 'utf8');
+      writeFileSync(join(dir, 'docs/测试状态/账本.json'), JSON.stringify({ specs: {} }), 'utf8');
+      git(
+        ['add', 'docs/测试状态/账本.json', 'plugins/dispatch/index.mjs', 'tests/e2e/a.spec.ts'],
+        dir,
+      );
+      git(['commit', '-qm', 'init'], dir);
+      writeFileSync(
+        join(dir, 'tests/e2e/zz-tmp.spec.ts'),
+        '// 覆盖：plugins/knowledge（临时排查，不提交）\n',
+        'utf8',
+      );
+      const read = readCommittedDeclarations(dir);
+      expect(read.skipped).toEqual(['tests/e2e/zz-tmp.spec.ts']);
+      expect(read.problems).toEqual([]);
+      expect(read.declarations.get('tests/e2e/a.spec.ts')).toEqual(['plugins/dispatch']);
+      expect(read.declarations.has('tests/e2e/zz-tmp.spec.ts')).toBe(false);
+      const split = splitFingerprints(fileHashes(dir), read.declarations);
+      expect(pending(split, readLedger(dir))).toEqual(['tests/e2e/a.spec.ts']);
+      const patch = { specs: { 'tests/e2e/a.spec.ts': entry() } };
+      mergeIntoMain(dir, patch);
+      expect(readLedger(dir).specs['tests/e2e/a.spec.ts']?.result).toBe('过');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('已提交的一份覆盖行不合法：只标这一份登记有误，其余照常进待测', () => {
+    const dir = scratch();
+    try {
+      git(['init', '-q'], dir);
+      git(['config', 'user.email', 'someone@example.com'], dir);
+      git(['config', 'user.name', '某人'], dir);
+      mkdirSync(join(dir, 'tests/e2e'), { recursive: true });
+      mkdirSync(join(dir, 'plugins/dispatch'), { recursive: true });
+      mkdirSync(join(dir, 'docs/测试状态'), { recursive: true });
+      writeFileSync(join(dir, 'plugins/dispatch/index.mjs'), 'ok', 'utf8');
+      writeFileSync(join(dir, 'tests/e2e/a.spec.ts'), '// 覆盖：plugins/dispatch\n', 'utf8');
+      writeFileSync(
+        join(dir, 'tests/e2e/bad.spec.ts'),
+        '// 覆盖：plugins/knowledge（临时排查，不提交）\n',
+        'utf8',
+      );
+      writeFileSync(join(dir, 'docs/测试状态/账本.json'), JSON.stringify({ specs: {} }), 'utf8');
+      git(
+        [
+          'add',
+          'docs/测试状态/账本.json',
+          'plugins/dispatch/index.mjs',
+          'tests/e2e/a.spec.ts',
+          'tests/e2e/bad.spec.ts',
+        ],
+        dir,
+      );
+      git(['commit', '-qm', 'init'], dir);
+      const read = readCommittedDeclarations(dir);
+      expect(read.skipped).toEqual([]);
+      expect(read.problems).toHaveLength(1);
+      expect(read.problems[0]).toContain('tests/e2e/bad.spec.ts 登记有误');
+      expect([...read.declarations.keys()]).toEqual(['tests/e2e/a.spec.ts']);
+      const split = splitFingerprints(fileHashes(dir), read.declarations);
+      expect(pending(split, readLedger(dir))).toEqual(['tests/e2e/a.spec.ts']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('工作区改了覆盖行也不算：只读 HEAD 里已提交的那一版', () => {
+    const dir = scratch();
+    try {
+      git(['init', '-q'], dir);
+      git(['config', 'user.email', 'someone@example.com'], dir);
+      git(['config', 'user.name', '某人'], dir);
+      mkdirSync(join(dir, 'tests/e2e'), { recursive: true });
+      mkdirSync(join(dir, 'plugins/dispatch'), { recursive: true });
+      writeFileSync(join(dir, 'plugins/dispatch/index.mjs'), 'ok', 'utf8');
+      writeFileSync(join(dir, 'tests/e2e/a.spec.ts'), '// 覆盖：plugins/dispatch\n', 'utf8');
+      git(['add', 'plugins/dispatch/index.mjs', 'tests/e2e/a.spec.ts'], dir);
+      git(['commit', '-qm', 'init'], dir);
+      writeFileSync(
+        join(dir, 'tests/e2e/a.spec.ts'),
+        '// 覆盖：plugins/knowledge（临时排查）\n',
+        'utf8',
+      );
+      const read = readCommittedDeclarations(dir);
+      expect(read.problems).toEqual([]);
+      expect(read.declarations.get('tests/e2e/a.spec.ts')).toEqual(['plugins/dispatch']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('副本跑并回失败留原始结果', () => {
+  const entry = () => ({
+    result: '过' as const,
+    ownFingerprint: 'own-1',
+    coreFingerprint: 'core-1',
+    at: '2026-12-11T00:00:00.000Z',
+    commit: 'abcdef123456',
+  });
+
+  it('并回失败时结果留在盘上，新命令补并后账本里能看到那条结果', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-restore-'));
+    const g = (args: string[]) =>
+      execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    try {
+      g(['init', '-q']);
+      g(['config', 'user.email', 'someone@example.com']);
+      g(['config', 'user.name', '某人']);
+      mkdirSync(join(dir, 'tests/e2e'), { recursive: true });
+      mkdirSync(join(dir, 'docs/测试状态'), { recursive: true });
+      mkdirSync(join(dir, 'plugins/dispatch'), { recursive: true });
+      writeFileSync(join(dir, 'plugins/dispatch/index.mjs'), 'ok', 'utf8');
+      writeFileSync(join(dir, 'tests/e2e/a.spec.ts'), '// 覆盖：plugins/dispatch\n', 'utf8');
+      writeFileSync(join(dir, 'docs/测试状态/账本.json'), JSON.stringify({ specs: {} }), 'utf8');
+      g(['add', 'docs/测试状态/账本.json', 'plugins/dispatch/index.mjs', 'tests/e2e/a.spec.ts']);
+      g(['commit', '-qm', 'init']);
+      const head = g(['rev-parse', 'HEAD']).trim();
+      const target = join(dir, '副本');
+      const logs: string[] = [];
+      const results = { 'tests/e2e/a.spec.ts': entry() };
+      const saved = stashCopyResult(dir, results, head, 5, 1700000000000);
+      expect(existsSync(saved)).toBe(true);
+      const savedParsed = JSON.parse(readFileSync(saved, 'utf8')) as Record<string, unknown>;
+      expect(savedParsed['specs']).toEqual(results);
+      let clock = 0;
+      await runCopy({
+        root: dir,
+        dir: target,
+        groupSize: 11,
+        deps: {
+          git: (args: string[]) => g(args).trim(),
+          install: () => {
+            return;
+          },
+          build: () => {
+            return;
+          },
+          mergeIntoMain: () => {
+            throw new Error('主仓账本被占，并回失败');
+          },
+          runTests: ({ reportPath }: { reportPath: string }) => {
+            writeFileSync(
+              reportPath,
+              JSON.stringify({
+                suites: [
+                  {
+                    file: 'a.spec.ts',
+                    specs: [{ file: 'a.spec.ts', tests: [{ results: [{ status: 'passed' }] }] }],
+                  },
+                ],
+              }),
+              'utf8',
+            );
+            return { status: 0, tail: '' };
+          },
+          log: (m: string) => logs.push(m),
+          now: () => clock++,
+        },
+      }).then(
+        () => {
+          throw new Error('并回失败应该抛出');
+        },
+        (error: Error) => {
+          expect(error.message).toContain('并回失败');
+        },
+      );
+      expect(logs.some((line) => line.includes('补并 '))).toBe(true);
+      expect(readLedger(dir).specs['tests/e2e/a.spec.ts']).toBeUndefined();
+      const { merged } = restoreCopyResult(dir, saved);
+      expect(merged).toEqual(['tests/e2e/a.spec.ts']);
+      expect(readLedger(dir).specs['tests/e2e/a.spec.ts']).toEqual(entry());
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
