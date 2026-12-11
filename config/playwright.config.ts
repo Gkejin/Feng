@@ -68,7 +68,12 @@ export default defineConfig({
   // 当成用户代码转成 CommonJS：同一个 worker 里先有用例从 TS 源码间接导入它（m13-safe-mode 导入基座的
   // start-mode.ts），后面在测试进程里直接导入插件的用例（m19-traffic）就拿到这份转过的，具名导出认不全，
   // 报「does not provide an export named」。单跑永远绿，全量按 worker 分配时才红（2026-11-30 复现并确认）。
-  build: { external: ['**/dist/**'] },
+  // t2227：契约包 dist 是 ESM（首行 export * from './acp.js'）。spec 直接 import
+  // packages/store/src/db.ts 时它被转成 CJS、内部 require 到这份 ESM 会报
+  // 「request for './acp.js' is from a module not been linked」。
+  // 原有 **/dist/** 挡不住经 pnpm 链接的契约包 dist 被转译，这里给整条 packages/contracts
+  // 子树加一条显式豁免；只作用于测试转译链，不改产物、不改运行时。
+  build: { external: ['**/dist/**', '**/packages/contracts/**'] },
   // 台账跑把 JSON 报告的完整路径放进环境变量；写盘交给 reporter，收尾出错也不能让报告缺一份。
   reporter: reporterOf(),
   globalSetup: '../tests/e2e/helpers/e2eGlobalSetup.mjs',
