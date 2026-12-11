@@ -62,7 +62,33 @@ async function pinWorkCopyName(page: Page): Promise<void> {
  * 改成等整栏文字停稳——装完有内容、或有意整组隐藏，都算稳，基线才不抖。
  */
 async function rightPanelReady(page: Page): Promise<void> {
-  await centerSettled(page);
+  // 右栏四组来自延后装载的工作副本 / 用量插件，且「花费」那行是用量汇总回来才画：
+  // 等任一组固定文案出现都会漏（空状态整组不画、用量可能一直不回），改成等整栏各组
+  // 的标题+字数连续 2 秒不再变，装完、不装、空状态、有没有花费都落在同一个稳点上。
+  const snapshot = async (): Promise<string> =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('section.side-group')]
+        .map(
+          (group) =>
+            `${group.getAttribute('aria-label') ?? ''}:${(group.textContent ?? '').length}`,
+        )
+        .join('|'),
+    );
+  let last = await snapshot();
+  let stableSince = Date.now();
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    await page.waitForTimeout(300);
+    const current = await snapshot();
+    if (current !== last) {
+      last = current;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= 2_000) {
+      await centerSettled(page);
+      return;
+    }
+  }
+  throw new Error('右栏各组 60 秒内没稳下来');
 }
 
 async function groups(page: Page, payload: Record<string, unknown>): Promise<void> {
