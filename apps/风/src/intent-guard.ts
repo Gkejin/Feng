@@ -17,20 +17,31 @@ export const INTENT_ONLY_NUDGE_LIMIT = 2;
 
 /** 下一步打算的开头词：命中这些开头才可能算「只谈打算」。 */
 const PLAN_OPENERS =
-  /^\s*(?:我先|让我|接下来|下一步|我准备|我打算|待我先|稍后我|然后我|接着我|下面我|之后我|第一步|先读|接着读|继续读|还没读|还需要)/;
+  /^\s*(?:我先|让我|接下来|下一步|我准备|我打算|待我先|稍后我|然后我|接着我|下面我|之后我|第一步|先看看|先读|接着读|继续读|还没读|还需要)/;
 
 /** 交代了结果的关键词：正文出现这些就认为已经交了结果，不算「只谈打算」。 */
 const RESULT_MARKERS =
   /(?:完成|结果|报告|总结|退出码|通过|成功|已经|改好|写好|搞定|修复|提交|如下|结论|实现)/;
 
 /**
- * 等指挥定夺的停下词：正文写到这些，说明成员是照卡停下、在等指挥拍板（要改的文件在写范围外、
- * 碰上卡里写明的停下条件、要指挥或主会话定），不是「没做完只说打算」，不该催。
- * 12-11 t2129 现场：成员回「状态：没做完：……落在写范围外的两份单测里，没改、没提交」，
+ * 明确交给指挥或主会话拍板的停下词：只认「停下交回 / 请（要）指挥定 / 请（要）主会话定 /
+ * 等确认后再」这类写法；「要不要改」「等确认」单独出现只说打算，不算停下。
+ * 12-11 t2129 现场：成员回「状态：没做完：……落在写范围外的两份单测里，没改、没提交，停下交回」，
  * 被判成只说打算催了一句「直接动手」，成员把这句当成同意，去改了写范围外的文件并提交。
  */
-const NEEDS_DECISION_MARKERS =
-  /(?:写范围外|超出写范围|不在写范围|停下交回|要指挥定|要主会话定|等确认|要不要改)/;
+const DECISION_REQUEST_MARKERS = /(?:停下交回|要指挥定|请指挥定|要主会话定|请主会话定|等确认后再)/;
+
+/** 写范围词要配上停下或没动的语境才算等定夺。 */
+const OUT_OF_SCOPE_MARKERS = /(?:写范围外|超出写范围|不在写范围)/;
+const SCOPE_STOP_MARKERS = /(?:没改|没动|未改|停下|交回|请示|定夺)/;
+
+/** 正文是不是明确在等指挥定夺，而不是只说打算。 */
+function needsDecision(body: string): boolean {
+  return (
+    DECISION_REQUEST_MARKERS.test(body) ||
+    (OUT_OF_SCOPE_MARKERS.test(body) && SCOPE_STOP_MARKERS.test(body))
+  );
+}
 
 /**
  * 一条正文是不是「只说了下一步打算、没交代结果」：
@@ -41,7 +52,7 @@ export function isIntentOnlyReply(body: string): boolean {
   const trimmed = body.trim();
   if (trimmed.length === 0) return false;
   if (!PLAN_OPENERS.test(trimmed)) return false;
-  if (NEEDS_DECISION_MARKERS.test(trimmed)) return false;
+  if (needsDecision(trimmed)) return false;
   return !RESULT_MARKERS.test(trimmed);
 }
 
@@ -70,5 +81,5 @@ export function isUnfinishedReport(body: string): boolean {
   if (!UNFINISHED_HEAD.test(trimmed)) return false;
   if (!CONTINUATION_MARKERS.test(trimmed)) return false;
   if (STALLED_MARKERS.test(trimmed)) return false;
-  return !NEEDS_DECISION_MARKERS.test(trimmed);
+  return !needsDecision(trimmed);
 }

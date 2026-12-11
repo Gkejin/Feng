@@ -34,6 +34,15 @@ describe('isIntentOnlyReply', () => {
     expect(isIntentOnlyReply('第一步只拿到文档，继续读…')).toBe(true);
   });
 
+  it('泛词「要不要改」「写范围外」不带停下语境仍照旧催', () => {
+    // t2144 复审：只说打算、没调工具的回复逃过催促会提前收工，撤掉这三条会变红。
+    expect(isIntentOnlyReply('先看看 foo.ts 要不要改')).toBe(true);
+    expect(isIntentOnlyReply('接下来先查下哪些文件在写范围外再动手')).toBe(true);
+    expect(isUnfinishedReport('状态：没做完：核心代码还没读，下一步继续看 bar.ts 要不要改')).toBe(
+      true,
+    );
+  });
+
   it('等指挥定夺、写到写范围外的不算只说打算', () => {
     // 12-11 t2129：成员按卡停下交回，开头是打算词，但正文在说写范围外要指挥定，不能催。
     expect(isIntentOnlyReply('我先说明：这两份单测在写范围外，要不要改请指挥定。')).toBe(false);
@@ -76,8 +85,8 @@ describe('isUnfinishedReport', () => {
     expect(isIntentOnlyReply(reply)).toBe(false);
   });
 
-  it('正文写到写范围外、停下交回、等确认、要不要改都不催', () => {
-    // 每条都带续做词（还没），只靠新增的等指挥定夺词才不催，撤掉修复这几条会变红。
+  it('正文有明确请示词或写范围外配停下语境都不催', () => {
+    // 每条都带续做词（还没），只靠等指挥定夺的明确写法才不催，撤掉修复这几条会变红。
     expect(isUnfinishedReport('状态：没做完：要改的文件超出写范围，还没动，停下交回。')).toBe(
       false,
     );
@@ -88,6 +97,11 @@ describe('isUnfinishedReport', () => {
     expect(
       isUnfinishedReport('状态：做到一半，碰到卡里写明的停下条件，还没往下走，停下交回。'),
     ).toBe(false);
+  });
+
+  it('「等确认」「要不要改」不带明确请示写法仍照旧催', () => {
+    expect(isUnfinishedReport('状态：没做完：文件还没动，等确认。')).toBe(true);
+    expect(isUnfinishedReport('状态：没做完：这一份要不要改，还没定。')).toBe(true);
   });
 
   it('没写写范围外、只是打算接着做的照旧催', () => {
