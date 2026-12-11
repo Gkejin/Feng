@@ -52,6 +52,38 @@ describe('派活会话起没起来的确认', () => {
     expect(countRunningSessions(runningSessions, 'antigravity')).toBe(0);
   });
 
+  it('中心把这件放回队里（状态排队中、领取记录清空）：旧会话让出名额', () => {
+    // reassign、requeue、会话失败退回以后，中心那件回到 open、claim 清空：
+    // 旧会话已经不在做这件，再占着名额的话成员满额时新活和重派都卡在队里（t2146）。
+    const runningSessions = [runningRow('m9-t2206', 'antigravity')];
+    const directSessions = new Map([['m9-t2206', { taskId: 't2206', memberId: 'antigravity' }]]);
+    const released = releaseFinishedDirectSessions({
+      runningSessions,
+      directSessions,
+      taskStatusOf: () => 'open',
+      claimSessionOf: () => '',
+    });
+    expect(released).toEqual([{ sessionId: 'm9-t2206', memberId: 'antigravity', taskId: 't2206' }]);
+    expect(runningSessions[0]?.status).toBe('closed');
+    expect(directSessions.size).toBe(0);
+    expect(countRunningSessions(runningSessions, 'antigravity')).toBe(0);
+  });
+
+  it('排队中但领取记录还写着这条会话：不算离手，名额照占', () => {
+    // 只看状态不看领取记录会把刚发布、还没标成在做的会话当场放掉：两样一起才算得准。
+    const runningSessions = [runningRow('m9-t2207', 'antigravity')];
+    const directSessions = new Map([['m9-t2207', { taskId: 't2207', memberId: 'antigravity' }]]);
+    const released = releaseFinishedDirectSessions({
+      runningSessions,
+      directSessions,
+      taskStatusOf: () => 'open',
+      claimSessionOf: () => 'm9-t2207',
+    });
+    expect(released).toEqual([]);
+    expect(directSessions.has('m9-t2207')).toBe(true);
+    expect(countRunningSessions(runningSessions, 'antigravity')).toBe(1);
+  });
+
   it('任务中心还记着这件在做，会话不许让位', () => {
     const runningSessions = [runningRow('m9-t2105', 'antigravity')];
     const directSessions = new Map([['m9-t2105', { taskId: 't2105', memberId: 'antigravity' }]]);

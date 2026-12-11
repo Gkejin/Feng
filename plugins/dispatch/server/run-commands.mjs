@@ -545,9 +545,33 @@ export function createRunCommands(shared) {
 
   /** 到点核对的定时器：会话号 → 定时器；确认起来了就清掉，插件重载后旧的到点不再动新状态。 */
   const startConfirms = new Map();
+  /**
+   * 每条会话的核对代际：arm、clear、dispose 都加一，等待结束的回调先核自己那一代还在不在。
+   * 第一段到点后还有第二段（waitSessionStartConfirm 最长再等 60 秒），这段里插件热重载、
+   * 同一会话重派都会换一拨核对：旧的那拨到期不能再按现场判，否则会拿旧会话的「没起来」
+   * 去关新会话、把件退回队里（t2146）。
+   */
+  const startConfirmGenerations = new Map();
+  /** 插件卸载过没有：卸载后旧的那拨等待到期一律不动，现场已经归新插件（或没人管）了。 */
+  let disposed = false;
+
+  /** 换一代，回这一代的号：等待结束的回调照着它认自己还是不是最新的一拍。 */
+  function bumpStartConfirmGeneration(sessionId) {
+    const next = (startConfirmGenerations.get(sessionId) ?? 0) + 1;
+    startConfirmGenerations.set(sessionId, next);
+    return next;
+  }
+
+  /** 这一拍还算不算数：插件卸载了，或者这一代已经被后来的 arm/clear/dispose 顶掉，就不算。 */
+  function startConfirmStillCurrent(sessionId, generation) {
+    if (disposed) return false;
+    return (startConfirmGenerations.get(sessionId) ?? 0) === generation;
+  }
 
   /** 撤掉一条会话的到点核对定时器：重派、补派再 arm 前先撤，旧的那拍不许拿新现场判。 */
   function clearStartConfirm(sessionId) {
+    // 先换一代：第二段还在等的那个回调醒来就知道自己作废了。
+    bumpStartConfirmGeneration(sessionId);
     const pending = startConfirms.get(sessionId);
     if (pending === undefined) return;
     globalThis.clearTimeout(pending);
@@ -556,8 +580,13 @@ export function createRunCommands(shared) {
 
   /** 插件卸载：到点核对的定时器全部撤掉，卸载后再到点会拿新插件（或空）的状态判，误报没起来。 */
   function dispose() {
+    disposed = true;
     for (const timer of startConfirms.values()) globalThis.clearTimeout(timer);
     startConfirms.clear();
+    // 第二段还在等的那些也一并作废：卸载后它们到期不能再关会话、退件。
+    for (const sessionId of [...startConfirmGenerations.keys()]) {
+      bumpStartConfirmGeneration(sessionId);
+    }
   }
 
   /**
@@ -573,6 +602,7 @@ export function createRunCommands(shared) {
   function armStartConfirm({ taskId, sessionId, memberId }) {
     // 同一会话再 arm（重派、补派）先把旧的撤掉：旧的那拍到点会拿新派活的现场判，误报没起来。
     clearStartConfirm(sessionId);
+    const generation = bumpStartConfirmGeneration(sessionId);
     const firstCheckMs =
       typeof shared.durationFromResources === 'function'
         ? shared.durationFromResources('dispatchStartConfirmMs', 60_000)
@@ -582,6 +612,7 @@ export function createRunCommands(shared) {
     const armedAt = Date.now();
     const check = () => {
       startConfirms.delete(sessionId);
+      if (!startConfirmStillCurrent(sessionId, generation)) return;
       if (!directSessions.has(sessionId)) return;
       const waitedMs = Math.max(0, Date.now() - armedAt);
       void waitSessionStartConfirm({
@@ -591,6 +622,9 @@ export function createRunCommands(shared) {
         probe: () => sessionStartProbe(sessionId, taskId, armedAt),
       })
         .then((confirmed) => {
+          // 第二段等完了先核一遍：这期间插件卸载了、或者重派换了代，这一拍的结论不算，
+          // 不然旧的那拍会把新会话关掉、把件退回队里。
+          if (!startConfirmStillCurrent(sessionId, generation)) return;
           if (!directSessions.has(sessionId)) return;
           if (confirmed.ok) {
             logLine('info', `派活会话已建起并收到首条：${sessionId}（${memberId}）`);
@@ -674,17 +708,35 @@ export function createRunCommands(shared) {
         rows = null;
       }
     }
-    if (!Array.isArray(rows)) return [];
+    // 空视图不可信：中心刚启动读档失败时 lightView() 回 []，派活时中心暂时不可用那几件也不在里面，
+    // 照它判会把正在干的会话全关掉。视图空着就这一拍不动，等下一帧。
+    if (!Array.isArray(rows) || rows.length === 0) return [];
     const rowById = new Map(
       rows.filter((row) => isRecord(row)).map((row) => [str(row['id']), row]),
     );
+    // 哪些件确实挂进了任务中心（有镜像行）、中心又真把它标成了在做：只有这些件的状态才算数。
+    const attachedTaskIds = new Set();
+    const claimedTaskIds = new Set();
+    for (const mirror of shared.centerMirror.values()) {
+      if (!isRecord(mirror)) continue;
+      const mirrorTaskId = str(mirror['taskId']);
+      if (mirrorTaskId === '') continue;
+      attachedTaskIds.add(mirrorTaskId);
+      if (mirror['doing'] === true) claimedTaskIds.add(mirrorTaskId);
+    }
     return releaseFinishedDirectSessions({
       runningSessions: shared.state.runningSessions,
       directSessions,
       taskStatusOf: (taskId) => {
         const row = rowById.get(taskId);
-        // 中心里已经没有这件（删掉了）：会话也不必再占着名额。
-        return row === undefined ? 'submitted' : str(row['status']);
+        // 中心里查不到这件：确实挂进过中心的（被删掉了）才算离手，没挂进去的本来就不在里面，
+        // 查不到不代表离手，照样占着名额干着。
+        if (row === undefined) return attachedTaskIds.has(taskId) ? 'submitted' : '';
+        const status = str(row['status']);
+        // 这件回到队里、又没人领着：只有中心真把它标成在做过的会话才算离手。
+        // 标成在做没成的（中心刚起来、领不下来）中心里还是排队中，这条会话照旧干活。
+        if (status === 'open' && !claimedTaskIds.has(taskId)) return '';
+        return status;
       },
       // 中心记的领取会话号：换人、另起了会话，这条旧会话就该让位。
       claimSessionOf: (taskId) => str(rowById.get(taskId)?.['claim']?.['sessionId']),

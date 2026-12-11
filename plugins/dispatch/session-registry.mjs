@@ -188,7 +188,11 @@ export function closeOrphanRunningSessions(options = {}) {
   return closed;
 }
 
-/** 任务中心这些状态代表这件已经交回、作废或放回队里：直接派活起的会话不必再占成员名额。 */
+/**
+ * 任务中心这些状态代表这件已经交回、作废或卡住：直接派活起的会话不必再占成员名额。
+ * 「放回队里」不在这个集合里：中心放回以后状态是 open、领取记录清空，
+ * 要连领取记录一起看才算得准（见 releaseFinishedDirectSessions）。
+ */
 const RELEASED_TASK_STATUSES = new Set([
   'accepted',
   'completed',
@@ -203,7 +207,7 @@ const RELEASED_TASK_STATUSES = new Set([
   'stuck',
 ]);
 
-/** 这件在任务中心是不是已经离手（交回、通过、作废、卡住、放回队里）。 */
+/** 这件在任务中心是不是已经离手（交回、通过、作废、卡住）。放回队里另按状态加领取记录判。 */
 export function isReleasedTaskStatus(status) {
   return RELEASED_TASK_STATUSES.has(str(status).toLowerCase());
 }
@@ -230,11 +234,16 @@ export function releaseFinishedDirectSessions(options = {}) {
     if (str(sessionId) === '' || !isRecord(entry)) continue;
     const taskId = str(entry['taskId']);
     if (taskId === '') continue;
-    // 这件已经离手（交回待验收、通过、作废、卡住、放回队里），或者领着它的已经不是这条会话：
+    // 这件已经离手（交回待验收、通过、作废、卡住），或者领着它的已经不是这条会话：
     // 两种都算离手，会话让出成员名额。
+    const status = str(taskStatusOf(taskId)).toLowerCase();
     const claimSessionId = str(claimSessionOf(taskId));
+    // 放回队里（reassign、requeue、会话起不来退回）：中心状态回到排队中、领取记录清空，
+    // 这条旧会话已经不在做这件，再占着名额的话成员满额时新活和重派都卡在队里（t2146）。
+    const putBackToQueue = status === 'open' && claimSessionId === '';
     const leftTask =
-      isReleasedTaskStatus(taskStatusOf(taskId)) ||
+      isReleasedTaskStatus(status) ||
+      putBackToQueue ||
       (claimSessionId !== '' && claimSessionId !== sessionId);
     if (!leftTask) continue;
     const memberId = str(entry['memberId'], 'fake-member');
