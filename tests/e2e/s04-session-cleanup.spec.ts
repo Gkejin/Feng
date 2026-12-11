@@ -31,7 +31,7 @@ interface Fixture {
   readonly fengDir: string;
   readonly home: string;
   readonly trash: string;
-  /** 三条风的对话：前两条 8 天前，第三条 3 小时前（清理时按规则留下）。 */
+  /** 三条风的对话：前两条 8 天前，第三条 5 分钟内（15 分钟规格按规则留下）。 */
   readonly names: readonly string[];
   readonly chatName: string;
   readonly chatFile: string;
@@ -46,7 +46,8 @@ interface Fixture {
 function makeFixture(): Fixture {
   const stamp = String(Date.now());
   const root = mkdtempSync(join(tmpdir(), 's04-cleanup-'));
-  const fengDir = join(root, 'feng');
+  // 风会话目录：脚本扫这里（PAI_CLEAN_FENG），风成员也删这里（FENG_HOME/sessions），两边对上。
+  const fengDir = join(root, 'sessions');
   const home = join(root, 'home');
   const marvisUser = join(root, 'marvis-user');
   const ledger = join(root, 'ledger');
@@ -63,12 +64,12 @@ function makeFixture(): Fixture {
   ];
   // 群里跟风聊天留下的会话没登记，不进清理集合；也改到 8 天前，验它不会被清掉
   const chatName = 's04-feng-chat-' + stamp + '.jsonl';
-  // 清理脚本只删 7 天以前的对话：前两条改到 8 天前，第三条留在 3 小时前，验「留下」写原因
+  // 现行规格：15 分钟内动过的留着、没有时间证据的留着；前两条改到 8 天前照删，第三条 5 分钟内验「留下」写原因
   for (const [index, name] of names.entries()) {
     const file = join(fengDir, name);
     writeFileSync(file, JSON.stringify({ at: '2026-01-01 00:00' }) + '\n');
-    const hours = index < 2 ? 8 * 24 : 3;
-    const old = new Date(Date.now() - hours * 60 * 60 * 1000);
+    const ageMs = index < 2 ? 8 * 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
+    const old = new Date(Date.now() - ageMs);
     utimesSync(file, old, old);
   }
   const chatFile = join(fengDir, chatName);
@@ -93,7 +94,8 @@ function makeFixture(): Fixture {
   writeFileSync(
     marvisScript,
     `if (process.argv.includes('--list-convs')) {
-  process.stdout.write(JSON.stringify({ ok: true, convs: [{ id: '${marvisName}', status: 'completed' }] }));
+  // 带上时间证据（1 小时前），否则按现行规格「拿不到时间的留着」不会被清掉
+  process.stdout.write(JSON.stringify({ ok: true, convs: [{ id: '${marvisName}', status: 'completed', time: Date.now() - 60 * 60 * 1000 }] }));
 } else if (process.argv.includes('--delete')) {
   process.stdout.write('{}');
 }
@@ -112,6 +114,7 @@ function makeFixture(): Fixture {
     env: {
       PAI_CLEAN_HOME: home,
       PAI_CLEAN_FENG: fengDir,
+      FENG_HOME: root,
       PAI_CLEAN_REGISTRY: registry,
       PAI_CLEAN_MARVIS: marvisScript,
       PAI_CLEAN_MARVIS_USER: marvisUser,
@@ -121,6 +124,8 @@ function makeFixture(): Fixture {
       PAI_CLEAN_TEMP: temp,
       PAI_CLEAN_SCRIPT: CLEAN_SCRIPT,
       PAI_CLEAN_TRASH: trash,
+      // 基座和插件宿主送回收站时移进这个测试目录（重名加 .1 .2），不进用户真的回收站。
+      FENG_TEST_TRASH_DIR: trash,
     },
   };
 }
@@ -217,7 +222,7 @@ test('S04：清理帮手对话按程序汇总，按条挑里单选和批量都�
     await expect(page.getByTestId('s04-count')).toHaveText('共 3 条');
     await expect(section.getByText(claudeName)).toHaveCount(0);
 
-    // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，3 小时前的那条留着，按原因数条数；Claude 的原文件还在。
+    // 批量：全选剩下三条；8 天前的风对话和 Marvis 对话清掉，5 分钟内那条留着，按原因数条数；Claude 的原文件还在。
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的');
     await page.getByTestId('s04-select-all').click();
     await expect(page.getByTestId('s04-clean-selected')).toHaveText('清理选中的 3 条');
@@ -264,7 +269,7 @@ test('S04：点「全部删除（N 条）」一次删干净全部成员的，留
     await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
     expect(existsSync(join(fengDir, names[0]!))).toBe(false);
     expect(existsSync(join(fengDir, names[1]!))).toBe(false);
-    // 3 小时前那条按规则留下，按原因数条数
+    // 5 分钟内那条按规则留下，按原因数条数
     await expect(page.getByTestId('s04-kept')).toHaveText(/^留下 1 条：.+ 1 条$/);
     expect(existsSync(join(fengDir, names[2]!))).toBe(true);
     // 汇总跟着刷新：Marvis 那行没了，风只剩一条
@@ -294,8 +299,13 @@ test('S04：点某一家那行的「全部删除」只删这一家的，别家�
     );
     await expect.poll(() => trashHas(trash, names[0]!)).toBe(true);
     await expect.poll(() => trashHas(trash, names[1]!)).toBe(true);
+    expect(existsSync(join(fengDir, names[0]!))).toBe(false);
+    expect(existsSync(join(fengDir, names[1]!))).toBe(false);
     expect(existsSync(join(fengDir, names[2]!))).toBe(true);
-    await expect(page.getByTestId('s04-kept')).toHaveText(/^留下 1 条：.+ 1 条$/);
+    // 按一家删只发这一家「可清理」的那几条（和「清理选中的」一个做法）：5 分钟内那条本来就不在里面，
+    // 不出「留下」那行；它照旧列在风那行里。
+    await expect(page.getByTestId('s04-kept')).toHaveCount(0);
+    await expect(summaryRow(page, '风')).toContainText(/1 条/);
     await expect(summaryRow(page, 'marvis')).toContainText(/1 条/);
     await expect(
       summaryRow(page, 'marvis').getByRole('button', { name: '删除Marvis的全部帮手对话' }),
