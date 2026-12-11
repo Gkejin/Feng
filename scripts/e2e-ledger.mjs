@@ -50,6 +50,9 @@ const LEDGER_FILE = `${LEDGER_DIR}/账本.json`;
 const FEATURE_FILE = `${LEDGER_DIR}/功能清单.json`;
 const SUMMARY_FILE = `${LEDGER_DIR}/测试状态.md`;
 const LOCK_FILE = '.cache/测过账本.lock';
+// 副本跑独占锁：真正的锁放副本自己的 .cache；副本还没建时用主仓 .cache 里的小锁挡住「两边同时建同一座工作树」。
+const COPY_LOCK_FILE = '.cache/副本跑.lock';
+const COPY_BOOTSTRAP_LOCK = '.cache/副本跑-建副本.lock';
 const PENDING_FILE = '.cache/测过账本-待补记.json';
 const ALL = '全部';
 const RETRY_TIMES = 3;
@@ -534,6 +537,72 @@ function withLock(root, fn) {
   }
 }
 
+class CopyBusyError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'CopyBusyError';
+  }
+}
+
+function lockHolder(path) {
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8'));
+    return value && typeof value === 'object' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function pidRunning(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // 没权限给信号说明进程还在；找不到进程才算死锁。
+    return error?.code === 'EPERM';
+  }
+}
+
+function copyBusyMessage(holder) {
+  const raw = typeof holder.startedAt === 'string' ? holder.startedAt : '';
+  const date = raw ? new Date(raw) : null;
+  const started =
+    date && !Number.isNaN(date.getTime())
+      ? date.toLocaleString('zh-CN', { hour12: false })
+      : raw || '时间不详';
+  const specs =
+    typeof holder.specsText === 'string' && holder.specsText !== '' ? holder.specsText : '全部待测';
+  return `副本正被 pid ${holder.pid ?? '?'} 用着（${started}，跑的哪几套：${specs}），等它跑完再来`;
+}
+
+/** 原子建锁：写 pid、开始时间、要跑哪几套；持锁进程死了就接管，活着就明确报 busy。 */
+function acquireCopyLock(path, info) {
+  mkdirSync(dirname(path), { recursive: true });
+  for (;;) {
+    try {
+      const fd = openSync(path, 'wx');
+      try {
+        writeFileSync(fd, JSON.stringify(info, null, 2) + '\n');
+      } finally {
+        closeSync(fd);
+      }
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        rmSync(path, { force: true });
+      };
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      const holder = lockHolder(path);
+      if (holder && pidRunning(holder.pid)) throw new CopyBusyError(copyBusyMessage(holder));
+      // 死锁（写一半、进程已不在）接管；删掉后重来，别的进程抢先写了就会被下一轮看成活锁。
+      rmSync(path, { force: true });
+    }
+  }
+}
+
 /** 把一次跑的结果并进账本（别的分片同时在记也不会互相盖掉）。 */
 export function record(root, results) {
   withLock(root, () => {
@@ -869,141 +938,165 @@ export async function runCopy({
   const started = deps.now?.() ?? Date.now();
   const target = dir ?? e2eDirOf(root);
   const log = deps.log ?? (() => {});
-  const prepared = await ensureBuildDir({
-    root,
-    commit,
-    dir: target,
-    deps: {
-      git: deps.git,
-      install: deps.install,
-      log,
-      now: deps.now,
-      // 副本里记账只写 docs/测试状态/ 下几份：先把内容备份出来、用 git 还原这一处，再写回去。
-      restore: (target) => {
-        const dir = join(target, LEDGER_DIR);
-        if (!existsSync(dir)) return;
-        const backupDir = join(target, '.cache', '副本跑账本备份');
-        mkdirSync(backupDir, { recursive: true });
-        for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
-          const file = join(dir, name);
-          if (existsSync(file)) copyFileSync(file, join(backupDir, name));
-          else rmSync(join(backupDir, name), { force: true });
-        }
-        deps.git(['checkout', '--', LEDGER_DIR], target);
-      },
-      restoreAfter: (target) => {
-        const backupDir = join(target, '.cache', '副本跑账本备份');
-        const dir = join(target, LEDGER_DIR);
-        if (!existsSync(backupDir)) return;
-        mkdirSync(dir, { recursive: true });
-        for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
-          const backup = join(backupDir, name);
-          if (existsSync(backup)) copyFileSync(backup, join(dir, name));
-        }
-        rmSync(backupDir, { recursive: true, force: true });
-      },
-    },
-  });
-  const head = prepared.commit;
-  log(
-    `副本目录 ${target}，提交 ${head.slice(0, 12)}${prepared.created ? '（新建）' : prepared.switched ? '（已切换）' : ''}`,
-  );
-  log('副本编译：npx pnpm run build');
-  try {
-    deps.build(target);
-  } catch (error) {
-    throw new Error(`副本编译失败（提交 ${head.slice(0, 12)}）：${messageOf(error)}`, {
-      cause: error,
-    });
-  }
-  // 指纹和测试声明都取副本里的：测的是主仓 HEAD 已提交的内容，不是别人没提交的半成品。
-  const prints = currentPrints(target);
-  const mainLedger = readLedger(root);
-  const picked = pending(prints, mainLedger, {
-    smokePassed: smokePassed(prints, mainLedger),
-  }).filter((spec) => names.length === 0 || names.some((name) => spec.endsWith(name)));
-  const groups = [];
-  for (let i = 0; i < picked.length; i += size) groups.push(picked.slice(i, i + size));
-  log(`副本待测 ${picked.length} 套，分 ${groups.length} 组（每组至多 ${size} 套）`);
-  const recorded = [];
-  const failed = [];
-  let exitCode = 0;
-  for (const [index, group] of groups.entries()) {
-    const reportPath = join(
-      target,
-      '.cache',
-      `e2e-报告-${process.pid}-${index}-${deps.now?.() ?? Date.now()}.json`,
-    );
-    mkdirSync(join(target, '.cache'), { recursive: true });
-    log(`第 ${index + 1}/${groups.length} 组：${group.join(' ')}`);
-    const ran = runE2eGroup({
-      deps,
-      dir: target,
-      specs: group,
-      reportPath,
-      label: `第 ${index + 1} 组`,
-      log,
-    });
-    const status = ran.status;
-    const byFile = ran.byFile;
-    // 报告和逐条结果都空才算读不到：逐条那条路在收尾报错时也留得住跑完的。
-    const reportMissing = byFile.size === 0;
-    if (reportMissing) {
-      log(
-        `第 ${index + 1} 组读不到测试报告（Playwright 退出码 ${status}），这组照旧留在待测；最后 20 行输出：\n` +
-          lastLines(ran.tail, 20),
-      );
-      exitCode = 1;
-    }
-    clearReports(reportPath);
-    const results = {};
-    const at = new Date().toISOString();
-    for (const spec of group) {
-      const got = byFile.get(spec);
-      if (got === undefined || got.count === 0) continue;
-      results[spec] = {
-        result: got.failed ? '没过' : '过',
-        ownFingerprint: prints.own.get(spec),
-        coreFingerprint: prints.core,
-        at,
-        commit: head.slice(0, 12),
-      };
-    }
-    if (Object.keys(results).length === 0) {
-      // 报告读到了、一个套名都对不上：这是账本套名和 reporter 的口径不一致，别当成「没跑」。
-      const unmatched = [...byFile.keys()].filter((file) => !group.includes(file));
-      log(
-        unmatched.length > 0
-          ? `第 ${index + 1} 组报告里的文件名和这组的套名对不上，例如 ${unmatched.slice(0, 3).join('、')}，这组照旧留在待测`
-          : `第 ${index + 1} 组没有可记的结果，这组照旧留在待测`,
-      );
-      if (status !== 0 || reportMissing) exitCode = 1;
-      continue;
-    }
-    record(target, results);
-    const { merged } = mergeIntoMain(root, readLedger(target), log);
-    recorded.push(...Object.keys(results));
-    const groupFailed = Object.entries(results)
-      .filter(([, entry]) => entry.result !== '过')
-      .map(([spec]) => spec);
-    failed.push(...groupFailed);
-    log(
-      `第 ${index + 1} 组并回 ${merged.length} 条：过 ${Object.keys(results).length - groupFailed.length}，没过 ${groupFailed.length}`,
-    );
-    if (status !== 0 || groupFailed.length > 0) exitCode = 1;
-  }
-  return {
-    dir: target,
-    commit: head,
-    created: prepared.created,
-    switched: prepared.switched,
-    picked,
-    groups: groups.length,
-    recorded,
-    failed,
-    exitCode,
-    elapsedMs: (deps.now?.() ?? Date.now()) - started,
+  const lockInfo = {
+    pid: process.pid,
+    startedAt: new Date(started).toISOString(),
+    specs: [...names],
+    specsText: names.length === 0 ? '全部待测' : names.join('、'),
   };
+  const bootstrapLock = join(root, COPY_BOOTSTRAP_LOCK);
+  const copyLock = join(target, COPY_LOCK_FILE);
+  let releaseBootstrap = null;
+  let releaseCopy = null;
+  try {
+    // 两把锁全程都拿着：bootstrap 锁串行化所有副本跑（连建副本那一下也护住），
+    // 副本锁落在副本 .cache 里，供后来者按 pid 判活、接管死锁。
+    // 锁被占时一句都不碰 git/install/build。
+    releaseBootstrap = acquireCopyLock(bootstrapLock, lockInfo);
+    if (existsSync(join(target, '.git'))) {
+      releaseCopy = acquireCopyLock(copyLock, lockInfo);
+    }
+    const prepared = await ensureBuildDir({
+      root,
+      commit,
+      dir: target,
+      deps: {
+        git: deps.git,
+        install: deps.install,
+        log,
+        now: deps.now,
+        // 副本里记账只写 docs/测试状态/ 下几份：先把内容备份出来、用 git 还原这一处，再写回去。
+        restore: (target) => {
+          const dir = join(target, LEDGER_DIR);
+          if (!existsSync(dir)) return;
+          const backupDir = join(target, '.cache', '副本跑账本备份');
+          mkdirSync(backupDir, { recursive: true });
+          for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+            const file = join(dir, name);
+            if (existsSync(file)) copyFileSync(file, join(backupDir, name));
+            else rmSync(join(backupDir, name), { force: true });
+          }
+          deps.git(['checkout', '--', LEDGER_DIR], target);
+        },
+        restoreAfter: (target) => {
+          const backupDir = join(target, '.cache', '副本跑账本备份');
+          const dir = join(target, LEDGER_DIR);
+          if (!existsSync(backupDir)) return;
+          mkdirSync(dir, { recursive: true });
+          for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+            const backup = join(backupDir, name);
+            if (existsSync(backup)) copyFileSync(backup, join(dir, name));
+          }
+          rmSync(backupDir, { recursive: true, force: true });
+        },
+      },
+    });
+    // 副本是新建的：等它建好、.cache 落定，再补上副本里的锁。
+    if (!releaseCopy) releaseCopy = acquireCopyLock(copyLock, lockInfo);
+    const head = prepared.commit;
+    log(
+      `副本目录 ${target}，提交 ${head.slice(0, 12)}${prepared.created ? '（新建）' : prepared.switched ? '（已切换）' : ''}`,
+    );
+    log('副本编译：npx pnpm run build');
+    try {
+      deps.build(target);
+    } catch (error) {
+      throw new Error(`副本编译失败（提交 ${head.slice(0, 12)}）：${messageOf(error)}`, {
+        cause: error,
+      });
+    }
+    // 指纹和测试声明都取副本里的：测的是主仓 HEAD 已提交的内容，不是别人没提交的半成品。
+    const prints = currentPrints(target);
+    const mainLedger = readLedger(root);
+    const picked = pending(prints, mainLedger, {
+      smokePassed: smokePassed(prints, mainLedger),
+    }).filter((spec) => names.length === 0 || names.some((name) => spec.endsWith(name)));
+    const groups = [];
+    for (let i = 0; i < picked.length; i += size) groups.push(picked.slice(i, i + size));
+    log(`副本待测 ${picked.length} 套，分 ${groups.length} 组（每组至多 ${size} 套）`);
+    const recorded = [];
+    const failed = [];
+    let exitCode = 0;
+    for (const [index, group] of groups.entries()) {
+      const reportPath = join(
+        target,
+        '.cache',
+        `e2e-报告-${process.pid}-${index}-${deps.now?.() ?? Date.now()}.json`,
+      );
+      mkdirSync(join(target, '.cache'), { recursive: true });
+      log(`第 ${index + 1}/${groups.length} 组：${group.join(' ')}`);
+      const ran = runE2eGroup({
+        deps,
+        dir: target,
+        specs: group,
+        reportPath,
+        label: `第 ${index + 1} 组`,
+        log,
+      });
+      const status = ran.status;
+      const byFile = ran.byFile;
+      // 报告和逐条结果都空才算读不到：逐条那条路在收尾报错时也留得住跑完的。
+      const reportMissing = byFile.size === 0;
+      if (reportMissing) {
+        log(
+          `第 ${index + 1} 组读不到测试报告（Playwright 退出码 ${status}），这组照旧留在待测；最后 20 行输出：\n` +
+            lastLines(ran.tail, 20),
+        );
+        exitCode = 1;
+      }
+      clearReports(reportPath);
+      const results = {};
+      const at = new Date().toISOString();
+      for (const spec of group) {
+        const got = byFile.get(spec);
+        if (got === undefined || got.count === 0) continue;
+        results[spec] = {
+          result: got.failed ? '没过' : '过',
+          ownFingerprint: prints.own.get(spec),
+          coreFingerprint: prints.core,
+          at,
+          commit: head.slice(0, 12),
+        };
+      }
+      if (Object.keys(results).length === 0) {
+        // 报告读到了、一个套名都对不上：这是账本套名和 reporter 的口径不一致，别当成「没跑」。
+        const unmatched = [...byFile.keys()].filter((file) => !group.includes(file));
+        log(
+          unmatched.length > 0
+            ? `第 ${index + 1} 组报告里的文件名和这组的套名对不上，例如 ${unmatched.slice(0, 3).join('、')}，这组照旧留在待测`
+            : `第 ${index + 1} 组没有可记的结果，这组照旧留在待测`,
+        );
+        if (status !== 0 || reportMissing) exitCode = 1;
+        continue;
+      }
+      record(target, results);
+      const { merged } = mergeIntoMain(root, readLedger(target), log);
+      recorded.push(...Object.keys(results));
+      const groupFailed = Object.entries(results)
+        .filter(([, entry]) => entry.result !== '过')
+        .map(([spec]) => spec);
+      failed.push(...groupFailed);
+      log(
+        `第 ${index + 1} 组并回 ${merged.length} 条：过 ${Object.keys(results).length - groupFailed.length}，没过 ${groupFailed.length}`,
+      );
+      if (status !== 0 || groupFailed.length > 0) exitCode = 1;
+    }
+    return {
+      dir: target,
+      commit: head,
+      created: prepared.created,
+      switched: prepared.switched,
+      picked,
+      groups: groups.length,
+      recorded,
+      failed,
+      exitCode,
+      elapsedMs: (deps.now?.() ?? Date.now()) - started,
+    };
+  } finally {
+    releaseCopy?.();
+    releaseBootstrap?.();
+  }
 }
 
 export function summaryMarkdown(ledger, prints, options = {}) {
@@ -1399,63 +1492,73 @@ async function main() {
     }
   }
   if (command === '副本跑') {
-    const result = await runCopy({
-      root,
-      names: rest.filter((arg) => !arg.startsWith('--')),
-      deps: {
-        git: (args, cwd) =>
-          execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
-            cwd,
-            encoding: 'utf8',
-            maxBuffer: 64 * 1024 * 1024,
-          }).trim(),
-        install: (target) => {
-          const args = ['install', '--frozen-lockfile', '--prefer-offline'];
-          const cmd = process.platform === 'win32' ? 'npx' : 'pnpm';
-          const argv = process.platform === 'win32' ? ['pnpm', ...args] : args;
-          const outcome = spawnSync(cmd, argv, {
-            cwd: target,
-            stdio: 'inherit',
-            shell: process.platform === 'win32',
-            windowsHide: true,
-          });
-          if (outcome.status !== 0) throw new Error(`副本装依赖失败：${cmd} ${argv.join(' ')}`);
+    let result;
+    try {
+      result = await runCopy({
+        root,
+        names: rest.filter((arg) => !arg.startsWith('--')),
+        deps: {
+          git: (args, cwd) =>
+            execFileSync('git', ['-c', 'core.quotepath=false', ...args], {
+              cwd,
+              encoding: 'utf8',
+              maxBuffer: 64 * 1024 * 1024,
+            }).trim(),
+          install: (target) => {
+            const args = ['install', '--frozen-lockfile', '--prefer-offline'];
+            const cmd = process.platform === 'win32' ? 'npx' : 'pnpm';
+            const argv = process.platform === 'win32' ? ['pnpm', ...args] : args;
+            const outcome = spawnSync(cmd, argv, {
+              cwd: target,
+              stdio: 'inherit',
+              shell: process.platform === 'win32',
+              windowsHide: true,
+            });
+            if (outcome.status !== 0) throw new Error(`副本装依赖失败：${cmd} ${argv.join(' ')}`);
+          },
+          build: (target) => {
+            const outcome = spawnSync('npx', ['pnpm', 'run', 'build'], {
+              cwd: target,
+              stdio: 'inherit',
+              shell: process.platform === 'win32',
+              windowsHide: true,
+            });
+            if (outcome.status !== 0) throw new Error('副本编译失败：npx pnpm run build');
+          },
+          env: process.env,
+          runTests: ({ dir: target, specs, reportPath, workers }) => {
+            // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
+            // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
+            // reporter 全在配置里（line + json + 逐条），命令行不传 --reporter：传了会整片替掉配置里的数组。
+            // 工作进程崩过就单 worker 重跑，和主仓「跑」同一条兜底路。
+            const env = {
+              ...process.env,
+              ...jsonReportEnv(reportPath),
+              ...ledgerReporterEnv(reportPath),
+              ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
+            };
+            const outcome = spawnSync(playwrightArgs(specs).join(' '), {
+              cwd: target,
+              stdio: ['ignore', 'pipe', 'pipe'],
+              shell: process.platform === 'win32',
+              windowsHide: true,
+              env,
+            });
+            const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
+            process.stdout.write(tail);
+            return { status: outcome.status ?? 1, tail };
+          },
+          log: console.log,
         },
-        build: (target) => {
-          const outcome = spawnSync('npx', ['pnpm', 'run', 'build'], {
-            cwd: target,
-            stdio: 'inherit',
-            shell: process.platform === 'win32',
-            windowsHide: true,
-          });
-          if (outcome.status !== 0) throw new Error('副本编译失败：npx pnpm run build');
-        },
-        env: process.env,
-        runTests: ({ dir: target, specs, reportPath, workers }) => {
-          // 测试文件名只有字母、数字、横线和点，拼成一条命令交给 shell 不用另做转义。
-          // JSON 报告的绝对路径要给 OUTPUT_FILE，塞进 OUTPUT_NAME 副本里落不到指定位置。
-          // reporter 全在配置里（line + json + 逐条），命令行不传 --reporter：传了会整片替掉配置里的数组。
-          // 工作进程崩过就单 worker 重跑，和主仓「跑」同一条兜底路。
-          const env = {
-            ...process.env,
-            ...jsonReportEnv(reportPath),
-            ...ledgerReporterEnv(reportPath),
-            ...(workers === '' ? {} : { FENG_E2E_WORKERS: workers }),
-          };
-          const outcome = spawnSync(playwrightArgs(specs).join(' '), {
-            cwd: target,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            shell: process.platform === 'win32',
-            windowsHide: true,
-            env,
-          });
-          const tail = String(outcome.stdout ?? '') + String(outcome.stderr ?? '');
-          process.stdout.write(tail);
-          return { status: outcome.status ?? 1, tail };
-        },
-        log: console.log,
-      },
-    });
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'CopyBusyError') {
+        console.error(error.message);
+        process.exitCode = 1;
+        return;
+      }
+      throw error;
+    }
     console.log(
       `副本跑完：提交 ${result.commit.slice(0, 12)}，副本 ${result.dir}，${result.recorded.length} 套记进账本，没过 ${result.failed.length} 套，用时 ${result.elapsedMs} 毫秒`,
     );
