@@ -58,6 +58,28 @@ describe('任务中心：测过账本两份不算写范围撞车', () => {
   });
 });
 
+describe('任务中心：写范围里的源文件盖住同名类型声明', () => {
+  it('写了 driver.mjs 时改 driver.d.mts 不算出范围', () => {
+    expect(
+      outOfScope({ writeScope: ['plugins/acp-driver/driver.mjs'] }, [
+        'plugins/acp-driver/driver.d.mts',
+      ]),
+    ).toEqual([]);
+  });
+  it('改别的类型声明照旧出范围', () => {
+    expect(
+      outOfScope({ writeScope: ['plugins/acp-driver/driver.mjs'] }, [
+        'plugins/acp-driver/other.d.mts',
+      ]),
+    ).toEqual(['plugins/acp-driver/other.d.mts']);
+  });
+  it('写的是目录时不额外放行同目录声明以外的文件', () => {
+    expect(
+      outOfScope({ writeScope: ['plugins/acp-driver'] }, ['plugins/acp-driver/driver.d.mts']),
+    ).toEqual([]);
+  });
+});
+
 describe('派活报撞车文件：测过账本两份跳过', () => {
   it('撞在账本上、另有一条真文件：报真文件', () => {
     expect(clashPathOf([LEDGER, 'src/a.ts'], [STATUS, 'src/a.ts'])).toBe('src/a.ts');

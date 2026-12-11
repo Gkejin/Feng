@@ -55,9 +55,17 @@ export function scopesOverlap(a, b) {
   return left.some((x) => right.some((y) => !onlyLedgers(x, y) && (within(x, y) || within(y, x))));
 }
 
+/** 写范围里的 x.mjs 也盖住同目录同名的 x.d.mts/x.d.ts：派满风交回核对就是这么放行的。 */
+function declaredTypesOf(entry) {
+  const match = /^(.+)(\.mjs|\.js|\.cjs|\.ts|\.tsx|\.jsx)$/u.exec(entry);
+  return match === null ? [] : [match[1] + '.d.mts', match[1] + '.d.ts'];
+}
+
 /** 改了的文件里，哪些不在写范围内。 */
 export function outOfScope(task, changedFiles) {
-  const scope = (task.writeScope ?? []).map(normalizeScopePath);
+  const scope = (task.writeScope ?? [])
+    .map(normalizeScopePath)
+    .flatMap((entry) => [entry, ...declaredTypesOf(entry)]);
   return changedFiles.filter(
     (file) => !scope.some((entry) => within(normalizeScopePath(file), entry)),
   );

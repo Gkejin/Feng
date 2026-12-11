@@ -41,6 +41,11 @@ interface ResultLike {
   task?: { id: string; status: string };
   commitCheck?: Promise<ResultLike[]>;
 }
+interface ActionLike {
+  act(name: string, actor: unknown, input: unknown): ResultLike;
+  card(taskId: string): string;
+  sweep(): { commitCheck: Promise<ResultLike[]> };
+}
 interface TaskView {
   id: string;
   status: string;
@@ -150,6 +155,12 @@ git(root, 'add', '.');
 git(root, 'commit', '-q', '-m', '补文档');
 /** 改到写范围以外的提交。 */
 const outsideHash = git(root, 'rev-parse', 'HEAD');
+mkdirSync(join(root, 'plugins', 'acp-driver'), { recursive: true });
+writeFileSync(join(root, 'plugins', 'acp-driver', 'driver.d.mts'), 'export type D = 1;\n');
+git(root, 'add', '.');
+git(root, 'commit', '-q', '-m', '补类型声明');
+/** 改的是写范围里 driver.mjs 的同名类型声明。 */
+const declHash = git(root, 'rev-parse', 'HEAD');
 
 function leaf(extra: Record<string, unknown> = {}) {
   return {
@@ -194,15 +205,73 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
     expect(taskOf(service, id).commitCheck).toMatchObject({ pending: true, hashes: ['a3f9c21'] });
     // 等异步核完。
     const [rejected] = await submitted.commitCheck!;
-    expect(rejected?.ok).toBe(false);
-    expect(rejected?.returned).toBe(true);
-    expect(rejected?.error).toContain('提交号 a3f9c21 在仓库里不存在');
-    expect(rejected?.error).toContain('贴 git log -1 原文重交');
-    expect(taskOf(service, id).status).toBe('claimed');
+    expect(rejected?.ok).toBe(true);
+    expect(rejected?.returned).not.toBe(true);
+    expect(taskOf(service, id).status).toBe('submitted');
     expect(taskOf(service, id).commitCheck?.pending).not.toBe(true);
+    expect(taskOf(service, id).submission?.check).toMatchObject({ verified: false });
+    expect(taskOf(service, id).submission?.check?.reason).toContain(
+      '提交号 a3f9c21 在仓库里不存在',
+    );
+    expect(taskOf(service, id).submission?.check?.reason).toContain('贴 git log -1 原文重交');
   });
 
-  it('正文里写的提交号一样核：交回摘要贴的假号核完退回', async () => {
+  it('核对没过仍留待验收：机器不自动通过，task_accept 能过、task_reject 照常退回', async () => {
+    const service = newService() as unknown as ServiceLike & ActionLike;
+    const id = claimed(service);
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'a3f9c21',
+    });
+    await submitted.commitCheck!;
+    const task = taskOf(service, id);
+    expect(task.status).toBe('submitted');
+    expect(task.submission?.check?.reason).toContain('提交号 a3f9c21 在仓库里不存在');
+    expect(machineEligible(task, task.submission, task.submission?.check).ok).toBe(false);
+    const swept = service.sweep();
+    await swept.commitCheck;
+    expect(taskOf(service, id).status).toBe('submitted');
+    const accepted = service.act('accept', scheduler, {
+      taskId: id,
+      note: '核对没过，人工看过没问题',
+    });
+    expect(accepted.ok).toBe(true);
+    expect(taskOf(service, id).status).toBe('accepted');
+
+    const second = newService() as unknown as ServiceLike & ActionLike;
+    const rejectedId = claimed(second);
+    const bad = second.submit(dispatcher, {
+      taskId: rejectedId,
+      changedFiles: ['src/login/a.ts'],
+      commit: 'a3f9c21',
+    });
+    await bad.commitCheck!;
+    const rejected = second.act('reject', scheduler, {
+      taskId: rejectedId,
+      reason: '核对原因照旧退回',
+    });
+    expect(rejected.ok).toBe(true);
+    expect(taskOf(second, rejectedId).status).toBe('claimed');
+  });
+
+  it('写范围里有 driver.mjs 时改同名 driver.d.mts 不算越界（同步交回和异步核对同一套）', async () => {
+    const service = newService() as unknown as ServiceLike & ActionLike;
+    const id = claimed(service, { writeScope: ['plugins/acp-driver/driver.mjs'] });
+    const submitted = service.submit(dispatcher, {
+      taskId: id,
+      changedFiles: ['plugins/acp-driver/driver.d.mts'],
+      commit: declHash,
+    });
+    // 同步写范围判定先放行，不出现 returned_scope。
+    expect(submitted.ok).toBe(true);
+    expect(submitted.returned).not.toBe(true);
+    await submitted.commitCheck!;
+    expect(taskOf(service, id).status).toBe('submitted');
+    expect(taskOf(service, id).submission?.check?.reason).toBe('');
+  });
+
+  it('正文里写的提交号一样核：交回摘要贴的假号核完留在待验收', async () => {
     const service = newService();
     const id = claimed(service);
     const submitted = service.submit(dispatcher, {
@@ -210,9 +279,11 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
       changedFiles: ['src/login/a.ts'],
       summary: '改好了，提交 a3f9c21',
     });
-    const [rejected] = await submitted.commitCheck!;
-    expect(rejected?.error).toContain('提交号 a3f9c21 在仓库里不存在');
-    expect(taskOf(service, id).status).toBe('claimed');
+    await submitted.commitCheck!;
+    expect(taskOf(service, id).submission?.check?.reason).toContain(
+      '提交号 a3f9c21 在仓库里不存在',
+    );
+    expect(taskOf(service, id).status).toBe('submitted');
   });
 
   it('真提交号、改动都在写范围里：核完照收转待验收，提交号与核出的改动文件照存', async () => {
@@ -245,12 +316,15 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
       changedFiles: ['src/login/a.ts'],
       commit: outsideHash,
     });
-    const [rejected] = await submitted.commitCheck!;
-    expect(rejected?.ok).toBe(false);
-    expect(rejected?.returned).toBe(true);
-    expect(rejected?.error).toContain('写范围以外');
-    expect(rejected?.error).toContain(outsideHash + ' 改了 docs/说明.md');
-    expect(taskOf(service, id).status).toBe('claimed');
+    await submitted.commitCheck!;
+    expect(taskOf(service, id).status).toBe('submitted');
+    expect(taskOf(service, id).submission?.check?.reason).toContain('写范围以外');
+    expect(taskOf(service, id).submission?.check?.reason).toContain(
+      outsideHash + ' 改了 docs/说明.md',
+    );
+    expect(taskOf(service, id).submission?.check?.files.map((file) => file.path)).toContain(
+      'docs/说明.md',
+    );
   });
 
   it('要改文件的件写着做完却一个提交号都没有：核完退回让贴原文', async () => {
@@ -261,10 +335,10 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
       changedFiles: ['src/login/a.ts'],
       summary: '做完了，都好了',
     });
-    const [rejected] = await submitted.commitCheck!;
-    expect(rejected?.error).toContain('没写提交号');
-    expect(rejected?.error).toContain('贴 git log -1 原文重交');
-    expect(taskOf(service, id).status).toBe('claimed');
+    await submitted.commitCheck!;
+    expect(taskOf(service, id).status).toBe('submitted');
+    expect(taskOf(service, id).submission?.check?.reason).toContain('没写提交号');
+    expect(taskOf(service, id).submission?.check?.reason).toContain('贴 git log -1 原文重交');
   });
 
   it('只读件没写提交号照收：这类活本来就不改文件', async () => {

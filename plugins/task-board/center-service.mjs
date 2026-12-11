@@ -450,7 +450,7 @@ export function createCenterService({
       );
       // 写盘没成（save 抛错或冲突重试耗尽）：回滚把待核标记留在了原处，再选就是同一件、
       // 再写还是失败——就此停下，绝不无限重选同一任务、绝不撑大结果。
-      // 退回复审（ok:false, returned:true）是核完的正常结果，带事件，照旧收进 results。
+      // 核出问题不再退回：件留 submitted、原因记在 check 上，照旧带事件写盘、收进 results。
       const wrote =
         result.ok !== false ||
         result.returned === true ||

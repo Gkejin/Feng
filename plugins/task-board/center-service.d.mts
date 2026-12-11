@@ -43,6 +43,7 @@ export interface CenterService {
   renew(actor: Actor, input: unknown): ActionResult;
   attachWorktree(actor: Actor, input: unknown): ActionResult;
   submit(actor: Actor, input: unknown): ActionResult;
+  /** 异步核提交号：核出问题留在 submitted、原因挂在 submission.check 上，不再退回原会话。 */
   commitChecked(actor: Actor, input: unknown): ActionResult;
   stuck(actor: Actor, input: unknown): ActionResult;
   /** 失联件按 note 里的提交号验收时先异步核真，返回 Promise，调用方要 await 后再看 ok。 */

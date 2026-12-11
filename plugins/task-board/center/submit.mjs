@@ -314,8 +314,8 @@ export function submit(center, actor, input, now) {
 }
 
 /**
- * 异步核提交号的回调：服务层用基座执行器核完后调这里，决定退回还是放行。
- * 有退回原因就照原来的文案退回原人原会话（和 reject 一样回到在做）；
+ * 异步核提交号的回调：服务层用基座执行器核完后调这里，把结果挂在交回的 check 上。
+ * 核出问题不回到在做：命令行是一次性会话，退回原会话没人接；留在待验收，由验收人照原因定。
  * 核过或核不了都清掉待核标记，核过的结果（含 files）存进交回，machineEligible 按这份判自动通过。
  */
 export function commitChecked(center, actor, input, now) {
@@ -335,30 +335,20 @@ export function commitChecked(center, actor, input, now) {
     files: Array.isArray(raw.files) ? raw.files : [],
   };
   task.commitCheck = null;
-  if (check.reason !== '') {
-    // 照现在的文案退回：回到原人原会话接着改，租约从现在重算（和 reject 同一套）。
-    task.status = STATUS.claimed;
-    task.segmentStartedAt = now;
-    if (task.claim != null) {
-      task.claim.leaseUntil = now + LEASE_MS;
-      markRealActivity(task.claim, now);
-    }
-    task.updatedAt = now;
-    return {
-      ...done(task, [event(task.id, actor, 'returned_commit', check.reason, now)]),
-      ok: false,
-      returned: true,
-      error: check.reason,
-    };
-  }
-  // 核过的照 submit 用 check.files 的做法记改动文件、清掉待核；核不了的清掉待核放行，
-  // 按 submit 已同步核过的写范围放行，机器自动通过照旧跑，留给验收命令判。
+  // 核过、核不了、核出问题都把结果挂在交回上；核出问题留 submitted，验收人看 check.reason 定夺。
   if (task.submission != null) {
     task.submission.check =
-      check.verified === true ? check : { verified: true, reason: '', files: [] };
-    // 清掉交回那轮 sweep 在待核窗口先记的「留给主助手」，核完这轮按抽样重新挑。
-    task.autoAcceptTriedAt = null;
+      check.reason !== ''
+        ? { verified: false, reason: check.reason, files: check.files }
+        : check.verified === true
+          ? check
+          : { verified: true, reason: '', files: [] };
   }
+  // 核完这轮按抽样重新挑；核出问题的件 machineEligible 不放行，留给主会话。
+  task.autoAcceptTriedAt = null;
   task.updatedAt = now;
-  return done(task, []);
+  return done(
+    task,
+    check.reason !== '' ? [event(task.id, actor, 'commit_check_failed', check.reason, now)] : [],
+  );
 }

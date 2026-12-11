@@ -33,7 +33,7 @@ export function runGitWith(exec) {
 /**
  * 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里
  * （12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。
- * 判法与 center/submit.mjs 里的 commitCheck 完全一致，git 改由参数 runGit(dir, args) 异步跑。
+ * 写范围判定和交回时同一套（center/scope.mjs 的 outOfScope），git 改由参数 runGit(dir, args) 异步跑。
  * 返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。
  * 核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。
  */
