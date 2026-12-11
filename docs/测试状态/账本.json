@@ -2,10 +2,10 @@
   "specs": {
     "tests/e2e/data-layout.spec.ts": {
       "result": "过",
-      "ownFingerprint": "7598733cafc3d586",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "f4292759a1e7dbed",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/acp-m5.spec.ts": {
       "result": "过",
@@ -15,11 +15,11 @@
       "commit": "650e1b094c4a"
     },
     "tests/e2e/all-plugins-start.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "01cc8148daf2d51d",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "result": "过",
+      "ownFingerprint": "bedbdd15b9705b55",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/canvas-accept-shots.spec.ts": {
       "result": "过",
@@ -58,24 +58,24 @@
     },
     "tests/e2e/command-failure.spec.ts": {
       "result": "过",
-      "ownFingerprint": "14985661fa6d5d21",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "38780cc01d95044d",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/dark-palette-shot.spec.ts": {
       "result": "过",
-      "ownFingerprint": "f498ee5bb6f1ef44",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:19:25.202Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "8fae22664beab3d3",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/design-shot.spec.ts": {
       "result": "过",
-      "ownFingerprint": "fbd7d60888b39b70",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:19:25.202Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "38edf9fec299abb3",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/feng-executor-packaged.spec.ts": {
       "result": "过",
@@ -85,11 +85,11 @@
       "commit": "fcfa82e67f3f"
     },
     "tests/e2e/feng-magpie-gemini.spec.ts": {
-      "result": "过",
-      "ownFingerprint": "e8c7437d14be0b16",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "result": "没过",
+      "ownFingerprint": "4279b88389e94193",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/first-run-memory-choice.spec.ts": {
       "result": "过",
@@ -100,10 +100,10 @@
     },
     "tests/e2e/first-run-own-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "9914b1f121b2bcd8",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:19:25.202Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "eeadcaba18cd017a",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
@@ -128,17 +128,17 @@
     },
     "tests/e2e/layout.spec.ts": {
       "result": "过",
-      "ownFingerprint": "259220a870dbb6ec",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "6875f26f8988a579",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/loopback-listen.spec.ts": {
       "result": "过",
-      "ownFingerprint": "c1fd5a1bfb366c00",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "13cfb7461a605414",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m10-worktrees.spec.ts": {
       "result": "过",
@@ -156,17 +156,17 @@
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
-      "ownFingerprint": "f99d9221317d83c0",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "13fcf6ed9e78eb4b",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m13-audit-export.spec.ts": {
       "result": "过",
-      "ownFingerprint": "9eda74dd4cf86da3",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "e5643e4fc9234583",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m13-health.spec.ts": {
       "result": "过",
@@ -184,17 +184,17 @@
     },
     "tests/e2e/m16-sessions.spec.ts": {
       "result": "过",
-      "ownFingerprint": "301c793ab60fad05",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "dffff0eee33e9bd0",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m18-orchestration.spec.ts": {
       "result": "过",
-      "ownFingerprint": "2074c856244e99a1",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "8835b329567f16d8",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m19-citations.spec.ts": {
       "result": "过",
@@ -204,18 +204,18 @@
       "commit": "cc62f8bc92ac"
     },
     "tests/e2e/m19-schedules.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "ef20ccb71059ab9a",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "5c8279747811944d",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
-      "ownFingerprint": "c2b79f721f1d38d2",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "23c7ee1e973a520d",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m6-render-run.spec.ts": {
       "result": "过",
@@ -233,10 +233,10 @@
     },
     "tests/e2e/m6-s19-execution.spec.ts": {
       "result": "过",
-      "ownFingerprint": "339384b185186a86",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "8f524e67c24ab715",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m6-s19b-ui.spec.ts": {
       "result": "过",
@@ -254,17 +254,17 @@
     },
     "tests/e2e/m6-s19d-ui.spec.ts": {
       "result": "过",
-      "ownFingerprint": "235323f59b946920",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "0b137ea697a9e8d1",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m7-approvals.spec.ts": {
       "result": "过",
-      "ownFingerprint": "a0f271bbde4633cb",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T09:37:15.021Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "fb5dffaa015527c1",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m8-chat-header-shots.spec.ts": {
       "result": "过",
@@ -282,38 +282,38 @@
     },
     "tests/e2e/m8-s24.spec.ts": {
       "result": "过",
-      "ownFingerprint": "58b7d97a3c7fd45b",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "8c99f70c4fc4fbba",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m8-s25.spec.ts": {
       "result": "过",
-      "ownFingerprint": "5c9fc18792452ecb",
-      "coreFingerprint": "b9f1992ccd366815",
-      "at": "2026-12-11T12:25:06.982Z",
-      "commit": "fee5f804b9b7"
+      "ownFingerprint": "57677b6f344f7187",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m8-s26-preview.spec.ts": {
       "result": "过",
-      "ownFingerprint": "0fb382a4bda9fe2b",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "965d9ab9fe642715",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m8-timeline-long-name-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "71300e5f2c77a311",
-      "coreFingerprint": "345f824cb8feca56",
-      "at": "2026-12-11T14:53:44.841Z",
-      "commit": "1bbc57168c4d"
+      "ownFingerprint": "d575cb05dad2355c",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/m9-command-palette-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "fcb1e6069ecf65e2",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "5aa9ca1bd22732e5",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/m9-command-palette.spec.ts": {
       "result": "过",
@@ -323,25 +323,25 @@
       "commit": "310e4ab64581"
     },
     "tests/e2e/m9-decision-timeline.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "49ac8f7fa26dc2cb",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "273cc2fdc0da09c1",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-decision.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "1e5bb72438481f41",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "f1e219e1fa954086",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-dispatch.spec.ts": {
       "result": "过",
-      "ownFingerprint": "85d3427051cda98b",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "7e8e6108b38ff186",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-global-pause-shots.spec.ts": {
       "result": "过",
@@ -352,10 +352,10 @@
     },
     "tests/e2e/m9-global-pause.spec.ts": {
       "result": "过",
-      "ownFingerprint": "46721d38f2241fbe",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "390d613bdd6fe131",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-global-readonly-shots.spec.ts": {
       "result": "过",
@@ -366,10 +366,10 @@
     },
     "tests/e2e/m9-global-readonly.spec.ts": {
       "result": "过",
-      "ownFingerprint": "4631d290332bc243",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "e18d1a86d4f86541",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-handoff-shots.spec.ts": {
       "result": "过",
@@ -380,59 +380,59 @@
     },
     "tests/e2e/m9-handoff.spec.ts": {
       "result": "过",
-      "ownFingerprint": "3e9b0f3ffae5c377",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "98792552ccb27104",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-member-pause-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "e637db9c47cca3b9",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "49359c28564b4de8",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:17:17.813Z",
+      "commit": "c3295e6358be"
     },
     "tests/e2e/m9-member-pause.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "29fd92bfb809cfb5",
-      "coreFingerprint": "b9f1992ccd366815",
-      "at": "2026-12-11T12:25:06.982Z",
-      "commit": "fee5f804b9b7"
+      "result": "过",
+      "ownFingerprint": "262e00a77e51a6c5",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-session-jump.spec.ts": {
       "result": "过",
-      "ownFingerprint": "89e13c81eb0b0eba",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "bf1c2b296990c441",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-task-board.spec.ts": {
       "result": "过",
-      "ownFingerprint": "6b2fde709b466be5",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "23a12d9aeb830038",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/m9-usage.spec.ts": {
       "result": "过",
-      "ownFingerprint": "3e789a7dfd1165f9",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "85650cd9f291ea79",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:21:12.287Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/model-services.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "c18e7e8e10e8cadc",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "fab6d3484a5c2cc6",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:03:36.756Z",
+      "commit": "f0504273b83f"
     },
     "tests/e2e/notify.spec.ts": {
       "result": "过",
-      "ownFingerprint": "8f09e6a9c8450071",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "2cff06bfe841e647",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/o2-main-chain.spec.ts": {
       "result": "过",
@@ -506,10 +506,10 @@
     },
     "tests/e2e/product-walkthrough-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "e4d886b751f5f7b7",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:05:52.954Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "dccdfc5444773f95",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/reading.spec.ts": {
       "result": "过",
@@ -569,10 +569,10 @@
     },
     "tests/e2e/screenshots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "313cba344ae4fc6a",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:05:52.954Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "672fd73d5f4e8838",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/security-app-protocol.spec.ts": {
       "result": "过",
@@ -590,10 +590,10 @@
     },
     "tests/e2e/settings-bad.spec.ts": {
       "result": "过",
-      "ownFingerprint": "2290b8a3aeb3f8a9",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:05:52.954Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "a5083397d2600e96",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/settings-feng-rules.spec.ts": {
       "result": "过",
@@ -611,17 +611,17 @@
     },
     "tests/e2e/settings-restore.spec.ts": {
       "result": "过",
-      "ownFingerprint": "025b8d8a30f42bef",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "54932758ec9fea03",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/settings-skeleton.spec.ts": {
       "result": "过",
       "ownFingerprint": "26a5b19716b042e7",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/settings.spec.ts": {
       "result": "过",
@@ -632,17 +632,17 @@
     },
     "tests/e2e/single-instance.spec.ts": {
       "result": "过",
-      "ownFingerprint": "7dcb0b732107e9f7",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "04a0fc4ad055ea4c",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/smoke.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "b95351e79b474cb8",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "6a23f738e5b8c2d1",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:37:17.949Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/t952-db-recovery.spec.ts": {
       "result": "过",
@@ -653,10 +653,10 @@
     },
     "tests/e2e/task-center.spec.ts": {
       "result": "没过",
-      "ownFingerprint": "7060e0604251dfcf",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "ea2e570e29272f0a",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:11:04.701Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",
@@ -667,10 +667,10 @@
     },
     "tests/e2e/u13b-rail-badge.spec.ts": {
       "result": "过",
-      "ownFingerprint": "e6f8e77ddfa5cc57",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "8b18e657b10e30fb",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T15:54:36.207Z",
+      "commit": "1fd7faab57dc"
     },
     "tests/e2e/u17a-status-bar-shots.spec.ts": {
       "result": "过",
@@ -681,38 +681,38 @@
     },
     "tests/e2e/u17a-status-layout.spec.ts": {
       "result": "过",
-      "ownFingerprint": "96f68f540eac169d",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "e48fb82f423cf534",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/u47a4-drawer-narrow-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "037952b7b0bf4acf",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "61a588453c6dcdeb",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/u47d-timeline-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "0c3f7b16ba08c057",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "e0db16d5d926685b",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/user-extensions.spec.ts": {
-      "result": "过",
-      "ownFingerprint": "a498d0531cb718c5",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "result": "没过",
+      "ownFingerprint": "0d80a0014626482e",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/visual.spec.ts": {
       "result": "没过",
-      "ownFingerprint": "31bd7ed25981ee2a",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "aec5eca2e281daa6",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:51:50.232Z",
+      "commit": "5f83002a9816"
     },
     "tests/e2e/wake-lock.spec.ts": {
       "result": "过",
@@ -737,10 +737,10 @@
     },
     "tests/e2e/watch-alert.spec.ts": {
       "result": "过",
-      "ownFingerprint": "a97bb602171df885",
-      "coreFingerprint": "95035460a82ae59d",
-      "at": "2026-12-11T07:58:56.940Z",
-      "commit": "79b740f4578c"
+      "ownFingerprint": "f126502d05c06c5c",
+      "coreFingerprint": "09e0ed9effd08cdc",
+      "at": "2026-12-11T16:36:59.213Z",
+      "commit": "2701ffae4fda"
     },
     "tests/e2e/plugin-center-gaps.spec.ts": {
       "result": "过",
@@ -800,10 +800,10 @@
     },
     "tests/e2e/task-report-export.spec.ts": {
       "result": "没过",
-      "ownFingerprint": "83230acae9b3fbd1",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "f3718765d645fe0c",
+      "coreFingerprint": "a5bfdf226390fe9e",
+      "at": "2026-12-11T17:11:04.701Z",
+      "commit": "5f83002a9816"
     }
   },
   "manual": {
