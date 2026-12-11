@@ -167,9 +167,9 @@
 | `chatRequest(target, instructions, userText)` | 函数 | 136 | 两家的对话接口各拼一份请求；本机、局域网免密服务不带鉴权头。 |
 | `chatBlockTypes(body)` | 函数 | 160 | 回包里所有内容块的类型：查解析失败时写进 modelError，不只写「回话里没有文字」。 |
 | `chatTextFrom(body)` | 函数 | 181 | 取回模型回的第一段正文，跳过思考块（不关思考，只是不当正文）。 Anthropic 的 content 块（thinking/text）、OpenAI 兼容的 choices 都认；考虑过「按 text 块原文返回」，但扩词那半仍要拿到纯正文，按原来的做法继续返回文字。 |
-| `expandQuery(question, target, options)` | 函数 | 337 | 口语提问拆成检索关键词；模型出错、超时、回得不是数组都回 null，调用方照字面结果走。 |
-| `rerankPassages(passages, question, target, options)` | 函数 | 359 | 挑最相关的前 N 段。失败、超时、编号不认都回原序，并标 ok:false；绝不因为模型抽风让搜索报错，也不会把密钥回给调用方。 |
-| `answerQuestion(question, passages, target, options)` | 函数 | 400 | 问答与扩词、挑段用同一位模型；给它的原文由调用方先打码。 |
+| `expandQuery(question, target, options)` | 函数 | 339 | 口语提问拆成检索关键词；模型出错、超时、回得不是数组都回 null，调用方照字面结果走。 |
+| `rerankPassages(passages, question, target, options)` | 函数 | 361 | 挑最相关的前 N 段。失败、超时、编号不认都回原序，并标 ok:false；绝不因为模型抽风让搜索报错，也不会把密钥回给调用方。 |
+| `answerQuestion(question, passages, target, options)` | 函数 | 402 | 问答与扩词、挑段用同一位模型；给它的原文由调用方先打码。 |
 
 ### `server/knowledge-embeddings.mjs`
 
