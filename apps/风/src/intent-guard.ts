@@ -31,6 +31,21 @@ const RESULT_MARKERS =
  */
 const DECISION_REQUEST_MARKERS = /(?:停下交回|要指挥定|请指挥定|要主会话定|请主会话定|等确认后再)/;
 
+/** 明确在征询确认的词：出现一个就算在等定夺。 */
+const CONSULT_CONFIRM_MARKERS = /(?:等确认|请确认|确认后再|拿不准要不要|是否要改)/;
+
+/** 只在打听要不要改：t2148 修的「先看看 foo.ts 要不要改」就是这种，单独出现仍照旧催。 */
+const CONSULT_WHETHER_MARKER = '要不要改';
+
+/**
+ * 只谈打算的回复是不是在征询确认：明确请确认的词算；「要不要改」要配上另一处停下或征询
+ * （如「等确认」「请指挥定」）才算真在等定夺，单说一句「要不要改」还是该当场去做的打算。
+ */
+function isConsultingDecision(body: string): boolean {
+  if (CONSULT_CONFIRM_MARKERS.test(body)) return true;
+  return body.includes(CONSULT_WHETHER_MARKER) && DECISION_REQUEST_MARKERS.test(body);
+}
+
 /** 写范围词要配上停下或没动的语境才算等定夺。 */
 const OUT_OF_SCOPE_MARKERS = /(?:写范围外|超出写范围|不在写范围)/;
 const SCOPE_STOP_MARKERS = /(?:没改|没动|未改|停下|交回|请示|定夺)/;
@@ -52,7 +67,7 @@ export function isIntentOnlyReply(body: string): boolean {
   const trimmed = body.trim();
   if (trimmed.length === 0) return false;
   if (!PLAN_OPENERS.test(trimmed)) return false;
-  if (needsDecision(trimmed)) return false;
+  if (needsDecision(trimmed) || isConsultingDecision(trimmed)) return false;
   return !RESULT_MARKERS.test(trimmed);
 }
 

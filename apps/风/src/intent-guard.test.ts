@@ -43,6 +43,15 @@ describe('isIntentOnlyReply', () => {
     );
   });
 
+  it('正文里明确征询确认的停下等定夺，不催；只说打算的照旧催', () => {
+    // t2165 现场：开头命中打算词，正文在等确认/请确认，撤掉这段修正这几条会变红。
+    expect(isIntentOnlyReply('先看看要不要改这个，等确认再定')).toBe(false);
+    expect(isIntentOnlyReply('先看看要不要改 foo.ts，等确认')).toBe(false);
+    expect(isIntentOnlyReply('先读一下 foo.ts')).toBe(true);
+    expect(isIntentOnlyReply('我先读一下卡，请确认后再动手')).toBe(false);
+    expect(isIntentOnlyReply('接下来拿不准要不要改，是否要改请指挥定')).toBe(false);
+  });
+
   it('等指挥定夺、写到写范围外的不算只说打算', () => {
     // 12-11 t2129：成员按卡停下交回，开头是打算词，但正文在说写范围外要指挥定，不能催。
     expect(isIntentOnlyReply('我先说明：这两份单测在写范围外，要不要改请指挥定。')).toBe(false);
