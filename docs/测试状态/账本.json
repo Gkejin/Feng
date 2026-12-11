@@ -288,11 +288,11 @@
       "commit": "fcfa82e67f3f"
     },
     "tests/e2e/m8-s25.spec.ts": {
-      "result": "没过",
+      "result": "过",
       "ownFingerprint": "5c9fc18792452ecb",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:16:29.104Z",
-      "commit": "fcfa82e67f3f"
+      "coreFingerprint": "b9f1992ccd366815",
+      "at": "2026-12-11T12:25:06.982Z",
+      "commit": "fee5f804b9b7"
     },
     "tests/e2e/m8-s26-preview.spec.ts": {
       "result": "过",
@@ -394,10 +394,10 @@
     },
     "tests/e2e/m9-member-pause.spec.ts": {
       "result": "没过",
-      "ownFingerprint": "ba177b50973d3c8f",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T10:34:48.346Z",
-      "commit": "fcfa82e67f3f"
+      "ownFingerprint": "29fd92bfb809cfb5",
+      "coreFingerprint": "b9f1992ccd366815",
+      "at": "2026-12-11T12:25:06.982Z",
+      "commit": "fee5f804b9b7"
     },
     "tests/e2e/m9-session-jump.spec.ts": {
       "result": "过",
@@ -772,10 +772,10 @@
     },
     "tests/e2e/right-side-panel.spec.ts": {
       "result": "过",
-      "ownFingerprint": "77b750ca0f4ecd70",
-      "coreFingerprint": "a1db4a387130ed92",
-      "at": "2026-12-11T12:06:21.259Z",
-      "commit": "38d9e222dc9d"
+      "ownFingerprint": "868bae3ed9295ec2",
+      "coreFingerprint": "b9f1992ccd366815",
+      "at": "2026-12-11T12:25:06.982Z",
+      "commit": "fee5f804b9b7"
     },
     "tests/e2e/knowledge-ask.spec.ts": {
       "result": "过",
@@ -792,11 +792,11 @@
       "commit": "cc62f8bc92ac"
     },
     "tests/e2e/shell-prefs-and-order.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "ac72cd0c013a5e53",
-      "coreFingerprint": "bec4b984f8209d04",
-      "at": "2026-12-11T11:38:39.316Z",
-      "commit": "fcfa82e67f3f"
+      "result": "过",
+      "ownFingerprint": "1245e1d87899272c",
+      "coreFingerprint": "b9f1992ccd366815",
+      "at": "2026-12-11T12:25:06.982Z",
+      "commit": "fee5f804b9b7"
     },
     "tests/e2e/task-report-export.spec.ts": {
       "result": "没过",
