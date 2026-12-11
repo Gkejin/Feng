@@ -552,22 +552,62 @@ export function 查询关键词(
   return 筛选命中(查MATCH(db, 查询词), 筛选, 上限);
 }
 
+/** 字面检索一步的内部预算：按词召回到这里就收尾，插件那 15 秒等不到之后不再接着占着库。 */
+export const 字面检索预算毫秒 = 2_000;
+
+/**
+ * 把筛选条件翻成 SQL：召回候选时就先按目录、标题关键词、标签筛一遍，
+ * 免得候选名额被别的目录的块占满（带目录筛选的问句会因此少掉命中）。
+ */
+function 筛选SQL(筛选: 筛选条件): { 条件: string; 参数: (string | number)[] } {
+  const 段: string[] = [];
+  const 参数: (string | number)[] = [];
+  const 目录前缀 = 筛选.目录前缀 === undefined ? '' : 规范路径(筛选.目录前缀).replace(/\/+$/u, '');
+  if (目录前缀 !== '') {
+    段.push('(相对目录 = ? OR substr(相对目录, 1, ?) = ?)');
+    参数.push(目录前缀, [...目录前缀].length + 1, 目录前缀 + '/');
+  }
+  if (筛选.标题关键词 !== undefined && 筛选.标题关键词 !== '') {
+    段.push('instr(标题路径文本, ?) > 0');
+    参数.push(筛选.标题关键词);
+  }
+  if (筛选.标签名 !== undefined && 筛选.标签名 !== '') {
+    // FTS5 虚表上 LIKE 走不到行，按包含比；标签存的是 JSON 数组，带引号比才不串到别的标签。
+    段.push('instr(标签, ?) > 0');
+    参数.push('"' + 筛选.标签名.replace(/["\\]/gu, '') + '"');
+  }
+  return { 条件: 段.length === 0 ? '' : ' AND ' + 段.join(' AND '), 参数 };
+}
+/** 按词召回每路最多收多少候选：候选只在 JS 里算命中，不再把整表读进来逐块比对。 */
+const 候选上限 = 400;
+/** 一个问句里最多按几个短词收候选，免得一堆二字碎片把每路都扫一遍。 */
+const 短词召回个数上限 = 6;
+
 const 模糊查询字段 = [
   '块标识, 文件路径, 相对路径, 范围, 标题, 标题层级, 标题路径, 标题路径文本,',
   '起始行, 结束行, 内容, 修改时间毫秒, 修改时间, 文件大小, 相对目录, 标签, 0 AS 分值',
 ].join('\n');
 
-export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛选: 筛选条件 = {}): 索引行[] {
+export function 搜索块(
+  db: DatabaseSync,
+  查询词: string,
+  上限 = 20,
+  筛选: 筛选条件 = {},
+  截止毫秒: number = Date.now() + 字面检索预算毫秒,
+): 索引行[] {
   const 词表 = 查询词.trim().split(/\s+/u).filter(Boolean);
   if (词表.length === 0) return [];
   // 全是短词时走原来的 instr 模糊路：短查询的精确度不变，「额度」仍按「包含」找。
   const 全短 = 词表.every((词) => [...词].length < 3);
   if (全短) {
+    if (Date.now() > 截止毫秒) return [];
     const 条件 = 词表.map(() => '(instr(标题, ?) > 0 OR instr(内容, ?) > 0)').join(' AND ');
-    const 参数: string[] = [];
+    const 参数: (string | number)[] = [];
     for (const 词 of 词表) 参数.push(词, 词);
-    const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件;
-    const 行数组 = db.prepare(语句).all(...参数);
+    const 筛选条件 = 筛选SQL(筛选);
+    // 短词按包含找会命中很多块，只收一批候选，不再把命中全读出来。
+    const 语句 = 'SELECT ' + 模糊查询字段 + ' FROM 块 WHERE ' + 条件 + 筛选条件.条件 + ' LIMIT ?';
+    const 行数组 = db.prepare(语句).all(...参数, ...筛选条件.参数, 候选上限);
     return 筛选命中(
       行数组.map((行) => ({ ...转行(行), 分值: 0 })),
       筛选,
@@ -587,7 +627,7 @@ export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛�
         );
   // trigram 的短语查询要求问句原文在块里连续出现，长中文问句整段 AND 一条都命不中；
   // 这时按问句里的词和字窗口逐个包含匹配召回，再按命中词数和标题命中加权。
-  return 精确.length > 0 ? 精确 : 搜索问句词项(db, 查询词, 上限, 筛选);
+  return 精确.length > 0 ? 精确 : 搜索问句词项(db, 查询词, 上限, 筛选, 截止毫秒);
 }
 // 文件名或标题含查询词的块，作为 RRF 的第三路：让机制文档这类只靠文件名命中的块不被正文淹没。
 export function 搜索文件名标题命中(
@@ -637,8 +677,9 @@ const 问句套话 = [
 const 问句标点 = /[，。？、！：；,.?!:;「」『』（）()[\]{}<>《》"'|_\\/]/gu;
 
 /**
- * 问句切词：中英混排的代码标识和二字词整段留，中文连续段拆五字和三字窗口；
- * 套话和标点不做词项，单字高频字不单独召回。
+ * 问句切词：中英混排的代码标识和二字词整段留，三到四个字的中文段整段当一个词，
+ * 更长的连续段拆五字和三字窗口；套话和标点不做词项，单字高频字不单独召回。
+ * 三四个字的段不再拆成碎片：那样「词不存在」会拆出「不存在」这类半截词，拿无关块凑数。
  */
 export function 问句词项(查询词: string): { 检索词: string[]; 短词: string[]; 短语: string[] } {
   const 文本 = 查询词.toLowerCase();
@@ -659,6 +700,11 @@ export function 问句词项(查询词: string): { 检索词: string[]; 短词: 
         短.add(字.join(''));
         continue;
       }
+      // 三四个字通常就是一个词（「任务中心」「看门狗」），整段当一个词召回，不拆半截。
+      if (字.length === 3 || 字.length === 4) {
+        检索.add(字.join(''));
+        continue;
+      }
       for (let 起 = 0; 起 + 5 <= 字.length; 起 += 1) 检索.add(字.slice(起, 起 + 5).join(''));
       for (let 起 = 0; 起 + 3 <= 字.length; 起 += 1) 检索.add(字.slice(起, 起 + 3).join(''));
       for (let 起 = 0; 起 + 2 <= 字.length; 起 += 1) 短.add(字.slice(起, 起 + 2).join(''));
@@ -675,29 +721,95 @@ function 行含词(行: 索引行, 词: string): boolean {
   );
 }
 
-/** 长问句兜底：取全量候选，按命中词数、短语和标题路径加权；一个词都没命中的行直接丢掉。 */
-function 搜索问句词项(db: DatabaseSync, 查询词: string, 上限: number, 筛选: 筛选条件): 索引行[] {
+/**
+ * 按词召回候选：三字及以上的词走 FTS5 三字索引 OR 召回，二字短词走 instr 加 LIMIT，
+ * 每路都封顶，不再 SELECT 全表逐块做包含比对（库大时一句就是几十秒，超时后还占着连接）。
+ */
+function 按词召回候选(
+  db: DatabaseSync,
+  长词: string[],
+  短词表: string[],
+  筛选: 筛选条件,
+  截止毫秒: number,
+): 索引行[] {
+  const 候选 = new Map<string, 索引行>();
+  const 收 = (行: Record<string, unknown>): void => {
+    const 记录 = { ...转行(行), 分值: 0 };
+    if (!候选.has(记录.块标识)) 候选.set(记录.块标识, 记录);
+  };
+  if (Date.now() > 截止毫秒) return [];
+  const 筛选条件 = 筛选SQL(筛选);
+  if (长词.length > 0) {
+    const 查询句 = 长词.map((词) => '"' + 词.replace(/"/gu, '""') + '"').join(' OR ');
+    const 语句 =
+      'SELECT ' +
+      模糊查询字段 +
+      ' FROM 块 WHERE 块 MATCH ?' +
+      筛选条件.条件 +
+      ' ORDER BY bm25(块) LIMIT ?';
+    try {
+      for (const 行 of db.prepare(语句).all(查询句, ...筛选条件.参数, 候选上限)) 收(行);
+    } catch {
+      // 词里全是符号之类 FTS5 认不出的写法：跳过这一路，短词那路照走。
+    }
+  }
+  const 词项 = 短词表.slice(0, 短词召回个数上限);
+  if (词项.length > 0 && Date.now() <= 截止毫秒) {
+    // 短词按包含找，命中多的块才是候选：命中词数在 SQL 里算好再排序截断，只把前面这批读回来。
+    const 命中式 = 词项.map(() => '((instr(标题, ?) > 0 OR instr(内容, ?) > 0) * 1)').join(' + ');
+    const 含式 = 词项.map(() => '(instr(标题, ?) > 0 OR instr(内容, ?) > 0)').join(' OR ');
+    const 语句 =
+      'SELECT ' +
+      模糊查询字段 +
+      ', ' +
+      命中式 +
+      ' AS 词命中 FROM 块 WHERE (' +
+      含式 +
+      ')' +
+      筛选条件.条件 +
+      ' ORDER BY 词命中 DESC LIMIT ?';
+    const 参数: (string | number)[] = [];
+    for (const 词 of 词项) 参数.push(词, 词);
+    for (const 词 of 词项) 参数.push(词, 词);
+    for (const 行 of db.prepare(语句).all(...参数, ...筛选条件.参数, 候选上限)) 收(行);
+  }
+  return [...候选.values()];
+}
+
+/**
+ * 长问句兜底：按封顶的候选算分，按命中词数、短语和标题路径加权；
+ * 三字及以上的词和短语一个都没对上的行直接丢掉，不拿词内碎片凑结果。
+ */
+function 搜索问句词项(
+  db: DatabaseSync,
+  查询词: string,
+  上限: number,
+  筛选: 筛选条件,
+  截止毫秒: number,
+): 索引行[] {
   const { 检索词, 短词, 短语 } = 问句词项(查询词);
   if (检索词.length === 0 && 短词.length === 0 && 短语.length === 0) return [];
-  const 行 = db
-    .prepare(
-      'SELECT 块标识, 文件路径, 相对路径, 范围, 标题, 标题层级, 标题路径, 标题路径文本, ' +
-        '起始行, 结束行, 内容, 修改时间毫秒, 修改时间, 文件大小, 相对目录, 标签, 0 AS 分值 FROM 块',
-    )
-    .all() as Record<string, unknown>[];
-  const 全词 = [...检索词, ...短词];
+  const 全词 = [...new Set([...检索词, ...短词])];
+  const 长词 = 全词.filter((词) => [...词].length >= 3);
+  const 短词表 = 全词.filter((词) => [...词].length < 3);
+  const 候选 = 按词召回候选(db, 长词, 短词表, 筛选, 截止毫秒);
+  // 问句里有三字及以上的词时，只沾上二字碎片的行不入选（库里没有这个词，就别凑几段不相干的）；
+  // 问句本来就只有二字词时才退回「沾上就算」的老口径。
+  const 要长词命中 = 长词.length > 0;
   const 打分: 索引行[] = [];
-  for (const 原文 of 行) {
-    const 记录 = { ...转行(原文), 分值: 0 };
+  for (const 记录 of 候选) {
+    if (Date.now() > 截止毫秒) break;
     const 标题 = (记录.标题 + ' ' + (记录.标题路径文本 ?? '') + ' ' + 记录.相对路径).toLowerCase();
     const 正文 = 记录.内容.toLowerCase();
     let 命中 = 0;
     let 标题命中 = 0;
+    let 长词命中 = 0;
     for (const 词 of 全词) {
       const 在标题 = 标题.includes(词);
       if (!在标题 && !正文.includes(词)) continue;
       命中 += 1;
       if (在标题) 标题命中 += 1;
+      if ([...词].length >= 3) 长词命中 += 1;
     }
     // 短语原文里可能带空格，只有问句真有短语时才做去空比对。
     let 短语命中 = 0;
@@ -708,7 +820,9 @@ function 搜索问句词项(db: DatabaseSync, 查询词: string, 上限: number,
       短语命中 = 短语.filter((词) => 去空正文.includes(词) || 去空标题.includes(词)).length;
     }
     // 一个词、一个短语都没沾上的行不进候选：无关段占满上限会顶掉真命中，也遮住插件的扫图兜底。
+    // 只沾上二字碎片的行同样不算：库里没有这个词，就别拿「不存在」这类半截词凑几段不相干的。
     if (命中 === 0 && 短语命中 === 0) continue;
+    if (要长词命中 && 长词命中 === 0 && 短语命中 === 0) continue;
     // 命中词数为主，代码标识整段命中分量最重。
     打分.push({ ...记录, 弱命中: true, 分值: -(命中 * 10 + 标题命中 * 15 + 短语命中 * 120) });
   }

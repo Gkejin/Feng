@@ -96,6 +96,52 @@ describe('资料库长问句字面检索（SQLite 索引层）', () => {
     }
   });
 
+  it('库里没有的词：只沾上词内碎片也回 0 条', () => {
+    const db = 索引([
+      {
+        id: '交付',
+        path: '记忆/验收/交付核验.md',
+        title: '交付核验',
+        text: '这条规则不存在例外，存在就按交付核验走。',
+      },
+      {
+        id: '规则',
+        path: '记忆/规则/规则细则.md',
+        title: '规则细则',
+        text: '不存在的写法一律拒收，存在争议的写进细则。',
+      },
+    ]);
+    try {
+      // 「不存在」「不存」库里都有，但这句问句本身库里没有：回 0 条，不凑无关段。
+      expect(sqlite.搜索块(db, 'xyzzy_nonexistent_词不存在qq', 200)).toEqual([]);
+      expect(sqlite.搜索块(db, 'zzqqxxyyww', 200)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('几万块的库：一句库里没有的词 3 秒内回 0 条', () => {
+    const 条目 = [];
+    for (let 序 = 0; 序 < 20000; 序 += 1) {
+      条目.push({
+        id: '块' + 序,
+        path: '资料/笔记' + (序 % 500) + '.md',
+        title: '笔记 ' + (序 % 500),
+        text: '这条规则不存在例外，存在就按流程走；派活、验收和复审都记在这一段里，交接时照抄。',
+      });
+    }
+    const db = 索引(条目);
+    try {
+      const 起 = Date.now();
+      expect(sqlite.搜索块(db, 'xyzzy_nonexistent_词不存在qq', 200)).toEqual([]);
+      expect(Date.now() - 起).toBeLessThan(3000);
+      // 截止时间已经过了就当场回空。
+      expect(sqlite.搜索块(db, '派活 验收 复审', 20, {}, Date.now() - 1)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  }, 120_000);
+
   it('短词加长词混搜：不含短词的块不算强命中', () => {
     const db = 索引([
       { id: '只有长词', path: '甲.md', title: '任务中心', text: 'taskcenter dispatch' },
