@@ -737,10 +737,10 @@
     },
     "tests/e2e/watch-alert.spec.ts": {
       "result": "过",
-      "ownFingerprint": "48dabff78b29a4b4",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T05:14:51.945Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "a97bb602171df885",
+      "coreFingerprint": "95035460a82ae59d",
+      "at": "2026-12-11T07:58:56.940Z",
+      "commit": "79b740f4578c"
     },
     "tests/e2e/plugin-center-gaps.spec.ts": {
       "result": "过",

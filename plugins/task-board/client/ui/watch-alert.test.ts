@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseWatchAlert,
   tailLines,
+  WATCH_RETRY_HINT,
   watchAlertHeadline,
   watchAlertShown,
   type WatchAlert,
@@ -79,5 +80,11 @@ describe('看门狗预警', () => {
   it('最后几行输出只留末尾 6 行', () => {
     const output = ['1', '2', '3', '4', '5', '6', '7', '8', ''].join('\n');
     expect(tailLines(output)).toBe(['3', '4', '5', '6', '7', '8'].join('\n'));
+  });
+
+  it('「只重问这一次」那句写清什么时候点、点了不停会话', () => {
+    expect(WATCH_RETRY_HINT).toContain('模型那边半天没动静、像是断了');
+    expect(WATCH_RETRY_HINT).toContain('不停会话');
+    expect(WATCH_RETRY_HINT).toContain('已读的内容都留着');
   });
 });

@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import {
   tailLines,
   WATCH_ALERT_HINT,
+  WATCH_RETRY_HINT,
   watchAlertHeadline,
   type WatchAlert,
   type WatchDecision,
@@ -12,13 +13,14 @@ export type WatchPending = WatchDecision | '';
 
 const PENDING_TEXT: Readonly<Record<WatchDecision, string>> = {
   continue: '正在让它继续…',
+  retry_request: '正在重问…',
   stop_command: '正在停这条命令…',
   stop_session: '正在停下…',
 };
 
 /**
  * 任务详情里的看门狗预警条：一句现象、一句判断、收起的命令和最后几行输出，
- * 再给「继续等」「停掉这条命令」和挪进来的「停下」。一屏只有这一个「停下」。
+ * 再给「继续等」「只重问这一次」「停掉这条命令」和挪进来的「停下」。一屏只有这一个「停下」。
  * 处置都能挽回，不弹确认；发出去前按钮写「正在…」并禁用，没成在条里写原因。
  */
 export function WatchAlertBar({
@@ -46,6 +48,7 @@ export function WatchAlertBar({
   const busy = pending !== '' || stopping;
   const tail = alert.tailOutput === '' ? '' : tailLines(alert.tailOutput);
   const commandName = alert.command === '' ? '这条命令' : `这条命令（${alert.command}）`;
+  const retryHintId = useId();
   return (
     <div className="tc-watch" role="status" data-testid="tc-watch-alert">
       <p className="tc-watch-head">{watchAlertHeadline(alert, now)}</p>
@@ -70,6 +73,16 @@ export function WatchAlertBar({
         <button
           type="button"
           className="tc-action"
+          aria-describedby={retryHintId}
+          aria-busy={pending === 'retry_request'}
+          disabled={busy}
+          onClick={() => onDecide('retry_request')}
+        >
+          {pending === 'retry_request' ? PENDING_TEXT.retry_request : '只重问这一次'}
+        </button>
+        <button
+          type="button"
+          className="tc-action"
           aria-label={pending === 'stop_command' ? PENDING_TEXT.stop_command : `停掉${commandName}`}
           aria-busy={pending === 'stop_command'}
           disabled={busy}
@@ -87,6 +100,9 @@ export function WatchAlertBar({
           {stopping ? '正在停下…' : '停下'}
         </button>
       </div>
+      <p className="tc-watch-retry-hint" id={retryHintId}>
+        {WATCH_RETRY_HINT}
+      </p>
       {problem !== '' && (
         <p className="tc-note is-warn" role="alert">
           {problem}

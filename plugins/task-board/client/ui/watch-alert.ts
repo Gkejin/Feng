@@ -1,6 +1,6 @@
 /**
  * 看门狗预警：后台在在做的那件的领取记录上写 claim.watchAlert（命令久没输出、很久没动静这类），
- * 只预警、不改状态；处置由本人在任务详情里点「继续等」「停掉这条命令」「停下」。
+ * 只预警、不改状态；处置由本人在任务详情里点「继续等」「只重问这一次」「停掉这条命令」「停下」。
  * 这里只管认字段、拼给人看的话、判这条该不该露出来；按钮和样子在 WatchAlertBar.tsx。
  */
 
@@ -10,7 +10,8 @@ export const WATCH_ALERT_REPEAT_MS = 5 * 60_000;
 /** 展开里的最后几行输出最多留几行：再多就是刷屏，看全文去对话里。 */
 export const TAIL_LINES = 6;
 
-export type WatchDecision = 'continue' | 'stop_command' | 'stop_session';
+/** retry_request：中止卡住的那次模型请求原样重发，会话和已读的内容都留着。 */
+export type WatchDecision = 'continue' | 'retry_request' | 'stop_command' | 'stop_session';
 
 export interface WatchAlert {
   readonly kind: string;
@@ -101,6 +102,10 @@ export function watchAlertHeadline(alert: WatchAlert, now: number): string {
 
 /** 第二句：都一样，告诉人这不一定是坏了。 */
 export const WATCH_ALERT_HINT = '可能卡住了，也可能还在跑慢活';
+
+/** 「只重问这一次」旁那句：什么时候点、点了会怎样。 */
+export const WATCH_RETRY_HINT =
+  '模型那边半天没动静、像是断了时点「只重问这一次」：只把卡住的那次请求重发一遍，不停会话，已读的内容都留着';
 
 /** 进行中那一行的小字：「3 分钟没动静」。 */
 export function watchAlertRowText(alert: WatchAlert, now: number): string {

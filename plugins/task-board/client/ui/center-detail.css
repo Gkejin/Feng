@@ -92,7 +92,7 @@
 .tc-delivery h5 {
   margin: var(--space-1) 0;
   font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
   color: var(--c-fg);
 }
@@ -127,7 +127,7 @@
 .tc-draft h6 {
   margin: 0 0 var(--space-1);
   font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
   color: var(--c-fg);
 }
@@ -190,7 +190,7 @@
   margin: var(--space-1) 0;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  line-height: var(--leading-label);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -232,6 +232,20 @@
 
 .tc-watch .tc-note {
   margin: 0;
+}
+
+/* 「只重问这一次」什么时候点：按钮行下一行小字，和条里那句判断同色。 */
+.tc-watch-retry-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* 四个处置按钮排一行时按钮里的字不折行。 */
+.tc-watch .tc-action {
+  white-space: nowrap;
 }
 
 .tc-watch-head {

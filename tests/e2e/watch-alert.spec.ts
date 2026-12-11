@@ -1,6 +1,6 @@
 // 覆盖：plugins/task-board plugins/groups apps/shell/src/plugin-command-whitelist.ts packages/contracts/src/plugin-event-owners.ts
 import { expect, test, type ElectronApplication } from '@playwright/test';
-import { launchApp, openTaskCenter } from './helpers/appWindow';
+import { launchApp, openTaskCenter, setWindowWidth } from './helpers/appWindow';
 import { groups, say } from './helpers/chat';
 
 /**
@@ -104,6 +104,39 @@ test('任务详情：看门狗预警条、一屏一个停下，停掉这条命�
     await expect
       .poll(async () => (await taskOf(electronApp))?.claim?.watchCommand?.action)
       .toBe('stop_command');
+
+    // 只重问这一次：排在继续等后面，发出去的定夺是 retry_request，会话不停、条留着。
+    const retry = bar.getByRole('button', { name: '只重问这一次', exact: true });
+    await expect(bar.locator('.tc-actions > button')).toHaveText([
+      '继续等',
+      '只重问这一次',
+      '停掉这条命令',
+      '停下',
+    ]);
+    await expect(retry).toHaveAccessibleDescription(/不停会话/u);
+    await retry.click();
+    await expect(bar).toContainText('已让它把卡住的那次请求重发一遍');
+    await expect
+      .poll(async () => (await taskOf(electronApp))?.claim?.watchCommand?.action)
+      .toBe('retry_request');
+    await expect(detail.getByRole('button', { name: '停下', exact: true })).toHaveCount(1);
+
+    // 1024、2000 两档宽：四个按钮排一行（顶边对齐），字不折行（高度都一样），各截一张。
+    const buttons = bar.locator('.tc-actions > button');
+    for (const width of [1024, 2000]) {
+      await setWindowWidth(electronApp, width);
+      await expect(bar).toBeVisible();
+      const boxes = await buttons.evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const rect = node.getBoundingClientRect();
+          return { top: Math.round(rect.top), height: Math.round(rect.height) };
+        }),
+      );
+      expect(boxes).toHaveLength(4);
+      expect(new Set(boxes.map((box) => box.top)).size, `${width} 宽时按钮折成了两行`).toBe(1);
+      expect(new Set(boxes.map((box) => box.height)).size, `${width} 宽时有按钮字折行`).toBe(1);
+      await bar.screenshot({ path: test.info().outputPath(`看门狗预警条-${width}.png`) });
+    }
 
     await bar.getByRole('button', { name: '继续等', exact: true }).click();
     await expect(bar).toBeHidden();

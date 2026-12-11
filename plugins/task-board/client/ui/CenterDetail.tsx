@@ -72,6 +72,7 @@ function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKi
 
 const WATCH_FAILED: Readonly<Record<WatchDecision, string>> = {
   continue: '没能让它继续',
+  retry_request: '没能重问这一次',
   stop_command: '没能停掉这条命令',
   stop_session: '没能停下',
 };
@@ -167,6 +168,7 @@ export function CenterDetail({
       return;
     }
     if (decision === 'stop_command') setWatchDone('已让它停掉这条命令');
+    if (decision === 'retry_request') setWatchDone('已让它把卡住的那次请求重发一遍');
   }
 
   return (
