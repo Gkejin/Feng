@@ -29,7 +29,7 @@
 - `task-board/command`（`server/index.mjs:546`）
 - `acp/command`（`server/index.mjs:550`）
 - `plugin/log`（`server/index.mjs:598`）
-- `groups/command`（`server/index.mjs:1080`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `groups/command`（`server/index.mjs:1082`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
@@ -47,10 +47,10 @@
 - `acp/state`（`server/index.mjs:820`）
 - `groups/state`（`server/index.mjs:865`）
 - `task-board/state`（`server/index.mjs:894`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1068`）
-- `member/attention`（`server/index.mjs:1105`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1109`）
-- `member/quota`（`server/index.mjs:1113`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1070`）
+- `member/attention`（`server/index.mjs:1107`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1111`）
+- `member/quota`（`server/index.mjs:1115`）
 
 ## 文件
 
@@ -346,7 +346,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createRunCommands(shared)` | 函数 | 114 | 建派活执行与命令这一块：派活、双方案、群消息、停下、命令分发都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createRunCommands(shared)` | 函数 | 118 | 建派活执行与命令这一块：派活、双方案、群消息、停下、命令分发都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/sessions.mjs`
 
@@ -397,8 +397,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `closeOrphanRunningSessions(options)` | 函数 | 165 | 在跑表里的孤儿行：不在登记里（这一行是本程序在跑表自己记的，成员那边没有它的档案）、还没收口、对应任务在任务中心已经收口（taskFinished 回 true，查不到这件也算），一并置 closed，不再一直占着名额。返回被关的会话编号。 taskFinished 由调用方注入：任务中心怎么查、哪些状态算结束由它定，这里不另开接口。 |
 | `isReleasedTaskStatus(status)` | 函数 | 207 | 这件在任务中心是不是已经离手（交回、通过、作废、卡住、放回队里）。 |
 | `releaseFinishedDirectSessions(options)` | 函数 | 218 | 直派会话（dispatch_task 起的 m9-<任务号>）在任务离手以后要让出成员名额。会话进程交回一轮以后还活着，在跑表里一直记着 running：名额满了以后派给同一成员的活只能排进待派队列，队里又没人取，任务中心就一直记着在跑（t2105 就是这样卡住的）。只动派活自己登记的直派会话，任务中心派的会话由派活按离手关掉，这里不碰。返回让出的会话，调用方据此关进程、补派排着的活。 |
-| `waitSessionStartConfirm(options)` | 函数 | 246 | 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。 probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。 |
-| `reconcileSessionRegistry(options)` | 函数 | 274 |  |
+| `sessionStartAnswer(options)` | 函数 | 256 | 这条会话起没起来：在跑表里记着它、又没收口，就算起来了；派活已经记了失败就带着原因回。失败记录只认这次派活之后写下的（sinceMs）：同一个任务编号重派过，上一次的失败记录还留在表里，只按任务编号找会一上来就命中旧记录，真没起来也不放回队里（12-11 t2116）。 |
+| `waitSessionStartConfirm(options)` | 函数 | 284 | 等会话真的起来：派出去了不算数，会话报到在跑（首条已经交出去）才算。 probe 每次回 { started: true } / { failed: true, reason } / 其它都当还没起来。到点还没起来回 ok:false 带原因，调用方据此把件放回队里，不再把任务挂在「在做」里干等看门狗。 |
+| `reconcileSessionRegistry(options)` | 函数 | 316 |  |
 
 ### `state.mjs`
 
