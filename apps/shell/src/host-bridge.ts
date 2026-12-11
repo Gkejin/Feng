@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import {
   HOST_REPLY_EVENT,
   MODEL_SERVICES_CALL_PATHS,
+  normalizeBaseUrl,
   type ButlerSecretClearResult,
   type CanvasImportArgs,
   type CanvasImportCanceled,
@@ -233,15 +234,50 @@ async function runModelServicesSecret(
 }
 
 /**
+ * 服务地址只许干净的 http/https：带查询串或锚点的地址可能把请求带去别处，
+ * 停用的服务也不代发。回 null 表示这项服务现在不能代发。
+ */
+function checkedBaseUrl(service: ModelService): string | null {
+  const baseUrl = normalizeBaseUrl(service.type, service.baseUrl);
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  if (parsed.search !== '' || parsed.hash !== '') return null;
+  return baseUrl;
+}
+
+/** fetch 设 redirect:'error' 遇跳转时抛的错：Node 报 fetch failed，原因链里写 unexpected redirect。 */
+function isBlockedRedirect(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4; depth += 1) {
+    if (typeof current !== 'object' || current === null) return false;
+    const message = (current as { message?: unknown }).message;
+    if (typeof message === 'string' && /redirect/iu.test(message)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
  * 模型服务代发：插件只给设置里那项服务的编号、接口路径和请求体，地址、类型、密钥编号
  * 都由外壳按编号查；带密钥的服务在主进程解出明文、按类型补鉴权头，只 POST 到该服务自己
  * baseUrl 下这三个接口之一。回包只有状态码和回包内容，明文不回插件、不进日志。
+ * 停用的服务不代发；跳转一律不跟，免得 307/308 把 x-api-key 明文带去第三方。
  */
 async function runModelServicesCall(
   args: Readonly<Record<string, unknown>>,
   deps: HostBridgeDeps,
 ): Promise<ModelServicesCallResult> {
   const service = await modelServiceOf(args, deps);
+  if (!service.enabled) return { ok: false, reason: '这个服务停用了' };
+  const baseUrl = checkedBaseUrl(service);
+  if (baseUrl === null) {
+    return { ok: false, reason: '这个服务的地址不对：只许 http 或 https，不能带查询串或锚点' };
+  }
   const rawPath = args['path'];
   const path = typeof rawPath === 'string' ? rawPath.trim() : '';
   if (!(MODEL_SERVICES_CALL_PATHS as readonly string[]).includes(path)) {
@@ -250,6 +286,9 @@ async function runModelServicesCall(
       reason: '只许请求这三个模型接口：/embeddings、/chat/completions、/messages',
     };
   }
+  // 设置里的 Anthropic 地址已剥掉结尾 /v1（normalizeBaseUrl 注释说请求时统一补），
+  // 插件交的是逻辑路径 /messages，这里按服务类型补回 /v1/messages；OpenAI 兼容照旧。
+  const apiPath = service.type === 'anthropic' && path === '/messages' ? '/v1/messages' : path;
   const body = args['body'];
   if (!isRecord(body)) return { ok: false, reason: '请求内容不对' };
   let apiKey = '';
@@ -267,7 +306,7 @@ async function runModelServicesCall(
     apiKey = revealed.plaintext;
   }
   // 地址只用设置里那一项：插件夹带 baseUrl 一律不认，也不会发到别处去。
-  const url = service.baseUrl.replace(/\/+$/u, '') + path;
+  const url = baseUrl + apiPath;
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (apiKey !== '') {
     if (service.type === 'anthropic') {
@@ -286,6 +325,8 @@ async function runModelServicesCall(
       headers,
       body: JSON.stringify(body),
       signal: controller.signal,
+      // 跨源 307/308 时 Fetch 标准不会剥 x-api-key，密钥会明文发给第三方：跳转一律不跟。
+      redirect: 'error',
     });
     if (!response.ok) {
       return { ok: false, reason: `服务商返回了 ${response.status}，没取到回话` };
@@ -298,7 +339,10 @@ async function runModelServicesCall(
       parsed = null;
     }
     return { ok: true, status: response.status, body: parsed };
-  } catch {
+  } catch (error) {
+    if (isBlockedRedirect(error)) {
+      return { ok: false, reason: '服务商要求跳转，为保护密钥没跟' };
+    }
     return { ok: false, reason: '连不上这个服务，检查网络或服务地址' };
   } finally {
     clearTimeout(timer);

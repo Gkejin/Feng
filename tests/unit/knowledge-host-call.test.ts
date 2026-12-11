@@ -49,7 +49,11 @@ interface HostCall {
  * 造一个已建好字面索引的资料文件夹。带密钥的模型服务只给服务编号，插件拿不到明文：
  * 请求一律经注入的 askHost 走外壳代发，直连 fetch 一次都不该发生。
  */
-function setup(options: { embedding?: boolean; chat?: boolean }) {
+function setup(options: {
+  embedding?: boolean;
+  chat?: boolean;
+  chatType?: 'openai-compatible' | 'anthropic';
+}) {
   const root = mkdtempSync(join(tmpdir(), 'feng-knowledge-host-call-'));
   roots.push(root);
   const notes = join(root, 'notes');
@@ -97,11 +101,13 @@ function setup(options: { embedding?: boolean; chat?: boolean }) {
     values[KNOWLEDGE_EMBEDDING_SETTING_KEY] = 'embed/bge-m3';
   }
   if (options.chat === true) {
+    const anthropic = options.chatType === 'anthropic';
     services.push({
       id: 'chat',
-      type: 'openai-compatible',
+      type: anthropic ? 'anthropic' : 'openai-compatible',
       name: '测试对话',
-      baseUrl: 'https://chat.example.com/v1',
+      // Anthropic 的地址在设置里剥掉结尾 /v1，由外壳代发时按类型补回。
+      baseUrl: anthropic ? 'https://chat.example.com' : 'https://chat.example.com/v1',
       secretRef: 2,
       enabled: true,
       models: ['gpt-test'],
@@ -155,6 +161,13 @@ function setup(options: { embedding?: boolean; chat?: boolean }) {
         ok: true,
         status: 200,
         body: { choices: [{ message: { content: '猫在窗边' } }] },
+      });
+    }
+    if (args['path'] === '/messages') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        body: { content: [{ type: 'text', text: '猫在窗边' }] },
       });
     }
     return Promise.resolve({ ok: false, reason: '外壳不认识这个接口' });
@@ -236,6 +249,27 @@ describe('带密钥的模型服务由外壳代发', () => {
       expect(body['model']).toBe('gpt-test');
       expect(JSON.stringify(calls)).not.toContain(FAKE_KEY);
       expect(JSON.stringify(calls)).not.toContain('chat.example.com');
+      expect(plugin.directRequests()).toHaveLength(0);
+    } finally {
+      plugin.dispose();
+    }
+  });
+
+  it('Anthropic 服务问答只交逻辑路径 /messages，由外壳按类型补 /v1，直连一次都没发', async () => {
+    const plugin = setup({ chat: true, chatType: 'anthropic' });
+    try {
+      const answer = await plugin.service.ask('猫在窗边吗', [{ text: '猫在窗边看着小鸟。' }]);
+      expect(answer).toEqual({ ok: true, answer: '猫在窗边' });
+      const chatCalls = plugin.hostCalls().filter((call) => call.args['path'] === '/messages');
+      expect(chatCalls).toHaveLength(1);
+      expect(chatCalls[0]?.op).toBe('modelServicesCall');
+      expect(chatCalls[0]?.args['serviceId']).toBe('chat');
+      const body = chatCalls[0]?.args['body'] as Record<string, unknown>;
+      expect(body['model']).toBe('gpt-test');
+      // Anthropic 的 system 走顶层字段，OpenAI 兼容的 system 在 messages 里。
+      expect(typeof body['system']).toBe('string');
+      expect(JSON.stringify(plugin.hostCalls())).not.toContain(FAKE_KEY);
+      expect(JSON.stringify(plugin.hostCalls())).not.toContain('chat.example.com');
       expect(plugin.directRequests()).toHaveLength(0);
     } finally {
       plugin.dispose();

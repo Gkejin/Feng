@@ -378,6 +378,8 @@ describe('本体替插件代办', () => {
     const [url, init] = openaiFetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://openai.setting.example.com/v1/embeddings');
     expect(init.method).toBe('POST');
+    // 跳转一律不跟：307/308 跨源时 x-api-key 会被明文带去第三方。
+    expect(init.redirect).toBe('error');
     const headers = init.headers as Record<string, string>;
     expect(headers['authorization']).toBe('Bearer sk-明文密钥-abc123');
     expect(JSON.parse(init.body as string)).toEqual({ model: 'bge-m3', input: ['猫在窗边'] });
@@ -409,7 +411,9 @@ describe('本体替插件代办', () => {
       string,
       RequestInit,
     ];
-    expect(anthropicUrl).toBe('https://api.setting.example.com/messages');
+    // 设置里的 Anthropic 地址已剥掉结尾 /v1，代发时按类型补回，才打到 /v1/messages。
+    expect(anthropicUrl).toBe('https://api.setting.example.com/v1/messages');
+    expect(anthropicInit.redirect).toBe('error');
     const anthropicHeaders = anthropicInit.headers as Record<string, string>;
     expect(anthropicHeaders['x-api-key']).toBe('sk-明文密钥-abc123');
     expect(anthropicHeaders['anthropic-version']).toBe('2023-06-01');
@@ -473,6 +477,99 @@ describe('本体替插件代办', () => {
       ok: false,
       reason: '连不上这个服务，检查网络或服务地址',
     });
+  });
+
+  it('模型服务代发：停用的服务不代发，不去取密钥也不发请求', async () => {
+    const disabled = deps({
+      modelService: () =>
+        Promise.resolve({
+          id: 'svc-a',
+          name: '设置里停用的 Anthropic',
+          type: 'anthropic' as const,
+          baseUrl: 'https://api.setting.example.com',
+          models: ['claude-x'],
+          secretRef: 2,
+          enabled: false,
+        }),
+    });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/messages',
+        body: { model: 'claude-x' },
+      }),
+      disabled.base,
+    );
+    expect(disabled.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '这个服务停用了',
+    });
+    expect(disabled.secretReveal).not.toHaveBeenCalled();
+    expect(disabled.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('模型服务代发：地址带查询串、锚点或不是 http/https 的一律不代发', async () => {
+    const badUrls = [
+      'https://api.setting.example.com?token=abc',
+      'https://api.setting.example.com#片段',
+      'file:///D:/设置.txt',
+      'api.setting.example.com',
+    ];
+    for (const baseUrl of badUrls) {
+      const bad = deps({
+        modelService: () =>
+          Promise.resolve({
+            id: 'svc-a',
+            name: '地址不对的 Anthropic',
+            type: 'anthropic' as const,
+            baseUrl,
+            models: ['claude-x'],
+            secretRef: 2,
+            enabled: true,
+          }),
+      });
+      await handleHostRequest(
+        request('modelServicesCall', {
+          serviceId: 'svc-a',
+          path: '/messages',
+          body: { model: 'claude-x' },
+        }),
+        bad.base,
+      );
+      expect(bad.replies[0]?.payload['result']).toEqual({
+        ok: false,
+        reason: '这个服务的地址不对：只许 http 或 https，不能带查询串或锚点',
+      });
+      expect(bad.secretReveal).not.toHaveBeenCalled();
+      expect(bad.fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('模型服务代发：服务商要求跳转时不跟，回包和日志里没有密钥', async () => {
+    // 和 Node 的 fetch 在 redirect:'error' 遇 307 时抛的一样：fetch failed 套 unexpected redirect。
+    const redirectError = Object.assign(new TypeError('fetch failed'), {
+      cause: new Error('unexpected redirect'),
+    });
+    const redirectFetch = vi.fn(() => Promise.reject(redirectError));
+    const redirecting = deps({
+      fetch: redirectFetch as unknown as typeof fetch,
+    });
+    await handleHostRequest(
+      request('modelServicesCall', {
+        serviceId: 'svc-a',
+        path: '/messages',
+        body: { model: 'claude-x' },
+      }),
+      redirecting.base,
+    );
+    const [url, init] = redirectFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.setting.example.com/v1/messages');
+    expect(init.redirect).toBe('error');
+    expect(redirecting.replies[0]?.payload['result']).toEqual({
+      ok: false,
+      reason: '服务商要求跳转，为保护密钥没跟',
+    });
+    expect(JSON.stringify(redirecting.replies[0])).not.toContain('sk-明文密钥-abc123');
   });
 
   it('模型服务代发只认声明了 host:modelServicesCall 的插件：能力名与清单权限对得上', () => {

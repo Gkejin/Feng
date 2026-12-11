@@ -244,6 +244,8 @@ async function callChat(target, instructions, userText, options = {}) {
       if (typeof options.hostCall !== 'function') {
         return 报告失败('带密钥的对话模型要外壳代为请求，外壳没接上');
       }
+      // 交的是逻辑路径：Anthropic 的 /messages 由外壳按服务类型补成 /v1/messages
+      // （设置里的地址已剥掉结尾 /v1），这里不自己拼 /v1，免得和外壳拼成两段。
       const outcome = await options.hostCall(
         serviceId,
         target.api === 'anthropic-messages' ? '/messages' : '/chat/completions',
