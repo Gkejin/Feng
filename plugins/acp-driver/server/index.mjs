@@ -103,24 +103,18 @@ export default async function apply(ctx, resources, options = {}) {
     return true;
   }
 
-  // 起会话当场失败的那条会话：派活已把任务放回队里，后面排队的 prompt 不许再拉起一条进程空转。
-  // 只认两类明确信号：派活放回时发来的 mark-failed-start（专门原因 cannot_start），
-  // 以及驱动自己播报的「ACP 命令失败」里写明是 start 那一步失败的那条（载荷 startFailed，老驱动不带时看 op）。
-  // 暂停、全部暂停、用户叫停发的都是「成员已暂停 / 已停下」的 aborted，绝不记；
-  // 中途切模型、取消这类非 start 命令失败也不记，否则正在跑的会话后面的话会被当成空转全吞掉
-  // （e3f4136 拿裸 aborted 误记吞了话，t2116 又把非 start 的失败当成起会话失败）。
-  const failedStarts = new Set();
+  // 起会话没起来由 driver 自己记账（failedStarts）：重派同一会话号必须重新起进程。
+  // 派活放回队里时的 mark-failed-start 必须传到 driver 那一层，不能在这里拦截；
+  // 本层只挡住「排队首条」的空转，驱动自己播报的 start 失败仍照旧兜住。
+  const queuedFailedStarts = new Set();
   const stopFailedStart = ctx.on('member/attention', (payload) => {
     const record = isRecord(payload) ? payload : {};
-    // 派活已用 mark-failed-start 明说，这里只兜住不是派活管的会话（比如群里直接发的 start）。
     if (record['reason'] !== 'aborted' || record['title'] !== 'ACP 命令失败') return;
     if (record['startFailed'] !== true && record['op'] !== 'start') return;
     if (record['memberId'] === 'antigravity') return;
     const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
-    if (sessionId !== '') failedStarts.add(sessionId);
+    if (sessionId !== '') queuedFailedStarts.add(sessionId);
   });
-
-  // 基座和壳都从这个事件发命令，改名要两头一起改。
   driver.apply(ACP_COMMAND_EVENT, (payload) => {
     const record = isRecord(payload) ? payload : {};
     const op = record['op'];
@@ -128,19 +122,15 @@ export default async function apply(ctx, resources, options = {}) {
     if (op === 'mark-failed-start') {
       // 派活放回队里时带专门原因发来的：这条会话没起来，记下它挡住后续 prompt，不进 ACP 命令队列。
       if (sessionId !== '' && record['reason'] === 'cannot_start') {
-        failedStarts.add(sessionId);
+        queuedFailedStarts.add(sessionId);
         logLine(ctx, 'warn', `会话 ${sessionId} 没起来，后面排队的首条不再发`);
       }
-      return true;
-    }
-    if (op === 'close') {
-      // 会话真关掉了：这条编号不再算「没起来」，下次带同一编号发话照常放过去（关的动作仍交回驱动）。
-      if (sessionId !== '') failedStarts.delete(sessionId);
       return false;
     }
-    if (op === 'start') {
-      if (sessionId !== '') failedStarts.delete(sessionId);
-    } else if (op === 'prompt' && failedStarts.has(sessionId)) {
+    if (op === 'close' || op === 'kill-parent' || op === 'start') {
+      // 会话关掉、杀掉或重派时，清掉本层的排队标记；驱动那一层也按其命令清理。
+      if (sessionId !== '') queuedFailedStarts.delete(sessionId);
+    } else if (op === 'prompt' && queuedFailedStarts.has(sessionId)) {
       // 丢弃首条要留一行：不然只剩「派出去没起来」，看不出是首条被这里吞了。
       logLine(ctx, 'warn', `丢弃首条：会话 ${sessionId} 没起来，这条提示没发出去`);
       return true;
@@ -148,13 +138,13 @@ export default async function apply(ctx, resources, options = {}) {
     return handleTrafficCommand(record);
   });
   return async () => {
-    // 不同宿主给的 ctx.on 返回值不一样：有的是函数，有的是带 dispose 的句柄，两种都要释放。
+    // 宿主给的 ctx.on 返回值有的是函数、有的是带 dispose 的句柄，两种都要释放。
     if (typeof stopFailedStart === 'function') {
       stopFailedStart();
     } else {
       stopFailedStart?.dispose?.();
     }
-    failedStarts.clear();
+    queuedFailedStarts.clear();
     await driver.dispose();
   };
 }

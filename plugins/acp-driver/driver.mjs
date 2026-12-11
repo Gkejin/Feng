@@ -913,7 +913,12 @@ export function createAcpDriver(ctx, resources, options = {}) {
       // Claude 等成员报的额度重置时刻要按派活认的字段交出去：只看 text 里的 JSON 取不到。
       ...(kind === 'quota' ? { quota: record } : {}),
     });
+    // 工具调用、思考、计划都算这一轮真有活动：最后不写 stopReason 也不能当成没回话。
+    if (kind !== 'message' && session.replying === true) {
+      session.roundActivity = (session.roundActivity ?? 0) + 1;
+    }
     if (kind === 'message' && text !== '') {
+      if (session.replying === true) session.roundActivity = (session.roundActivity ?? 0) + 1;
       session.conversation.push({ role: 'agent', text });
       // 额度提示走 member/update，不进完成帧的 body：连续的 message 片段拼成一条，
       // 中间插进工具、思考、计划就从下一片起算新的一条；结轮时整句放进 lastReply。
@@ -1631,6 +1636,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     emitState(session, 'closed');
     traffic.clearTraffic(session.sessionId);
     sessions.delete(session.sessionId);
+    failedStarts.delete(session.sessionId);
     if (reason === 'pause') {
       pausedSessions.set(session.sessionId, session.memberId);
       attention(session, 'aborted', '成员已暂停', '这一轮已停止。', false);
@@ -2262,7 +2268,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
   /** 一轮结束后按 stopReason 提醒；一个字没回、也没有 stopReason 的一轮按成员没回话处理。 */
   function finishTurn(session, stopReason) {
     if (stopReason === undefined || stopReason === null) {
-      if (session.lastReply === '') {
+      if (session.lastReply === '' && (session.roundActivity ?? 0) === 0) {
         attention(
           session,
           'aborted',
@@ -2291,6 +2297,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
     // 上一轮的末句不能带到这一轮的完成帧：额度认法只认本轮成员最后一句。
     session.lastReply = '';
     session.lastReplyKind = '';
+    // 本轮活动计数：工具、思考、计划这些没有文字的更新也算成员真做了事。
+    session.roundActivity = 0;
     session.round = Math.max(session.round, after);
     session.round += 1;
     session.conversation.push({ role: 'user', text });
@@ -2395,6 +2403,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     emitState(session, 'closed');
     traffic.clearTraffic(session.sessionId);
     sessions.delete(session.sessionId);
+    failedStarts.delete(session.sessionId);
     pausedSessions.delete(session.sessionId);
     chooseActive();
   }
@@ -2441,7 +2450,12 @@ export function createAcpDriver(ctx, resources, options = {}) {
     } else if (op === 'mark-failed-start') {
       // 派活已把这件放回队里：这条会话号不许再被当成起来过，下次派活必须重新起。
       const requested = typeof payload['sessionId'] === 'string' ? payload['sessionId'] : '';
-      if (requested !== '') failedStarts.add(requested);
+      if (requested !== '') {
+        failedStarts.add(requested);
+        // 旧条目还在账上就先结束它的进程，绝不留孤儿再起同号会话。
+        const stale = sessions.get(requested);
+        if (stale !== undefined) void killSession(stale, 'closed');
+      }
       return;
     } else if (op === 'pause-all') {
       await pauseAll();
@@ -2611,6 +2625,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       entry.finish?.(entry.result);
     }
     overrideUnsupportedNotified.clear();
+    failedStarts.clear();
     traffic.clearTraffic();
   }
 
