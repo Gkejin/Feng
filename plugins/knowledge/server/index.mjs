@@ -467,18 +467,20 @@ export default function apply(ctx, resources) {
     return previous ?? { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
   }
 
-  /** 搜索专用：只认现成缓存，绝不启动扫描，也不等待。 */
+  /**
+   * 搜索专用取图：同一目录扫过就照用旧图，哪怕已经过了 TTL；过期时顺手启动一次后台
+   * 增量刷新，刷完下次搜索自然拿到新图。只有从没扫过或目录换了才回 null，交给调用方
+   * 按老办法回落并预热——别让「隔一阵再搜的第一次」丢掉整条按意思找的路。
+   */
   function graphIfReady(directory) {
     const normalized = resolve(directory);
-    if (
-      !disposed &&
-      graphCache !== null &&
-      graphCache.directory === normalized &&
-      Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS
-    ) {
-      return graphCache.graph;
+    if (disposed || graphCache === null || graphCache.directory !== normalized) return null;
+    const graph = graphCache.graph;
+    if (Date.now() - graphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
+      // 不等刷新：本次用旧图，后台补一份；在途去重交给 getKnowledgeGraph。
+      void getKnowledgeGraph(directory);
     }
-    return null;
+    return graph;
   }
 
   /** 搜索碰到需要图的场景：后台预热一份，本次只用现成图（没有就空），立即返回。 */
@@ -1376,7 +1378,7 @@ export default function apply(ctx, resources) {
     if (!semanticOn) {
       if (passages.length === 0) {
         // 索引一条都没命中时才退回扫图找一次（无筛选的普通搜索）；带 dir/heading/tags 的搜索
-        // 全在索引里筛，不靠这里兜底，也就不会等整张扫描图。有现成缓存就直接用。
+        // 全在索引里筛，不靠这里兜底，也就不会等整张扫描图。有现成旧图就直接用（过期时后台刷新）。
         const hasFilters =
           filters !== null && typeof filters === 'object' && Object.keys(filters).length > 0;
         const ready = hasFilters
@@ -1401,9 +1403,9 @@ export default function apply(ctx, resources) {
         ...(noteOf() === '' ? {} : { note: noteOf() }),
       };
     }
-    // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并，语义那路也只读现成图。
-    // 扫描图只在后台增量更新，本次搜索不等它；没缓存时语义这路记 failed，字面照回。
-    let graph = graphIfReady(directory);
+    // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并。
+    // 扫过的目录过期也照用旧图、后台补刷新，本次不等；从没扫过才让语义记 failed，字面照回。
+    const graph = graphIfReady(directory);
     if (graph === null) primeGraphInBackground(directory);
     const keyword =
       graph === null ? [] : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
