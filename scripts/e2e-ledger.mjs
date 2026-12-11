@@ -970,7 +970,13 @@ export async function runCopy({
       };
     }
     if (Object.keys(results).length === 0) {
-      log(`第 ${index + 1} 组没有可记的结果，这组照旧留在待测`);
+      // 报告读到了、一个套名都对不上：这是账本套名和 reporter 的口径不一致，别当成「没跑」。
+      const unmatched = [...byFile.keys()].filter((file) => !group.includes(file));
+      log(
+        unmatched.length > 0
+          ? `第 ${index + 1} 组报告里的文件名和这组的套名对不上，例如 ${unmatched.slice(0, 3).join('、')}，这组照旧留在待测`
+          : `第 ${index + 1} 组没有可记的结果，这组照旧留在待测`,
+      );
       if (status !== 0 || reportMissing) exitCode = 1;
       continue;
     }

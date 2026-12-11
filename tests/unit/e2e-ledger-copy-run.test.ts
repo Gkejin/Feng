@@ -261,6 +261,23 @@ describe('副本跑端到端', () => {
     }
   });
 
+  it('逐条 reporter 记的套名和账本一个口径（rootDir 是 testDir 时也得回到 tests/e2e/…）', async () => {
+    const helperUrl = new URL('../e2e/helpers/ledger-reporter.mjs', import.meta.url).href;
+    const { specFileOf } = (await import(helperUrl)) as {
+      specFileOf: (rootDir: string, file: string) => string;
+    };
+    const repo = 'D:/repo';
+    // 这台机器上 config.rootDir 是 testDir 本身（tests/e2e），从它上级拼会得到 e2e/a.spec.ts，账本一套都对不上。
+    expect(specFileOf(`${repo}/tests/e2e`, `${repo}/tests/e2e/a.spec.ts`)).toBe(
+      'tests/e2e/a.spec.ts',
+    );
+    expect(specFileOf(`${repo}/config`, `${repo}/tests/e2e/b.spec.ts`)).toBe('tests/e2e/b.spec.ts');
+    expect(specFileOf(`${repo}/tests/e2e`, 'a.spec.ts')).toBe('tests/e2e/a.spec.ts');
+    expect(specFileOf('D:\\repo\\tests\\e2e', 'D:\\repo\\tests\\e2e\\c.spec.ts')).toBe(
+      'tests/e2e/c.spec.ts',
+    );
+  });
+
   it('逐条结果和 JSON 报告都有时以逐条为准', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'feng-e2e-group-jsonl-')), '报告.json');
     temps.push(dirname(path));

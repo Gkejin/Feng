@@ -9,12 +9,16 @@ import process from 'node:process';
 
 const ENV_KEY = 'FENG_E2E_LEDGER_JSONL';
 
-/** 用例所在文件按仓库根相对路径给（tests/e2e/…），和 JSON 报告里 spec.file 的口径一致。 */
+/** 用例所在文件按仓库根相对路径给（tests/e2e/…），和账本里记的套名一个口径。
+ * 不按 config.rootDir 拼相对路径：这台机器上 rootDir 是 testDir（tests/e2e），
+ * 从它上级拼出来是 e2e/xxx.spec.ts，账本一套都对不上（2026-12-11 副本跑 6 组结果全丢就是这么来的）。
+ */
 export function specFileOf(rootDir, file) {
   const abs = isAbsolute(file) ? file : resolve(rootDir, file);
-  const rel = relative(dirname(rootDir), abs).replaceAll('\\', '/');
-  const at = rel.indexOf('tests/e2e/');
-  return at >= 0 ? rel.slice(at) : rel;
+  const normalized = abs.replaceAll('\\', '/');
+  const at = normalized.lastIndexOf('/tests/e2e/');
+  if (at >= 0) return normalized.slice(at + 1);
+  return relative(dirname(rootDir), abs).replaceAll('\\', '/');
 }
 
 export default class LedgerReporter {
