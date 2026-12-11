@@ -84,6 +84,36 @@ describe('资料库长问句字面检索（SQLite 索引层）', () => {
     }
   });
 
+  it('搜不存在的词回 0 条，不把无关块当弱命中塞回来', () => {
+    const db = 索引([
+      { id: '甲', path: '甲.md', title: '随手记', text: '今天天气不错。' },
+      { id: '乙', path: '乙.md', title: '另一条', text: '别的内容。' },
+    ]);
+    try {
+      expect(sqlite.搜索块(db, 'xyzzy_nonexistent', 200)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('短词加长词混搜：不含短词的块不算强命中', () => {
+    const db = 索引([
+      { id: '只有长词', path: '甲.md', title: '任务中心', text: 'taskcenter dispatch' },
+      { id: '两个都有', path: '乙.md', title: '任务中心', text: 'ab taskcenter 派活' },
+    ]);
+    try {
+      const 强命中 = sqlite.搜索块(db, 'ab taskcenter', 10);
+      expect(强命中.map((row) => row.块标识)).toEqual(['两个都有']);
+      expect(强命中[0]?.弱命中).not.toBe(true);
+      // 短词补验滤完为空就落回按词召回，落回的命中带弱标记，插件照样走扩词补搜。
+      const 落回 = sqlite.搜索块(db, 'zz taskcenter', 10);
+      expect(new Set(落回.map((row) => row.块标识))).toEqual(new Set(['只有长词', '两个都有']));
+      expect(落回.every((row) => row.弱命中 === true)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
   it('高频字不占满前几条，标题命中词多的段排前', () => {
     const db = 索引([
       { id: '高频', path: '甲.md', title: '无关', text: '风 '.repeat(200) },

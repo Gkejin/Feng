@@ -238,6 +238,59 @@ describe('SQLite FTS5 trigram', () => {
     }
   });
 
+  it('搜不存在的词回 0 条，不拿无关块凑数', () => {
+    const { db } = 打开索引数据库(':memory:');
+    try {
+      写块(db, {
+        块标识: '甲:1-2',
+        相对路径: '甲.md',
+        文件路径: '甲.md',
+        标题: '随手记',
+        内容: '今天天气不错。',
+      });
+      写块(db, {
+        块标识: '乙:1-2',
+        相对路径: '乙.md',
+        文件路径: '乙.md',
+        标题: '另一条',
+        内容: '别的内容。',
+      });
+      expect(搜索块(db, 'xyzzy_nonexistent')).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('短词加长词混搜：不含短词的块不当强命中，滤空落回按词召回', () => {
+    const { db } = 打开索引数据库(':memory:');
+    try {
+      写块(db, {
+        块标识: '只有长词',
+        相对路径: '甲.md',
+        文件路径: '甲.md',
+        标题: '任务中心',
+        内容: 'taskcenter dispatch',
+      });
+      写块(db, {
+        块标识: '两个都有',
+        相对路径: '乙.md',
+        文件路径: '乙.md',
+        标题: '任务中心',
+        内容: 'ab taskcenter 派活',
+      });
+      // 短词 ab 在 trigram 里没有三字组，MATCH 会静默忽略它；补验后只剩真含 ab 的块。
+      const 强命中 = 搜索块(db, 'ab taskcenter', 10);
+      expect(强命中.map((行) => 行.块标识)).toEqual(['两个都有']);
+      expect(强命中[0]?.弱命中).not.toBe(true);
+      // 补验滤完为空就落回按词召回，落回的命中带弱标记，插件扩词补搜不会被跳过。
+      const 落回 = 搜索块(db, 'zz taskcenter', 10);
+      expect(new Set(落回.map((行) => 行.块标识))).toEqual(new Set(['只有长词', '两个都有']));
+      expect(落回.every((行) => 行.弱命中 === true)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
   it('长问句按词项召回时高频单字不占满前几条', () => {
     const { db } = 打开索引数据库(':memory:');
     try {

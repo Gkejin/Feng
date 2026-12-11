@@ -533,20 +533,23 @@ function 拼FTS查询(查询词: string): string {
     .join(' ');
 }
 
+/** FTS5 MATCH 的原始命中，不截断不筛选：短词补验要在截断前做。 */
+function 查MATCH(db: DatabaseSync, 查询词: string): 索引行[] {
+  const 查询句 = 拼FTS查询(查询词);
+  if (查询句 === '') return [];
+  return db
+    .prepare(查询块语句)
+    .all(查询句)
+    .map((行) => ({ ...转行(行), 分值: Number(行['分值']) }));
+}
+
 export function 查询关键词(
   db: DatabaseSync,
   查询词: string,
   上限 = 20,
   筛选: 筛选条件 = {},
 ): 索引行[] {
-  const 查询句 = 拼FTS查询(查询词);
-  if (查询句 === '') return [];
-  const 行数组 = db.prepare(查询块语句).all(查询句);
-  return 筛选命中(
-    行数组.map((行) => ({ ...转行(行), 分值: Number(行['分值']) })),
-    筛选,
-    上限,
-  );
+  return 筛选命中(查MATCH(db, 查询词), 筛选, 上限);
 }
 
 const 模糊查询字段 = [
@@ -571,9 +574,19 @@ export function 搜索块(db: DatabaseSync, 查询词: string, 上限 = 20, 筛�
       上限,
     );
   }
-  const 精确 = 查询关键词(db, 查询词, 上限, 筛选);
+  // 短词（不到 3 个字）在 trigram 里生成 0 个三字组，混在长词里进 MATCH 会被 AND 静默忽略：
+  // MATCH 的命中再按 instr 补验每个短词都出现，免得「ab taskcenter」把只有 taskcenter 的块当强命中。
+  const 短词表 = 词表.filter((词) => [...词].length < 3);
+  const 精确 =
+    短词表.length === 0
+      ? 查询关键词(db, 查询词, 上限, 筛选)
+      : 筛选命中(
+          查MATCH(db, 查询词).filter((行) => 短词表.every((词) => 行含词(行, 词))),
+          筛选,
+          上限,
+        );
   // trigram 的短语查询要求问句原文在块里连续出现，长中文问句整段 AND 一条都命不中；
-  // 这时按问句里的词和字窗口 OR 召回，再按命中词数和标题命中加权。
+  // 这时按问句里的词和字窗口逐个包含匹配召回，再按命中词数和标题命中加权。
   return 精确.length > 0 ? 精确 : 搜索问句词项(db, 查询词, 上限, 筛选);
 }
 // 文件名或标题含查询词的块，作为 RRF 的第三路：让机制文档这类只靠文件名命中的块不被正文淹没。
@@ -654,7 +667,15 @@ export function 问句词项(查询词: string): { 检索词: string[]; 短词: 
   return { 检索词: [...检索], 短词: [...短], 短语: [...短语] };
 }
 
-/** 长问句兜底：取全量候选，按命中词数、短语和标题路径加权，bm25 只做小基座。 */
+/** 块里是否真含这个词：补验短词用，和 FTS 一样不区分大小写。 */
+function 行含词(行: 索引行, 词: string): boolean {
+  const 目标 = 词.toLowerCase();
+  return (
+    (行.标题 ?? '').toLowerCase().includes(目标) || (行.内容 ?? '').toLowerCase().includes(目标)
+  );
+}
+
+/** 长问句兜底：取全量候选，按命中词数、短语和标题路径加权；一个词都没命中的行直接丢掉。 */
 function 搜索问句词项(db: DatabaseSync, 查询词: string, 上限: number, 筛选: 筛选条件): 索引行[] {
   const { 检索词, 短词, 短语 } = 问句词项(查询词);
   if (检索词.length === 0 && 短词.length === 0 && 短语.length === 0) return [];
@@ -665,8 +686,9 @@ function 搜索问句词项(db: DatabaseSync, 查询词: string, 上限: number,
     )
     .all() as Record<string, unknown>[];
   const 全词 = [...检索词, ...短词];
-  const 打分 = 行.map((原文) => {
-    const 记录 = { ...转行(原文), 分值: Number(原文['分值'] ?? 0) };
+  const 打分: 索引行[] = [];
+  for (const 原文 of 行) {
+    const 记录 = { ...转行(原文), 分值: 0 };
     const 标题 = (记录.标题 + ' ' + (记录.标题路径文本 ?? '') + ' ' + 记录.相对路径).toLowerCase();
     const 正文 = 记录.内容.toLowerCase();
     let 命中 = 0;
@@ -677,15 +699,19 @@ function 搜索问句词项(db: DatabaseSync, 查询词: string, 上限: number,
       命中 += 1;
       if (在标题) 标题命中 += 1;
     }
-    const 去空 = (文本: string) => 文本.replace(/\s+/gu, '');
-    const 短语命中 = 短语.filter((词) => 去空(正文).includes(词) || 去空(标题).includes(词)).length;
-    // 命中词数为主，代码标识整段命中分量最重；bm25 的负值只做小基座。
-    return {
-      ...记录,
-      弱命中: true,
-      分值: -(命中 * 10 + 标题命中 * 15 + 短语命中 * 120) + Math.max(-10, Math.min(10, -记录.分值)),
-    };
-  });
+    // 短语原文里可能带空格，只有问句真有短语时才做去空比对。
+    let 短语命中 = 0;
+    if (短语.length > 0) {
+      const 去空 = (文本: string) => 文本.replace(/\s+/gu, '');
+      const 去空正文 = 去空(正文);
+      const 去空标题 = 去空(标题);
+      短语命中 = 短语.filter((词) => 去空正文.includes(词) || 去空标题.includes(词)).length;
+    }
+    // 一个词、一个短语都没沾上的行不进候选：无关段占满上限会顶掉真命中，也遮住插件的扫图兜底。
+    if (命中 === 0 && 短语命中 === 0) continue;
+    // 命中词数为主，代码标识整段命中分量最重。
+    打分.push({ ...记录, 弱命中: true, 分值: -(命中 * 10 + 标题命中 * 15 + 短语命中 * 120) });
+  }
   return 筛选命中(打分, 筛选, 上限);
 }
 export function 按块标识取行(db: DatabaseSync, 标识表: string[], 筛选: 筛选条件 = {}): 索引行[] {
