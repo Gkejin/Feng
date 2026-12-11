@@ -1,5 +1,10 @@
 // 覆盖：全部
-import { expect, test } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 
 test('模型服务：搜得到，添加时存密钥只露末尾四位，删除前确认并连密钥一起删', async () => {
@@ -51,5 +56,179 @@ test('模型服务：搜得到，添加时存密钥只露末尾四位，删除�
     await expect(section.getByRole('listitem')).toHaveCount(0);
   } finally {
     await electronApp.close();
+  }
+});
+
+/**
+ * 本机环回的假 OpenAI 兼容服务：/v1/models 回两个固定模型，/bad/v1/models 回 401 看报错。
+ * 只在 127.0.0.1 上听，不连任何真实模型服务。
+ */
+async function startFakeModels(): Promise<{ server: Server; baseUrl: string; badUrl: string }> {
+  const server = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    const url = request.url ?? '';
+    if (url.startsWith('/bad/')) {
+      response.statusCode = 401;
+      response.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+      return;
+    }
+    if (request.method === 'GET' && url.endsWith('/models')) {
+      response.end(
+        JSON.stringify({
+          object: 'list',
+          data: [
+            { id: 'mock-chat-1', object: 'model' },
+            { id: 'mock-embed-1', object: 'model' },
+          ],
+        }),
+      );
+      return;
+    }
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${port}/v1`,
+    badUrl: `http://127.0.0.1:${port}/bad/v1`,
+  };
+}
+
+async function openModelServices(page: Page) {
+  await page.keyboard.press('Control+Comma');
+  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await page.getByPlaceholder('搜索设置').fill('模型服务');
+  const section = page.locator('[data-group="模型服务"]');
+  await expect(section).toBeVisible();
+  return section;
+}
+
+/** 四个角色的下拉：label 是界面上的名字，值存「服务编号/模型名」。 */
+const ROLES = [
+  { label: '风用的模型', model: 'mock-chat-1' },
+  { label: '管家用的模型', model: 'mock-chat-1' },
+  { label: '资料库主力模型', model: 'mock-chat-1' },
+  { label: '资料库按意思找用的模型', model: 'mock-embed-1' },
+] as const;
+
+test('模型服务：本机假服务测连通取到模型，四个角色各选一个，401 时报错不清勾选，重开应用还在', async () => {
+  test.setTimeout(240_000);
+  const fake = await startFakeModels();
+  // 自己建的数据目录：两次起应用用同一个，看重开以后还在不在；收尾时删掉。
+  const dataDir = mkdtempSync(join(tmpdir(), 'pa-e2e-models-'));
+  try {
+    let { electronApp, page } = await launchApp({
+      useTempDataDir: false,
+      env: { FENG_DATA_DIR: dataDir },
+    });
+    try {
+      await expect
+        .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
+        .toMatchObject({ connected: true });
+      const section = await openModelServices(page);
+
+      // 免密那条：勾「不用密钥」、地址指到假服务，连上应该取到两个模型。
+      // 现在外壳测连通不管免不免密都去取密钥，回「还没存这个服务的密钥」（产品问题已交回）：
+      // 用软断言记着，修好自然转过；下面的主流程改用带假密钥的服务走完。
+      await section.getByRole('button', { name: '添加服务' }).click();
+      const noKey = page.getByRole('dialog', { name: '添加模型服务' });
+      await noKey.getByRole('radio', { name: 'OpenAI 兼容' }).click();
+      await noKey.getByLabel('名字').fill('免密服务');
+      await noKey.getByRole('checkbox', { name: /不用密钥/ }).check();
+      await noKey.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await noKey.getByRole('button', { name: '连接并取模型列表' }).click();
+      await expect(noKey.locator('.model-service-result')).not.toHaveText('', { timeout: 30_000 });
+      expect
+        .soft(await noKey.locator('.model-service-result').textContent())
+        .toBe('连上了，取到 2 个模型，勾上要用的再保存');
+      await noKey.getByRole('button', { name: '取消' }).click();
+      await expect(noKey).toHaveCount(0);
+
+      // 1–3：添加 OpenAI 兼容服务、地址指到假服务，连上取到两个模型，都勾上保存。
+      // 假密钥只在这台测试机的临时数据目录里加密保存，只发给 127.0.0.1 上的假服务。
+      await section.getByRole('button', { name: '添加服务' }).click();
+      const dialog = page.getByRole('dialog', { name: '添加模型服务' });
+      await dialog.getByRole('radio', { name: 'OpenAI 兼容' }).click();
+      await dialog.getByLabel('名字').fill('测试服务');
+      await dialog.getByLabel('服务密钥').fill(['test', 'key', 'not', 'real', '4321'].join('-'));
+      await dialog.getByRole('button', { name: '改地址' }).click();
+      await dialog.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await dialog.getByRole('button', { name: '连接并取模型列表' }).click();
+      await expect(dialog.getByRole('status')).toHaveText(
+        '连上了，取到 2 个模型，勾上要用的再保存',
+        { timeout: 30_000 },
+      );
+      for (const model of ['mock-chat-1', 'mock-embed-1']) {
+        await dialog.getByRole('checkbox', { name: model }).check();
+      }
+      await dialog.getByRole('button', { name: '保存' }).click();
+      await expect(dialog).toHaveCount(0);
+      const row = section.getByRole('listitem').filter({ hasText: '测试服务' });
+      await expect(row).toContainText('OpenAI 兼容 · 密钥已存 ····4321 · 2 个模型');
+
+      // 4：四个角色各选一个；按意思找那个只列 OpenAI 兼容服务的模型。
+      const embedOptions = await section
+        .getByLabel('资料库按意思找用的模型')
+        .locator('option')
+        .allTextContents();
+      expect(embedOptions.filter((label) => label.includes(' · '))).toEqual([
+        '测试服务 · mock-chat-1',
+        '测试服务 · mock-embed-1',
+      ]);
+      for (const role of ROLES) {
+        const select = section.getByLabel(role.label, { exact: true });
+        await select.selectOption({ label: `测试服务 · ${role.model}` });
+        await expect(select).toHaveValue(new RegExp(`/${role.model}$`));
+      }
+      await expect(section.getByRole('alert')).toHaveCount(0);
+
+      // 5：改成 401 的地址再连：红字报错，勾过的两个模型还勾着；取消不存勾选以外的改动。
+      await row.getByRole('button', { name: '改测试服务' }).click();
+      const edit = page.getByRole('dialog', { name: '改「测试服务」' });
+      const url = edit.getByLabel('地址', { exact: true });
+      if ((await url.count()) === 0) await edit.getByRole('button', { name: '改地址' }).click();
+      await edit.getByLabel('地址', { exact: true }).fill(fake.badUrl);
+      await edit.getByRole('button', { name: '连接并取模型列表' }).click();
+      const alert = edit.getByRole('alert');
+      await expect(alert).toBeVisible({ timeout: 30_000 });
+      await expect(alert).not.toHaveText('');
+      for (const model of ['mock-chat-1', 'mock-embed-1']) {
+        await expect(edit.getByRole('checkbox', { name: model })).toBeChecked();
+      }
+      // 地址改回能用的那个再保存，重开以后列表照样是 2 个模型。
+      await edit.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await edit.getByRole('button', { name: '保存' }).click();
+      await expect(edit).toHaveCount(0);
+    } finally {
+      await electronApp.close();
+    }
+
+    // 重开应用：服务和四个角色的选择都还在。
+    ({ electronApp, page } = await launchApp({
+      useTempDataDir: false,
+      env: { FENG_DATA_DIR: dataDir },
+    }));
+    try {
+      await expect
+        .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
+        .toMatchObject({ connected: true });
+      const section = await openModelServices(page);
+      await expect(section.getByRole('listitem').filter({ hasText: '测试服务' })).toContainText(
+        'OpenAI 兼容 · 密钥已存 ····4321 · 2 个模型',
+      );
+      for (const role of ROLES) {
+        await expect(section.getByLabel(role.label, { exact: true })).toHaveValue(
+          new RegExp(`/${role.model}$`),
+        );
+      }
+    } finally {
+      await electronApp.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    // 测试自建的临时目录收尾时删掉。
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });
