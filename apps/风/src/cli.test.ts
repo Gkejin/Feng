@@ -1,8 +1,16 @@
 // 用假流函数验证催促重试与看门狗，不真的调接口。
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createAssistantMessageEventStream,
@@ -2550,6 +2558,85 @@ describe('命令行挂任务中心', () => {
       changedFiles: ['src/a.ts', 'src/b.ts'],
     });
   });
+
+  it('系统临时目录里的调试脚本不进改动清单，仓库外其他绝对路径照旧进', async () => {
+    const bridge = fakeTaskBridge();
+    const cwd = tempSessionsDir();
+    const gitRun = fakeGit((args) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse --git-dir') return '.git\n';
+      if (key === 'rev-parse --git-common-dir') return '.git\n';
+      if (key === 'rev-parse HEAD') return 'head222\n';
+      if (key === 'rev-parse --abbrev-ref HEAD') return 'main\n';
+      return undefined;
+    });
+    // 两处临时目录写法都得认：os.tmpdir() 自带 8.3 短名，交回里的路径写的是展开后的长名。
+    const tempLong = join(realpathSync.native(tmpdir()), 'feng-t2188-long.mjs');
+    const tempShort = join(tmpdir(), 'feng-t2188-short.mjs');
+    // 别的仓库不能建在系统临时目录里，否则跟要过滤的调试脚本混在一起分不清。
+    const scratchDir = mkdtempSync(
+      join(dirname(realpathSync.native(tmpdir())), 'feng-other-repo-'),
+    );
+    cleanups.push(() => rmSync(scratchDir, { recursive: true, force: true }));
+    const otherFile = join(scratchDir, 'src', 'outside.ts');
+    mkdirSync(join(scratchDir, 'src'), { recursive: true });
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: 'write',
+                arguments: { path: 'src/a.ts', content: 'a\n' },
+              },
+              {
+                type: 'toolCall',
+                id: 'tc-2',
+                name: 'write',
+                arguments: { path: tempLong, content: 'debug\n' },
+              },
+              {
+                type: 'toolCall',
+                id: 'tc-3',
+                name: 'write',
+                arguments: { path: tempShort, content: 'debug\n' },
+              },
+              {
+                type: 'toolCall',
+                id: 'tc-4',
+                name: 'write',
+                arguments: { path: otherFile, content: 'outside\n' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12', cwd },
+      {
+        streamFn,
+        taskBridge: bridge,
+        gitRun,
+        settings: { ...settings, 工具: { write: true } },
+      },
+    );
+
+    expect(code).toBe(0);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
+    // 临时目录里的两条路径一条都不留；仓库外别的绝对路径照旧报，让任务中心去拦。
+    expect(submit?.payload.input.changedFiles).toEqual([
+      relative(cwd, otherFile).replace(/\\/gu, '/'),
+      'src/a.ts',
+    ]);
+  });
+
   it('心跳还在飞时又有真动静：只记一笔，回来后补发一条，不一口气塞好几条', async () => {
     const bridge = fakeTaskBridge();
     const rawSend = bridge.sendCommand;

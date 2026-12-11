@@ -1,10 +1,10 @@
 // 风的命令行入口：读设置、建工具与智能体、逐行输出事件，跑完把会话写回。
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { hostname, userInfo } from 'node:os';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { hostname, tmpdir, userInfo } from 'node:os';
 import { createConnection, type Socket } from 'node:net';
-import { join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isContextOverflow } from '@earendil-works/pi-ai';
 import {
@@ -3036,15 +3036,43 @@ function statusLinePath(line: string): string | undefined {
   return unquotePath(arrow === -1 ? rest : rest.slice(arrow + 4));
 }
 
+/**
+ * Windows 上系统临时目录自带 8.3 短名（ADMINI~1），磁盘上的实际写法和 os.tmpdir() 字面量不同；
+ * realpath.native 把两种写法归一成同一份长路径，命令行交回就按它认临时目录。
+ */
+function realpathForChangeList(target: string): string {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    // 文件可能还没落盘（编辑失败、工具被拒）：父目录在就归一父目录，短名照样展开成长名。
+    try {
+      return join(realpathSync.native(dirname(target)), basename(target));
+    } catch {
+      return resolve(target);
+    }
+  }
+}
+
+/** 这个绝对路径是否落在系统临时目录里（含 8.3 短名写法）；临时目录本身也算。 */
+function isUnderTempDir(absolutePath: string): boolean {
+  const tempRoot = realpathForChangeList(tmpdir());
+  const target = realpathForChangeList(resolve(absolutePath));
+  const rel = relative(tempRoot, target);
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+}
+
 /** 写文件、改文件这两个工具的参数名都是 path：照工作目录转成相对路径，正斜杠。 */
 function writtenPathOf(toolName: string, args: unknown, cwd: string): string | undefined {
   if (toolName !== 'write' && toolName !== 'edit') return undefined;
   if (typeof args !== 'object' || args === null) return undefined;
   const raw = (args as { path?: unknown }).path;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
-  const rel = relative(cwd, resolve(cwd, raw.trim())).replace(/\\/gu, '/');
-  // 工作目录外的（临时脚本这类）不是这件在仓库里的改动，报上去会凭空判成改了写范围以外的文件。
-  if (rel === '' || rel === '.' || rel === '..' || rel.startsWith('../')) return undefined;
+  const absolutePath = resolve(cwd, raw.trim());
+  // 系统临时目录里的调试脚本不是这件在仓库里的改动，交回报上去会被任务中心当场判成写范围外；
+  // 仓库外别的绝对路径照旧报（含 ../ 写法），那里的改动该由任务中心按写范围拦。
+  if (isUnderTempDir(absolutePath)) return undefined;
+  const rel = relative(cwd, absolutePath).replace(/\\/gu, '/');
+  if (rel === '' || rel === '.') return undefined;
   return rel;
 }
 
