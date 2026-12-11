@@ -208,6 +208,21 @@ const memoryLogTimes = new Map();
 /** 预检未通过的那些话：同一句 10 分钟只写一行，没成员能接时每一拍都预检一次，不挡就刷屏。 */
 const preflightLogTimes = new Map();
 
+/**
+ * 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量
+ * （名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走 os.freemem。
+ * 注：Windows 上 os.freemem 与「可用物理内存」口径一致（与 Win32_PerfRawData_PerfOS_Memory
+ * 的 AvailableBytes、性能计数器 Available MBytes 同值），本机实测都是 1.8GB 上下。
+ */
+export function freeMemoryBytes(env = process.env, fallback = freemem) {
+  const raw = env['FENG_E2E_FREE_MEMORY_BYTES'];
+  if (raw !== undefined && raw !== '') {
+    const bytes = Number(raw);
+    if (Number.isFinite(bytes) && bytes > 0) return bytes;
+  }
+  return Number(fallback());
+}
+
 /** 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 */
 export function memorySlots(freeBytes) {
   const free = Number(freeBytes);
@@ -227,7 +242,7 @@ export function freeSlotsOf(
   if (resting?.(memberId) === true) return 0;
   if (quotaBlocked?.(memberId) === true) return 0;
   const quotaSlots = Number(limitOf(memberId)) - (runningCountsByMember()[memberId] ?? 0);
-  const freeBytes = typeof readFree === 'function' ? readFree() : (readFree ?? freemem());
+  const freeBytes = typeof readFree === 'function' ? readFree() : (readFree ?? freeMemoryBytes());
   const byMemory = memorySlots(freeBytes);
   const slots = Math.min(quotaSlots, byMemory);
   if (byMemory < quotaSlots) {

@@ -343,6 +343,9 @@ export async function launchApp(
   // 放在用例 env 之后，避免某条用例漏设或故意覆盖时又连回真成员。
   launchEnv['FENG_E2E_FAKE_MEMBERS'] = '1';
   launchEnv['FENG_MARVIS_FAKE'] = '1';
+  // 派活名额按可用内存算（留 1.5GB、每个会话 0.6GB）。跑测试的这台机器常年只剩 1.8GB 可用，
+  // 闸门会把名额算成 0、任务停在 open，所以 e2e 一律报一个宽裕的可用内存；用例显式覆盖时听用例的。
+  launchEnv['FENG_E2E_FREE_MEMORY_BYTES'] ??= String(8 * 1024 ** 3);
   // Gemini 网页版插件生产固定 18765，本机开着的 Claude Code 会话会拉起真连接器占住这个端口，
   // e2e 不和它抢：用例没显式给 FENG_GEMINI_PORT 时，先 listen(0) 分一个 127.0.0.1 上的空闲端口。
   if (options.env?.['FENG_GEMINI_PORT'] === undefined) {

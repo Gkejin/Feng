@@ -64,3 +64,10 @@ export function wireCenterDispatcher(deps: Record<string, unknown>): ReturnType<
     targetBranch?: string;
   }>;
 };
+/** 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 */
+export function memorySlots(freeBytes: number): number;
+/** 默认可读内存：认 FENG_E2E_FREE_MEMORY_BYTES（只给端到端用），否则走 fallback（默认 os.freemem）。 */
+export function freeMemoryBytes(
+  env?: Record<string, string | undefined>,
+  fallback?: () => number,
+): number;

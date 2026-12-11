@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { planDispatch, preflightDispatch } from '../dispatch-rules/plan.mjs';
 import { createCenterService } from '../task-board/center-service.mjs';
-import { wireCenterDispatcher } from './center-wiring.mjs';
+import { wireCenterDispatcher, freeMemoryBytes } from './center-wiring.mjs';
 
 const SCHEDULER = { role: 'scheduler', memberId: 'main-brain' };
 /** 充足内存：选成员单测不随本机可用内存起伏。 */
@@ -149,5 +149,20 @@ describe('自动挑成员时按活的类型划候选', () => {
       env: { freemem: LOW_MEMORY_BYTES },
     });
     expect(started).toEqual([]);
+  });
+});
+
+describe('默认可读内存', () => {
+  it('设了 FENG_E2E_FREE_MEMORY_BYTES 就按它算，不读本机真实内存', () => {
+    expect(
+      freeMemoryBytes({ FENG_E2E_FREE_MEMORY_BYTES: String(PLENTY_MEMORY_BYTES) }, () => 1),
+    ).toBe(PLENTY_MEMORY_BYTES);
+  });
+
+  it('没设、空串、不是正数都退回本机读数', () => {
+    for (const value of [undefined, '', '0', '-1', 'abc']) {
+      const env = value === undefined ? {} : { FENG_E2E_FREE_MEMORY_BYTES: value };
+      expect(freeMemoryBytes(env, () => LOW_MEMORY_BYTES)).toBe(LOW_MEMORY_BYTES);
+    }
   });
 });
