@@ -4746,6 +4746,116 @@ describe('命令行挂任务中心', () => {
     expect(calls.some((call) => call.payload.action === 'submit')).toBe(false);
   });
 
+  it('心跳带回 retry_request：只重问当前这一次，会话继续、已读内容不丢', async () => {
+    const calls: TaskCommand[] = [];
+    let commandGiven = false;
+    let streamCalls = 0;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        // 等模型请求真的发出、看门狗交出 retryNow 控制口后才带定夺。
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && streamCalls >= 1 && !commandGiven
+            ? { seq: 11, action: 'retry_request', guidance: '首包后断流，重问一次' }
+            : undefined;
+        if (watchCommand !== undefined) commandGiven = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const ticker = manualTicker();
+    // 首炮挂住不放：收到定夺时模型请求还在等；看门狗会中止它并原样重发同一请求。
+    const streamFn: StreamFn = () => {
+      streamCalls += 1;
+      if (streamCalls > 2) return streamOf(replyOf('状态：做完，重问成功'));
+      const stream = createAssistantMessageEventStream();
+      if (streamCalls === 2) {
+        queueMicrotask(() => {
+          stream.push({ type: 'start', partial: message({ content: [], stopReason: 'stop' }) });
+          stream.push({ type: 'done', reason: 'stop', message: replyOf('状态：做完，重问成功') });
+        });
+      }
+      return stream;
+    };
+    const lines: string[] = [];
+    const running = runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn,
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    // 等模型请求真的发出（看门狗这时才交出 retryNow 控制口）再让心跳带回定夺。
+    await waitFor(() => streamCalls >= 1);
+    ticker.tick();
+    await waitFor(() =>
+      lines.some(
+        (line) => line.includes('"type":"watch_command"') && line.includes('retry_request'),
+      ),
+    );
+    await waitFor(() => streamCalls >= 2);
+    ticker.tick();
+    expect(streamCalls).toBe(2);
+    expect(await running).toBe(0);
+    // 定夺到达后看门狗中止原请求、原样重发：同一会话继续，日志留下 retry-now，不停止也不放回。
+    expect(
+      lines.some(
+        (line) =>
+          line.includes('"type":"watch_command"') &&
+          line.includes('retry_request') &&
+          !line.includes('ignored'),
+      ),
+    ).toBe(true);
+    expect(lines.some((line) => line.includes('"reason":"retry-now"'))).toBe(true);
+    expect(calls.some((call) => call.payload.action === 'requeue')).toBe(false);
+    expect(calls.some((call) => call.payload.action === 'submit')).toBe(true);
+  });
+
+  it('没有在等的请求时收到 retry_request 就忽略并写一行日志', async () => {
+    const calls: TaskCommand[] = [];
+    let commandGiven = false;
+    const bridge = {
+      calls,
+      sendCommand(command: unknown) {
+        const sent = command as TaskCommand;
+        calls.push(sent);
+        const watchCommand =
+          sent.payload.action === 'heartbeat' && !commandGiven
+            ? { seq: 12, action: 'retry_request', guidance: '会话已经收工' }
+            : undefined;
+        if (watchCommand !== undefined) commandGiven = true;
+        return Promise.resolve(taskReply(sent, { ok: true, error: '' }, { watchCommand }));
+      },
+    };
+    const ticker = manualTicker();
+    const lines: string[] = [];
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，已经收工')),
+        log: (line) => lines.push(line),
+        taskBridge: bridge,
+        gitRun: fakeGit(),
+        setIntervalFn: ticker.setIntervalFn,
+        clearIntervalFn: ticker.clearIntervalFn,
+      },
+    );
+    // 会话先做完、控制口已清，定夺到达时忽略，不重发请求也不停会话。
+    ticker.tick();
+    expect(code).toBe(0);
+    expect(
+      lines.some(
+        (line) => line.includes('"type":"retry_request"') && line.includes('"ignored":true'),
+      ),
+    ).toBe(true);
+    expect(lines.some((line) => line.includes('"reason":"retry-now"'))).toBe(false);
+  });
+
   it('复读第二次命中只报警挂起，收到 continue 放行后继续完成', async () => {
     const calls: TaskCommand[] = [];
     let alertSent = false;

@@ -344,7 +344,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** 上级经心跳回执下发的看门狗遥控指令。 */
 interface WatchCommand {
   seq: number;
-  action: 'stop_command' | 'stop_session' | 'continue';
+  action: 'stop_command' | 'stop_session' | 'continue' | 'retry_request';
   guidance: string;
   requeue?: boolean;
 }
@@ -1474,7 +1474,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }).catch(() => undefined);
   }
 
-  /** 消费心跳回执里的上级指令：停当前命令、停会话、放行挂起的复读轮次。 */
+  /** 消费心跳回执里的上级指令：停当前命令、停会话、只重问这一次、放行挂起的复读轮次。 */
   function handleWatchCommand(command: WatchCommand): void {
     if (command.seq <= lastAckedSeq) return;
     lastAckedSeq = command.seq;
@@ -1507,6 +1507,15 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       superiorStopReason =
         command.guidance === '' ? repeatReason || '上级叫停会话' : command.guidance;
       agent.abort();
+    } else if (command.action === 'retry_request') {
+      // 首包后断流、首包等太久：只重问当前这一次，会话和已读内容都留着（watchdog 的 retryNow）。
+      // 没在等请求时忽略，写一行便于回看；watchdog 也有自己的兜底。
+      if (currentWatchdogRetryNow !== undefined) {
+        currentWatchdogRetryNow();
+      } else {
+        log(JSON.stringify({ type: 'retry_request', ignored: true, reason: '当前没有在等的请求' }));
+      }
+      setWatchAlertActive(false);
     } else if (command.action === 'continue') {
       setWatchAlertActive(false);
     }
@@ -1553,6 +1562,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   let repeatReason = '';
   let repeatDecisionPending = false;
   let repeatDecisionResolve: (() => void) | undefined;
+  /** 当前请求的「只重问这一次」口子：请求开始前没有，结束后清掉；收到定夺时没有就忽略。 */
+  let currentWatchdogRetryNow: (() => void) | undefined;
   /** 换当前动作：只有文字真的变了才改起点；状态没变就保持 doingSince，超时只在工具自带时带。 */
   const updateDoing = (text: string, timeoutMs?: number): void => {
     if (doingState.text !== text) {
@@ -1780,7 +1791,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     onRetry: () => {
       void sendHeartbeat(false);
     },
-    // 挂了任务中心：看门狗只报警不擅停，三种情形都立即上报任务中心。
+    // 每次请求开始把「只重问这一次」的口子交给命令行，由任务中心定夺时调。
+    onControl: (control) => {
+      currentWatchdogRetryNow = control.retryNow;
+    },
     ...(args.taskId === undefined
       ? {}
       : {
@@ -2159,6 +2173,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     const message =
       event.type === 'message_end' ? (event as { message?: AgentMessage }).message : undefined;
     if (event.type === 'message_end') {
+      // 这轮请求结束：之后收到的 retry_request 没有当前请求可重问。
+      currentWatchdogRetryNow = undefined;
       // done / error 没有 message_update，助手消息的 end 也是首个内容事件。
       if (message?.role === 'assistant') noteFirstContentEvent();
       // 半截正文后中途断了、或看门狗掐断：不算有进展，别把催促次数清零，否则会一直催下去。

@@ -82,8 +82,13 @@ export const TASK_CENTER_REPORT_KINDS = ['handoff', 'changes', 'diary'] as const
 
 export type TaskCenterReportKind = (typeof TASK_CENTER_REPORT_KINDS)[number];
 
-/** 看门狗处置只认这三种；顺延时长和留言不从界面收，跟后台默认。 */
-const WATCH_DECISIONS: readonly string[] = ['continue', 'stop_command', 'stop_session'];
+/** 看门狗处置只认这四种；顺延时长和留言不从界面收，跟后台默认。 */
+const WATCH_DECISIONS: readonly string[] = [
+  'continue',
+  'stop_command',
+  'stop_session',
+  'retry_request',
+];
 
 /** 按编号查已结束的件，一次最多查这些，免得界面拿超长编号表把回包撑大。 */
 const LOOKUP_MAX_IDS = 200;

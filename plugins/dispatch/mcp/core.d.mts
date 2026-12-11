@@ -8,6 +8,15 @@ export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
 export declare const BUTLER_TOOL_NAMES: readonly string[];
 export declare const TOOL_NAMES: readonly string[];
 
+/** 工具 task_watch_decision 的定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 */
+export declare const WATCH_DECISIONS: readonly [
+  'continue',
+  'stop_command',
+  'stop_session',
+  'retry_request',
+];
+export type WatchDecision = (typeof WATCH_DECISIONS)[number];
+
 /** 等交回的期间从管道收到的派活通知；没有编号的队列提醒 taskId 是空串。 */
 export interface TaskWaitNotice {
   readonly kind: string;

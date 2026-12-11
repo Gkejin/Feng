@@ -536,8 +536,8 @@ export function watchDecision(center, actor, input, now) {
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.claim == null) return fail('这件没有领取记录，下不了看门狗指令');
   const decision = str(record.decision);
-  if (!['continue', 'stop_command', 'stop_session'].includes(decision)) {
-    return fail('看门狗处置只能是继续、停命令或停会话');
+  if (!['continue', 'stop_command', 'stop_session', 'retry_request'].includes(decision)) {
+    return fail('看门狗处置只能是继续、停命令、停会话或只重问这一次');
   }
   const guidance = str(record.guidance);
   if (decision === 'continue') {
@@ -566,7 +566,12 @@ export function watchDecision(center, actor, input, now) {
     };
   }
   const isUser = str(actor?.role) === 'user';
-  const action = decision === 'stop_command' ? '停命令' : '停会话';
+  const action =
+    decision === 'stop_command'
+      ? '停命令'
+      : decision === 'retry_request'
+        ? '只重问这一次'
+        : '停会话';
   const text =
     decision === 'continue'
       ? isUser

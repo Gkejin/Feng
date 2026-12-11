@@ -33,6 +33,13 @@ export const LEGACY_TOOL_NAMES = Object.freeze([
 ]);
 /** 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 */
 export const WAIT_TOOL_NAMES = Object.freeze(['task_wait', 'task_wait_batch', 'task_events']);
+/** 看门狗定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 */
+export const WATCH_DECISIONS = Object.freeze([
+  'continue',
+  'stop_command',
+  'stop_session',
+  'retry_request',
+]);
 /** 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
@@ -403,15 +410,16 @@ export const TOOLS = [
     name: 'task_watch_decision',
     title: '看门狗处置',
     description:
-      '看门狗只报预警不替你收进程：收到 watch_alert 后用它定夺。continue 接着做并顺延重复提醒（extendMs 默认 10 分钟），stop_command 只停命令，stop_session 停会话；guidance 写给人看的下一步，停会话可带 requeue 放回去重排，reason 写处置理由。',
+      '看门狗只报预警不替你收进程：收到 watch_alert 后用它定夺。continue 接着做并顺延重复提醒（extendMs 默认 10 分钟），stop_command 只停命令，stop_session 停会话；retry_request 只重问这一次（首包后断流、首包等太久时用），中止当前请求原样重发，会话和已读内容都留着；guidance 写给人看的下一步，停会话可带 requeue 放回去重排，reason 写处置理由。',
     inputSchema: {
       type: 'object',
       properties: {
         taskId: { type: 'string', description: '报预警的任务编号' },
         decision: {
           type: 'string',
-          enum: ['continue', 'stop_command', 'stop_session'],
-          description: 'continue 接着做；stop_command 停命令；stop_session 停会话',
+          enum: ['continue', 'stop_command', 'stop_session', 'retry_request'],
+          description:
+            'continue 接着做；stop_command 停命令；stop_session 停会话；retry_request 只重问这一次（首包后断流、首包等太久）',
         },
         extendMs: {
           type: 'number',
