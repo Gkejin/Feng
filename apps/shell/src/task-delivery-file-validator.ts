@@ -62,3 +62,100 @@ export function createTaskDeliveryFileValidator(
     return actual;
   };
 }
+
+/** 任务中心只读取件的两件事：按编号查（含已结束件）、按页翻已结束件。回执照插件 center.results 的形状。 */
+export interface TaskDeliveryCenter {
+  readonly lookup: (
+    taskIds: readonly string[],
+  ) => readonly Record<string, unknown>[] | Promise<readonly Record<string, unknown>[]>;
+  readonly finishedPage: (
+    page: number,
+    pageSize: number,
+  ) =>
+    | {
+        readonly total: number;
+        readonly tasks: readonly Record<string, unknown>[];
+      }
+    | Promise<{
+        readonly total: number;
+        readonly tasks: readonly Record<string, unknown>[];
+      }>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 从 task-board/state 的 center.results 里按请求号认领这一条命令的回执。
+ * 和界面 center-actions 的 centerReplyOf 同一形状：lastResult 会被别的命令换掉，只认编号对应的槽。
+ */
+export function centerResultOf(state: unknown, requestId: string): Record<string, unknown> | null {
+  const center = isRecord(state) ? (isRecord(state['center']) ? state['center'] : state) : null;
+  if (center === null) return null;
+  const results = isRecord(center['results']) ? center['results'] : {};
+  const reply = results[requestId] ?? center['lastResult'];
+  if (!isRecord(reply) || reply['requestId'] !== requestId || reply['ok'] !== true) return null;
+  return reply;
+}
+
+/** 兜底翻已结束件时一页多少条：插件单页最多 200，翻到没有为止。 */
+const DELIVERY_PAGE_SIZE = 200;
+
+/**
+ * 按编号从任务中心取一件任务：广播里只有未结束的件，所以先走 center 的 lookup（含已结束件），
+ * 没查到再翻 center 的已结束件页兜底。两条都走同一个只读取件入口，不在外壳另起一套查询。
+ */
+export async function findTaskOf(
+  taskId: string,
+  center: TaskDeliveryCenter,
+): Promise<Record<string, unknown> | null> {
+  const looked = await center.lookup([taskId]);
+  const direct = looked.find((task) => isRecord(task) && task['id'] === taskId);
+  if (isRecord(direct)) return direct;
+  try {
+    for (let page = 1; ; page += 1) {
+      const reply = await center.finishedPage(page, DELIVERY_PAGE_SIZE);
+      const found = reply.tasks.find((task) => isRecord(task) && task['id'] === taskId);
+      if (isRecord(found)) return found;
+      const exhausted =
+        reply.tasks.length < DELIVERY_PAGE_SIZE ||
+        (Number.isFinite(reply.total) && page * DELIVERY_PAGE_SIZE >= reply.total);
+      if (exhausted) break;
+    }
+  } catch {
+    // 老插件没给 finishedPage：lookup 没查到就按原来的「没有交付清单」处理。
+  }
+  return null;
+}
+
+/** 把一件任务拼成交付清单：改动文件和产物路径都算交付，没产物时也交一份空清单给校验器逐文件判。 */
+export function manifestOfTask(task: Record<string, unknown>): TaskDeliveryManifest {
+  const submission = isRecord(task['submission']) ? task['submission'] : null;
+  const changed =
+    submission !== null && Array.isArray(submission['changedFiles'])
+      ? submission['changedFiles'].filter((file): file is string => typeof file === 'string')
+      : [];
+  const artifacts =
+    submission !== null && Array.isArray(submission['artifacts'])
+      ? submission['artifacts'].flatMap((item) =>
+          isRecord(item) && typeof item['path'] === 'string' ? [item['path']] : [],
+        )
+      : [];
+  const workspace =
+    isRecord(task['workspace']) && typeof task['workspace']['path'] === 'string'
+      ? task['workspace']['path']
+      : typeof task['repoPath'] === 'string'
+        ? task['repoPath']
+        : '';
+  return { workspace, files: [...changed, ...artifacts] };
+}
+
+/** 只读任务快照的交付清单：查不到任务返回 null，文件校验器照原样报「没有交付清单」。 */
+export async function taskDeliveryManifestOf(
+  taskId: string,
+  center: TaskDeliveryCenter,
+): Promise<TaskDeliveryManifest | null> {
+  const task = await findTaskOf(taskId, center);
+  return task === null ? null : manifestOfTask(task);
+}

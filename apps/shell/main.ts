@@ -189,7 +189,12 @@ import {
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
 import { createKnowledgeForward, KNOWLEDGE_FORWARD_TIMEOUT_MS } from './src/knowledge-ipc-forward';
-import { createTaskDeliveryFileValidator } from './src/task-delivery-file-validator';
+import {
+  centerResultOf,
+  createTaskDeliveryFileValidator,
+  findTaskOf,
+  manifestOfTask,
+} from './src/task-delivery-file-validator';
 import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
 import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src/recovery';
@@ -2596,51 +2601,60 @@ ipcMain.handle(HOST_KNOWLEDGE_PASSAGES_CHANNEL, async (event, payload: unknown) 
   return result;
 });
 
-/** 任务中心里的一件任务（只读快照）；找不到是 null。 */
-async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
+/**
+ * 任务中心只读取件：按编号查（含已结束件）和按页翻已结束件。
+ * 和界面同一条 center 入口，回执按请求号在 state.center.results 槽里认领；
+ * 借 op=state 的只读通道带 action 进去，不覆盖界面正在等的那条结果。
+ */
+async function deliveryCenterCommand(action: string, input: Record<string, unknown>) {
   if (baseEvents === null) throw new Error('风的后台服务还没连上，暂时打不开任务中心');
+  const requestId = `delivery-${action}-${randomBytes(8).toString('hex')}`;
   const reply = await baseEvents.sendCommandWithState(
     {
       type: 'plugin:event',
       pluginId: 'task-board',
       event: TASK_BOARD_COMMAND_EVENT,
-      // 只读快照：不走 center 动作，免得覆盖界面正在等的那条动作结果。
-      payload: { op: 'state' },
+      payload: { op: 'state', action, input, requestId },
     },
     30000,
   );
   const event = reply.states[TASK_BOARD_STATE_EVENT];
-  const state = isRecord(event) && isRecord(event['state']) ? event['state'] : null;
-  const center = state !== null && isRecord(state['center']) ? state['center'] : null;
-  const tasks = center !== null && Array.isArray(center['tasks']) ? center['tasks'] : [];
-  const task = tasks.find(
-    (item): item is Record<string, unknown> => isRecord(item) && item['id'] === taskId,
-  );
-  return task ?? null;
+  const state = isRecord(event) && isRecord(event['state']) ? event['state'] : event;
+  const result = centerResultOf(state, requestId);
+  if (result === null) throw new Error('任务中心没回话，暂时查不到这件活');
+  return result;
 }
 
-/** 只读任务快照：交付文件校验器按任务编号查工作目录和清单；导出打包已搬进插件。 */
+/**
+ * 任务中心里的一件任务（只读快照）；找不到是 null。
+ * 插件导资料包时还要用整张任务卡，这里按编号查、已结束件也查得到。
+ */
+async function taskCenterTask(taskId: string): Promise<Record<string, unknown> | null> {
+  const found = await findTaskOf(taskId, {
+    lookup: async (ids) => {
+      const result = await deliveryCenterCommand('lookup', { taskIds: [...ids] });
+      const tasks: readonly unknown[] = Array.isArray(result['tasks']) ? result['tasks'] : [];
+      return tasks.filter((item): item is Record<string, unknown> => isRecord(item));
+    },
+    finishedPage: async (page, pageSize) => {
+      const result = await deliveryCenterCommand('finishedPage', { page, pageSize });
+      const pageResult = isRecord(result['page']) ? result['page'] : {};
+      const total = pageResult['total'];
+      return {
+        total: typeof total === 'number' && Number.isFinite(total) ? total : 0,
+        tasks: (Array.isArray(pageResult['tasks']) ? pageResult['tasks'] : []).filter(
+          (item): item is Record<string, unknown> => isRecord(item),
+        ),
+      };
+    },
+  });
+  return found ?? null;
+}
+
+/** 只读任务快照拼交付清单：已通过的件也拿得到，产物副本照样进包。 */
 async function taskDeliveryManifest(taskId: string) {
   const task = await taskCenterTask(taskId);
-  if (task === null) return null;
-  const submission = isRecord(task['submission']) ? task['submission'] : null;
-  const changed =
-    submission !== null && Array.isArray(submission['changedFiles'])
-      ? submission['changedFiles'].filter((file): file is string => typeof file === 'string')
-      : [];
-  const artifacts =
-    submission !== null && Array.isArray(submission['artifacts'])
-      ? submission['artifacts'].flatMap((item) =>
-          isRecord(item) && typeof item['path'] === 'string' ? [item['path']] : [],
-        )
-      : [];
-  const workspace =
-    isRecord(task['workspace']) && typeof task['workspace']['path'] === 'string'
-      ? task['workspace']['path']
-      : typeof task['repoPath'] === 'string'
-        ? task['repoPath']
-        : '';
-  return { workspace, files: [...changed, ...artifacts] };
+  return task === null ? null : manifestOfTask(task);
 }
 
 const taskDeliveryFileValidator = createTaskDeliveryFileValidator({

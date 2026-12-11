@@ -150,9 +150,9 @@
     "tests/e2e/m11-memory.spec.ts": {
       "result": "过",
       "ownFingerprint": "8451414688aebf99",
-      "coreFingerprint": "1eb032c209c4a174",
-      "at": "2026-12-11T02:13:02.598Z",
-      "commit": "cc62f8bc92ac"
+      "coreFingerprint": "55c44bf5e88cc333",
+      "at": "2026-12-11T18:36:55.591Z",
+      "commit": "8ae7776bea3f"
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
@@ -652,11 +652,11 @@
       "commit": "fcfa82e67f3f"
     },
     "tests/e2e/task-center.spec.ts": {
-      "result": "没过",
+      "result": "过",
       "ownFingerprint": "9abc578baf168cdb",
-      "coreFingerprint": "6813ab85e29c20f4",
-      "at": "2026-12-11T17:45:17.840Z",
-      "commit": "647fcce34079"
+      "coreFingerprint": "3b2a6eb298619583",
+      "at": "2026-12-11T18:09:09.160Z",
+      "commit": "d17928d2dc0c"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",
@@ -773,9 +773,9 @@
     "tests/e2e/right-side-panel.spec.ts": {
       "result": "过",
       "ownFingerprint": "868bae3ed9295ec2",
-      "coreFingerprint": "b9f1992ccd366815",
-      "at": "2026-12-11T12:25:06.982Z",
-      "commit": "fee5f804b9b7"
+      "coreFingerprint": "55c44bf5e88cc333",
+      "at": "2026-12-11T18:36:55.591Z",
+      "commit": "8ae7776bea3f"
     },
     "tests/e2e/knowledge-ask.spec.ts": {
       "result": "过",
@@ -787,9 +787,9 @@
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
       "ownFingerprint": "6cf79ef38d471d9d",
-      "coreFingerprint": "1eb032c209c4a174",
-      "at": "2026-12-11T02:52:05.627Z",
-      "commit": "cc62f8bc92ac"
+      "coreFingerprint": "55c44bf5e88cc333",
+      "at": "2026-12-11T18:36:55.591Z",
+      "commit": "8ae7776bea3f"
     },
     "tests/e2e/shell-prefs-and-order.spec.ts": {
       "result": "过",
@@ -799,11 +799,11 @@
       "commit": "fee5f804b9b7"
     },
     "tests/e2e/task-report-export.spec.ts": {
-      "result": "没过",
-      "ownFingerprint": "f3718765d645fe0c",
-      "coreFingerprint": "a5bfdf226390fe9e",
-      "at": "2026-12-11T17:11:04.701Z",
-      "commit": "5f83002a9816"
+      "result": "过",
+      "ownFingerprint": "7a33c1f806dd5071",
+      "coreFingerprint": "55c44bf5e88cc333",
+      "at": "2026-12-11T18:36:55.591Z",
+      "commit": "8ae7776bea3f"
     }
   },
   "manual": {
