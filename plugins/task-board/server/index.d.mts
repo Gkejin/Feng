@@ -20,5 +20,5 @@ export function publishInputOf(record: {
 }): Record<string, unknown>;
 export default function apply(
   ctx: unknown,
-  resources?: { exec?: ExecCapability | null } & Record<string, unknown>,
+  resources?: { exec?: ExecCapability | null; timer?: unknown } & Record<string, unknown>,
 ): Promise<unknown> | unknown;

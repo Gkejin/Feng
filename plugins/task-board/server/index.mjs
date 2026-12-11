@@ -240,6 +240,12 @@ export default async function apply(ctx, resources) {
     diaryQueue = run.catch(() => undefined);
     return run;
   }
+  /**
+   * 命令处理器正在跑：中心动作写盘时 onChange 不再另发一次状态，由命令入口收尾统一发一次。
+   * 心跳命令连日记也不排队（每小时的定时写日记照旧由定时器管）。
+   */
+  let inCommandHandler = false;
+  let commandIsHeartbeat = false;
   /** 最近一次任务中心动作的结果：MCP 拿请求编号来认是不是自己那次。 */
   let lastResult = null;
   /** 最近一次资料包命令（导出/交付文件）的结果：请求编号随 task-board/state 回界面。 */
@@ -278,6 +284,11 @@ export default async function apply(ctx, resources) {
     store: storeOf(ctx),
     exec: resources?.exec ?? null,
     onChange: () => {
+      if (inCommandHandler) {
+        // 命令入口收尾会统一 emitState()：这里只管写日记，心跳连日记也不排队。
+        if (!commandIsHeartbeat) void queueDiary();
+        return;
+      }
       emitState();
       void queueDiary();
     },
@@ -552,6 +563,19 @@ export default async function apply(ctx, resources) {
     finishTask(state, { taskId: task.id, memberId: str(task['memberId']), ok: true });
   }
 
+  /** 心跳回执只带调用方要用的任务字段：编号、状态、预警；不重建整张任务卡文字。 */
+  function heartbeatTaskOf(task) {
+    if (!isRecord(task)) return null;
+    const claim = isRecord(task['claim']) ? task['claim'] : {};
+    return {
+      id: str(task['id']),
+      status: str(task['status']),
+      claim: {
+        ...(claim['watchAlert'] === undefined ? {} : { watchAlert: claim['watchAlert'] }),
+      },
+    };
+  }
+
   /** centerCommand 的本体：按名字分派到状态机，结果写进 lastResult。 */
   function runCenterCommand(record, action) {
     const actor = actorOf(record);
@@ -636,17 +660,21 @@ export default async function apply(ctx, resources) {
       // 中心那件到终态，旧表同编号那件跟着收口，收完再照常 emitState。
       closeOldQueueMirror(result);
     }
+    const heartbeat = action === 'heartbeat';
     lastResult = {
       requestId: str(record['requestId']),
       action,
       ok: result.ok,
       error: result.error,
-      ...(result.returned === true ? { returned: true } : {}),
-      ...(result.empty === true ? { empty: true } : {}),
+      // 心跳回执只留调用方要用的：编号、状态、预警和上级指令，不再拼整张任务卡。
+      ...(heartbeat || result.returned !== true ? {} : { returned: true }),
+      ...(heartbeat || result.empty !== true ? {} : { empty: true }),
       // 心跳回执带回上级指令（停命令、停会话）：命令行成员只认回执顶层的 watchCommand，漏了就收不到。
       ...(result.watchCommand == null ? {} : { watchCommand: result.watchCommand }),
-      ...(result.task === undefined ? {} : { task: result.task }),
       ...(result.task === undefined
+        ? {}
+        : { task: heartbeat ? heartbeatTaskOf(result.task) : result.task }),
+      ...(heartbeat || result.task === undefined
         ? {}
         : { card: center.card(result.task.id, record['session']) }),
     };
@@ -657,51 +685,57 @@ export default async function apply(ctx, resources) {
     const stopCommand = ctx.on(TASK_BOARD_COMMAND_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
       const op = str(record['op']);
-
-      if (op === 'exportHandoff') {
-        void exportHandoffCommand(record);
-        return;
-      } else if (op === 'deliveryFile') {
-        void deliveryFileCommand(record);
-        return;
-      } else if (op === 'state') {
-        // 只读快照：先重读一次库，直写桥刚写进去的领取当场就看得见（不再靠定时轮询）。
-        center.reload();
-        // 带只读取件动作的（lookup / finishedPage / report）照 center 那条路算回执，
-        // 下面照发一次状态，回执随 results 槽回给发命令的一方。
-        if (READ_ONLY_CENTER_ACTIONS.has(str(record['action']))) centerCommand(record);
-      } else if (op === 'center') {
-        centerCommand(record);
-      } else if (op === 'queue') {
-        queueTask(state, record);
-      } else if (op === 'decision') {
-        createDecision(state, record);
-      } else if (op === 'resolve') {
-        resolveDecision(state, record);
-      } else if (op === 'accept') {
-        acceptTask(state, record);
-      } else if (op === 'finish') {
-        finishTask(state, record);
-      } else if (op === 'staticContext') {
-        emitLog(loadStaticContext(state, record).log);
-      } else if (op === 'dynamicContext') {
-        emitLog(loadDynamicContext(state, record));
-      } else if (op === 'handoff') {
-        const result = buildRecap(state, record);
-        if (result !== null) {
-          ctx.emit(TASK_BOARD_HANDOFF_EVENT, {
-            taskId: result.taskId,
-            memberId: result.memberId,
-            recap: result.recap,
-            taskTitle: result.taskTitle,
-            previousMemberId: result.previousMemberId,
-            previousSessionId: result.previousSessionId,
-          });
+      inCommandHandler = true;
+      commandIsHeartbeat = op === 'center' && str(record['action']) === 'heartbeat';
+      try {
+        if (op === 'exportHandoff') {
+          void exportHandoffCommand(record);
+          return;
+        } else if (op === 'deliveryFile') {
+          void deliveryFileCommand(record);
+          return;
+        } else if (op === 'state') {
+          // 只读快照：先重读一次库，直写桥刚写进去的领取当场就看得见（不再靠定时轮询）。
+          center.reload();
+          // 带只读取件动作的（lookup / finishedPage / report）照 center 那条路算回执，
+          // 下面照发一次状态，回执随 results 槽回给发命令的一方。
+          if (READ_ONLY_CENTER_ACTIONS.has(str(record['action']))) centerCommand(record);
+        } else if (op === 'center') {
+          centerCommand(record);
+        } else if (op === 'queue') {
+          queueTask(state, record);
+        } else if (op === 'decision') {
+          createDecision(state, record);
+        } else if (op === 'resolve') {
+          resolveDecision(state, record);
+        } else if (op === 'accept') {
+          acceptTask(state, record);
+        } else if (op === 'finish') {
+          finishTask(state, record);
+        } else if (op === 'staticContext') {
+          emitLog(loadStaticContext(state, record).log);
+        } else if (op === 'dynamicContext') {
+          emitLog(loadDynamicContext(state, record));
+        } else if (op === 'handoff') {
+          const result = buildRecap(state, record);
+          if (result !== null) {
+            ctx.emit(TASK_BOARD_HANDOFF_EVENT, {
+              taskId: result.taskId,
+              memberId: result.memberId,
+              recap: result.recap,
+              taskTitle: result.taskTitle,
+              previousMemberId: result.previousMemberId,
+              previousSessionId: result.previousSessionId,
+            });
+          }
+        } else if (op === 'usage') {
+          recordUsageForGroup(state, record);
+        } else {
+          return;
         }
-      } else if (op === 'usage') {
-        recordUsageForGroup(state, record);
-      } else {
-        return;
+      } finally {
+        inCommandHandler = false;
+        commandIsHeartbeat = false;
       }
       emitState();
     });
