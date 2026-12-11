@@ -15,6 +15,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 interface BuildReleaseModule {
   releaseDirArgOf: (root: string, publishDir?: string) => string[];
   releaseCommitOf: (git: (args: string[], cwd: string) => string, dir?: string) => string;
+  buildStateOf: (
+    git: (args: string[], cwd: string) => string,
+    root: string,
+    dir?: string,
+  ) => { commit: string; status: string; dirty: boolean; mainHead: string };
+  buildHeadNoteOf: (state: { commit: string; mainHead: string }) => string;
   electronBuildOptionsOf: (dir: string) => {
     dir: boolean;
     x64: boolean;
@@ -48,9 +54,8 @@ interface BuildDirModule {
 const scriptUrl = new URL('../../scripts/build-dir.mjs', import.meta.url).href;
 const { buildDirOf, ensureBuildDir, versionInfoOf } = (await import(scriptUrl)) as BuildDirModule;
 const releaseScriptUrl = new URL('../../scripts/build-release.mjs', import.meta.url).href;
-const { releaseDirArgOf, releaseCommitOf, electronBuildOptionsOf } = (await import(
-  releaseScriptUrl
-)) as BuildReleaseModule;
+const { releaseDirArgOf, releaseCommitOf, buildStateOf, buildHeadNoteOf, electronBuildOptionsOf } =
+  (await import(releaseScriptUrl)) as BuildReleaseModule;
 
 const temps: string[] = [];
 afterEach(() => {
@@ -167,14 +172,45 @@ describe('出包目录按提交建工作树、独立装依赖', () => {
     expect(options.x64).toBe(true);
   });
 
-  it('版本文件和差量包的提交号写主仓 HEAD，不指出包目录', () => {
+  it('提交号按传进去的目录取 HEAD，不写死主仓', () => {
     const calls: string[][] = [];
     const commit = releaseCommitOf((args, cwd) => {
       calls.push([cwd, ...args]);
       return 'a1ceb7f0d9c8\n';
-    }, 'D:/repo/Feng');
+    }, 'D:/repo/Feng-build');
     expect(commit).toBe('a1ceb7f0d9c8');
-    expect(calls).toEqual([['D:/repo/Feng', 'rev-parse', 'HEAD']]);
+    expect(calls).toEqual([['D:/repo/Feng-build', 'rev-parse', 'HEAD']]);
+  });
+
+  it('出包目录和主仓 HEAD 不同时，清单和版本文件都写出包目录的提交和状态', () => {
+    const main = 'D:/repo/Feng';
+    const dir = 'D:/repo/Feng-build';
+    const calls: string[][] = [];
+    const gitFn = (args: string[], cwd: string) => {
+      calls.push([cwd, ...args]);
+      if (args[0] === 'rev-parse') return cwd === dir ? 'b2b2b2b2b2b2c3c3\n' : 'd4d4d4d4d4d4e5e5\n';
+      return cwd === dir ? ' M docs/测试状态/账本.json\n' : '';
+    };
+    const state = buildStateOf(gitFn, main, dir);
+    // 清单写完整提交和脏状态：都是出包目录开工时的，不是主仓已经走到的那个
+    expect(state.commit).toBe('b2b2b2b2b2b2c3c3');
+    expect(state.dirty).toBe(true);
+    expect(state.mainHead).toBe('d4d4d4d4d4d4e5e5');
+    // 版本文件按同一份写 12 位和 dirty
+    expect(versionInfoOf(state.commit, state.status)).toEqual({
+      commit: 'b2b2b2b2b2b2',
+      dirty: true,
+    });
+    // 主仓只问 HEAD，不看它的工作区状态
+    expect(calls.filter(([cwd]) => cwd === main)).toEqual([[main, 'rev-parse', 'HEAD']]);
+  });
+
+  it('出包目录和主仓 HEAD 不同时日志写清两边各是哪个，一样时不多说', () => {
+    const note = buildHeadNoteOf({ commit: 'b2b2b2b2b2b2c3c3', mainHead: 'd4d4d4d4d4d4e5e5' });
+    expect(note).toContain('b2b2b2b2b2b');
+    expect(note).toContain('d4d4d4d4d4d4');
+    expect(note).toContain('没进包');
+    expect(buildHeadNoteOf({ commit: 'b2b2b2b2b2b2c3c3', mainHead: 'b2b2b2b2b2b2c3c3' })).toBe('');
   });
 
   it('版本文件按实际提交写 12 位，dirty 只看出包目录', () => {

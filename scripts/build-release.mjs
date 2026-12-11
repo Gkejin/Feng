@@ -102,11 +102,37 @@ function step(title) {
 }
 
 /**
- * 写进「更新清单」的版本文件和差量包提交：都写主仓当前 HEAD，和任务卡、验收看的那份提交一致。
- * 出包目录是 detach 工作树，里面看到的是同一提交；只在出包目录里跑时给出它的 cwd，单测可注入 git。
+ * 按目录取 HEAD，默认主仓；写进更新清单和版本文件的提交要传 `dir`（出包目录）。
+ * 出包目录是 detach 工作树，开工后主仓再进的提交进不了包，清单只能写开工时那个。
  */
 export function releaseCommitOf(git, dir = root) {
   return String(git(['rev-parse', 'HEAD'], dir) ?? '').trim();
+}
+
+/**
+ * 出包目录开工时的提交和工作区状态：更新清单和版本文件都写这一份。
+ * 不能取写清单那一刻的主仓 HEAD：12-10、12-11 三次出包都写成出完时的主仓 HEAD，
+ * 没打进包的提交被当成已发布，受影响的端到端和泄漏检查都不跑。
+ * 主仓 HEAD 另记一份，两边不一样时由 buildHeadNoteOf 写一句日志。
+ */
+export function buildStateOf(git, root, dir = root) {
+  const commit = releaseCommitOf(git, dir);
+  const status = String(git(['status', '--porcelain'], dir) ?? '').trim();
+  return {
+    commit,
+    status,
+    dirty: status !== '',
+    mainHead: dir === root ? commit : releaseCommitOf(git, root),
+  };
+}
+
+/** 出包目录和主仓 HEAD 不一样时写一句日志：清单写的是哪个、主仓多出来的是哪个。 */
+export function buildHeadNoteOf(state) {
+  if (!state.mainHead || state.mainHead === state.commit) return '';
+  return (
+    `出包目录停在 ${state.commit.slice(0, 12)}，主仓 HEAD 已到 ${state.mainHead.slice(0, 12)}：` +
+    '更新清单和版本文件写出包目录那个，主仓多出的提交没进包'
+  );
 }
 
 /** 受影响检查跑在出包目录，主仓「发布」的位置从主仓根算：只在出包目录里跑时传过去。 */
@@ -484,6 +510,11 @@ async function main() {
         prepared.elapsedMs +
         ' 毫秒）',
     );
+    // 清单和版本文件都按开工这一刻出包目录的提交和工作区状态写，不取写清单时的主仓 HEAD：
+    // 开工后主仓再进的提交进不了包，写进清单会被当成已发布（12-10、12-11 三次都这样）。
+    const buildState = buildStateOf(git, root, dir);
+    const headNote = buildHeadNoteOf(buildState);
+    if (headNote !== '') console.log('  ' + headNote);
     if (prepareOnly) return;
 
     // 源码守卫改为盯出包目录：这里才是真正编译打包的源码，主仓的脏文件和提交与包无关。
@@ -557,7 +588,7 @@ async function main() {
     const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;
     if (statSync(launcher).size >= LAUNCHER_MAX_BYTES) throw new Error('启动器超过 1 MB');
     const builtAt = new Date().toISOString();
-    const versionInfo = versionInfoOf(prepared.commit, before.status);
+    const versionInfo = versionInfoOf(buildState.commit, buildState.status);
     const commit = versionInfo.commit;
     const dirty = versionInfo.dirty;
     writeFileSync(
@@ -581,8 +612,8 @@ async function main() {
     }
 
     step('写进「发布」');
-    // 版本文件和差量包都标主仓 HEAD：出包目录里能看到同一提交，但验收按主仓 HEAD 对。
-    const releaseCommit = releaseCommitOf(git, root);
+    // 清单里的提交要真是打进包的那个：写出包目录开工时的 HEAD，不写此刻的主仓 HEAD。
+    const releaseCommit = buildState.commit;
     const { writeRelease } = await import('./release-files.mjs');
     const previousManifestPath = join(publishDir, 'feng-update.json');
     const hasPreviousManifest = existsSync(previousManifestPath);
@@ -599,7 +630,7 @@ async function main() {
       info: { version, builtAt, commit: releaseCommit, dirty },
       notes:
         (testBuild ? '测试版：本机体验用，没对外发布\n' : '') +
-        releaseNotes(previousCommit, dirty, prepared.commit, (args) => git(args, dir)),
+        releaseNotes(previousCommit, dirty, buildState.commit, (args) => git(args, dir)),
       deltaOnly: testBuild && !forceFull && hasPreviousManifest,
     });
     const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;

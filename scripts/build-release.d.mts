@@ -22,6 +22,24 @@ export declare function releaseCommitOf(
   dir?: string,
 ): string;
 
+export interface BuildState {
+  readonly commit: string;
+  readonly status: string;
+  readonly dirty: boolean;
+  readonly mainHead: string;
+}
+
+export declare function buildStateOf(
+  git: (args: string[], cwd: string) => string,
+  root: string,
+  dir?: string,
+): BuildState;
+
+export declare function buildHeadNoteOf(state: {
+  readonly commit: string;
+  readonly mainHead: string;
+}): string;
+
 export interface ElectronBuildOptions {
   readonly dir: boolean;
   readonly x64: boolean;
