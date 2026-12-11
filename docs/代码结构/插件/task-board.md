@@ -25,16 +25,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `dispatch/notice`（`server/index.mjs:297`）
-- `task-board/state`（`server/index.mjs:390`）
-- `task-board/log`（`server/index.mjs:417`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:722`）
+- `plugin/log`（`server/index.mjs:78`）
+- `dispatch/notice`（`server/index.mjs:314`）
+- `task-board/state`（`server/index.mjs:434`）
+- `task-board/log`（`server/index.mjs:474`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:784`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:685`）
-- `usage/updated`（`server/index.mjs:743`）
-- `groups/session-deleted`（`server/index.mjs:772`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:742`）
+- `usage/updated`（`server/index.mjs:809`）
+- `groups/session-deleted`（`server/index.mjs:838`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -42,8 +43,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `RECENT_EVENT_LIMIT` | 常量 | 47 | 界面上看最近多少条事件；存档里全都留着。 |
-| `createCenterService({…})` | 函数 | 156 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
+| `RECENT_EVENT_LIMIT` | 常量 | 53 | 界面上看最近多少条事件；存档里全都留着。 |
+| `createCenterService({…})` | 函数 | 162 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
 
 ### `center.mjs`
 
@@ -240,7 +241,7 @@
 | `setPaused(center, actor, paused, now)` | 函数 | 415 |  |
 | `isFinishedTask(task)` | 函数 | 447 | 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。 |
 | `viewCenter(center, now, options)` | 函数 | 458 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。已结束的件是终态、不会再改，默认浅拷贝就够（几千件时省掉整表 JSON 深拷贝）；未结束的件照旧深拷贝，派活拿去判能不能派、租约、写范围一个不少。字段和值跟深拷贝时一样，界面和工具看到的不变；确要逐件深拷贝传 { deepFinished: true }。 |
-| `taskCard(task)` | 函数 | 504 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
+| `taskCard(task)` | 函数 | 520 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
 
 ### `client/index.mjs`
 
@@ -495,7 +496,8 @@
 | `OUTPUTS_SHOWN` | 常量 | 8 | 右栏只列最近几份，全部的在任务中心各项任务的「详细要求和改动」里。 |
 | `OutputRow` | 接口 | 10 |  |
 | `outputRows(tasks)` | 函数 | 22 | 各件交上来的新生成文件，作废的不算；最近交的在前，同一件里照交付顺序。 |
-| `OutputsSection()` | 函数 | 44 | 右栏第三组「生成文件」：成员交付时写明的新生成文件，点一下用系统默认程序打开。主会话自己生成的文件现在没有结构化记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `outputsGroupShown(rows)` | 函数 | 40 | 这一组要不要露出来：一份生成文件都没有就整组不画，空着只占地方。 |
+| `OutputsSection()` | 函数 | 49 | 右栏第三组「生成文件」：成员交付时写明的新生成文件，点一下用系统默认程序打开。主会话自己生成的文件现在没有结构化记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
 ### `client/ui/progress-changes.ts`
 
@@ -631,9 +633,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `usageSessionId(record)` | 函数 | 52 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
-| `publishInputOf(record)` | 函数 | 60 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
-| `default(ctx, resources)` | 函数 | 231 |  |
+| `usageSessionId(record)` | 函数 | 56 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
+| `publishInputOf(record)` | 函数 | 64 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
+| `default(ctx, resources)` | 函数 | 240 |  |
 
 ### `state-payload.mjs`
 

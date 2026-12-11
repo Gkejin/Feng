@@ -132,13 +132,13 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `TaskCenterSaveTask` | 接口 | 13 | 存档按编号整份写回的任务：至少要编号和更新时间，别的字段原样存。 |
-| `TASK_CENTER_META_CONFLICT` | 常量 | 20 | meta 那一行在冲突列表里的记法（meta 是单行，没有任务编号）。 |
-| `TaskCenterSaveExpected` | 接口 | 23 | 一批按旧行版本做条件写（CAS）的期望值：填了哪件就只比对哪件，没填的整行覆盖（老调用方行为）。 |
-| `TaskCenterSaveResult` | 类型 | 34 | 存一批的结果：都写进去了回 ok；有旧 rev 对不上的回冲突，整个事务回滚、一件都没写。 meta 那一行冲突时，conflicts 里放 {@link TASK_CENTER_META_CONFLICT}。 |
-| `TaskCenterLoadedWithRevs` | 接口 | 38 | load 出来的东西，另带每行读出来时的 rev，save 用它做条件写。 |
-| `TaskCenterAppliedStore` | 接口 | 46 | 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 |
-| `createTaskCenterStore(store)` | 函数 | 102 |  |
+| `TaskCenterSaveTask` | 接口 | 19 | 存档按编号整份写回的任务：至少要编号和更新时间，别的字段原样存。 |
+| `TASK_CENTER_META_CONFLICT` | 常量 | 26 | meta 那一行在冲突列表里的记法（meta 是单行，没有任务编号）。 |
+| `TaskCenterSaveExpected` | 接口 | 29 | 一批按旧行版本做条件写（CAS）的期望值：填了哪件就只比对哪件，没填的整行覆盖（老调用方行为）。 |
+| `TaskCenterSaveResult` | 类型 | 40 | 存一批的结果：都写进去了回 ok；有旧 rev 对不上的回冲突，整个事务回滚、一件都没写。 meta 那一行冲突时，conflicts 里放 {@link TASK_CENTER_META_CONFLICT}。 |
+| `TaskCenterLoadedWithRevs` | 接口 | 44 | load 出来的东西，另带每行读出来时的 rev，save 用它做条件写。 |
+| `TaskCenterAppliedStore` | 接口 | 52 | 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 |
+| `createTaskCenterStore(store)` | 函数 | 108 |  |
 
 ### `src/worktrees.ts`
 

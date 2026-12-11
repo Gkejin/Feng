@@ -49,7 +49,7 @@
 | `passageKey(passage)` | 函数 | 13 | 一段的身份：同一篇笔记从哪一行起。 |
 | `toggleExcluded(excluded, key)` | 函数 | 17 |  |
 | `keptPassages(passages, excluded)` | 函数 | 23 |  |
-| `exitsAllowed(passages, excluded)` | 函数 | 31 | 「交给管家回答」「存进记忆」能不能点：至少留一段。 |
+| `exitsAllowed(passages, excluded)` | 函数 | 31 | 「直接回答」「交给风回答」「存进记忆」「复制原文和出处」能不能点：至少留一段。 |
 | `KEEP_ONE` | 常量 | 39 | 全不用时两个出口旁边写的话。 |
 | `activeExclusions(marked, current)` | 函数 | 44 | 记下的「不用」是哪一次结果的：跟眼前这次对不上（重新问过、清空了）就当没有。 |
 | `EMPTY_STEPS` | 常量 | 52 | 一段也没找到时的三条下一步。 |
@@ -82,6 +82,22 @@
 | `AskStatusLine` | 接口 | 75 |  |
 | `askStatusLine(status, searched, chat)` | 函数 | 98 | 那一行写什么：searched 为 false 是进页时问到的（按意思找的状态加上设置里接没接主力模型）， true 是这次搜完回包里的（照回包的 mode 写实际走了哪几路，旧版没带 mode 时按按意思找的状态推）。 chat 是设置里接没接资料库主力模型，null 是不知道；还没问到状态（status 为 null）不出这一行。 |
 
+### `client/ui/AskAnswer.tsx`
+
+资料库问答的「直接回答」：拿这次没标「不用这段」的几段，请资料库主力模型就这几段作答，答案摆在结果上方。回答里的【1】【2】是送去的第几段，点了跳到那一段；后端只回 { ok, answer, reason }，这里按外部数据收。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `AnswerSource` | 接口 | 7 | 送去作答的一段：后端只要正文，出处由界面按序号对回去。 |
+| `AnswerReply` | 接口 | 13 | 后端回的那一包，逐字段兜底：不是对象、没写 ok 的都当没答成。 |
+| `answerReplyFrom(raw)` | 函数 | 19 |  |
+| `answerPayload(question, sources)` | 函数 | 30 | 发给后端的那份：只带正文，顺序就是回答里【n】的 n。 |
+| `AnswerPiece` | 类型 | 38 | 回答拆成一截截：普通字、和能点的引用（只认 1 到送去段数之间的号，别的原样当字）。 |
+| `answerPieces(answer, count)` | 函数 | 44 |  |
+| `answerFailureText(reason)` | 函数 | 60 | 后端说没答成时那句：没给原因写一句兜底，再接下一步；已经找到的原文照旧在下面。 |
+| `ANSWER_NEEDS_MODEL` | 常量 | 69 | 没接资料库主力模型时按钮旁那句。 |
+| `AskAnswer({…})` | 函数 | 72 | 答案那块：小标题、正文（引用能点）、一行说明这是按哪几段答的。 |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -102,19 +118,19 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMORY_OFF` | 常量 | 42 | 「存进记忆」没人接：记忆管理插件关着。插件开关在左栏的「插件中心」。 |
-| `openPluginCenter()` | 函数 | 49 | 「去插件中心」：打开左栏的插件中心整页。 |
-| `Passage` | 接口 | 53 |  |
-| `passagesFrom(raw)` | 函数 | 70 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
-| `semanticNote、SemanticStatus` | 转出 | 99 | 从 ./ask-status |
-| `isFindMore(last, text, directory)` | 函数 | 105 | 这次找是不是「再多找」：同一个文件夹里同一个问句又找一次。是的话已标的「不用这段」带过去，失败也不清掉已经找到的那几段。 |
-| `sameFolder(requested, current)` | 函数 | 113 | 回包回来时文件夹还是发请求时那个才收：等的时候在设置页签换了文件夹，旧文件夹晚回的这份丢掉，列表和提示都不动（同 stillShowing 的意思）。 |
-| `clipText(text, limit)` | 函数 | 118 | 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 |
-| `ClippedText({…})` | 函数 | 128 | 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 |
-| `passageMetaText(passage)` | 函数 | 152 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
-| `passageSource(passage)` | 函数 | 157 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
-| `butlerPrompt(question, passages)` | 函数 | 191 | 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 |
-| `KnowledgeAsk({…})` | 函数 | 200 |  |
+| `MEMORY_OFF` | 常量 | 51 | 「存进记忆」没人接：记忆管理插件关着。插件开关在左栏的「插件中心」。 |
+| `openPluginCenter()` | 函数 | 58 | 「去插件中心」：打开左栏的插件中心整页。 |
+| `Passage` | 接口 | 62 |  |
+| `passagesFrom(raw)` | 函数 | 79 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
+| `semanticNote、SemanticStatus` | 转出 | 108 | 从 ./ask-status |
+| `isFindMore(last, text, directory)` | 函数 | 114 | 这次找是不是「再多找」：同一个文件夹里同一个问句又找一次。是的话已标的「不用这段」带过去，失败也不清掉已经找到的那几段。 |
+| `sameFolder(requested, current)` | 函数 | 122 | 回包回来时文件夹还是发请求时那个才收：等的时候在设置页签换了文件夹，旧文件夹晚回的这份丢掉，列表和提示都不动（同 stillShowing 的意思）。 |
+| `clipText(text, limit)` | 函数 | 127 | 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 |
+| `ClippedText({…})` | 函数 | 137 | 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 |
+| `passageMetaText(passage)` | 函数 | 161 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
+| `passageSource(passage)` | 函数 | 166 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
+| `butlerPrompt(question, passages)` | 函数 | 200 | 交给风的那段话：问题、要求、几段原文带出处；风只按这几段答，答不了就直说。 |
+| `KnowledgeAsk({…})` | 函数 | 209 |  |
 
 ### `client/ui/KnowledgeCenter.tsx`
 

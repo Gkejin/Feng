@@ -308,9 +308,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `KNOWLEDGE_FORWARD_TIMEOUT_MS` | 常量 | 17 | 插件里整次搜索的模型预算有 60 秒（KNOWLEDGE_SEARCH_BUDGET_MS）：外壳要等得比它长，否则模型一慢外壳先到点，插件随后送来的字面结果兜底收不到，还错报成插件没开。 |
 | `KnowledgeIpcOp` | 类型 | 20 |  |
 | `KnowledgeSend` | 类型 | 22 |  |
-| `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 57 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
-| `KnowledgeForward` | 接口 | 93 |  |
-| `createKnowledgeForward(send, timeoutMs)` | 函数 | 105 | 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。 |
+| `forwardKnowledgeIpcCommand(op, payload, send)` | 函数 | 94 | 发一条资料库命令给插件，把插件的 result 原样带回去；插件没开给人话。 |
+| `KnowledgeForward` | 接口 | 131 |  |
+| `createKnowledgeForward(send, timeoutMs)` | 函数 | 143 | 基座的命令回包里只有插件列表，插件那条 knowledge/state 是随后才到的另一条事件，而且 recentStates 只留同类型最后一条：图谱状态会把推荐状态挤掉，按 op 认就会认错。因此命令里带 requestId、插件原样回显，这里按它认领，等真正的那条回执。 |
 
 ### `src/knowledge-mcp-forward.ts`
 
@@ -508,16 +508,18 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `RELEASE_REPOSITORY` | 常量 | 40 | 风在 GitHub 上的仓库：更新来源留空时，从它的最新发布取新版。 |
-| `PINNED_FILE` | 常量 | 44 | 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 |
-| `BASE_SHUTDOWN_TIMEOUT_MS` | 常量 | 61 | 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 |
-| `UpdateSource` | 类型 | 65 |  |
-| `resolveUpdateSource(raw)` | 函数 | 75 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
-| `BaseShutdownOptions` | 接口 | 126 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
-| `PortableUpdateDeps` | 接口 | 143 |  |
-| `PortableUpdateService` | 接口 | 170 |  |
-| `createPortableUpdateService(deps)` | 函数 | 267 |  |
-| `refreshLauncher(portableRoot, programRoot)` | 函数 | 996 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
+| `RELEASE_REPOSITORY` | 常量 | 41 | 风在 GitHub 上的仓库：更新来源留空时，从它的最新发布取新版。 |
+| `PINNED_FILE` | 常量 | 45 | 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 |
+| `BASE_SHUTDOWN_TIMEOUT_MS` | 常量 | 62 | 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 |
+| `UpdateSource` | 类型 | 73 |  |
+| `resolveUpdateSource(raw)` | 函数 | 83 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
+| `BaseShutdownOptions` | 接口 | 134 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
+| `StartupUpdateSettingsGate` | 接口 | 155 | 命令行更新等设置的那一扇门：等到了就查新版，没等到只报「设置还没到」，由外壳决定挂起或按失败收场。这样第二实例只负责转交，不会在查不到设置时让主实例 process.exit(1)。 |
+| `checkWithSettingsGate(gate, manual)` | 函数 | 162 | 查新版前先看设置到没到；没到就只回一句等待，绝不进会按失败退出主实例的流程。 |
+| `PortableUpdateDeps` | 接口 | 169 |  |
+| `PortableUpdateService` | 接口 | 196 |  |
+| `createPortableUpdateService(deps)` | 函数 | 293 |  |
+| `refreshLauncher(portableRoot, programRoot)` | 函数 | 1031 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
 
 ### `src/portable.ts`
 
