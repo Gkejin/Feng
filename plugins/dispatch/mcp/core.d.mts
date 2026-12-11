@@ -84,3 +84,5 @@ export declare function createMcpServer(options?: {
         notices?: { add(frame: unknown): void },
       ) => TaskMcpPushSubscription | null | Promise<TaskMcpPushSubscription | null>);
 }): McpServer;
+/** 某个工具名是不是会改任务中心的写工具（超时回「可能已生效 + 请求号」的那批）。 */
+export function isWriteCenterTool(name: string): boolean;

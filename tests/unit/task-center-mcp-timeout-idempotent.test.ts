@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TASK_MCP_PROTOCOL, serveTaskMcpConnection } from '@feng/contracts';
-import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
+import { createMcpServer, isWriteCenterTool } from '../../plugins/dispatch/mcp/core.mjs';
 
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
 const { isWriteCenterCommand, timeoutError } = (await import(serverUrl)) as unknown as {
@@ -183,6 +183,25 @@ describe('任务中心 MCP 超时与请求号幂等', () => {
     expect(reply.value).toMatchObject({ commandSent: true, requestId: 'mcp-center-timeout' });
     expect(String(reply.value['note'])).toContain('可能已经生效');
     expect(String(reply.value['note'])).toContain('requestId');
+  });
+
+  it('写工具名单和服务端的幂等动作对齐：提意见、批准都在里面', () => {
+    for (const name of [
+      'task_publish',
+      'task_edit',
+      'task_accept',
+      'task_reject',
+      'task_reassign',
+      'task_cancel',
+      'task_start',
+      'task_propose',
+      'task_approve',
+    ]) {
+      expect(isWriteCenterTool(name)).toBe(true);
+    }
+    for (const name of ['query_task', 'task_list', 'task_wait', 'task_pause']) {
+      expect(isWriteCenterTool(name)).toBe(false);
+    }
   });
 
   it('同一请求号发两次只生效一次：第二次回第一次的结果，库和版本都不变', async () => {

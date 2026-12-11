@@ -756,7 +756,16 @@ const WRITE_CENTER_NAMES = new Set([
   'task_reassign',
   'task_cancel',
   'task_start',
+  // 服务端 IDEMPOTENT_ACTIONS 里还有 propose / approveProposal 两路，漏了它们超时就变成普通失败，
+  // 重试会把同一次提意见 / 同一次批准做两遍。
+  'task_propose',
+  'task_approve',
 ]);
+
+/** 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 */
+export function isWriteCenterTool(name) {
+  return WRITE_CENTER_NAMES.has(name);
+}
 
 /** 管道报的是不是「命令已送出、基座没回话」这类写超时。 */
 function isWriteTimeout(error) {
