@@ -182,11 +182,12 @@ describe('命令行更新等设置里的更新来源', () => {
     expect(queue).toContain('shellLog(');
     expect(queue).toContain('设置一直没到，--更新 没法查新版');
     expect(queue).toContain('按失败退出');
-    expect(codeOnly(queue)).toContain('process.exit(1)');
+    expect(codeOnly(queue)).toContain('if (!startupUpdateForwarded) process.exit(1)');
     // 设置真到了就取消兜底：applyShellSettings 调的时候还没取消会白记一条超时。
     expect(apply.indexOf('clearStartupUpdateTimeout()')).toBeLessThan(
-      apply.indexOf('void updateFromCommandLine()'),
+      apply.indexOf('void updateFromCommandLine({ forwarded })'),
     );
+    // 转交来的等超时只记日志，绝不把主实例退出。
   });
 
   it('没等到设置时转交门不查新版、不交失败状态，等设置到了才把 staged 结果交回', async () => {
@@ -219,7 +220,7 @@ describe('命令行更新等设置里的更新来源', () => {
     const branch = between(handler, 'if (argv.includes(UPDATE_ARG))', 'restoreExistingWindow()');
     // 设置没到时只置等待标记，设置到了再查再换；主实例不能被第二实例的失败结果退出。
     expect(branch).toContain('settingsSourceReady');
-    expect(branch).toContain('queueStartupUpdate()');
+    expect(branch).toContain('queueStartupUpdate(true)');
     // 设置已到才查；设置没到这一支既不起会退出主实例的更新流程，也不直接 exit。
     expect(branch).toContain('void updateFromCommandLine({ forwarded: true })');
     expect(codeOnly(branch)).not.toContain('process.exit(1)');

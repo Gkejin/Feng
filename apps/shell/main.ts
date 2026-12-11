@@ -828,6 +828,8 @@ let settingsSourceReady = false;
  */
 const STARTUP_UPDATE_TIMEOUT_MS = 120_000;
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
+/** 这次挂起是第二实例转交的：第二实例只转交，超时也不能把主实例带走。 */
+let startupUpdateForwarded = false;
 
 function clearStartupUpdateTimeout(): void {
   if (startupUpdateTimer === null) return;
@@ -836,14 +838,17 @@ function clearStartupUpdateTimeout(): void {
 }
 
 /** 挂起一次启动时的 --更新 转交；设置没到要等，到了就取消兜底。 */
-function queueStartupUpdate(): void {
+function queueStartupUpdate(forwarded = false): void {
   startupUpdatePending = true;
+  if (forwarded) startupUpdateForwarded = true;
   if (startupUpdateTimer !== null) return;
   startupUpdateTimer = setTimeout(() => {
     startupUpdateTimer = null;
     startupUpdatePending = false;
     shellLog('[命令行更新] 设置一直没到，--更新 没法查新版：等了两分钟，按失败退出');
-    process.exit(1);
+    // 第二实例只是转交：它的命令行自己已经退出，这里不能再把主实例退出。
+    if (!startupUpdateForwarded) process.exit(1);
+    startupUpdateForwarded = false;
   }, STARTUP_UPDATE_TIMEOUT_MS);
 }
 
@@ -854,7 +859,9 @@ function applyShellSettings(view: SettingsView): void {
   clearStartupUpdateTimeout();
   if (startupUpdatePending) {
     startupUpdatePending = false;
-    void updateFromCommandLine();
+    const forwarded = startupUpdateForwarded;
+    startupUpdateForwarded = false;
+    void updateFromCommandLine({ forwarded });
   }
   notifier.updateSettings(view.values);
   notifierSettings = settingsFromValues(view.values);
@@ -973,7 +980,7 @@ app.on('second-instance', (_event, argv) => {
   if (argv.includes(UPDATE_ARG)) {
     // 第二实例只转交请求：设置没到就挂起，设置到了也走转交路径，失败绝不退出主实例。
     if (settingsSourceReady) void updateFromCommandLine({ forwarded: true });
-    else queueStartupUpdate();
+    else queueStartupUpdate(true);
     return;
   }
   restoreExistingWindow();
@@ -4074,7 +4081,7 @@ async function updateFromCommandLine(
   };
   try {
     if (!settingsSourceReady) {
-      queueStartupUpdate();
+      queueStartupUpdate(options.forwarded === true);
       return;
     }
     const checked = await checkWithSettingsGate(
