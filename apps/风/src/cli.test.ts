@@ -2851,6 +2851,7 @@ describe('命令行挂任务中心', () => {
       {
         streamFn: () => streamOf(replyOf('状态：做完，改好了')),
         taskBridge: bridge,
+        env: { FENG_CLI_WORKTREE: '1' },
         log: (line) => lines.push(line),
         gitRun: (args) => {
           gitCalls.push(args);
@@ -2904,6 +2905,7 @@ describe('命令行挂任务中心', () => {
       {
         streamFn: () => streamOf(replyOf('状态：做完，改好了')),
         taskBridge: bridge,
+        env: { FENG_CLI_WORKTREE: '1' },
         gitRun: (args) =>
           Promise.resolve(
             args.includes('--git-dir')

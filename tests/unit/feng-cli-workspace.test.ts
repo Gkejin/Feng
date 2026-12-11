@@ -56,13 +56,17 @@ interface Sent {
   role: string;
 }
 
-describe('命令行自领改码件：经管道备工作副本后在副本里接着做', () => {
+describe('命令行自领改码件：备副本开关', () => {
   const made: string[] = [];
+  const savedWorktree = process.env['FENG_CLI_WORKTREE'];
   afterEach(() => {
+    if (savedWorktree === undefined) delete process.env['FENG_CLI_WORKTREE'];
+    else process.env['FENG_CLI_WORKTREE'] = savedWorktree;
     for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
   it('prepareWorkspace 放行后 cwd 切到副本、交回照发；桥按真管道的白名单校验每条命令', async () => {
+    process.env['FENG_CLI_WORKTREE'] = '1';
     const sent: Sent[] = [];
     const logs: Record<string, unknown>[] = [];
     // 假任务中心照真管道服务端那样先过 explainTaskMcpCommand：不放行就当风应用拒了这条动作。
@@ -127,5 +131,62 @@ describe('命令行自领改码件：经管道备工作副本后在副本里接�
     expect(
       logs.some((line) => line['action'] === 'prepareWorkspace' && line['cwd'] === WORKTREE),
     ).toBe(true);
+  });
+
+  it('没开开关时不发 prepareWorkspace，交回按仓库目录算改动', async () => {
+    delete process.env['FENG_CLI_WORKTREE'];
+    const sent: Sent[] = [];
+    const logs: Record<string, unknown>[] = [];
+    let submitInput: Record<string, unknown> | undefined;
+    const bridge = {
+      sendCommand(command: Record<string, unknown>): Promise<unknown> {
+        const check = explainTaskMcpCommand({ ...command, type: 'plugin:event' });
+        if (!check.ok) return Promise.reject(new Error('不是允许的任务中心命令：' + check.hint));
+        const payload = command['payload'] as Record<string, unknown>;
+        const action = String(payload['action']);
+        const actor = payload['actor'] as Record<string, unknown>;
+        sent.push({ action, role: String(actor['role']) });
+        const requestId = String(payload['requestId']);
+        const result: Record<string, unknown> = { ok: true, error: '', requestId };
+        if (action === 'startBySelf') {
+          result['task'] = {
+            id: 'center-t2076',
+            readOnly: false,
+            repoPath: 'D:/repo',
+            writeScope: ['src/a.ts'],
+          };
+        }
+        if (action === 'prepareWorkspace') result['path'] = WORKTREE;
+        if (action === 'submit') submitInput = payload['input'] as Record<string, unknown>;
+        return Promise.resolve({
+          states: {
+            'task-board/state': { state: { center: { lastResult: result } } },
+          },
+        });
+      },
+    };
+
+    const sessions = mkdtempSync(join(tmpdir(), 'feng-cli-workspace-off-'));
+    made.push(sessions);
+    const code = await runCli(
+      { task: '改一行', taskId: 'center-t2076', who: '风' },
+      {
+        settings,
+        streamFn: () => streamOf('状态：做完，提交号：abc1234'),
+        sessionsDir: sessions,
+        log: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>),
+        taskBridge: bridge,
+        env: {},
+        gitRun: () => Promise.resolve('abc1234\n'),
+      },
+    );
+
+    expect(code, JSON.stringify(logs)).toBe(0);
+    expect(sent.map((item) => item.action)).not.toContain('prepareWorkspace');
+    expect(Object.keys(submitInput ?? {})).toEqual(
+      expect.arrayContaining(['summary', 'changedFiles', 'commitNote']),
+    );
+    expect(submitInput?.['commitNote']).toBe('提交号：abc1234');
+    expect(logs.some((line) => line['action'] === 'prepareWorkspace')).toBe(false);
   });
 });

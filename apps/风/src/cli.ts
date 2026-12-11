@@ -2592,8 +2592,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       } else {
         taskStarted = true;
         startHeartbeat();
-        // 自领改码件：先备一份独立分支副本，在副本里干活和提交。
-        // 只读件、没写范围、没仓库的件不建副本；拿不到副本就照旧在原目录做，交回里写明。
+        // 自领改码件默认在任务的仓库目录干活和提交：会话在备副本之前就已起在仓库目录，
+        // 派活提示和任务卡里的仓库也写那里，只在 cwd/gitRun 换成副本会让模型照旧在仓库目录提交，
+        // 交回却按副本算改动，任务中心记的提交号和改动文件全错、副本白建（t2168）。
+        // 要试副本就在起命令行前设 FENG_CLI_WORKTREE=1；拿不到副本就照旧在原目录做，交回里写明。
+        // 只读件、没写范围、没仓库的件也不建副本。
         const claimed = start.task;
         const codeTask =
           isRecord(claimed) &&
@@ -2602,7 +2605,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
           claimed['repoPath'] !== '' &&
           Array.isArray(claimed['writeScope']) &&
           claimed['writeScope'].length > 0;
-        if (codeTask && isRecord(claimed)) {
+        if (codeTask && isRecord(claimed) && env['FENG_CLI_WORKTREE'] === '1') {
           let preparedPath: string | undefined;
           try {
             if (deps.prepareWorkspace !== undefined) {

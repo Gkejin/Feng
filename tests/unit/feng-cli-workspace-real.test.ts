@@ -222,7 +222,14 @@ async function harness() {
 }
 
 describe('命令行自领改码件：真组件一路拿到工作副本', () => {
+  const savedWorktree = process.env['FENG_CLI_WORKTREE'];
+  afterEach(() => {
+    if (savedWorktree === undefined) delete process.env['FENG_CLI_WORKTREE'];
+    else process.env['FENG_CLI_WORKTREE'] = savedWorktree;
+  });
+
   it('走真 center-service 动作表、真派活接线和真 git 副本，交回带副本里的改动', async () => {
+    process.env['FENG_CLI_WORKTREE'] = '1';
     const env = await harness();
     const published = env.center.publish(
       { role: 'scheduler', memberId: 'main' },
