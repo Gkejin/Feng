@@ -66,10 +66,18 @@ export const MODEL_SERVICES_TARGET = {
   targetId: CHAT_MODEL_SETTING,
 } as const;
 
+/** 按意思找没成时那颗按钮：落点是设置「模型服务」一节里的「资料库按意思找用的模型」那一行。 */
+export const EMBEDDING_MODEL_TARGET = {
+  label: '去设置 > 资料库按意思找用的模型',
+  targetId: 'knowledge.embeddingModel',
+} as const;
+
 export interface AskStatusLine {
   readonly text: string;
   /** 要不要带「去设置 > 模型服务」：只有确知没接资料库主力模型时带；按意思找是可选的，没开不催。 */
   readonly toSettings: boolean;
+  /** 要不要带直达「资料库按意思找用的模型」的按钮：开了按意思找却没能用上（failed）时带。 */
+  readonly toEmbedding?: boolean;
 }
 
 const CHAT = '请资料库主力模型补词、重排';
@@ -106,15 +114,27 @@ export function askStatusLine(
         : chat === false
           ? '现在只查字面和标题索引'
           : '现在查字面和标题索引';
-    return { text: [head, ...extras].join('，') + '。' + tail, toSettings: chat === false };
+    return {
+      text: [head, ...extras].join('，') + '。' + tail,
+      toSettings: chat === false,
+      ...(status.state === 'failed' ? { toEmbedding: true } : {}),
+    };
   }
   const mode = status.mode ?? (status.state === 'off' ? 'literal' : 'vector');
   const usedChat = mode === 'chat' || mode === 'chat+vector';
-  const usedVector = (mode === 'vector' || mode === 'chat+vector') && ready !== null;
+  // 还在整理时也用了整理好的那部分：算叠加了按意思找，不写「只查了」，免得和后半句「先用整理好的部分」打架。
+  const vectorMode = mode === 'vector' || mode === 'chat+vector';
+  const usedVector = vectorMode && (ready !== null || status.state === 'indexing');
   const extras = [
     ...(usedChat ? [CHAT] : []),
-    ...(usedVector ? [`叠加了按意思找（${ready} 段笔记都整理好了）`] : []),
+    ...(usedVector
+      ? [ready === null ? '叠加了按意思找' : `叠加了按意思找（${ready} 段笔记都整理好了）`]
+      : []),
   ].map((part, index) => (index === 0 ? '又' : '还') + part);
   const head = extras.length > 0 ? '这次查了字面和标题索引' : '这次只查了字面和标题索引';
-  return { text: [head, ...extras].join('，') + '。' + tail, toSettings: chat === false };
+  return {
+    text: [head, ...extras].join('，') + '。' + tail,
+    toSettings: chat === false,
+    ...(status.state === 'failed' ? { toEmbedding: true } : {}),
+  };
 }

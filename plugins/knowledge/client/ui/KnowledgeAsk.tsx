@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CHAT_COMPOSER,
   getSettings,
@@ -13,6 +13,7 @@ import {
   MODEL_SERVICES_TARGET,
   searchModeOf,
   type SemanticStatus,
+  EMBEDDING_MODEL_TARGET,
 } from './ask-status';
 import {
   activeExclusions,
@@ -25,7 +26,14 @@ import {
 } from './ask-exclude';
 import { ASK_LIMIT, canFindMore, nextLimit, resultHead } from './ask-paging';
 import { knowledgeFailure } from './knowledge-failure';
-import { clearLastAsk, lastAsk, rememberAsk, useLastAsk } from './session';
+import {
+  askBelongsTo,
+  clearLastAsk,
+  lastAsk,
+  rememberAsk,
+  useLastAsk,
+  type LastAsk,
+} from './session';
 
 /** 资料库的问答：本机按问题找出最相关的几段原文，再交给管家按这几段回答。 */
 
@@ -79,6 +87,48 @@ export function passagesFrom(raw: unknown): Passage[] {
 
 // 按意思找的状态和那句话挪到 ask-status.ts，这里接着转出，原来从这里引的不用改。
 export { semanticNote, type SemanticStatus } from './ask-status';
+
+/**
+ * 这次找是不是「再多找」：同一个文件夹里同一个问句又找一次。是的话已标的「不用这段」带过去，
+ * 失败也不清掉已经找到的那几段。
+ */
+export function isFindMore(last: LastAsk | null, text: string, directory: string): boolean {
+  return last !== null && text === last.question && (last.directory ?? directory) === directory;
+}
+
+/** 正文截到 limit 字：截了就补「…」，cut 说截没截，截了的给「展开全文」。 */
+export function clipText(
+  text: string,
+  limit: number,
+): { readonly shown: string; readonly cut: boolean } {
+  const chars = Array.from(text);
+  if (chars.length <= limit) return { shown: text, cut: false };
+  return { shown: chars.slice(0, limit).join('').trimEnd() + '…', cut: true };
+}
+
+/** 截断的正文：默认露 limit 字加「…」，点「展开全文」露整段，再点收起。 */
+export function ClippedText({ text, limit }: { readonly text: string; readonly limit: number }) {
+  const [open, setOpen] = useState(false);
+  const { shown, cut } = clipText(text, limit);
+  return (
+    <p className="knowledge-excerpt">
+      {open ? text : shown}
+      {cut ? (
+        <>
+          {' '}
+          <button
+            className="link-btn"
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? '收起' : '展开全文'}
+          </button>
+        </>
+      ) : null}
+    </p>
+  );
+}
 
 /** 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 */
 export function passageMetaText(passage: Passage): string {
@@ -188,6 +238,24 @@ export function KnowledgeAsk({
   // 每段的两个按钮同名，读屏说明指向那段的出处。
   const passageId = useId();
   const noFolder = directory === '';
+  // 换了资料文件夹：旧结果已由外面清掉；框里有问题就按新文件夹重找一次。问句和 find 取这一刻的。
+  const latest = useRef<{ question: string; find: (text: string, cap: number) => Promise<void> }>({
+    question,
+    find: () => Promise.resolve(),
+  });
+  useEffect(() => {
+    latest.current = { question, find };
+  });
+  const shownFolder = useRef(directory);
+  useEffect(() => {
+    const previous = shownFolder.current;
+    shownFolder.current = directory;
+    if (previous === directory || directory === '') return;
+    const current = lastAsk();
+    if (current !== null && askBelongsTo(current, directory, previous)) return;
+    const text = latest.current.question.trim();
+    if (text !== '') void latest.current.find(text, ASK_LIMIT);
+  }, [directory]);
   // 搜索框下常驻那一行：搜过就照这次回包写，没搜过照进页问到的写。
   const statusLine =
     passages !== null
@@ -198,9 +266,15 @@ export function KnowledgeAsk({
     onNavigate?.();
     host.navigation.request('settings', { targetId: MODEL_SERVICES_TARGET.targetId });
   };
+  const openEmbeddingModel = (): void => {
+    onNavigate?.();
+    host.navigation.request('settings', { targetId: EMBEDDING_MODEL_TARGET.targetId });
+  };
 
   async function find(text: string, nextCap: number): Promise<void> {
     if (text === '' || directory === '') return;
+    // 同一个问句再多找：已标的「不用这段」带到新结果上；失败了也不丢已经找到的那几段。
+    const more = isFindMore(last, text, directory);
     setBusy(true);
     setMessage('');
     try {
@@ -211,14 +285,27 @@ export function KnowledgeAsk({
       });
       // 这次实际走了哪几路跟着按意思找的状态一起存，跳走再回来那一行照样写得出。
       const mode = searchModeOf(found);
-      rememberAsk({
+      const next = {
+        directory,
         question: text,
         passages: passagesFrom(found.passages),
         semantic: mode === undefined ? found.semantic : { ...found.semantic, mode },
         limit: nextCap,
-      });
+      };
+      rememberAsk(next);
+      if (more) setMarked({ ask: next, keys: excluded });
       setRestored(false);
     } catch (error: unknown) {
+      if (more) {
+        setMessage(
+          knowledgeFailure(
+            '没能再多找几段',
+            error,
+            '已经找到的几段还在，过一会儿再点一次「再多找 5 段」',
+          ),
+        );
+        return;
+      }
       clearLastAsk();
       setRestored(false);
       setMessage(
@@ -311,6 +398,14 @@ export function KnowledgeAsk({
               </button>
             </>
           ) : null}
+          {statusLine.toEmbedding === true ? (
+            <>
+              {' '}
+              <button className="link-btn" type="button" onClick={openEmbeddingModel}>
+                {EMBEDDING_MODEL_TARGET.label}
+              </button>
+            </>
+          ) : null}
         </p>
       )}
       {passages === null ? null : passages.length === 0 ? (
@@ -376,7 +471,7 @@ export function KnowledgeAsk({
                 <li key={key}>
                   <strong id={sourceId}>{passageSource(passage)}</strong>
                   <span className="knowledge-passage-meta">{passageMetaText(passage)}</span>
-                  <p className="knowledge-excerpt">{passage.text.slice(0, 240)}</p>
+                  <ClippedText text={passage.text} limit={240} />
                   <div className="knowledge-actions">
                     <button
                       className="ctl"

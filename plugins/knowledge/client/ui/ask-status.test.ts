@@ -3,6 +3,7 @@ import {
   askStatusLine,
   chatModelOn,
   CHAT_MODEL_SETTING,
+  EMBEDDING_MODEL_TARGET,
   MODEL_SERVICES_TARGET,
   searchModeOf,
   semanticNote,
@@ -82,15 +83,24 @@ describe('搜完以后：照回包写这次实际走了哪几路', () => {
     );
   });
 
-  it('按意思找还在整理或没用上：不说叠加了，补上进度或原因', () => {
+  it('按意思找还在整理：用了整理好的部分就算叠加了，不写「只查了」，补上进度', () => {
     const indexing = askStatusLine(
       { state: 'indexing', done: 30, total: 120, mode: 'chat+vector' },
       true,
       true,
     );
-    expect(indexing?.text).toContain('又请资料库主力模型补词、重排。');
+    expect(indexing?.text).toContain('又请资料库主力模型补词、重排，还叠加了按意思找。');
     expect(indexing?.text).toContain('30/120');
-    expect(indexing?.text).not.toContain('叠加了');
+
+    // 只走了按意思找那一路、还在整理：前半句不能是「只查了」，和后半句「先用整理好的部分」打架。
+    const vectorOnly = askStatusLine(
+      { state: 'indexing', done: 0, total: 35, mode: 'vector' },
+      true,
+      true,
+    );
+    expect(vectorOnly?.text).not.toContain('只查了');
+    expect(vectorOnly?.text).toContain('这次查了字面和标题索引，又叠加了按意思找。');
+    expect(vectorOnly?.text).toContain('先用整理好的部分');
 
     const failed = askStatusLine(
       { state: 'failed', reason: '密钥不对', mode: 'vector' },
@@ -98,6 +108,16 @@ describe('搜完以后：照回包写这次实际走了哪几路', () => {
       true,
     );
     expect(failed?.text).toBe('这次只查了字面和标题索引。没能按意思找：密钥不对。');
+    // 没能按意思找时给直达「资料库按意思找用的模型」的按钮；用上了、还在整理都不给。
+    expect(failed?.toEmbedding).toBe(true);
+    expect(indexing?.toEmbedding).toBeUndefined();
+    expect(askStatusLine({ state: 'failed', reason: '密钥不对' }, false, true)?.toEmbedding).toBe(
+      true,
+    );
+    expect(EMBEDDING_MODEL_TARGET).toEqual({
+      label: '去设置 > 资料库按意思找用的模型',
+      targetId: 'knowledge.embeddingModel',
+    });
   });
 
   it('没接主力模型：搜完也带按钮', () => {

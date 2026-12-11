@@ -147,6 +147,11 @@
   color: var(--c-info);
 }
 
+/* 出错的提示用警示色，和设置页的报错同色。 */
+.knowledge-notice-error {
+  color: var(--c-danger-fg);
+}
+
 .knowledge-detail {
   display: grid;
   gap: var(--space-2);

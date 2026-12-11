@@ -11,8 +11,17 @@ import {
   requestMemoryDraft,
   usePluginSettingPending,
 } from '@host';
-import { KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
+import { ClippedText, KnowledgeAsk, MEMORY_OFF } from './KnowledgeAsk';
 import { knowledgeFailure, stillShowing } from './knowledge-failure';
+import {
+  askBelongsTo,
+  clearLastAsk,
+  forgetTab,
+  initialTab,
+  lastAsk,
+  rememberTab,
+  type KnowledgeTab,
+} from './session';
 import './knowledge-center.css';
 
 /** 资料文件夹相关的报错说不清原因时，接在后面的下一步。 */
@@ -93,14 +102,22 @@ interface RelatedNote {
 const RELATED_LIMIT = 8;
 
 /** 摘要：去掉就是标题的那行一级标题，标题不重复显示。 */
-function excerptOf(node: NoteNode, limit: number): string {
+function excerptOf(node: NoteNode): string {
   const lines = node.text.split(/\r?\n/u);
   const at = lines.findIndex(
     (line) => /^#[ \t]+/u.test(line) && line.replace(/^#[ \t]+|[ \t#]+$/gu, '') === node.title,
   );
   if (at >= 0) lines.splice(at, 1);
-  return lines.join('\n').trim().slice(0, limit);
+  return lines.join('\n').trim();
 }
+
+/** 底下那行提示：done 是做完了，error 是出错，出错用警示色并立刻读出来。 */
+interface Notice {
+  readonly text: string;
+  readonly error: boolean;
+}
+
+const NO_NOTICE: Notice = { text: '', error: false };
 
 /** 受控文件命令里知识库这个来源的名字，和壳里登记的一致。 */
 const KNOWLEDGE_FILE_SOURCE = '知识库';
@@ -160,22 +177,47 @@ function insideFolder(directory: string, path: string): string {
 }
 
 /** onNavigate：从资料库跳去别处（比如管家对话）时，由外面关掉资料库。 */
-export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => void } = {}) {
+export function KnowledgeCenter({
+  onNavigate: closeDialog,
+}: { readonly onNavigate?: () => void } = {}) {
   const [directory, setDirectory] = useState('');
-  const [tab, setTab] = useState<'notes' | 'ask' | 'images' | 'settings'>('notes');
+  // 读到的资料文件夹：设置那边改了，回到别的页签时拿它比，变了就换。
+  const directoryRef = useRef('');
+  // 重开时回到上次那页（交给风回答、存进记忆跳走后），没记过且有上一次问答就开「问答」。
+  const [tab, setTabState] = useState<KnowledgeTab>(initialTab);
+  useEffect(() => {
+    forgetTab();
+  }, []);
+  // 跳去风、记忆前记下这页，重开时回到这里。
+  const onNavigate =
+    closeDialog === undefined
+      ? undefined
+      : (): void => {
+          rememberTab(tab);
+          closeDialog();
+        };
+  const [notice, setNoticeState] = useState<Notice>(NO_NOTICE);
+  const setNotice = useCallback((text: string): void => setNoticeState({ text, error: false }), []);
+  const failNotice = useCallback((text: string): void => setNoticeState({ text, error: true }), []);
+  // 切页签清掉上一页留下的提示，免得在别的页看到不相干的话。
+  const setTab = useCallback((next: KnowledgeTab): void => {
+    setTabState(next);
+    setNoticeState(NO_NOTICE);
+  }, []);
   // 设置页搜索点了「在资料库 › 设置」：切到设置分区，PluginSettings 滚到那一项。
   const settingPending = usePluginSettingPending();
   useEffect(() => {
     if (settingPending) setTab('settings');
-  }, [settingPending]);
+  }, [settingPending, setTab]);
   const [nodes, setNodes] = useState<readonly NoteNode[]>([]);
   const [links, setLinks] = useState<readonly NoteLink[]>([]);
   const [images, setImages] = useState<readonly ImageRow[]>([]);
+  // 「全部资料」和「图片搜索」各用各的搜索词。
   const [query, setQuery] = useState('');
+  const [imageQuery, setImageQuery] = useState('');
   const [color, setColor] = useState('');
   const [style, setStyle] = useState('');
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState('');
   // 分清「还没读过」和「读了但是空的」，空列表才说得出该怎么办。
   const [notesScanned, setNotesScanned] = useState(false);
   const [imagesSearched, setImagesSearched] = useState(false);
@@ -195,18 +237,46 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
   const [related, setRelated] = useState<readonly RelatedNote[] | null>(null);
   const [relatedError, setRelatedError] = useState('');
 
+  // 换了文件夹：旧文件夹读进来的笔记、图片、正在看的那篇和上一次问答都不算数了。
+  const applyDirectory = useCallback((next: string): void => {
+    const previous = directoryRef.current;
+    if (next === previous) return;
+    directoryRef.current = next;
+    setDirectory(next);
+    const ask = lastAsk();
+    if (ask !== null && !askBelongsTo(ask, next, previous)) clearLastAsk();
+    if (previous === '') return;
+    setNodes([]);
+    setLinks([]);
+    setNotesScanned(false);
+    setImages([]);
+    setImagesSearched(false);
+    setImagesFiltered(false);
+    setOpenId(null);
+    setTrail([]);
+    setRelated(null);
+    setRelatedError('');
+  }, []);
+
+  // 打开时和每次换页签都读一次设置：在「设置」页签里换了文件夹，回到别的页就跟上。
   useEffect(() => {
+    let alive = true;
     void getSettings()
       .then((view) => {
         const value = view.values['knowledge.directory'];
-        if (typeof value === 'string') setDirectory(value);
+        if (alive && typeof value === 'string') applyDirectory(value);
       })
       .catch((error: unknown) => {
-        setNotice(
+        if (!alive) return;
+        failNotice(
           `没能读到资料文件夹的设置：${messageOf(error)}。点上面的「选择文件夹」重新选一次`,
         );
       });
-  }, []);
+    return () => {
+      alive = false;
+    };
+    // 只在打开和换页签时读；applyDirectory、failNotice 都是不变的。
+  }, [tab, applyDirectory, failNotice]);
 
   const scanNotes = useCallback(
     async (dir: string = directory): Promise<void> => {
@@ -214,7 +284,6 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       setLoading(true);
       setNotice('');
       try {
-        await patchSettings({ 'knowledge.directory': dir });
         const result = (await knowledgeCommand({ op: 'graph', directory: dir })) as {
           nodes: NoteNode[];
           links: NoteLink[];
@@ -225,12 +294,12 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
         // 篇数和连接数上面那行已经写着，这里只说做完了。
         setNotice('资料刷新好了');
       } catch (error: unknown) {
-        setNotice(knowledgeFailure('没能刷新资料', error, FOLDER_HINT));
+        failNotice(knowledgeFailure('没能刷新资料', error, FOLDER_HINT));
       } finally {
         setLoading(false);
       }
     },
-    [directory],
+    [directory, setNotice, failNotice],
   );
 
   // 用系统窗口选文件夹，选好就记下来并当场读进来，不用再点一次「刷新资料」。
@@ -239,13 +308,20 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     try {
       chosen = await pickFolder('选放资料的文件夹');
     } catch (error: unknown) {
-      setNotice(
+      failNotice(
         `没能打开选文件夹的窗口：${messageOf(error)}。再点一次「${directory === '' ? '选择文件夹' : '换一个文件夹'}」试试`,
       );
       return;
     }
     if (chosen === '') return;
-    setDirectory(chosen);
+    // 选文件夹是这里唯一写设置的地方；刷新资料、搜索图片只读不写，免得把设置页签刚改的值盖回去。
+    try {
+      await patchSettings({ 'knowledge.directory': chosen });
+    } catch (error: unknown) {
+      failNotice(`没能记下这个文件夹：${messageOf(error)}。再点一次「换一个文件夹」试试`);
+      return;
+    }
+    applyDirectory(chosen);
     await scanNotes(chosen);
   };
 
@@ -254,36 +330,32 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
     setLoading(true);
     setNotice('');
     try {
-      await patchSettings({ 'knowledge.directory': directory });
       const result = (await knowledgeCommand({
         op: 'images',
         directory,
-        query,
+        query: imageQuery,
         color,
         style,
       })) as ImageRow[];
       setImages(result);
       setImagesSearched(true);
-      setImagesFiltered(query.trim() !== '' || color !== '' || style !== '');
+      setImagesFiltered(imageQuery.trim() !== '' || color !== '' || style !== '');
       // 一张没找到时列表那里已经说了怎么办，底下不再报「找到 0 个」。
       setNotice(result.length === 0 ? '' : `找到 ${result.length} 个图片和设计稿`);
     } catch (error: unknown) {
-      setNotice(knowledgeFailure('没能搜索图片', error, FOLDER_HINT));
+      failNotice(knowledgeFailure('没能搜索图片', error, FOLDER_HINT));
     } finally {
       setLoading(false);
     }
-  }, [directory, query, color, style]);
+  }, [directory, imageQuery, color, style, setNotice, failNotice]);
 
   const runFileAction = async (id: string, action: FileAction, done: string): Promise<void> => {
     try {
       const result = await controlledFileCommand(KNOWLEDGE_FILE_SOURCE, id, action);
-      setNotice(
-        result.ok
-          ? done
-          : fileActionFailure(`没能${FILE_ACTION_TEXT[action]}`, result.reason ?? ''),
-      );
+      if (result.ok) setNotice(done);
+      else failNotice(fileActionFailure(`没能${FILE_ACTION_TEXT[action]}`, result.reason ?? ''));
     } catch (error: unknown) {
-      setNotice(
+      failNotice(
         knowledgeFailure(
           `没能${FILE_ACTION_TEXT[action]}`,
           error,
@@ -299,7 +371,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       onNavigate?.();
       return;
     }
-    setNotice(MEMORY_OFF);
+    failNotice(MEMORY_OFF);
   };
 
   const taskCard = async (node: NoteNode): Promise<void> => {
@@ -308,7 +380,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
       await navigator.clipboard.writeText(text);
       setNotice('任务卡已复制，粘贴发给主助手即可发布');
     } catch {
-      setNotice('没能复制任务卡：剪贴板暂时用不了。点「打开原文」复制正文，再发给主助手');
+      failNotice('没能复制任务卡：剪贴板暂时用不了。点「打开原文」复制正文，再发给主助手');
     }
   };
 
@@ -444,7 +516,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             <button
               className="ctl"
               type="button"
-              disabled={loading}
+              disabled={loading || directory === ''}
               onClick={() => void scanNotes()}
             >
               {loading ? '正在刷新…' : '刷新资料'}
@@ -470,7 +542,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
               <p className="knowledge-hint" title={openNode.path}>
                 {insideFolder(directory, openNode.path)}
               </p>
-              <p className="knowledge-excerpt">{excerptOf(openNode, 300)}</p>
+              <ClippedText key={openNode.id} text={excerptOf(openNode)} limit={300} />
               <div className="knowledge-actions">
                 <button
                   className="ctl"
@@ -547,7 +619,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
                       {node.title}
                     </button>
                   </h3>
-                  <p>{excerptOf(node, 120)}</p>
+                  <ClippedText text={excerptOf(node)} limit={120} />
                   <p title={node.path}>{insideFolder(directory, node.path)}</p>
                   <span className="knowledge-node-stats">
                     链接了 {node.links.length} 处 · 被链接 {backlinks} 处
@@ -593,8 +665,8 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             <input
               className="settings-control"
               aria-label="搜索图片的文件名或关键词"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              value={imageQuery}
+              onChange={(event) => setImageQuery(event.target.value)}
               placeholder="文件名或关键词"
             />
             <select
@@ -626,7 +698,7 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
             <button
               className="ctl"
               type="button"
-              disabled={loading}
+              disabled={loading || directory === ''}
               onClick={() => void scanImages()}
             >
               {loading ? '正在搜索…' : '搜索图片'}
@@ -694,9 +766,12 @@ export function KnowledgeCenter({ onNavigate }: { readonly onNavigate?: () => vo
           </div>
         </>
       )}
-      {notice !== '' ? (
-        <p className="knowledge-notice" role="status">
-          {notice}
+      {notice.text !== '' ? (
+        <p
+          className={notice.error ? 'knowledge-notice knowledge-notice-error' : 'knowledge-notice'}
+          role={notice.error ? 'alert' : 'status'}
+        >
+          {notice.text}
         </p>
       ) : null}
     </section>
