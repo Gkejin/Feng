@@ -170,8 +170,10 @@ describe('资料库回包里的段落形状', () => {
       检查形状(回包.passages);
       const 命中 = 回包.passages.find((passage) => resolve(passage.path) === resolve(笔记));
       expect(命中).toBeDefined();
-      // 索引命中不带逐段命中词：matched 给空数组，而不是 undefined。
-      expect(命中?.matched).toEqual([]);
+      // 字面索引那路也按问句和段落正文算命中词：界面才看得出这段是靠哪几个词搜到的，
+      // 不会把靠关键词搜到的段落标成「按意思找到的」。
+      expect(命中?.matched).toEqual(expect.arrayContaining(['番茄', '育苗']));
+      expect(命中?.matched?.length).toBeGreaterThan(0);
     } finally {
       plugin.dispose();
     }

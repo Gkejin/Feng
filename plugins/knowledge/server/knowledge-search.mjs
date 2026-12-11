@@ -790,6 +790,35 @@ function graphPassages(graph) {
 export function knowledgePassages(graph) {
   return graphPassages(graph).passages.map((item) => item.passage);
 }
+/**
+ * 一段词项里命中了问句的哪几个词：单字查询补子串匹配（「风」也能命中「风险」「风格」这类多字词项）。
+ * 按权重从重到轻排，同权按字面排；最多 MATCHED_TERM_LIMIT 个。
+ */
+function matchedTermsOf(questionTerms, passageTerms, weight) {
+  const matched = [...questionTerms].filter(
+    (term) =>
+      passageTerms.has(term) ||
+      (Array.from(term).length === 1 &&
+        /\p{Script=Han}/u.test(term) &&
+        [...passageTerms].some((candidate) => candidate.includes(term))),
+  );
+  matched.sort(
+    (left, right) => weight(right) - weight(left) || (left < right ? -1 : left > right ? 1 : 0),
+  );
+  return matched.slice(0, MATCHED_TERM_LIMIT);
+}
+/** 字面索引那路没有扫描图的段频可算权重：长词更具体，单字兜底最弱。 */
+const termLengthWeight = (term) => Array.from(term).length;
+/**
+ * 按问句和一段正文（标题加内容）算命中词。字面索引那路用它在最终交回的几段上补 matched，
+ * 界面才看得出这段是靠哪几个词搜到的；切不出命中词就给空数组。
+ */
+export function passageMatchedTerms(question, text, weight = termLengthWeight) {
+  const questionTerms = knowledgeTerms(String(question ?? ''));
+  if (questionTerms.size === 0) return [];
+  return matchedTermsOf(questionTerms, knowledgeTerms(String(text ?? '')), weight);
+}
+
 /** 按问题词项检索原文段落；词越少见权重越高，没有任何词项命中的段落不返回。 */
 export function searchPassages(question, options) {
   const { limit = 5 } = options;
@@ -803,20 +832,10 @@ export function searchPassages(question, options) {
   const weight = (term) => Math.log(1 + total / (documents.get(term) ?? 1));
   const results = [];
   for (const item of passages) {
-    const matched = [...questionTerms].filter(
-      (term) =>
-        item.terms.has(term) ||
-        // 单字查询补子串匹配：「风」也能命中「风险」「风格」这类多字词项。
-        (Array.from(term).length === 1 &&
-          /\p{Script=Han}/u.test(term) &&
-          [...item.terms].some((candidate) => candidate.includes(term))),
-    );
+    const matched = matchedTermsOf(questionTerms, item.terms, weight);
     if (matched.length === 0) continue;
-    matched.sort(
-      (left, right) => weight(right) - weight(left) || (left < right ? -1 : left > right ? 1 : 0),
-    );
     const score = matched.reduce((sum, term) => sum + weight(term), 0);
-    results.push({ ...item.passage, score, matched: matched.slice(0, MATCHED_TERM_LIMIT) });
+    results.push({ ...item.passage, score, matched });
   }
   return sortKnowledgePassages(filterKnowledgePassages(results, options)).slice(0, limit);
 }

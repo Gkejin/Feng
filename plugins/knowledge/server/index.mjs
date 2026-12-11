@@ -28,6 +28,7 @@ import {
   knowledgeFilterFields,
   recommendRelatedNotes,
   knowledgePassages,
+  passageMatchedTerms,
   searchPassages,
   searchImages,
   createKnowledgeFileValidator,
@@ -1075,14 +1076,18 @@ export default function apply(ctx, resources) {
           // 按词兜底召回的命中带弱标记；决定要不要扩词补搜时只数强命中。
           弱命中: hit['弱命中'] === true,
           score: Number(hit['分值'] ?? 0),
-          // 索引命中只回块本身，不带逐段命中词：这里按空数组交回（拿不到命中词就给空数组）。
-          // 界面按 matched 是数组来画，缺了这个字段整块面板会崩（t2085 点「再多找 5 段」）。
+          // 命中词下面只给最终交回的几段补；先占位成数组，界面读 matched.length 不会崩。
           matched: [],
         });
       });
       // 标题路径、标签在 SQL 里筛过；dir 用用户口径在这里筛，标签多值时逐项验。
       const kept = filterKnowledgePassagesFromSearch(passages, filters);
-      return kept.slice(0, limit);
+      // 命中词只在最终交回的这几段上算（limit 以内），不在全量候选上算，免得拖慢搜索。
+      // 字面索引那路原先一律给空数组，界面就把靠关键词搜到的段落都标成「按意思找到的」。
+      return kept.slice(0, limit).map((passage) => ({
+        ...passage,
+        matched: passageMatchedTerms(question, `${passage.title}\n${passage.text}`),
+      }));
     } catch {
       return null;
     } finally {
