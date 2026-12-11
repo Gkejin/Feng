@@ -2485,8 +2485,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
           .replace(/\s+/g, ' ')
           .trim();
         // 兜底接的是所有 ACP 命令，日志得写明是哪条命令失败，别一律叫「起会话失败」。
-        const commandName =
-          typeof record['op'] === 'string' && record['op'] !== '' ? record['op'] : '未知命令';
+        const rawOp = typeof record['op'] === 'string' && record['op'] !== '' ? record['op'] : '';
+        const commandName = rawOp === '' ? '未知命令' : rawOp;
         log(
           'warn',
           `ACP 命令失败（${commandName}）：成员 ${memberId}，会话 ${sessionId}：${reason}`,
@@ -2498,6 +2498,10 @@ export function createAcpDriver(ctx, resources, options = {}) {
           memberId,
           sessionId,
           round: 0,
+          // 写明是哪条命令失败、是不是起会话那一步：接收方只该把 start 失败当成「会话没起来」，
+          // 中途切模型、取消这类命令报一次错不能把还在跑的会话后面的话全吞掉（t2116）。
+          ...(rawOp === '' ? {} : { op: rawOp }),
+          startFailed: rawOp === 'start',
           reason: 'aborted',
           title:
             error instanceof Error && error.sessionUnavailable === true

@@ -105,14 +105,16 @@ export default async function apply(ctx, resources, options = {}) {
 
   // 起会话当场失败的那条会话：派活已把任务放回队里，后面排队的 prompt 不许再拉起一条进程空转。
   // 只认两类明确信号：派活放回时发来的 mark-failed-start（专门原因 cannot_start），
-  // 以及驱动自己播报的「ACP 命令失败」——标题写明是命令失败，不是暂停/叫停那条 aborted。
-  // 暂停、全部暂停、用户叫停发的都是「成员已暂停 / 已停下」的 aborted，绝不记，
-  // 否则恢复后排队的 prompt 会被当成空转丢掉（e3f4136 就是拿裸 aborted 误记才吞了话）。
+  // 以及驱动自己播报的「ACP 命令失败」里写明是 start 那一步失败的那条（载荷 startFailed，老驱动不带时看 op）。
+  // 暂停、全部暂停、用户叫停发的都是「成员已暂停 / 已停下」的 aborted，绝不记；
+  // 中途切模型、取消这类非 start 命令失败也不记，否则正在跑的会话后面的话会被当成空转全吞掉
+  // （e3f4136 拿裸 aborted 误记吞了话，t2116 又把非 start 的失败当成起会话失败）。
   const failedStarts = new Set();
   const stopFailedStart = ctx.on('member/attention', (payload) => {
     const record = isRecord(payload) ? payload : {};
     // 派活已用 mark-failed-start 明说，这里只兜住不是派活管的会话（比如群里直接发的 start）。
     if (record['reason'] !== 'aborted' || record['title'] !== 'ACP 命令失败') return;
+    if (record['startFailed'] !== true && record['op'] !== 'start') return;
     if (record['memberId'] === 'antigravity') return;
     const sessionId = typeof record['sessionId'] === 'string' ? record['sessionId'] : '';
     if (sessionId !== '') failedStarts.add(sessionId);
@@ -130,6 +132,11 @@ export default async function apply(ctx, resources, options = {}) {
         logLine(ctx, 'warn', `会话 ${sessionId} 没起来，后面排队的首条不再发`);
       }
       return true;
+    }
+    if (op === 'close') {
+      // 会话真关掉了：这条编号不再算「没起来」，下次带同一编号发话照常放过去（关的动作仍交回驱动）。
+      if (sessionId !== '') failedStarts.delete(sessionId);
+      return false;
     }
     if (op === 'start') {
       if (sessionId !== '') failedStarts.delete(sessionId);

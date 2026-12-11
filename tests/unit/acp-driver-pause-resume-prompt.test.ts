@@ -25,8 +25,15 @@ interface AcpHarness {
   close(): Promise<void>;
 }
 
+interface AcpHarnessOptions {
+  /** 起进程就失败：模拟成员起不来。 */
+  spawnFails?: boolean;
+  /** 这条 ACP 方法写不进成员进程：模拟中途某条命令报错。 */
+  throwOnMethod?: string;
+}
+
 /** 假成员作业：起会话只回 initialize / session/new，发话只记正文，不真起进程、不花额度。 */
-async function makeAcpHarness(): Promise<AcpHarness> {
+async function makeAcpHarness(options: AcpHarnessOptions = {}): Promise<AcpHarness> {
   const listeners = new Map<string, Listener[]>();
   const prompts: string[] = [];
   const attentionEvents: Record<string, unknown>[] = [];
@@ -64,6 +71,9 @@ async function makeAcpHarness(): Promise<AcpHarness> {
           method?: string;
           params?: { prompt?: { text?: string }[] };
         };
+        if (options.throwOnMethod !== undefined && message.method === options.throwOnMethod) {
+          throw new Error(`写不进成员进程：${message.method}`);
+        }
         queueMicrotask(() => {
           if (typeof message.id !== 'number' || typeof message.method !== 'string') return;
           let result: Record<string, unknown> = {};
@@ -92,6 +102,9 @@ async function makeAcpHarness(): Promise<AcpHarness> {
     job: {
       spawn: () => {
         spawned += 1;
+        if (options.spawnFails === true) {
+          return Promise.reject(new Error('spawn agy ENOENT'));
+        }
         return Promise.resolve(makeJob());
       },
     },
@@ -230,6 +243,9 @@ describe('暂停打断后恢复发话不被吞，起会话失败照旧挡空转'
       memberId: 'a',
       sessionId: 's-driver-fail',
       round: 0,
+      // 驱动播报时写明是 start 那一步失败：只有这种才挡住后面排队的 prompt。
+      op: 'start',
+      startFailed: true,
       reason: 'aborted',
       title: 'ACP 命令失败',
       body: 'spawn agy ENOENT',
@@ -258,6 +274,59 @@ describe('暂停打断后恢复发话不被吞，起会话失败照旧挡空转'
     });
     await h.emitCommand('prompt', { memberId: 'a', sessionId: 's-cancel', text: '继续这句' });
     expect(h.prompts()).toContain('继续这句');
+    await h.close();
+  });
+
+  it('中途一条非 start 命令（取消）报错后，这条会话后面的话照样送到', async () => {
+    const h = await makeAcpHarness({ throwOnMethod: 'session/cancel' });
+    await h.emitCommand('start', { memberId: 'a', sessionId: 's-mid' });
+    expect(h.spawnCount()).toBe(1);
+
+    // 取消时写不进成员进程：驱动兜底播报「ACP 命令失败」，但这不是起会话失败。
+    await h.emitCommand('cancel', { memberId: 'a', sessionId: 's-mid' });
+    const failure = h
+      .attention()
+      .find((item) => item['sessionId'] === 's-mid' && item['title'] === 'ACP 命令失败');
+    expect(failure?.['op']).toBe('cancel');
+    expect(failure?.['startFailed']).toBe(false);
+
+    await h.emitCommand('prompt', { memberId: 'a', sessionId: 's-mid', text: '取消失败后这句' });
+    expect(h.prompts()).toContain('取消失败后这句');
+    // 会话还在，不该为这条话另起进程。
+    expect(h.spawnCount()).toBe(1);
+    await h.close();
+  });
+
+  it('start 失败后排队的 prompt 照旧不拉起空转进程', async () => {
+    const h = await makeAcpHarness({ spawnFails: true });
+    await h.emitCommand('start', { memberId: 'a', sessionId: 's-start-fail' });
+    expect(h.spawnCount()).toBe(1);
+    const failure = h
+      .attention()
+      .find((item) => item['sessionId'] === 's-start-fail' && item['title'] === 'ACP 命令失败');
+    expect(failure?.['op']).toBe('start');
+    expect(failure?.['startFailed']).toBe(true);
+
+    await h.emitCommand('prompt', { memberId: 'a', sessionId: 's-start-fail', text: '排队这句' });
+    expect(h.prompts()).toEqual([]);
+    // 没起来就不再为排队的话重起一条空转进程。
+    expect(h.spawnCount()).toBe(1);
+    await h.close();
+  });
+
+  it('关掉没起来的会话后，再带同一编号发话照常送到', async () => {
+    const h = await makeAcpHarness();
+    await h.emitCommand('mark-failed-start', {
+      sessionId: 's-closed',
+      memberId: 'a',
+      reason: 'cannot_start',
+    });
+    await h.emitCommand('prompt', { memberId: 'a', sessionId: 's-closed', text: '被挡住这句' });
+    expect(h.prompts()).toEqual([]);
+
+    await h.emitCommand('close', { memberId: 'a', sessionId: 's-closed' });
+    await h.emitCommand('prompt', { memberId: 'a', sessionId: 's-closed', text: '关掉后重来这句' });
+    expect(h.prompts()).toContain('关掉后重来这句');
     await h.close();
   });
 
