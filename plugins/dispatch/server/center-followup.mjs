@@ -31,7 +31,10 @@ export function createCenterFollowup(shared) {
     // 成员最后一句是额度用完：不按交回/中断收口，件放回队里、这位成员挂上冷却，
     // 免得同一件退给原会话再撞一次额度（Antigravity 的 quota reached 曾被记成第 1 轮完成）。
     if (str(record['reason']) === 'completed' && !sessionClosedWithoutResult) {
-      const found = quotaExhaustionOf(record['lastReply'] ?? record['body'], Date.now());
+      // body 固定「第 N 轮完成。」，真正的末句在 lastReply；没有时退回 body。
+      // 写「状态：做完」的正常交回即使引用了额度原文也照常验收。
+      const reply = str(record['lastReply']) || str(record['body']);
+      const found = quotaExhaustionOf(reply, Date.now());
       if (found.exhausted === true) {
         handleQuotaExhausted(mirror, sessionId, found.resetAt);
         return;

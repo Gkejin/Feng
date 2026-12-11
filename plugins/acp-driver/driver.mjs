@@ -906,8 +906,13 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
     if (kind === 'message' && text !== '') {
       session.conversation.push({ role: 'agent', text });
-      // 额度提示走 member/update，不进完成帧的 body：末句单独记着，结轮时放进 lastReply。
-      session.lastReply = text;
+      // 额度提示走 member/update，不进完成帧的 body：连续的 message 片段拼成一条，
+      // 中间插进工具、思考、计划就从下一片起算新的一条；结轮时整句放进 lastReply。
+      session.lastReply = session.lastReplyKind === 'message' ? session.lastReply + text : text;
+      session.lastReplyKind = 'message';
+    } else if (kind !== 'message') {
+      // 工具、思考、计划这些更新插进来就切断拼接：下一片 message 从新的一条算起。
+      session.lastReplyKind = kind;
     }
     if (kind === 'usage') {
       const costValue = record['cost'];
@@ -1980,6 +1985,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
         conversation: [],
         /** 这一轮成员最后一条 kind=message 的正文：完成帧据此带出，派活从它认额度用完。 */
         lastReply: '',
+        /** 上一段正文属于哪类更新：连续 message 片段拼一条，别的更新插进来就断开。 */
+        lastReplyKind: '',
         attentionSent: new Set(),
         /** 这一会话里已经记过日志的坏行与时间：短时间重复的横幅不再刷屏。 */
         malformedLines: new Map(),
@@ -2238,6 +2245,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const outgoing = firstText ?? text;
     // 上一轮的末句不能带到这一轮的完成帧：额度认法只认本轮成员最后一句。
     session.lastReply = '';
+    session.lastReplyKind = '';
     session.round = Math.max(session.round, after);
     session.round += 1;
     session.conversation.push({ role: 'user', text });

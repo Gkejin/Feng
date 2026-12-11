@@ -13,8 +13,7 @@ import {
 } from '../../plugins/dispatch/state.mjs';
 
 const quotaUrl = new URL('../../plugins/dispatch/server/member-quota.mjs', import.meta.url).href;
-const { lastAgentReply, quotaExhaustionOf, quotaFailureText } = (await import(quotaUrl)) as {
-  lastAgentReply: (r: unknown) => string;
+const { quotaExhaustionOf, quotaFailureText } = (await import(quotaUrl)) as {
   quotaExhaustionOf: (text: string, now: number) => { exhausted: boolean; resetAt?: number };
   quotaFailureText: (label: string, resetAt?: number, now?: number) => string;
 };
@@ -94,15 +93,19 @@ describe('成员最后一句的额度触限认法', () => {
     );
   });
 
-  it('普通回复提到 quota 或额度不算触限；只取最后一句成员回复', () => {
+  it('普通回复提到 quota 或额度不算触限', () => {
     expect(quotaExhaustionOf('这套系统的 quota 机制怎么设计？', BASE)).toEqual({
       exhausted: false,
     });
     expect(quotaExhaustionOf('额度快用完了吗？', BASE)).toEqual({ exhausted: false });
-    expect(
-      lastAgentReply({ body: '先做了一半', lastReply: 'Individual quota reached. Resets in 2h.' }),
-    ).toBe('Individual quota reached. Resets in 2h.');
-    expect(lastAgentReply({ body: '  报告写完了\n' })).toBe('报告写完了');
+  });
+
+  it('状态：做完的正常交回即使引用额度原文也不算触限；状态：没做完照算', () => {
+    const done =
+      '状态：做完\n提交号：abc1234\n说明里引用一句 Individual quota reached. Resets in 2h 作为诊断。';
+    expect(quotaExhaustionOf(done, BASE)).toEqual({ exhausted: false });
+    const notDone = '状态：没做完：额度不够\nIndividual quota reached. Resets in 2h.';
+    expect(quotaExhaustionOf(notDone, BASE).exhausted).toBe(true);
   });
 });
 
@@ -305,6 +308,21 @@ describe('触限那件不记成完成待验收', () => {
     expect(['submitted', 'accepted', 'done']).toContain(h.task('t2165')?.['status']);
     const cooldowns = h.state()['memberCooldowns'] as Rpc;
     expect(cooldowns['antigravity']).toBeUndefined();
+  });
+
+  it('状态：做完开头、引用额度原文的交回不挂冷却、照常转待验收', async () => {
+    const h = await makeHarness();
+    h.prepublish('t2167');
+    await h.dispatch('t2167');
+    await sendRealDriverTurn(
+      h.send,
+      'm9-t2167',
+      'antigravity',
+      1,
+      '状态：做完\n提交号：abc1234\n诊断里引用 Individual quota reached. Resets in 2h。',
+    );
+    expect(['submitted', 'accepted', 'done']).toContain(h.task('t2167')?.['status']);
+    expect((h.state()['memberCooldowns'] as Rpc)['antigravity']).toBeUndefined();
   });
 });
 

@@ -3,7 +3,8 @@
  * 只在 ACP 驱动交回的正文上判，普通回复里提一句 quota 不算触限。
  */
 import { parseQuotaReset } from '../../../packages/contracts/dist/error-guidance.js';
-import { isRecord, str } from './util.mjs';
+import { statusSummaryOf } from '../delivery.mjs';
+import { str } from './util.mjs';
 
 /**
  * 明确的触限说法；「quota」「额度」单独出现不算，免得讨论额度时误判成交回失败。
@@ -22,11 +23,12 @@ const EXHAUSTED_PATTERNS = [
   /(?:^|[^快没还接接将])额度(?:已|已经|均|都)?(?:用完|用尽|耗尽)/u,
 ];
 
-/** 最后一句成员回复：正文给了就用正文，另有 lastReply/reply 就用它，取最后一段非空文本。 */
-export function lastAgentReply(record) {
-  const source = isRecord(record) ? record : {};
-  const text = str(source['lastReply']) || str(source['reply']) || str(source['body']);
-  return text.trim();
+/**
+ * 正常交回的首行是「状态：做完」「状态：没做完：原因」（所有成员的卡都要求这么写）：
+ * 引用额度原文只是举例或诊断，不算这一轮被额度卡住；状态：没做完加额度原文照算。
+ */
+function isNormalHandoff(text) {
+  return /^状态\s*[:：]\s*(?:做完|已完成|完成)(?:\s|$|[:：\n])/u.test(statusSummaryOf(text));
 }
 
 /**
@@ -37,6 +39,7 @@ export function lastAgentReply(record) {
 export function quotaExhaustionOf(text, now = Date.now()) {
   const raw = typeof text === 'string' ? text : '';
   if (raw === '') return { exhausted: false };
+  if (isNormalHandoff(raw)) return { exhausted: false };
   if (/(?:请问|吗)\s*[？?]?$/u.test(raw.trim())) return { exhausted: false };
   if (!EXHAUSTED_PATTERNS.some((pattern) => pattern.test(raw))) return { exhausted: false };
   const found = parseQuotaReset(raw, now);

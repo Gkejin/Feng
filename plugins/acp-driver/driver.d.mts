@@ -60,7 +60,7 @@ export interface AcpMemberAttention {
   readonly title: string;
   readonly body: string;
   readonly taskComplete: boolean;
-  /** 这一轮成员最后一条 kind=message 的正文；只有 completed 帧、且本轮说过话时才带。 */
+  /** 这一轮成员最后一条 kind=message 的正文（流式片段拼成整条）；只有 completed 帧、且本轮说过话时才带。 */
   readonly lastReply?: string;
 }
 
