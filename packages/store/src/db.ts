@@ -264,16 +264,38 @@ function isCorruptionError(error: unknown): boolean {
   return false;
 }
 
+/** 别的进程正跑迁移改表结构时，这条 PRAGMA 里的语句要中途重新准备，SQLite 报 SQLITE_SCHEMA 且不自己重试。 */
+function isSchemaChangedError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if ((error as { errcode?: unknown }).errcode === 17) {
+    return true;
+  }
+  return /schema has changed|SQLITE_SCHEMA/i.test(error.message);
+}
+
 /** 开库前先体检：坏库上切 WAL、跑迁移只会让损坏扩散。 */
 function assertQuickCheck(db: DatabaseSync, path: string): void {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
   let row: Record<string, unknown> | undefined;
-  try {
-    row = db.prepare('PRAGMA quick_check(1)').get();
-  } catch (error: unknown) {
-    if (isLockError(error)) {
-      throw error;
+  for (;;) {
+    try {
+      row = db.prepare('PRAGMA quick_check(1)').get();
+      break;
+    } catch (error: unknown) {
+      if (isLockError(error)) {
+        throw error;
+      }
+      // 别的进程正跑迁移（改表结构）时，这条 PRAGMA 中途要重新准备，SQLite 报
+      // SQLITE_SCHEMA「database schema has changed」且不会自己重试：等它改完再查一次。
+      if (isSchemaChangedError(error) && Date.now() < deadline) {
+        Atomics.wait(pause, 0, 0, 10);
+        continue;
+      }
+      throw new Error(`数据库没通过 quick_check：${path}`, { cause: error });
     }
-    throw new Error(`数据库没通过 quick_check：${path}`, { cause: error });
   }
   const verdict = row === undefined ? undefined : Object.values(row)[0];
   if (verdict !== 'ok') {
@@ -315,6 +337,10 @@ function openAndMigrate(path: string, migrationsDir: string): OpenAttempt {
     return { error };
   }
   try {
+    // quick_check 是这条连接第一次读库，同样要等锁：别的进程正切 WAL 或跑迁移拿独占锁时，
+    // 不设 busy_timeout 这一读等 0 毫秒就报 database is locked。所以排在体检前面先设好，
+    // applyPragmas 里那行留着给后面的 PRAGMA 用。
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
     assertQuickCheck(db, path);
     registerAuditHash(db);
     applyPragmas(db);

@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -53,6 +54,40 @@ describe('openStore', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('quick_check 开跑时 busy_timeout 已经是 5000，别的进程占着锁时这一读会等', () => {
+    const dir = tempDir();
+    // 开库第一步就是 quick_check，这时还没走到 applyPragmas：busy_timeout 得排在它前面设好，
+    // 否则别的进程正切 WAL 或跑迁移时，这一读等 0 毫秒就报 database is locked。
+    const prototype = DatabaseSync.prototype as unknown as {
+      prepare(sql: string, ...rest: unknown[]): { get(): unknown };
+    };
+    const originalPrepare = Reflect.get(DatabaseSync.prototype, 'prepare') as (
+      this: DatabaseSync,
+      sql: string,
+      ...rest: unknown[]
+    ) => { get(): unknown };
+    const seen: unknown[] = [];
+    prototype.prepare = function (this: DatabaseSync, sql: string, ...rest: unknown[]) {
+      if (/quick_check/i.test(sql)) {
+        seen.push(originalPrepare.call(this, 'PRAGMA busy_timeout').get());
+      }
+      return originalPrepare.call(this, sql, ...rest);
+    };
+    let rowCount: unknown;
+    try {
+      const store = openStore(dbPath(dir), migrationsDir);
+      try {
+        rowCount = store.db.prepare('SELECT COUNT(*) AS n FROM settings').get();
+      } finally {
+        store.close();
+      }
+    } finally {
+      prototype.prepare = originalPrepare;
+    }
+    expect(rowCount, '开库本身要成功').toEqual({ n: 0 });
+    expect(seen, 'quick_check 执行时 busy_timeout 必须已经是 5000').toEqual([{ timeout: 5000 }]);
   });
 
   it('跑完迁移，user_version 与表结构就位', () => {
