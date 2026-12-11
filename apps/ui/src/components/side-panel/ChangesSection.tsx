@@ -126,6 +126,14 @@ function LineCount({ item }: { item: WorktreeUndoItem }) {
 }
 
 /**
+ * 这一组要不要露出来：当前对话一条可看的改动（含刚撤回的灰行）都没有、也没有要说的话，就整组不画。
+ * 主会话经任务中心发的活不带对话号，这一组对它们永远是空的，空着只占地方。
+ */
+export function changesGroupShown(rowCount: number, notice: string): boolean {
+  return rowCount > 0 || notice !== '';
+}
+
+/**
  * 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。
  * 点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。
  * 主会话直接改的文件不经工作副本，没有记录，先不列。
@@ -192,6 +200,7 @@ export function ChangesSection() {
     if (item.added === undefined && item.removed === undefined) return head;
     return head + `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
   };
+  if (!changesGroupShown(rows.length, notice)) return null;
   return (
     <section className="side-group" aria-label="改动文件" data-kind="side-changes">
       <h3 className="side-head">
@@ -199,9 +208,7 @@ export function ChangesSection() {
         {changes.length > 0 && <span>{changes.length}</span>}
       </h3>
       {notice !== '' ? <p className="side-empty">{notice}</p> : null}
-      {rows.length === 0 ? (
-        <p className="side-empty">这次对话还没有改动文件，成员改了文件会列在这里</p>
-      ) : (
+      {rows.length === 0 ? null : (
         <ul className="side-list">
           {rows.map((row) =>
             row.kind === 'undone' ? (

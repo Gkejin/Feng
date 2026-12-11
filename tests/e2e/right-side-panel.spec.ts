@@ -191,6 +191,8 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     await page.getByRole('button', { name: /^空白对话/ }).click();
     await expect(env).toContainText('这次对话还没有成员报告在哪个文件夹干活');
     await expect(env.locator('.side-env')).toHaveCount(0);
+    // 这段对话没有改动文件：整组不画，不留标题和空状态占地方。
+    await expect(side.locator('section[data-kind="side-changes"]')).toHaveCount(0);
     await page.getByRole('button', { name: /^有回话/ }).click();
     await expect(card).toBeVisible();
 
@@ -301,6 +303,7 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     const outputRows = outputs.locator('button.side-change');
     await expect(outputRows).toHaveCount(2);
     await expect(outputs.locator('.side-head')).toContainText('2');
+    await side.screenshot({ path: test.info().outputPath('右栏-1440.png') });
     await expect(outputs).not.toContainText('作废.md');
     await expect(outputRows.nth(0)).toContainText('导航.md');
     await expect(outputRows.nth(0)).toContainText('整理导航文档');

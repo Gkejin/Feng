@@ -36,6 +36,11 @@ export function outputRows(tasks: readonly CenterTaskItem[]): OutputRow[] {
     );
 }
 
+/** 这一组要不要露出来：一份生成文件都没有就整组不画，空着只占地方。 */
+export function outputsGroupShown(rows: readonly OutputRow[]): boolean {
+  return rows.length > 0;
+}
+
 /**
  * 右栏第三组「生成文件」：成员交付时写明的新生成文件，点一下用系统默认程序打开。
  * 主会话自己生成的文件现在没有结构化记录，先不列。
@@ -48,6 +53,7 @@ export function OutputsSection() {
     null,
   );
   const rows = outputRows(center.tasks);
+  if (!outputsGroupShown(rows)) return null;
 
   async function open(row: OutputRow): Promise<void> {
     setError(null);
@@ -65,41 +71,37 @@ export function OutputsSection() {
         <span>生成文件</span>
         {rows.length > 0 && <span>{rows.length}</span>}
       </h3>
-      {rows.length === 0 ? (
-        <p className="side-empty">这次会话还没有生成文件</p>
-      ) : (
-        <ul className="side-list">
-          {rows.slice(0, OUTPUTS_SHOWN).map((row) => (
-            <li key={row.key}>
-              <button
-                type="button"
-                className="side-change"
-                title={`${row.path}\n${row.description === '' ? row.taskTitle : row.description}`}
-                onClick={() => void open(row)}
-              >
-                <span className="side-change-label">{row.name}</span>
-                <span className="side-output-task">{row.taskTitle}</span>
-              </button>
-              {error?.key === row.key && (
-                <p className="side-error" role="status">
-                  {withNextStep(
-                    '没能打开',
-                    error.reason,
-                    '到任务中心这件任务的「详细要求和改动」里点「复制位置」核对',
-                  )}
-                </p>
-              )}
-            </li>
-          ))}
-          {rows.length > OUTPUTS_SHOWN && (
-            <li>
-              <p className="side-empty">
-                另有 {rows.length - OUTPUTS_SHOWN} 份，在任务中心各项任务的「详细要求和改动」里
+      <ul className="side-list">
+        {rows.slice(0, OUTPUTS_SHOWN).map((row) => (
+          <li key={row.key}>
+            <button
+              type="button"
+              className="side-change"
+              title={`${row.path}\n${row.description === '' ? row.taskTitle : row.description}`}
+              onClick={() => void open(row)}
+            >
+              <span className="side-change-label">{row.name}</span>
+              <span className="side-output-task">{row.taskTitle}</span>
+            </button>
+            {error?.key === row.key && (
+              <p className="side-error" role="status">
+                {withNextStep(
+                  '没能打开',
+                  error.reason,
+                  '到任务中心这件任务的「详细要求和改动」里点「复制位置」核对',
+                )}
               </p>
-            </li>
-          )}
-        </ul>
-      )}
+            )}
+          </li>
+        ))}
+        {rows.length > OUTPUTS_SHOWN && (
+          <li>
+            <p className="side-empty">
+              另有 {rows.length - OUTPUTS_SHOWN} 份，在任务中心各项任务的「详细要求和改动」里
+            </p>
+          </li>
+        )}
+      </ul>
     </section>
   );
 }

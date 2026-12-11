@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorktreeUndoItem } from '@feng/contracts';
-import { visibleChanges, worktreesLoaded } from './ChangesSection';
+import { changesGroupShown, visibleChanges, worktreesLoaded } from './ChangesSection';
 
 // 撤回清单里也留着已合并、已撤销、已失效和明确不可撤回的条目；右栏只列这次还能撤的改动。
 // 记录默认都是正在看的这段对话（HERE）派活时写下的。
@@ -111,5 +111,13 @@ describe('右栏更改组：工作副本插件到位了才读撤回记录', () =
   it('工作副本插件加载完了就读一次现状', () => {
     expect(worktreesLoaded(new Set(['worktrees']))).toBe(true);
     expect(worktreesLoaded(new Set(['dispatch', 'worktrees']))).toBe(true);
+  });
+});
+
+describe('改动文件这一组空着时不画', () => {
+  it('当前对话一条也没有、也没有要说的话：整组不露；有一行或有一句提示就照旧露出来', () => {
+    expect(changesGroupShown(0, '')).toBe(false);
+    expect(changesGroupShown(1, '')).toBe(true);
+    expect(changesGroupShown(0, '没能打开撤回中心：撤回中心插件关着')).toBe(true);
   });
 });
