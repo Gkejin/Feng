@@ -153,6 +153,11 @@ describe('设置项 schema', () => {
     expect(isSettingsRestoreTarget(null)).toBe(false);
   });
 
+  it('资料文件夹是设置页显示名，源码位置收进高级', () => {
+    expect(definitionOf('knowledge.directory')?.aliases[0]).toBe('资料文件夹');
+    expect(definitionOf('knowledge.repoRoot')?.advanced).toBe(true);
+  });
+
   it('未知键不进白名单', () => {
     expect(isKnownSetting('theme')).toBe(true);
     expect(isKnownSetting('security.mode')).toBe(true);

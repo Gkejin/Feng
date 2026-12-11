@@ -9,7 +9,7 @@ export const KNOWLEDGE_COMMAND_EVENT = 'knowledge/command';
 export const KNOWLEDGE_STATE_EVENT = 'knowledge/state';
 
 /** 命令白名单，和外壳旧通道的几条一一对应。 */
-const OPS = new Set(['graph', 'images', 'recommend', 'passages', 'mcp']);
+const OPS = new Set(['graph', 'images', 'recommend', 'passages', 'ask', 'mcp']);
 
 const MSG = {
   directory: '资料文件夹必须是这台电脑上的完整文件夹位置',
@@ -18,6 +18,7 @@ const MSG = {
   recommendLimit: '推荐数量必须是数字',
   passages: '段落检索命令必须给资料文件夹和问题',
   passagesLimit: '段落数量必须是数字',
+  ask: '问答命令要给问题和资料文件夹',
   badOp: '知识命令格式不对',
 };
 
@@ -130,6 +131,11 @@ export async function handleKnowledgeCommand(ctx, service, payload, dependencies
         Math.min(Math.max(wanted, 1), 20),
         ...(statusOnly === true ? [{ statusOnly: true }] : []),
       );
+    } else if (op === 'ask') {
+      const question = record['question'];
+      if (typeof question !== 'string' || question === '') throw new Error(MSG.ask);
+      const passages = Array.isArray(record['passages']) ? record['passages'] : [];
+      result = await service.ask(question, passages);
     } else {
       // mcp：整条子命令转给服务，由它按搜索、读原文分发。
       const command = isRecord(record['command']) ? record['command'] : {};

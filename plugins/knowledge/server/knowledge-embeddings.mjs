@@ -26,7 +26,7 @@ function missingFs(name) {
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-/** 带密钥的服务（记了服务编号）插件拿不到明文，请求要请外壳代发。 */
+/** 带密钥的服务（记了服务编号）插件拿不到明文，请求要请外壳代发；连不上只说人话，不露内部通道。 */
 function keyedServiceId(target) {
   return typeof target?.serviceId === 'string' ? target.serviceId : '';
 }
@@ -52,7 +52,10 @@ export async function embedTexts(target, texts, fetchImpl, timeoutMs = 30_000, h
   const serviceId = keyedServiceId(target);
   if (serviceId !== '') {
     if (typeof hostCall !== 'function') {
-      return { ok: false, reason: '按意思找要用带密钥的服务，外壳没接上代为请求' };
+      return {
+        ok: false,
+        reason: '没能连上这个模型服务，稍后再试，或到设置的「模型服务」检查',
+      };
     }
     const outcome = await hostCall(serviceId, '/embeddings', {
       model: target.model,
@@ -62,9 +65,7 @@ export async function embedTexts(target, texts, fetchImpl, timeoutMs = 30_000, h
     if (!isRecord(outcome) || outcome.ok !== true) {
       return {
         ok: false,
-        reason:
-          '带密钥的服务要外壳代为请求，这次没成：' +
-          (isRecord(outcome) && typeof outcome.reason === 'string' ? outcome.reason : '没回话'),
+        reason: '没能连上这个模型服务，稍后再试，或到设置的「模型服务」检查',
       };
     }
     const rows = embeddingsFrom(outcome.body, texts.length);

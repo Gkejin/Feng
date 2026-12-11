@@ -181,7 +181,7 @@ describe('管家密钥服务只给 take 时搜索照字面结果', () => {
   it('选了要密钥的嵌入模型：搜索不抛，字面段照回，语义那一路记 failed 并说明只按字面找', async () => {
     const plugin = setup({ embedding: 'keyed' });
     try {
-      // 先拿一次扫描图，语义那一路才会真去请外壳代发（否则只记「扫描图还在后台更新」）。
+      // 先拿一次扫描图，语义那一路才会真去请外壳代发（否则只记「资料还在后台整理」）。
       await plugin.service.graph(plugin.notes);
       // 建库是后台跑的：等这一轮算完，才看得到失败原因。
       let result: SearchResult | undefined;
@@ -194,8 +194,7 @@ describe('管家密钥服务只给 take 时搜索照字面结果', () => {
       expect(paths).toContain(resolve(plugin.甲));
       expect(result?.semantic).toEqual({
         state: 'failed',
-        reason:
-          '带密钥的服务要外壳代为请求，这次没成：插件「knowledge」的清单里没写 host:modelServicesCall，风的本体不替它办',
+        reason: '没能连上这个模型服务，稍后再试，或到设置的「模型服务」检查',
       });
       // 带密钥的服务只请外壳代发，插件自己一次都不直连。
       expect(plugin.requests()).toHaveLength(0);

@@ -6,7 +6,7 @@
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
 import { Buffer } from 'node:buffer';
-import { join, dirname, relative, resolve, isAbsolute, sep } from 'node:path';
+import { join, dirname, relative, resolve, isAbsolute, basename, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   askHost,
@@ -1075,6 +1075,19 @@ export default function apply(ctx, resources) {
     return text === '' ? [String(row['标题'] ?? '')] : text.split(' > ');
   }
 
+  /** 索引段的笔记名：一级标题优先，没有就用文件名，和扫图那路的 noteTitle 一个口径。 */
+  function noteTitleFromHit(hit, path) {
+    const pathParts = titlePathOf(hit);
+    for (const part of pathParts) {
+      if (part !== '') return part;
+    }
+    const heading = String(hit['标题'] ?? '');
+    if (heading !== '' && Number(hit['标题层级'] ?? 0) === 1) return heading;
+    const name = basename(path);
+    const extension = extname(name);
+    return extension === '' ? name : name.slice(0, -extension.length);
+  }
+
   /**
    * 把 MCP 的筛选字段换成 sqlite 索引的筛选条件。
    * dir 不交给 SQLite：库里的「相对目录」相对每个索引范围根（docs/代码结构 范围下只记「插件」），
@@ -1155,7 +1168,8 @@ export default function apply(ctx, resources) {
         const hit = item.hit;
         passages.push({
           path: item.path,
-          title: String(hit['标题'] ?? ''),
+          // 出处要「笔记名 · 小标题 · 行号」，不能再让两处都填最深层标题。
+          title: noteTitleFromHit(hit, item.path),
           heading: String(hit['标题'] ?? ''),
           dir: hasDir
             ? userDirOf(锚点, item.path, String(filters?.dir ?? ''))
@@ -1500,7 +1514,13 @@ export default function apply(ctx, resources) {
       passages.length > 0 ? passages : indexed !== null && indexed.length > 0 ? indexed : keyword;
     const semantic =
       graph === null
-        ? { passages: [], status: { state: 'failed', reason: '扫描图还在后台更新，按字面结果' } }
+        ? {
+            passages: [],
+            status: {
+              state: 'failed',
+              reason: '资料还在后台整理，这次先按字面找了，等几秒再问就能按意思找',
+            },
+          }
         : await semanticPassages(question, graph, values);
     // 取段的键：字面索引那路路径用正斜杠、扫图那路用反斜杠，正文也可能一边带标题一边只有标题
     // （按意思找的段从字面索引取 key、按扫图取文本）。只按字面拼串比，同一段会被当成两段各占一个名额，

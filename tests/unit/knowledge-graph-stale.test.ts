@@ -168,7 +168,7 @@ describe('扫描图缓存过期后的按意思找', () => {
       const before = plugin.listCalls();
       now += 31_000; // 推过 KNOWLEDGE_GRAPH_TTL_MS
       const stale = await plugin.service.search(plugin.notes, '猫在窗边', 5);
-      // 旧图照用：语义这路不能退化成「扫描图还在后台更新，按字面结果」。
+      // 旧图照用：语义这路不能退化成「资料还在后台整理，这次先按字面找了，等几秒再问就能按意思找」。
       expect(stale.semantic.state).toBe('ready');
       expect(stale.passages.map((passage) => resolve(passage.path))).toContain(resolve(plugin.乙));
       // 等后台那次刷新落定：graph(wait) 等的是同一个在途承诺，不靠固定时间。
@@ -186,13 +186,13 @@ describe('扫描图缓存过期后的按意思找', () => {
     }
   });
 
-  it('从没扫过的目录照旧回落：只回字面结果并说明扫描图还在后台更新', async () => {
+  it('从没扫过的目录照旧回落：只回字面结果并说明资料还在后台整理', async () => {
     const plugin = setup({ semanticOnly: true });
     try {
       const result = await plugin.service.search(plugin.notes, '猫在窗边', 5);
       expect(result.semantic).toEqual({
         state: 'failed',
-        reason: '扫描图还在后台更新，按字面结果',
+        reason: '资料还在后台整理，这次先按字面找了，等几秒再问就能按意思找',
       });
       const paths = result.passages.map((passage) => resolve(passage.path));
       expect(paths).toContain(resolve(plugin.甲));
