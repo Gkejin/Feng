@@ -287,25 +287,26 @@
 | --- | --- | --- | --- |
 | `CenterActionResult` | 类型 | 12 |  |
 | `centerReplyOf(event, requestId)` | 函数 | 40 | 从 task-board/state 事件里认出这一条命令的回执；不是这一条回 null。先按编号查 results：几条命令前后脚回来时，lastResult 可能已经换成别人的。 |
-| `cancelTask(host, taskId)` | 函数 | 87 |  |
-| `requeueTask(host, taskId)` | 函数 | 92 | 卡住的放回排队，不换人。 |
-| `reopenTask(host, taskId)` | 函数 | 97 | 取消的重新打开，回到排队中。 |
-| `setAutoDispatch(host, on)` | 函数 | 105 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
-| `decideWatch(host, taskId, decision)` | 函数 | 113 | 看门狗预警的处置：继续等（顺延按后台默认，不传时长）、停掉这条命令、停掉会话。外壳只放 taskId、decision、requeue 三样，身份按本人收。 |
-| `releaseTask(host, taskId)` | 函数 | 122 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
-| `stopTask(host, taskId, sessionId)` | 函数 | 130 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
-| `FinishedPage` | 类型 | 144 |  |
-| `fetchFinishedPage(host, page)` | 函数 | 149 | 已结束的第几页（从 1 数），新的在前。 |
-| `LookedUp` | 类型 | 161 |  |
-| `lookupTasks(host, taskIds)` | 函数 | 166 | 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 |
-| `ReportKind` | 类型 | 174 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
-| `REPORT_KINDS` | 常量 | 177 | 三个导出按钮的先后。 |
-| `REPORT_INFO` | 常量 | 180 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
-| `ReportFile` | 类型 | 188 |  |
-| `reportFileOf(kind, report)` | 函数 | 193 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
-| `fetchReport(host, kind)` | 函数 | 212 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
-| `reportProblemText(kind, reason)` | 函数 | 219 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
-| `exportReport(host, kind, save)` | 函数 | 228 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
+| `sendFailureReason(error)` | 函数 | 56 | 命令发不出去时界面写的原因：外壳拒了、后端报了原因的照原文写（只留第一行，去掉 Electron 包的前缀），什么话都没带的才算真没连上。 |
+| `cancelTask(host, taskId)` | 函数 | 102 |  |
+| `requeueTask(host, taskId)` | 函数 | 107 | 卡住的放回排队，不换人。 |
+| `reopenTask(host, taskId)` | 函数 | 112 | 取消的重新打开，回到排队中。 |
+| `setAutoDispatch(host, on)` | 函数 | 120 | 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。 |
+| `decideWatch(host, taskId, decision)` | 函数 | 128 | 看门狗预警的处置：继续等（顺延按后台默认，不传时长）、停掉这条命令、停掉会话。外壳只放 taskId、decision、requeue 三样，身份按本人收。 |
+| `releaseTask(host, taskId)` | 函数 | 137 | 点过停下、停在队里的接着做：清掉停住，照常排队等派。 |
+| `stopTask(host, taskId, sessionId)` | 函数 | 145 | 在跑的停下：派活停掉这件的会话、放回排队，做了一半的改动留在原处。派活命令不带回执：这里只管发没发出去，停没停成看任务中心状态，派活另发一条通知说清。 |
+| `FinishedPage` | 类型 | 159 |  |
+| `fetchFinishedPage(host, page)` | 函数 | 164 | 已结束的第几页（从 1 数），新的在前。 |
+| `LookedUp` | 类型 | 176 |  |
+| `lookupTasks(host, taskIds)` | 函数 | 181 | 按编号取这几件（含已结束的）的全量字段；任务中心里没有的不在回执里。一个编号都没给时不发。 |
+| `ReportKind` | 类型 | 189 | 「工作统计与导出」的三份全文：全部任务汇总、完工改动清单、日报。 |
+| `REPORT_KINDS` | 常量 | 192 | 三个导出按钮的先后。 |
+| `REPORT_INFO` | 常量 | 195 | 按钮上和原因里叫什么、存成什么文件；日报的文件名以回执里带的为准（按日期起名）。 |
+| `ReportFile` | 类型 | 203 |  |
+| `reportFileOf(kind, report)` | 函数 | 208 | 回执里的全文：汇总和改动清单是一段文字，日报带文件名和正文；形状不对算没拿到。 |
+| `fetchReport(host, kind)` | 函数 | 227 | 点了才向任务中心要这一份全文：状态广播里只有统计，三份全文不再随状态发。 |
+| `reportProblemText(kind, reason)` | 函数 | 234 | 没导出成的那句：原因里已经说了怎么办就不再补，没说就请人再点一次同一个按钮。 |
+| `exportReport(host, kind, save)` | 函数 | 243 | 导出一份：拿到全文交给 save 存成文件，回空串；拿不到不存，回写在按钮旁的那句原因。 |
 
 ### `client/ui/center-view.ts`
 

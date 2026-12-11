@@ -102,10 +102,12 @@
 | --- | --- | --- | --- |
 | `MEMORY_OFF` | 常量 | 33 | 「存进记忆」没人接：记忆管理插件关着。 |
 | `Passage` | 接口 | 35 |  |
-| `semanticNote、SemanticStatus` | 转出 | 49 | 从 ./ask-status |
-| `passageSource(passage)` | 函数 | 52 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
-| `butlerPrompt(question, passages)` | 函数 | 70 | 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 |
-| `KnowledgeAsk({…})` | 函数 | 79 |  |
+| `passagesFrom(raw)` | 函数 | 52 | 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。 |
+| `semanticNote、SemanticStatus` | 转出 | 81 | 从 ./ask-status |
+| `passageMetaText(passage)` | 函数 | 84 | 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 |
+| `passageSource(passage)` | 函数 | 89 | 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 |
+| `butlerPrompt(question, passages)` | 函数 | 107 | 交给管家的那段话：问题、要求、几段原文带出处；管家只按这几段答，答不了就直说。 |
+| `KnowledgeAsk({…})` | 函数 | 116 |  |
 
 ### `client/ui/KnowledgeCenter.tsx`
 
