@@ -10,12 +10,13 @@
  * 直接以 .ts 引入，避免依赖构建产物。
  */
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
   access,
   appendFile,
   copyFile as copyFileFs,
+  cp as cpFs,
   lstat,
   mkdir as mkdirFs,
   open,
@@ -258,13 +259,68 @@ export interface PluginCapabilities {
 export type TrashFn = (path: string) => Promise<void>;
 
 /**
+ * 测试专用的改道开关：设了绝对路径时，默认回收站实现把这个路径移进该目录，不碰系统回收站；
+ * 端到端造出来的会话文件因此不会落进用户真的回收站。没设、空串或相对路径一律当没设。
+ */
+export const TEST_TRASH_DIR_ENV_KEY = 'FENG_TEST_TRASH_DIR';
+
+/** 认出测试专用的改道目录：没设、空串、相对路径都算没设，返回 undefined。 */
+function testTrashDirOf(env: NodeJS.ProcessEnv): string | undefined {
+  const value = (env[TEST_TRASH_DIR_ENV_KEY] ?? '').trim();
+  return value !== '' && isAbsolute(value) ? resolve(value) : undefined;
+}
+
+/**
+ * 移进测试目录：文件名、目录名都保留（端到端靠文件名认是哪条会话），重名依次加 .1、.2 后缀，绝不覆盖已有东西；
+ * 目标目录不存在时先建出来。名字被占满（极少见）才抛 AppError，原文件留着不删。
+ */
+export async function moveIntoTestTrashDir(path: string, trashDir: string): Promise<void> {
+  await mkdirFs(trashDir, { recursive: true });
+  let candidate = join(trashDir, basename(path));
+  for (let suffix = 1; existsSync(candidate); suffix += 1) {
+    if (suffix > 10000) {
+      throw new AppError(
+        CAP_ERROR_FS_TRASH_UNAVAILABLE,
+        `回收站不可用，文件保留：${path}（测试目录 ${trashDir} 里同名文件已满）`,
+      );
+    }
+    candidate = join(trashDir, `${basename(path)}.${suffix}`);
+  }
+  try {
+    await renameFs(path, candidate);
+  } catch (error: unknown) {
+    // 测试目录与原件跨盘：先拷过来再删原件，等同一次移动。
+    if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
+      const info = statSync(path);
+      if (info.isDirectory()) {
+        await cpFs(path, candidate, { recursive: true });
+      } else {
+        await copyFileFs(path, candidate);
+      }
+      await rmFs(path, { recursive: info.isDirectory(), force: false });
+      return;
+    }
+    throw new AppError(
+      CAP_ERROR_FS_TRASH_UNAVAILABLE,
+      `回收站不可用，文件保留：${path}（${error instanceof Error ? error.message : String(error)}）`,
+    );
+  }
+}
+
+/**
  * 默认回收站实现（基座进程与插件宿主进程共用同一份口径）：
- * Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录
+ * 测试设了 FENG_TEST_TRASH_DIR（绝对路径）时，文件或目录移进这个目录，不碰系统回收站；
+ * 否则 Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录
  * 经 SendToRecycleBin 送进系统回收站，用户能自己还原。
  * 非 Windows 没有系统回收站、或 PowerShell 送不进去时抛 AppError 写明原因，
  * 文件原样保留，绝不悄悄永久删除。
  */
 export async function trashToRecycleBin(path: string): Promise<void> {
+  const testTrashDir = testTrashDirOf(process.env);
+  if (testTrashDir !== undefined) {
+    await moveIntoTestTrashDir(path, testTrashDir);
+    return;
+  }
   if (process.platform !== 'win32') {
     throw new AppError(
       CAP_ERROR_FS_TRASH_UNAVAILABLE,

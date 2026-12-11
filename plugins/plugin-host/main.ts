@@ -8,9 +8,11 @@
  * 消息，只传可结构化克隆的数据。
  */
 import { execFile, spawn } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import {
   access,
+  copyFile as copyFileFs,
+  cp as cpFs,
   lstat,
   mkdir as mkdirFs,
   open,
@@ -25,7 +27,7 @@ import {
 } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { createServer, type Server } from 'node:net';
-import { isAbsolute, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { format } from 'node:util';
 
@@ -104,6 +106,55 @@ function assertCapabilityPath(
 }
 
 /**
+ * 测试专用的改道开关（与基座 capabilities.ts 的 TEST_TRASH_DIR_ENV_KEY 同一个名字、同一套口径）：
+ * 设了绝对路径时，默认回收站实现把这个路径移进该目录，不碰系统回收站。没设、空串或相对路径一律当没设。
+ */
+const TEST_TRASH_DIR_ENV_KEY = 'FENG_TEST_TRASH_DIR';
+
+/** 认出测试专用的改道目录：没设、空串、相对路径都算没设，返回 undefined。 */
+function testTrashDirOf(env: NodeJS.ProcessEnv): string | undefined {
+  const value = (env[TEST_TRASH_DIR_ENV_KEY] ?? '').trim();
+  return value !== '' && isAbsolute(value) ? resolve(value) : undefined;
+}
+
+/**
+ * 移进测试目录（口径照基座 moveIntoTestTrashDir）：文件名、目录名都保留，重名依次加 .1、.2 后缀，
+ * 绝不覆盖已有东西；目标目录不存在时先建出来。
+ */
+async function moveIntoTestTrashDir(path: string, trashDir: string): Promise<void> {
+  await mkdirFs(trashDir, { recursive: true });
+  let candidate = join(trashDir, basename(path));
+  for (let suffix = 1; existsSync(candidate); suffix += 1) {
+    if (suffix > 10000) {
+      throw new AppError(
+        CAP_FS_TRASH,
+        `回收站不可用，文件保留：${path}（测试目录 ${trashDir} 里同名文件已满）`,
+      );
+    }
+    candidate = join(trashDir, `${basename(path)}.${suffix}`);
+  }
+  try {
+    await renameFs(path, candidate);
+  } catch (error: unknown) {
+    // 测试目录与原件跨盘：先拷过来再删原件，等同一次移动。
+    if (error instanceof Error && 'code' in error && error.code === 'EXDEV') {
+      const info = statSync(path);
+      if (info.isDirectory()) {
+        await cpFs(path, candidate, { recursive: true });
+      } else {
+        await copyFileFs(path, candidate);
+      }
+      await rmFs(path, { recursive: info.isDirectory(), force: false });
+      return;
+    }
+    throw new AppError(
+      CAP_FS_TRASH,
+      `回收站不可用，文件保留：${path}（${error instanceof Error ? error.message : String(error)}）`,
+    );
+  }
+}
+
+/**
  * 默认回收站实现（与基座 capabilities.ts 同一份口径）：
  * Windows 调 PowerShell 的 Microsoft.VisualBasic.FileIO.FileSystem，把文件/目录
  * 经 SendToRecycleBin 送进系统回收站，用户能自己还原。
@@ -144,6 +195,24 @@ async function trashToRecycleBin(path: string): Promise<void> {
       },
     );
   });
+}
+
+/**
+ * 送回收站的总入口（与基座同一口径）：测试设了 FENG_TEST_TRASH_DIR（绝对路径）时，
+ * 文件或目录移进这个目录，不碰系统回收站；没设就走上面原样的系统回收站。
+ */
+async function trashWithTestDir(path: string): Promise<void> {
+  const testTrashDir = testTrashDirOf(process.env);
+  if (testTrashDir !== undefined) {
+    await moveIntoTestTrashDir(path, testTrashDir);
+    return;
+  }
+  await trashToRecycleBin(path);
+}
+
+/** 单测入口：只走一遍带开关口径的回收站，验宿主这份实现真的认开关、与基座同一口径。 */
+export async function runTrashForTest(path: string): Promise<void> {
+  await trashWithTestDir(path);
 }
 
 function createPluginCapabilities(
@@ -263,7 +332,7 @@ function createPluginCapabilities(
         },
         async trash(path: string): Promise<void> {
           const target = resolveWrite(path);
-          await trashToRecycleBin(target);
+          await trashWithTestDir(target);
         },
         async rename(from: string, to: string): Promise<void> {
           const source = resolveWrite(from);
@@ -982,7 +1051,10 @@ async function main(): Promise<void> {
   void provides;
 }
 
-void main().catch((error: unknown) => {
-  process.stderr.write(`插件宿主 ${argValue('--plugin-id')} 启动失败：${String(error)}\n`);
-  process.exit(1);
-});
+// 被单测当模块导入时没有父进程通道，不自己起宿主；真被 fork 时照旧起。
+if (typeof process.send === 'function') {
+  void main().catch((error: unknown) => {
+    process.stderr.write(`插件宿主 ${argValue('--plugin-id')} 启动失败：${String(error)}\n`);
+    process.exit(1);
+  });
+}
