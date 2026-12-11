@@ -1676,10 +1676,10 @@ export function createCenterDispatcher(deps) {
           const reentriesBefore = reentries;
           const started = await startOne(center, task);
           viewDirty = true;
-          // 等待期间外部叫过 tick（暂停、改卡、退回）：旧快照已经不新鲜，起没起来都收住这一轮，
-          // 交给 do…while 下一轮（viewDirty 已置脏）先查暂停、再用新取的那份视图重扫。
-          if (reentries !== reentriesBefore) break;
           if (started) {
+            // 起会话确实成功了：先记这次的账，再判重入/暂停/错开要不要收住这一轮。
+            // 重入只说明 await 前的视图旧了，不说明这次没派出去；记账漏掉会让错开间隔失效、
+            // 下一件 0 毫秒紧跟着冷启动，还把派了活的一轮记成 0 派出攒出误报停摆。
             // 记下这次起会话的时刻：这一拍后面还能不能起，按它算。
             lastStartAt = deps.now();
             // 真起来了：这件上一回的失败不再算，往后再失败从头退避。
@@ -1690,6 +1690,11 @@ export function createCenterDispatcher(deps) {
             runningModes.push(exclusiveModeOf(task));
             // 独占件起来了：防饿死窗口结束，后面的件照正常互斥判。
             if (starving !== null && task.id === starving.id) starving = null;
+          }
+          // 等待期间外部叫过 tick（暂停、改卡、退回）：旧快照已经不新鲜，起没起来都收住这一轮，
+          // 交给 do…while 下一轮（viewDirty 已置脏）先查暂停、再用新取的那份视图重扫。
+          if (reentries !== reentriesBefore) break;
+          if (started) {
             // 起会话期间总开关可能已经暂停，刚起过一件后错开间隔也多半没到：同样收住这一轮。
             if (deps.paused()) break;
             if (staggerLeftMs() > 0) {

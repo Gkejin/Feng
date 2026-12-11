@@ -271,4 +271,72 @@ describe('起会话等待期间外部变了，不拿旧快照接着派', () => {
     expect(env.claims).toEqual(['t1']);
     expect(env.starts).toEqual(['s-t1']);
   });
+
+  it('起会话成功且等待中有重入：记账照算、下一件按错开间隔等，不误报停摆', async () => {
+    const timers: { delay: number; fn: () => void }[] = [];
+    const tasks = [openTask('t1'), openTask('t2')];
+    const claims: string[] = [];
+    const starts: string[] = [];
+    const skipped: { taskId: string; reason: string }[] = [];
+    let release: (() => void) | null = null;
+    const center = {
+      view: () => ({ tasks, paused: false }),
+      card: (id: string) => `任务卡 ${id}`,
+      claim: (_actor: unknown, input: { taskId: string }) => {
+        const taskId = String(input.taskId);
+        claims.push(taskId);
+        return { ok: true, task: claimedCopy(openTask(taskId), `s-${taskId}`) };
+      },
+      sessionFailed: noop,
+      note: noop,
+      watchAlert: () => ({ ok: false, events: [] }),
+      requeue: noop,
+      renew: noop,
+    };
+    const dispatcher = createCenterDispatcher(
+      depsOf(
+        center,
+        () => false,
+        (config) => {
+          const sessionId = String(config['sessionId']);
+          starts.push(sessionId);
+          return new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        },
+        {
+          staggerMs: 20_000,
+          recordSkipped: (entry: { taskId: string; reason: string }) => skipped.push(entry),
+          // 记录错开定时器挂了多久（不触发它，避免起第二件）。
+          setTimeout: (fn: () => void, delay: number) => {
+            timers.push({ fn, delay });
+            return { dispose: noop };
+          },
+        },
+      ),
+    );
+
+    const running = dispatcher.tick();
+    for (let i = 0; i < 20 && release === null; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(release).not.toBeNull();
+    // claim 推了 task-board/state 事件，等待期间来一次重入 tick，再放行起会话成功。
+    await dispatcher.tick();
+    release!();
+    await running;
+
+    // 起成功的 t1 照常记账：派出了一件，错开间隔挂上定时器，t2 没立刻起。
+    // 下一轮重取视图后，旧快照里还是 open 的 t1 会先记一句错开，随后才轮到 t2；
+    // 关键是错开原因出现了（间隔生效）而不是一轮连起两件。
+    expect(starts).toEqual(['s-t1']);
+    expect(claims).toEqual(['t1']);
+    expect(skipped.length).toBeGreaterThanOrEqual(1);
+    expect(skipped[0]).toEqual(expect.objectContaining({ reason: '错开起会话' }));
+    expect(dispatcher.stall()).toBeNull();
+    // 错开原因已记下：lastStartAt 按成功时刻记了，下一件不是 0 毫秒紧接着起。
+    expect(skipped.some((entry) => entry.reason === '错开起会话')).toBe(true);
+    expect(timers.every((timer) => timer.delay !== 0)).toBe(true);
+    dispatcher.stop();
+  });
 });
