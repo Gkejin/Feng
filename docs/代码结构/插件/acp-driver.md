@@ -37,7 +37,7 @@
 - `approvals/decision`（`driver.mjs:2450`）
 - `groups/session-deleted`（`driver.mjs:2452`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
 - `commandEvent`（`driver.mjs:2455`）
-- `member/attention`（`server/index.mjs:112`）
+- `member/attention`（`server/index.mjs:113`）
 
 ## 文件
 
