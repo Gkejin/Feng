@@ -1,6 +1,6 @@
 // 早停判定的窄规则单测：只认「我先 / 接下来 / 让我」这类打算开头，正常交报告不误判。
 import { describe, expect, it } from 'vitest';
-import { isIntentOnlyReply, isUnfinishedReport } from './intent-guard.ts';
+import { INTENT_ONLY_NUDGE, isIntentOnlyReply, isUnfinishedReport } from './intent-guard.ts';
 
 describe('isIntentOnlyReply', () => {
   it('命中「我先 / 接下来 / 让我」这类下一步打算开头', () => {
@@ -33,6 +33,13 @@ describe('isIntentOnlyReply', () => {
   it('中文打算开头「第一步」只说打算也算', () => {
     expect(isIntentOnlyReply('第一步只拿到文档，继续读…')).toBe(true);
   });
+
+  it('等指挥定夺、写到写范围外的不算只说打算', () => {
+    // 12-11 t2129：成员按卡停下交回，开头是打算词，但正文在说写范围外要指挥定，不能催。
+    expect(isIntentOnlyReply('我先说明：这两份单测在写范围外，要不要改请指挥定。')).toBe(false);
+    expect(isIntentOnlyReply('接下来这一步超出写范围了，停下交回等确认')).toBe(false);
+    expect(isIntentOnlyReply('下一步要动的文件不在写范围里，请主会话定')).toBe(false);
+  });
 });
 
 describe('isUnfinishedReport', () => {
@@ -59,5 +66,41 @@ describe('isUnfinishedReport', () => {
 
   it('已做完的交回不算', () => {
     expect(isUnfinishedReport('状态：做完')).toBe(false);
+  });
+
+  it('t2129 现场那条按卡停下等指挥定夺的交回不催', () => {
+    // 原回复：要改的两份单测落在写范围外，成员没改没提交、停下交回；催了「直接动手」就被当成同意。
+    const reply =
+      '状态：没做完：需要补的两份单测落在写范围外的两份单测里，还没改、还没提交，停下交回等指挥定夺。';
+    expect(isUnfinishedReport(reply)).toBe(false);
+    expect(isIntentOnlyReply(reply)).toBe(false);
+  });
+
+  it('正文写到写范围外、停下交回、等确认、要不要改都不催', () => {
+    // 每条都带续做词（还没），只靠新增的等指挥定夺词才不催，撤掉修复这几条会变红。
+    expect(isUnfinishedReport('状态：没做完：要改的文件超出写范围，还没动，停下交回。')).toBe(
+      false,
+    );
+    expect(isUnfinishedReport('状态：没做完：还有一处不在写范围，还没动，等确认后再动。')).toBe(
+      false,
+    );
+    expect(isUnfinishedReport('状态：没做完：要不要改这一份，还没定，请主会话定。')).toBe(false);
+    expect(
+      isUnfinishedReport('状态：做到一半，碰到卡里写明的停下条件，还没往下走，停下交回。'),
+    ).toBe(false);
+  });
+
+  it('没写写范围外、只是打算接着做的照旧催', () => {
+    // 与上一条同是「状态：没做完」，只因正文没写写范围外/停下交回，仍然算没做完。
+    expect(isUnfinishedReport('状态：没做完：核心源码还没读，继续读…')).toBe(true);
+  });
+});
+
+describe('INTENT_ONLY_NUDGE', () => {
+  it('催促文案写明写范围外和卡里要停下的事不在此列、这句催促不算同意', () => {
+    expect(INTENT_ONLY_NUDGE).toContain('写范围外');
+    expect(INTENT_ONLY_NUDGE).toContain('停下交回');
+    expect(INTENT_ONLY_NUDGE).toContain('不算同意');
+    expect(INTENT_ONLY_NUDGE).toContain('直接调用工具把这一步做完');
   });
 });
