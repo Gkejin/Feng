@@ -83,13 +83,14 @@ export interface MemoryBridge {
   readonly patchSettings: (values: Record<string, unknown>) => Promise<unknown>;
 }
 
-interface LocalStore {
+export interface LocalStore {
   readonly getState: () => MemoryUiState;
   readonly setState: (update: (state: MemoryUiState) => MemoryUiState) => void;
   readonly subscribe: (listener: () => void) => () => void;
 }
 
-function createLocalStore(): LocalStore {
+/** 单测也直接用：建一份不经 React 的状态仓。 */
+export function createLocalStore(): LocalStore {
   let state = EMPTY;
   const listeners = new Set<() => void>();
   return {
@@ -178,33 +179,66 @@ export function setRemoteDraft(url: string, auto: boolean): void {
   patch({ remoteUrl: url, remoteAuto: auto, remoteError: '' });
 }
 
-function saveRemoteValues(): Promise<void> {
-  const state = storeRef?.getState();
-  if (state === undefined || bridgeRef === null) return Promise.resolve();
-  return bridgeRef
-    .patchSettings({
-      'memory.gitRemoteUrl': state.remoteUrl.trim(),
-      'memory.gitAutoPush': state.remoteAuto,
-    })
-    .then(() => undefined);
+const REMOTE_URL_KEY = 'memory.gitRemoteUrl';
+
+/**
+ * 地址被设置拒收时写在地址框下的那句；没被拒回空串。
+ * 设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。
+ * 原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。
+ */
+export function remoteRejectReason(url: string, result: unknown): string {
+  if (result === null || typeof result !== 'object') return '';
+  const record = result as Record<string, unknown>;
+  const rejected = Array.isArray(record['rejected']) ? (record['rejected'] as unknown[]) : [];
+  const applied = Array.isArray(record['applied']) ? (record['applied'] as unknown[]) : null;
+  if (rejected.length === 0 || applied?.includes(REMOTE_URL_KEY) === true) return '';
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/]*@/u.test(url)) {
+    return '地址里不要放账号密码，登录交给 Git 自己的凭据管理';
+  }
+  if (/\s/u.test(url)) return '地址里不能有空格';
+  const first = rejected[0] as Record<string, unknown> | undefined;
+  const message = typeof first?.['message'] === 'string' ? first['message'].trim() : '';
+  return message === '' ? '这个地址设置不收，换一个再试' : `这个地址设置不收：${message}`;
 }
 
-/** 只存设置，不上传；上传按钮会把当前输入一并存好再推。 */
+/** 存地址和自动推开关；地址被拒时回原因，存成了回空串。 */
+function saveRemoteValues(): Promise<string> {
+  const state = storeRef?.getState();
+  if (state === undefined || bridgeRef === null) return Promise.resolve('');
+  const url = state.remoteUrl.trim();
+  return bridgeRef
+    .patchSettings({ [REMOTE_URL_KEY]: url, 'memory.gitAutoPush': state.remoteAuto })
+    .then((result) => remoteRejectReason(url, result));
+}
+
+/** 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 */
 export function saveRemoteSettings(): void {
   patch({ remoteLoading: true, remoteError: '' });
   void saveRemoteValues()
-    .then(() => patch({ remoteLoading: false, notice: '远程同步设置已保存' }))
+    .then((rejected) =>
+      patch(
+        rejected === ''
+          ? { remoteLoading: false, notice: '远程同步设置已保存' }
+          : { remoteLoading: false, remoteError: rejected },
+      ),
+    )
     .catch((error) =>
       patch({ remoteLoading: false, remoteError: `没能保存远程同步设置：${reasonOf(error)}` }),
     );
 }
 
-/** 手动上传：先存当前地址与开关，再跑一次远程同步。 */
+/** 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 */
 export function pushRemoteNow(): void {
   if (storeRef?.getState() === undefined || bridgeRef === null) return;
   patch({ remoteLoading: true, remoteError: '', remoteSync: null });
   void saveRemoteValues()
-    .then(() => command({ op: 'remoteSync' }))
+    .then((rejected) => {
+      if (rejected !== '') {
+        patch({ remoteLoading: false, remoteError: rejected });
+        return;
+      }
+      return command({ op: 'remoteSync' });
+    })
     .catch((error) =>
       patch({
         remoteLoading: false,
@@ -241,7 +275,8 @@ function receive(event: Dict): void {
   });
 }
 
-function startMemory(store: LocalStore, bridge: MemoryBridge): () => void {
+/** 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 */
+export function startMemory(store: LocalStore, bridge: MemoryBridge): () => void {
   storeRef = store;
   bridgeRef = bridge;
   const offEvent = bridge.subscribe((event) => {

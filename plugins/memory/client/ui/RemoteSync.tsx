@@ -45,8 +45,21 @@ export function RemoteSyncPanel({
           placeholder="https://… 或 git@主机:仓库.git"
           onChange={(event) => onUrlChange(event.target.value)}
           data-testid="memory-remote-url"
+          aria-invalid={error !== ''}
+          aria-describedby={error !== '' ? 'memory-remote-error' : undefined}
         />
       </label>
+      {/* 地址被拒、保存或上传没发出去的原因紧跟在地址框下面，读屏也跟着输入框念。 */}
+      {error !== '' ? (
+        <p
+          id="memory-remote-error"
+          className="memory-action-error is-error"
+          role="alert"
+          data-testid="memory-remote-error"
+        >
+          {error}
+        </p>
+      ) : null}
       <label className="memory-client">
         <input
           type="checkbox"
@@ -76,11 +89,6 @@ export function RemoteSyncPanel({
           {loading ? '正在上传…' : '立即上传'}
         </button>
       </div>
-      {error !== '' ? (
-        <p className="memory-action-error is-error" role="alert" data-testid="memory-remote-error">
-          {error}
-        </p>
-      ) : null}
       {result === null ? null : (
         <div data-testid="memory-remote-status" data-status={result.status}>
           {result.status === 'disabled' ? (
