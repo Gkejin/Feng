@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react';
 import {
   CHAT_COMPOSER,
   getSettings,
@@ -45,8 +45,45 @@ export interface Passage {
 
 type FileAction = 'open' | 'reveal';
 
+/**
+ * 回包里的段落按外部数据收：缺字段、类型不对的按空值补齐，matched 缺了或是 null 当空数组；
+ * 不是对象的那段丢掉。一段坏了只影响这一段，不让整个面板画不出来。
+ */
+export function passagesFrom(raw: unknown): Passage[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item: unknown) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return [];
+    const record = item as Record<string, unknown>;
+    const text = (key: string): string => (typeof record[key] === 'string' ? record[key] : '');
+    const number = (key: string): number => {
+      const value = record[key];
+      return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+    };
+    const matched = Array.isArray(record['matched'])
+      ? record['matched'].filter((term): term is string => typeof term === 'string')
+      : [];
+    return [
+      {
+        path: text('path'),
+        title: text('title'),
+        heading: text('heading'),
+        startLine: number('startLine'),
+        endLine: number('endLine'),
+        text: text('text'),
+        score: number('score'),
+        matched,
+      },
+    ];
+  });
+}
+
 // 按意思找的状态和那句话挪到 ask-status.ts，这里接着转出，原来从这里引的不用改。
 export { semanticNote, type SemanticStatus } from './ask-status';
+
+/** 每段下面那行灰字：字面找到的写命中的关键词，没有关键词的是按意思找到的。 */
+export function passageMetaText(passage: Passage): string {
+  return passage.matched.length > 0 ? `包含关键词：${passage.matched.join('、')}` : '按意思找到的';
+}
 
 /** 一段的出处写法：笔记标题、小标题、行号，回答里每句都按这个标。 */
 export function passageSource(passage: Passage): string {
@@ -129,7 +166,11 @@ export function KnowledgeAsk({
   // 是不是重开时摆回来的那一次：是就在头上写「上次问的」，这次页里再问一次就不写了。
   const [restored, setRestored] = useState(() => lastAsk() !== null);
   const asked = last?.question ?? '';
-  const passages = last?.passages ?? null;
+  // 记下的上一次也可能是旧版本存的：读出来再按外部数据收一遍。
+  const passages = useMemo(
+    () => (last === null || last === undefined ? null : passagesFrom(last.passages)),
+    [last],
+  );
   const semantic = last?.semantic ?? null;
   const limit = last?.limit ?? ASK_LIMIT;
   // 「不用这段」只算这一次结果：记的是哪一次，结果换了（重新问、清空）就不算数。
@@ -172,7 +213,7 @@ export function KnowledgeAsk({
       const mode = searchModeOf(found);
       rememberAsk({
         question: text,
-        passages: found.passages,
+        passages: passagesFrom(found.passages),
         semantic: mode === undefined ? found.semantic : { ...found.semantic, mode },
         limit: nextCap,
       });
@@ -334,11 +375,7 @@ export function KnowledgeAsk({
               return (
                 <li key={key}>
                   <strong id={sourceId}>{passageSource(passage)}</strong>
-                  <span className="knowledge-passage-meta">
-                    {passage.matched.length > 0
-                      ? `包含关键词：${passage.matched.join('、')}`
-                      : '按意思找到的'}
-                  </span>
+                  <span className="knowledge-passage-meta">{passageMetaText(passage)}</span>
                   <p className="knowledge-excerpt">{passage.text.slice(0, 240)}</p>
                   <div className="knowledge-actions">
                     <button
