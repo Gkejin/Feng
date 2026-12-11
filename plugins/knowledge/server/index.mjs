@@ -55,6 +55,16 @@ const KNOWLEDGE_CACHE_SWEEP_MS = 30_000;
 /** 搜索前按需建字面索引的最短间隔：笔记新加、改过、删掉，最多一分钟就反映到索引搜索结果里。 */
 const KNOWLEDGE_INDEX_REFRESH_MS = 60_000;
 const SEARCH_DEFAULT = 5;
+/**
+ * 合并后给「只有按意思找到、字面没命中」的段留几个名额：每 5 段至少留 1 段（10 段就留 2 段）。
+ * 倒数排名合并时两路都中的段会把名额占满，字面命中一多，只写「西红柿」的那段就永远挤不进来。
+ */
+const SEMANTIC_ONLY_QUOTA = 5;
+/**
+ * 按意思找一路的候选数（按词那路照旧 20）：字面命中多时两路都中的段会占满按意思的前 20，
+ * 只靠按意思找到的段（如只写「西红柿」的那篇）排在 20 名开外，留位也轮不到它，放宽到 50。
+ */
+const SEMANTIC_CANDIDATES = 50;
 /** 搜索日志单文件上限：超过就轮转成 调用.1.jsonl，只留一份旧的。 */
 const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
@@ -409,6 +419,14 @@ export default function apply(ctx, resources) {
 
   /** 扫描图缓存：同一份目录 30 秒内只扫一次；只给浏览和相关笔记用，搜索一律不等它。 */
   let graphCache = null;
+  /**
+   * 这份缓存对应哪一份真实目录：写入后按 realpath 补上，null 表示还没认出来。
+   * 同一个文件夹在 Windows 上写法会变：临时目录的 8.3 短名（ADMINI~1）和长名、盘符大小写、
+   * 末尾斜杠，resolve 都不统一。只按 resolve 出来的字面比分，换个写法就当成从没扫过，
+   * 按意思找整条路退化成只按字面（2026-12-11「再多找」回归）。真实目录只认一次，放这里比。
+   */
+  let graphCacheReal = null;
+  let graphCacheRealPending = null;
   /** 在途的后台扫图：同一份目录只跑一份，搜索拿现成图，不排队。 */
   let graphRefreshInFlight = null;
   /** MCP 那张跨范围扫描图缓存：以前每搜一次都全量扫一遍所有范围，连着搜就白扫几十秒。 */
@@ -423,23 +441,69 @@ export default function apply(ctx, resources) {
   }
 
   /**
+   * 目录比对用的归一写法：末尾分隔符不看；Windows 上再压成小写（盘符、临时目录的写法常大小写不一）。
+   * 别的平台不压：Linux 上两个只差大小写的文件夹就是两份目录，压平了会把它们当成同一份。
+   */
+  function realpathKey(path) {
+    let key = resolve(String(path ?? '')).replace(/[\\/]+$/u, '');
+    if (process.platform === 'win32') key = key.toLowerCase();
+    return key;
+  }
+
+  /** 记下这份缓存是哪份真实目录：写法不同（短名、长名、大小写、末尾斜杠）也算同一份。 */
+  function rememberGraphCache(directory, normalized, graph) {
+    graphCache = { directory: normalized, graph, at: Date.now() };
+    graphCacheReal = null;
+    graphCacheRealPending = null;
+    graphCacheRealPending = realpathOf(directory, normalized)
+      .then((actual) => {
+        if (actual !== null) graphCacheReal = realpathKey(actual);
+      })
+      .finally(() => {
+        graphCacheRealPending = null;
+      });
+  }
+
+  /** 缓存里的这份图和这次要的目录是不是同一份：先比字面，再比真实目录（短名、长名、大小写都算同一份）。 */
+  async function graphCacheMatches(directory, normalized) {
+    if (graphCache === null) return false;
+    // 先按归一写法直接比（去尾斜杠、Windows 压小写）：同一种目录的大小写、末尾斜杠差异
+    // 在这里就认出来，不必依赖宿主的 realpath——宿主 realpath 只放行登记过的写法，
+    // 「再多找」换一种写法问同一个文件夹时会越界返回 null，按意思找就整条路退化成只按字面。
+    if (realpathKey(graphCache.directory) === realpathKey(normalized)) return true;
+    if (graphCacheRealPending !== null) await graphCacheRealPending;
+    if (graphCacheReal === null) return false;
+    // 短名和长名 resolve 之后仍不一样（8.3 短名）：拿真实目录再比一次。
+    const actual = await realpathOf(directory, normalized);
+    return actual !== null && graphCacheReal === realpathKey(actual);
+  }
+
+  /** 一份目录的真实路径：宿主 realpath 不放行（越界、不存在）时回 null，不往外抛。 */
+  async function realpathOf(directory, normalized) {
+    try {
+      const actual = await adaptFs(openFs({ readonlyAllow: [directory, normalized] })).realpath(
+        normalized,
+      );
+      return typeof actual === 'string' && actual !== '' ? actual : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * 拿扫描图：TTL 内直接给；过期或首次就启动后台增量刷新，调用方不等。
    * wait=true 只给浏览、相关笔记这些真需要图的入口用；搜索一律走默认（不等）。
    */
   async function getKnowledgeGraph(directory, wait = false) {
     const normalized = resolve(directory);
-    const fresh =
-      !disposed &&
-      graphCache !== null &&
-      graphCache.directory === normalized &&
-      Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS;
+    const matched = await graphCacheMatches(directory, normalized);
+    const fresh = !disposed && matched && Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS;
     if (fresh) return graphCache.graph;
-    const previous =
-      graphCache !== null && graphCache.directory === normalized ? graphCache.graph : null;
+    const previous = matched ? graphCache.graph : null;
     if (!disposed && previous !== null && graphRefreshInFlight === null) {
       const running = refreshKnowledgeGraph(directory, previous, knowledgeFsFor(directory))
         .then((graph) => {
-          if (!disposed) graphCache = { directory: normalized, graph, at: Date.now() };
+          if (!disposed) rememberGraphCache(directory, normalized, graph);
           return graph;
         })
         .catch(() => previous)
@@ -450,7 +514,7 @@ export default function apply(ctx, resources) {
     } else if (!disposed && previous === null && graphRefreshInFlight === null) {
       const running = scanKnowledgeGraph(directory, knowledgeFsFor(directory))
         .then((graph) => {
-          if (!disposed) graphCache = { directory: normalized, graph, at: Date.now() };
+          if (!disposed) rememberGraphCache(directory, normalized, graph);
           return graph;
         })
         .catch(() => ({ nodes: [], links: [], skipped: { count: 0, reasons: [] } }))
@@ -472,9 +536,10 @@ export default function apply(ctx, resources) {
    * 增量刷新，刷完下次搜索自然拿到新图。只有从没扫过或目录换了才回 null，交给调用方
    * 按老办法回落并预热——别让「隔一阵再搜的第一次」丢掉整条按意思找的路。
    */
-  function graphIfReady(directory) {
+  async function graphIfReady(directory) {
     const normalized = resolve(directory);
-    if (disposed || graphCache === null || graphCache.directory !== normalized) return null;
+    if (disposed) return null;
+    if (!(await graphCacheMatches(directory, normalized))) return null;
     const graph = graphCache.graph;
     if (Date.now() - graphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
       // 不等刷新：本次用旧图，后台补一份；在途去重交给 getKnowledgeGraph。
@@ -541,11 +606,22 @@ export default function apply(ctx, resources) {
       indexingToken += 1;
       activeIndexing = null;
     }
-    const found = await knowledgeIndexer.search(question, target, 20);
+    // 按意思找这条路多留候选：字面命中一多，两路都中的段会把按意思找的前 20 全占满，
+    // 只靠按意思找到的段（如只写「西红柿」的那篇）排在 20 名开外，留位也拿不到它。
+    // 按词那路照旧 20：那是索引本身的上限，这里放宽的只是向量召回。
+    const found = await knowledgeIndexer.search(question, target, SEMANTIC_CANDIDATES);
     if (!found.ok) return { passages: [], status: { state: 'failed', reason: found.reason } };
+    // 向量索引的 key 只存正文；同一段在扫图里带路径行号、在字面索引里带另一套路径写法。
+    // 按正文找回扫图里那一段的完整出处，交回的段落才能和字面那路对上、界面显示得到出处。
+    const byText = new Map();
+    for (const item of knowledgePassages(graph)) {
+      if (!byText.has(item.text)) byText.set(item.text, item);
+    }
     const passages = found.hits.flatMap((hit) => {
       const passage = keyed.byKey.get(hit.key);
-      return passage === undefined ? [] : [{ ...passage, score: hit.score, matched: [] }];
+      if (passage === undefined) return [];
+      const full = byText.get(passage.text) ?? passage;
+      return [{ ...passage, ...full, score: hit.score, matched: [] }];
     });
     return { passages, status };
   }
@@ -1202,13 +1278,22 @@ export default function apply(ctx, resources) {
     const 行号 = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
     return list.map((item) => {
       const passage = isRecord(item) ? item : {};
+      const titlePath = Array.isArray(passage.titlePath)
+        ? passage.titlePath.map(文字).filter((part) => part !== '')
+        : [];
+      // 出处统一：篇名取标题路径第一级，小标题取最后一级。字面索引那路只记了最深层标题
+      // （「番茄第 1 茬」），扫图那路带完整路径（「菜园笔记 1 > 番茄第 1 茬」）；两路合并去重时
+      // 保留的是字面索引那份，界面拼【序号】时篇名就丢了。出口按标题路径补齐，同一段不管
+      // 从哪路来出处都一样（2026-12-12「再多找」后【1】丢篇名）。
+      const 篇名 = titlePath.length > 0 ? titlePath[0] : 文字(passage.title);
+      const 小标题 = titlePath.length > 1 ? titlePath[titlePath.length - 1] : 文字(passage.heading);
       return {
         ...passage,
         path: 文字(passage.path),
-        title: 文字(passage.title),
-        heading: 文字(passage.heading),
+        title: 篇名,
+        heading: 小标题,
         dir: 文字(passage.dir),
-        titlePath: Array.isArray(passage.titlePath) ? passage.titlePath.map(文字) : [],
+        titlePath,
         tags: Array.isArray(passage.tags)
           ? passage.tags.filter((tag) => typeof tag === 'string')
           : [],
@@ -1384,7 +1469,7 @@ export default function apply(ctx, resources) {
         const hasFilters =
           filters !== null && typeof filters === 'object' && Object.keys(filters).length > 0;
         const ready = hasFilters
-          ? graphIfReady(directory)
+          ? await graphIfReady(directory)
           : await getKnowledgeGraph(directory, true);
         if (ready !== null) {
           passages = searchPassages(question, {
@@ -1407,7 +1492,7 @@ export default function apply(ctx, resources) {
     }
     // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并。
     // 扫过的目录过期也照用旧图、后台补刷新，本次不等；从没扫过才让语义记 failed，字面照回。
-    const graph = graphIfReady(directory);
+    const graph = await graphIfReady(directory);
     if (graph === null) primeGraphInBackground(directory);
     const keyword =
       graph === null ? [] : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
@@ -1417,10 +1502,51 @@ export default function apply(ctx, resources) {
       graph === null
         ? { passages: [], status: { state: 'failed', reason: '扫描图还在后台更新，按字面结果' } }
         : await semanticPassages(question, graph, values);
-    const merged = mergeByRank(
-      [base, semantic.passages],
-      (passage) => `${passage.path}:${passage.startLine}`,
-    ).slice(0, wanted);
+    // 取段的键：字面索引那路路径用正斜杠、扫图那路用反斜杠，正文也可能一边带标题一边只有标题
+    // （按意思找的段从字面索引取 key、按扫图取文本）。只按字面拼串比，同一段会被当成两段各占一个名额，
+    // 一页名额被占光，只写「西红柿」的那段就挤不进来（2026-12-11「再多找」回归）。
+    // 只按「同一篇的同一行」认：路径归一斜杠、Windows 压小写（短名长名两种写法也算同一篇）。
+    const 段键 = (passage) => {
+      let path = typeof passage?.path === 'string' ? passage.path.replace(/\\/gu, '/') : '';
+      if (process.platform === 'win32') path = path.toLowerCase();
+      const 行号 = Number.isInteger(passage?.startLine) ? passage.startLine : 0;
+      return `${path}:${行号}`;
+    };
+    const deduped = [];
+    const 已收 = new Set();
+    for (const item of mergeByRank([base, semantic.passages], 段键)) {
+      const key = 段键(item);
+      if (已收.has(key)) continue;
+      已收.add(key);
+      deduped.push(item);
+    }
+    const merged = deduped.slice(0, wanted);
+    // 倒数排名合并时两路都中的段分数翻倍，字面命中一多，只有按意思找得到的那段（只写「西红柿」
+    // 的笔记）就挤不进前几段——「再多找」看到的全是「包含关键词」，「按意思找」等于白跑。
+    // 按这次要的段数给它留位（每 5 段留 1 段），拿名次最低的那几段去换；没有这样的段就照旧。
+    // 「只靠按意思找到」还要看正文有没有命中问句的词：字面索引的正文段和扫图的正文段起始行
+    // 不同，按「路径:行号」比会把扫图的番茄正文段当成专属段，占满留位，只写「西红柿」的那篇
+    // 反而进不来（端到端第 4 步回归）。正文命中问句词的段照旧算字面那路的，不占留位。
+    const baseKeys = new Set(base.map(段键));
+    const semanticOnly = semantic.passages.filter(
+      (item) =>
+        !baseKeys.has(段键(item)) &&
+        passageMatchedTerms(question, `${item.title ?? ''}\n${item.text ?? ''}`).length === 0,
+    );
+    // 按意思找按分数排序，取靠前的几段留位；按语义名次先补，名次一样才看合并名次。
+    const semanticRanks = new Map(semantic.passages.map((item, rank) => [段键(item), rank]));
+    const 补进来 = [...semanticOnly]
+      .sort(
+        (left, right) =>
+          (semanticRanks.get(段键(left)) ?? 0) - (semanticRanks.get(段键(right)) ?? 0),
+      )
+      .slice(0, Math.floor(wanted / SEMANTIC_ONLY_QUOTA));
+    if (补进来.length > 0) {
+      const 已有 = new Set(merged.map(段键));
+      const 要插 = 补进来.filter((item) => !已有.has(段键(item)));
+      // 从末尾换：只动名次最低的那几段，前面的顺序原样不动。
+      merged.splice(Math.max(0, merged.length - 要插.length), 要插.length, ...要插);
+    }
     return {
       passages: shapedPassages(merged),
       semantic: semantic.status,
@@ -1727,6 +1853,8 @@ export default function apply(ctx, resources) {
     disposed = true;
     globalThis.clearInterval(cacheTimer);
     graphCache = null;
+    graphCacheReal = null;
+    graphCacheRealPending = null;
     mcpGraphCache = null;
     passageKeysCache = new WeakMap();
     // 卸载后不再建库：清掉节流时间和在途记录，之后进到搜索也直接返回。
