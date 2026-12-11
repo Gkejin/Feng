@@ -52,6 +52,8 @@ export interface CommittedDeclarations {
   skipped: string[];
 }
 export function readCommittedDeclarations(root?: string): CommittedDeclarations;
+export function outputDirOf(dir: string, pid?: number): string;
+export function outputDirFromLog(text: string): string;
 export function copyResultDir(root: string): string;
 export function stashCopyResult(
   root: string,

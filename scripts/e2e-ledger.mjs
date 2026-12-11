@@ -44,6 +44,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { e2eOutputDir, outputDirFromLog } from '../tests/e2e/helpers/e2eOutputDir.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf } from './affected-checks.mjs';
 import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
@@ -843,6 +844,11 @@ export function playwrightArgs(specs) {
   return ['npx playwright test --config config/playwright.config.ts', ...specs];
 }
 
+/** 这次 Playwright 产物所在目录：配置按进程号给每轮单独一格，台账跑和副本跑都照它打印。 */
+export function outputDirOf(dir, pid = process.pid) {
+  return e2eOutputDir(dir, pid);
+}
+
 /** 报告和逐条结果一起清，免得上一轮的残留被当成本轮。 */
 export function clearReports(reportPath) {
   rmSync(reportPath, { force: true });
@@ -1198,6 +1204,8 @@ export async function runCopy({
       });
       const status = ran.status;
       const byFile = ran.byFile;
+      const copyLogged = outputDirFromLog(ran.tail);
+      log('这次的输出目录：' + (copyLogged !== '' ? copyLogged : outputDirOf(target)));
       // 这一组里没有「跑完且够数」的套才算读不到；逐条那条路在收尾报错时也留得住跑完的。
       const usable = (spec) => {
         const got = byFile.get(spec);
@@ -1893,11 +1901,14 @@ async function main() {
   }
   if (command === '跑') {
     const shardArg = rest[rest.indexOf('--分片') + 1];
-    const names = rest.filter((arg, i) => arg !== '--分片' && rest[i - 1] !== '--分片');
-    const ledger = readLedger(root);
-    const picked = pending(prints, ledger, { smokePassed: smokePassed(prints, ledger) }).filter(
-      (spec) => names.length === 0 || names.some((name) => spec.endsWith(name)),
+    const names = rest.filter(
+      (arg, i) => arg !== '--分片' && arg !== '--全' && rest[i - 1] !== '--分片',
     );
+    const ledger = readLedger(root);
+    const picked = pending(prints, ledger, {
+      all: rest.includes('--全'),
+      smokePassed: smokePassed(prints, ledger),
+    }).filter((spec) => names.length === 0 || names.some((name) => spec.endsWith(name)));
     const list = shardOf(picked, rest.includes('--分片') ? shardArg : undefined);
     if (list.length === 0) {
       console.log('没有待测的：账本里都过了，代码也没变');
@@ -1970,6 +1981,8 @@ async function main() {
       `\n记进账本 ${Object.keys(results).length} 套：过 ${Object.keys(results).length - failed.length}，没过 ${failed.length}`,
     );
     for (const [spec] of failed) console.log(`没过：${spec}`);
+    const loggedOutput = outputDirFromLog(run.tail);
+    console.log('这次的输出目录：' + (loggedOutput !== '' ? loggedOutput : outputDirOf(root)));
     process.exitCode = run.status === 0 && failed.length === 0 ? 0 : 1;
     return;
   }

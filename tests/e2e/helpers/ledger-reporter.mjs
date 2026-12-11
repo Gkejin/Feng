@@ -8,9 +8,11 @@
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 import process from 'node:process';
 
 const ENV_KEY = 'FENG_E2E_LEDGER_JSONL';
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 
 /** 用例所在文件按仓库根相对路径给（tests/e2e/…），和账本里记的套名一个口径。
  * 不按 config.rootDir 拼相对路径：这台机器上 rootDir 是 testDir（tests/e2e），
@@ -44,6 +46,12 @@ export default class LedgerReporter {
   /** suite 是 Playwright onBegin 的第二参数，含所有 project / 文件 / 用例；按文件数出计划用例数。 */
   onBegin(config, suite) {
     this.rootDir = String(config?.rootDir ?? '');
+    // 端到端输出在这轮自己的目录里；直接 playwright 跑也打得出路径，交回能引用。
+    const raw = String(config?.outputDir ?? '').replaceAll('\\', '/');
+    const outputDir = raw.startsWith('./')
+      ? resolve(repoRoot, raw)
+      : resolve(repoRoot, '.cache', raw);
+    process.stdout.write('\n[e2e 输出目录] ' + outputDir.replaceAll('\\', '/') + '\n');
     const planned = new Map();
     const visit = (node) => {
       if (node === null || typeof node !== 'object') return;

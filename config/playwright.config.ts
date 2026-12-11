@@ -11,6 +11,22 @@ const workers = Number(process.env['FENG_E2E_WORKERS'] ?? DEFAULT_WORKERS) || DE
 const jsonReportPath = process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'];
 const ledgerJsonlPath = process.env['FENG_E2E_LEDGER_JSONL'];
 
+// 每轮各写各的目录：Playwright 开跑先清空 outputDir，共用目录会让后开的轮次删掉先开的截图和 error-context。
+// 年月日-时分秒-进程号，同秒起的两轮也不撞；旧目录由全局准备统一清，不在这边清。
+function outputDirOf() {
+  const now = new Date();
+  const at = (value: number) => String(value).padStart(2, '0');
+  const stamp = [
+    now.getFullYear(),
+    at(now.getMonth() + 1),
+    at(now.getDate()),
+    at(now.getHours()),
+    at(now.getMinutes()),
+    at(now.getSeconds()),
+  ].join('');
+  return `../.cache/test-results/` + stamp + '-' + process.pid;
+}
+
 // reporter 只能从这里给：命令行传 --reporter 会整片替掉这个数组，json 和 outputFile 就没了。
 // 逐条 reporter 每个用例跑完同步追加一行，收尾报错、工作进程崩了也丢不了已跑完的结果，台账以它为准。
 function reporterOf(): ReporterDescription[] {
@@ -22,8 +38,8 @@ function reporterOf(): ReporterDescription[] {
 
 export default defineConfig({
   testDir: '../tests/e2e',
-  // 路径都相对本文件所在的 config/；测试产物和类型检查增量记录一起放进仓库根的 .cache/，不在根目录另占一格
-  outputDir: '../.cache/test-results',
+  // 路径都相对本文件所在的 config/；每轮一个子目录，旧的由全局准备只清 3 天前的（见 e2eGlobalSetup.mjs）。
+  outputDir: outputDirOf(),
   forbidOnly: true,
   timeout: 60_000,
   expect: {

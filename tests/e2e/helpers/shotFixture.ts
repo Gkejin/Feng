@@ -152,7 +152,7 @@ export async function captureShot(options: {
   });
 }
 
-/** 截图用例的输出目录：Playwright 自己的输出目录 + 屏名文件夹。 */
+/** 截图用例的输出目录：本轮 Playwright 自己的输出目录 + 屏名文件夹（每轮独立，见 config/playwright.config.ts）。 */
 export async function shotOutputDir(screenName: string): Promise<string> {
   const dir = test.info().outputPath(screenName);
   await mkdir(dir, { recursive: true });
