@@ -1,3 +1,5 @@
+import { redact } from '@feng/redact';
+
 function duration(ms) {
   const minutes = Math.max(0, Math.round(ms / 60000));
   return minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
@@ -80,7 +82,7 @@ export function buildDailyDiary(center, date = new Date()) {
       '',
     );
   }
-  return { date: dateText, filename: `风-日记-${dateText}.md`, text: lines.join('\n') };
+  return { date: dateText, filename: `风-日记-${dateText}.md`, text: redact(lines.join('\n')) };
 }
 
 /** 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 */
@@ -174,8 +176,8 @@ export function buildTaskReports(center, now = Date.now()) {
   if (accepted.length === 0) changes.push('还没有通过的任务。', '');
   return {
     stats,
-    handoff: lines.join('\n'),
-    changes: changes.join('\n'),
+    handoff: redact(lines.join('\n')),
+    changes: redact(changes.join('\n')),
     diary: buildDailyDiary(center, new Date(now)),
   };
 }
