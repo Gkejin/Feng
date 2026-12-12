@@ -1,13 +1,19 @@
 // 覆盖：plugins/butler plugins/health apps/ui/src/components/health apps/ui/src/components/recovery
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import {
-  LAST_GOOD_CONFIG_FILE_NAME,
-  SAFE_MODE_PLUGIN_IDS,
-  writeLastGoodConfig,
-} from '../../apps/base/src/start-mode';
+/**
+ * 不从 apps/base/src/start-mode 静态导入（t2227）。
+ * Playwright 会把经 pnpm 链接的 @feng/contracts dist 当用户代码转成 CJS；全量按 worker 分配时
+ * 先由这套用例把 start-mode.ts 拉进转译链，后面别的用例 require 到 './acp.js' 就报
+ * 「request for './acp.js' is from a module not been linked」，单跑却永远绿。
+ * 改成运行时动态 import 编好的 CJS，不进测试转译链。
+ */
+function startModeHelpers(): StartModeHelpers {
+  return requireFromHere('../../apps/base/dist/start-mode.js') as StartModeHelpers;
+}
 import {
   launchApp,
   setTheme,
@@ -19,13 +25,28 @@ import {
 } from './helpers/appWindow';
 import { evaluateOrSkip } from './helpers/baseBridge';
 
+const requireFromHere = createRequire(import.meta.url);
+
 const VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1024, height: 768 },
 ] as const;
 
+/** 运行时从编好的 CJS 里取的那三样；结构照 apps/base/src/start-mode.ts 的签名写。 */
+interface StartModeHelpers {
+  readonly LAST_GOOD_CONFIG_FILE_NAME: string;
+  readonly SAFE_MODE_PLUGIN_IDS: readonly string[];
+  writeLastGoodConfig: (options: {
+    configPath: string;
+    pluginsDir: string;
+    pluginIds: readonly string[];
+    now: () => number;
+  }) => Promise<void>;
+}
+
 /** 给 last-good 档造一份固定时间、指纹匹配当前插件的上次可用配置。 */
 async function createLastGoodDataDir(): Promise<string> {
+  const { LAST_GOOD_CONFIG_FILE_NAME, SAFE_MODE_PLUGIN_IDS, writeLastGoodConfig } = startModeHelpers();
   const dataDir = mkdtempSync(join(tmpdir(), 'pa-e2e-s37-lastgood-'));
   await writeLastGoodConfig({
     configPath: join(dataDir, LAST_GOOD_CONFIG_FILE_NAME),
@@ -185,7 +206,8 @@ test('normal 档起不来时，应用退到 last-good 档起来', async () => {
     const status = await readHostStatus(page);
     if (status === undefined) throw new Error('没拿到宿主状态');
     const banner = page.getByTestId('recovery-banner');
-    await expect(banner).toBeVisible();
+    // 退到 last-good 后壳要先跟基座连上，界面才拿到宿主状态；本机负载高时 10 秒不够（实测 15 秒上下）。
+    await expect(banner).toBeVisible({ timeout: 30_000 });
     await expect(banner).toHaveAttribute('data-mode', 'last-good');
     await expect(page.getByTestId('recovery-banner-title')).toHaveText('上次没启动起来');
     await expect(banner).toContainText('这次用的是 11-20 14:03 那份能用的配置');

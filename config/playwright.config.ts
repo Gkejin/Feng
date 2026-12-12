@@ -71,9 +71,9 @@ export default defineConfig({
   // t2227：契约包 dist 是 ESM（首行 export * from './acp.js'）。spec 直接 import
   // packages/store/src/db.ts 时它被转成 CJS、内部 require 到这份 ESM 会报
   // 「request for './acp.js' is from a module not been linked」。
-  // 原有 **/dist/** 挡不住经 pnpm 链接的契约包 dist 被转译，这里给整条 packages/contracts
-  // 子树加一条显式豁免；只作用于测试转译链，不改产物、不改运行时。
-  build: { external: ['**/dist/**', '**/packages/contracts/**'] },
+  // 真正修法在用例侧：m13-safe-mode 改成运行时动态 import 编好的 apps/base/dist/start-mode.js，
+  // 不把 start-mode.ts 拉进测试转译链；Playwright 没有 build.external 这个选项（1.65.1 不认），
+  // 之前写在这里的豁免不生效，别再靠它。
   // 台账跑把 JSON 报告的完整路径放进环境变量；写盘交给 reporter，收尾出错也不能让报告缺一份。
   reporter: reporterOf(),
   globalSetup: '../tests/e2e/helpers/e2eGlobalSetup.mjs',
