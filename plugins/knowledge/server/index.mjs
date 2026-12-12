@@ -708,14 +708,20 @@ export default function apply(ctx, resources) {
       };
     // 向量索引的 key 只存正文；同一段在扫图里带路径行号、在字面索引里带另一套路径写法。
     // 按正文找回扫图里那一段的完整出处，交回的段落才能和字面那路对上、界面显示得到出处。
+    // 同一段正文可能出现在不同篇里：先按「路径+正文」对，路径对不上才退回按正文取第一条。
     const byText = new Map();
+    const byTextAny = new Map();
     for (const item of knowledgePassages(graph)) {
-      if (!byText.has(item.text)) byText.set(item.text, item);
+      byText.set(`${item.path}\u0000${item.text}`, item);
+      if (!byTextAny.has(item.text)) byTextAny.set(item.text, item);
     }
     const passages = found.hits.flatMap((hit) => {
       const passage = keyed.byKey.get(hit.key);
       if (passage === undefined) return [];
-      const full = byText.get(passage.text) ?? passage;
+      const full =
+        byText.get(`${passage.path}\u0000${passage.text}`) ??
+        byTextAny.get(passage.text) ??
+        passage;
       return [{ ...passage, ...full, score: hit.score, matched: [] }];
     });
     return { passages, status };
@@ -1719,7 +1725,7 @@ export default function apply(ctx, resources) {
       已收.add(key);
       deduped.push(item);
     }
-    const merged = deduped.slice(0, wanted);
+    let merged = deduped.slice(0, wanted);
     // 倒数排名合并时两路都中的段分数翻倍，字面命中一多，只有按意思找得到的那段（只写「西红柿」
     // 的笔记）就挤不进前几段——「再多找」看到的全是「包含关键词」，「按意思找」等于白跑。
     // 按这次要的段数给它留位（每 5 段留 1 段），拿名次最低的那几段去换；没有这样的段就照旧。
@@ -1734,7 +1740,13 @@ export default function apply(ctx, resources) {
     );
     // 按意思找按分数排序，取靠前的几段留位；按语义名次先补，名次一样才看合并名次。
     const semanticRanks = new Map(semantic.passages.map((item, rank) => [段键(item), rank]));
-    const 补进来 = [...semanticOnly]
+    // 同一段正文可能在向量命中里重复出现（按正文回填时都落到第一段），先按段键去重再排名。
+    const 补候选 = new Map();
+    for (const item of semanticOnly) {
+      const key = 段键(item);
+      if (!补候选.has(key)) 补候选.set(key, item);
+    }
+    const 补进来 = [...补候选.values()]
       .sort(
         (left, right) =>
           (semanticRanks.get(段键(left)) ?? 0) - (semanticRanks.get(段键(right)) ?? 0),
@@ -1743,8 +1755,22 @@ export default function apply(ctx, resources) {
     if (补进来.length > 0) {
       const 已有 = new Set(merged.map(段键));
       const 要插 = 补进来.filter((item) => !已有.has(段键(item)));
-      // 从末尾换：只动名次最低的那几段，前面的顺序原样不动。
-      merged.splice(Math.max(0, merged.length - 要插.length), 要插.length, ...要插);
+      // 从末尾换：只动名次最低、且不属于语义专属的段；已进结果的语义段不动，留位才真留住。
+      const 语义键 = new Set(semantic.passages.map(段键));
+      const 可换 = [];
+      for (let index = merged.length - 1; index >= 0 && 可换.length < 要插.length; index -= 1) {
+        if (!语义键.has(段键(merged[index]))) 可换.push(index);
+      }
+      if (要插.length > 0 && 可换.length === 要插.length) {
+        const 换位 = 可换.sort((left, right) => left - right);
+        const 起点 = 换位[0];
+        const 保留 = merged.filter((_item, index) => !换位.includes(index));
+        merged.splice(0, merged.length, ...保留.slice(0, 起点), ...要插, ...保留.slice(起点));
+      } else if (要插.length > 0) {
+        // 尾部全是语义专属段、换不出位置：补到末尾再截回要的段数，但语义段仍排在前面。
+        merged.push(...要插);
+        merged = merged.slice(0, wanted);
+      }
     }
     return {
       passages: shapedPassages(merged),

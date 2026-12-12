@@ -447,7 +447,7 @@ describe('再多找仍走按意思找', () => {
         ),
       );
     };
-    // 字面索引建好之后才放进来：这篇只能靠按意思找到，篇名「红果子」、小标题「西红柿」。
+    // 先把这篇放进资料夹再建索引和扫图：只写「西红柿/红果子」、不含问句词，仍只能靠按意思找到。
     const 红果子 = join(plugin.notes, '红果子.md');
     writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
     const 果实未来 = new Date(Date.now() + 5_000);
@@ -455,7 +455,15 @@ describe('再多找仍走按意思找', () => {
     try {
       const first = await searchReady(plugin.service, plugin.notes, 5);
       expect(first?.semantic.state).toBe('ready');
-      await plugin.service.graph(plugin.notes);
+      // 扫描图缓存 30 秒内算新；把时钟推过 TTL 再要一次图，逼它按新文件增量刷新。
+      // 云端机器快，首搜刚建好图就加文件，不推时钟会拿旧图一直等不到红果子。
+      const base = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(base + 31_000);
+      try {
+        await plugin.service.graph(plugin.notes);
+      } finally {
+        clock.mockRestore();
+      }
 
       let more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
       let 只靠意思 = more.passages.find(
