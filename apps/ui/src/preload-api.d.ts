@@ -86,10 +86,14 @@ declare global {
       onDaemonStatusChange(callback: (status: DaemonStatus) => void): () => void;
       onFocusComposer(callback: () => void): () => void;
       onShortcutStatus(
-        callback: (status: { accelerator: string; ok: boolean }) => void,
+        callback: (status: { accelerator: string; ok: boolean; skipped?: boolean }) => void,
       ): () => void;
       /** 界面晚加载时主动取最近一次注册结果；还没注册过是 null。 */
-      getShortcutStatus(): Promise<{ accelerator: string; ok: boolean } | null>;
+      getShortcutStatus(): Promise<{
+        accelerator: string;
+        ok: boolean;
+        skipped?: boolean;
+      } | null>;
       onHostPluginsChange(callback: (plugins: readonly PluginClientEntry[]) => void): () => void;
       onPluginCommandError(
         callback: (error: {

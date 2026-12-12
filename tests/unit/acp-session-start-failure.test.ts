@@ -136,7 +136,7 @@ describe('会话起不来与空回应不得交回完成', () => {
     ).toHaveLength(1);
     expect(h.of('member/attention').some((e) => e.payload['title'] === '成员已完成')).toBe(true);
     await h.driver.dispose();
-  }, 15000);
+  });
 
   it('一轮里成员一个字没回、也没有 stopReason 时不报完成', async () => {
     // 成员对 session/prompt 回了个空对象：一个字没回，也没有 stopReason。
@@ -166,7 +166,7 @@ describe('会话起不来与空回应不得交回完成', () => {
       h.of('plugin/log').some((e) => String(e.payload['message']).includes('起会话用时')),
     ).toBe(true);
     await h.driver.dispose();
-  }, 15000);
+  });
 
   it('经插件命令入口标记起会话失败后，重派同一会话号必须新起进程', async () => {
     const listeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();

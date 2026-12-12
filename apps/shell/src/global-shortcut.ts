@@ -13,6 +13,8 @@ export const SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
 export interface ShortcutStatus {
   readonly accelerator: string;
   readonly ok: boolean;
+  /** 测试期被闸拦下、没真注册时为 true：界面照常显示键位，数据上看得出来这个键没占住。 */
+  readonly skipped?: boolean;
 }
 
 /** 最近一次注册结果；还没注册过是 null。 */
@@ -46,8 +48,13 @@ export interface ShortcutWindowHost {
 }
 
 /** 把注册结果推给主窗；窗口还没加载好或已销毁就跳过，照发 focus-composer 的方式走。 */
-function pushShortcutStatus(host: ShortcutWindowHost, accelerator: string, ok: boolean): void {
-  const status: ShortcutStatus = { accelerator, ok };
+function pushShortcutStatus(
+  host: ShortcutWindowHost,
+  accelerator: string,
+  ok: boolean,
+  skipped = false,
+): void {
+  const status: ShortcutStatus = skipped ? { accelerator, ok, skipped: true } : { accelerator, ok };
   // 先记下来：窗口还没加载好时推送发不出去，界面稍后自己来取。
   lastStatus = status;
   const window = host.getWindow();
@@ -106,10 +113,11 @@ function shortcutRegistrationSkipped(): boolean {
 /**
  * 被闸拦住时按「注册成功」记账：界面照常显示键位、不弹提示条，但这个键没真占住。
  * currentAccelerator 清空，改键时不会去注销一个从没注册的键。
+ * 状态里带 skipped:true：谁读 lastShortcutStatus 或界面数据都看得出这不是真注册。
  */
 function pretendRegistered(host: ShortcutWindowHost, accelerator: string): void {
   currentAccelerator = null;
-  pushShortcutStatus(host, accelerator, true);
+  pushShortcutStatus(host, accelerator, true, true);
 }
 
 /** 启动时按设置里的键注册快捷键；返回是否注册成功。 */

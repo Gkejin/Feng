@@ -248,11 +248,13 @@ describe('全局快捷键随手问', () => {
       ),
     ).toBe(true);
     expect(register).not.toHaveBeenCalled();
-    expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true });
+    // 状态带 skipped:true：界面照常按「正常」显示，数据上看得出来这个键没真占住。
+    expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true, skipped: true });
     // 界面照常收到「正常」，也就是不弹「被别的软件占用」提示条。
     expect(window.webContents.send).toHaveBeenCalledWith(SHORTCUT_STATUS_CHANNEL, {
       accelerator: HOTKEY,
       ok: true,
+      skipped: true,
     });
 
     // 专门测快捷键的那套顶掉闸：照旧真注册。
@@ -265,5 +267,26 @@ describe('全局快捷键随手问', () => {
       ),
     ).toBe(true);
     expect(register).toHaveBeenCalledWith(HOTKEY, expect.any(Function));
+  });
+
+  it('闸开着时改键也不碰 globalShortcut，状态照样带 skipped；真注册的状态不带 skipped', () => {
+    process.env['FENG_E2E_NO_SHORTCUT'] = '1';
+    const window = fakeWindow();
+    installGlobalShortcut(
+      fakeHost(() => window),
+      HOTKEY,
+    );
+    unregister.mockClear();
+    register.mockClear();
+    expect(updateQuickAskShortcut(OTHER)).toBe(true);
+    expect(unregister).not.toHaveBeenCalled();
+    expect(register).not.toHaveBeenCalled();
+    expect(lastShortcutStatus()).toEqual({ accelerator: OTHER, ok: true, skipped: true });
+
+    // 顶掉闸真注册：状态不带 skipped。
+    process.env['FENG_E2E_SHORTCUT'] = '1';
+    register.mockReturnValue(true);
+    expect(updateQuickAskShortcut(HOTKEY)).toBe(true);
+    expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true });
   });
 });
