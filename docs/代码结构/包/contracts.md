@@ -441,10 +441,11 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1324 | 从 ./portable.js |
 | `*` | 转出 | 1325 | 从 ./local-address.js |
 | `*` | 转出 | 1326 | 从 ./task-delivery.js |
-| `*` | 转出 | 1327 | 从 ./user-extensions.js |
-| `*` | 转出 | 1328 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1329 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1334 | 从 ./task-mcp-pipe.js |
+| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1328 | 从 ./task-delivery.js |
+| `*` | 转出 | 1335 | 从 ./user-extensions.js |
+| `*` | 转出 | 1336 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1337 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1342 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
