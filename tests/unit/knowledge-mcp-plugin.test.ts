@@ -97,6 +97,36 @@ describe('各家 AI 搜索笔记', () => {
     expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 
+  it('模型那半失败的原因跟着回包走：只说「模型出错」调用方分不出是没配、没额度还是回话不对', async () => {
+    const fake = deps({
+      search: () =>
+        Promise.resolve({
+          passages: [],
+          mode: 'literal',
+          note: '模型出错，按字面结果',
+          modelError: 'HTTP 401：密钥不对',
+        }),
+    });
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'search', question: '按钮' },
+      fake.value,
+    );
+    expect(result['note']).toBe('模型出错，按字面结果');
+    expect(result['modelError']).toBe('HTTP 401：密钥不对');
+  });
+
+  it('没给原因就不带 modelError 字段，不凭空造一句', async () => {
+    const fake = deps({
+      search: () =>
+        Promise.resolve({ passages: [], mode: 'literal', note: '模型超时，按字面结果' }),
+    });
+    const result = await handleKnowledgeMcp(
+      { type: 'knowledge', op: 'search', question: '按钮' },
+      fake.value,
+    );
+    expect(result['modelError']).toBeUndefined();
+  });
+
   it('统一索引的模式翻成中文；smart 请求把开关传给检索', async () => {
     const record: Record<string, unknown> = {};
     const fake = deps({

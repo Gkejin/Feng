@@ -82,6 +82,10 @@ export async function handleKnowledgeMcp(command, deps) {
     return {
       mode,
       ...(typeof found.note === 'string' && found.note !== '' ? { note: found.note } : {}),
+      // 模型那半为什么失败要跟着回包走：只说「模型出错」，调用方分不出是没配、没额度还是回话不对。
+      ...(typeof found.modelError === 'string' && found.modelError !== ''
+        ? { modelError: found.modelError }
+        : {}),
       timings: {
         indexMs: Number(found.timings?.['indexMs']) || 0,
         literalMs: Number(found.timings?.['literalMs']) || 0,

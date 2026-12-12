@@ -1462,8 +1462,13 @@ export default function apply(ctx, resources) {
         } else if (typeof rankedWait?.reason === 'string') {
           记模型失败(rankedWait.reason);
         }
-      } catch {
+      } catch (error) {
         // 模型那半绝不往外抛；这里兜底，命中照字面结果来。
+        // 抛出来的异常也要留下原因：只写「模型出错」查不出是哪一步、为什么
+        //（2026-12-12 实测：这一路的日志里 modelError 是空的）。
+        记模型失败(
+          `模型调用抛出异常：${redact(error instanceof Error ? error.message : String(error))}`,
+        );
       } finally {
         globalThis.clearTimeout(budgetTimer);
         timings.modelMs = Date.now() - modelStart;

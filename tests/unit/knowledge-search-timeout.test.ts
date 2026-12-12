@@ -25,6 +25,7 @@ interface Passage {
 interface McpResult {
   mode: string;
   note?: string;
+  modelError?: string;
   timings?: { indexMs: number; literalMs: number; modelMs: number; timedOut: TimedOut[] };
   passages: Passage[];
 }
@@ -49,6 +50,7 @@ interface LogRow {
   mode: string;
   timings?: { timedOut?: TimedOut[] };
   note?: string;
+  modelError?: string;
   error?: string;
 }
 
@@ -65,6 +67,8 @@ interface SetupOptions {
   chatModel?: string;
   hangBuild?: boolean;
   brokenSettings?: boolean;
+  chatFetchThrows?: boolean;
+  noSecret?: boolean;
   indexRefreshIntervalMs?: number;
   indexWaitMs?: number;
   chatTargetWaitMs?: number;
@@ -107,7 +111,8 @@ function setup(options: SetupOptions = {}) {
         name: '测试对话',
         baseUrl: 'http://127.0.0.1:19999/v1',
         models: ['chat-model'],
-        secretRef: 7,
+        // 免密服务（secretRef 为 0）不带服务编号：模型请求走插件自己的 fetch，不请外壳代发。
+        secretRef: options.noSecret === true ? 0 : 7,
         enabled: true,
       },
     ]),
@@ -139,6 +144,14 @@ function setup(options: SetupOptions = {}) {
     indexRefreshIntervalMs: options.indexRefreshIntervalMs ?? 600_000,
     // 默认模型请求永不落地、不响应中断：只有带时限的小函数能截住它。
     chatFetch: () => new Promise(() => undefined),
+    ...(options.chatFetchThrows === true
+      ? {
+          // 取模型请求函数这一步就抛：走 findPassages 里那道兜底，异常不外抛但要留下原因。
+          chatFetch: () => {
+            throw new Error('模型请求函数没接上');
+          },
+        }
+      : {}),
     // 带密钥的服务一律请外壳代发；假代办也永不落地、不响应中断。
     askHost: () => new Promise(() => undefined),
     chatTimeoutMs: options.chatTimeoutMs ?? 500,
@@ -267,6 +280,26 @@ describe('资料库搜索每一步带时限', () => {
       expect(second.note).toContain('刷新索引超时，按字面结果');
       // 在途只有一次，第二次共用，不重复建。
       expect(h.buildCalls.count).toBe(1);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('模型那半出错：不外抛、照字面回，回包和日志都写清是哪一步、为什么', async () => {
+    const h = setup({ chatModel: 'svc/chat-model', noSecret: true, chatFetchThrows: true });
+    try {
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '独有的词丁',
+        limit: 5,
+      });
+      expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
+      expect(result.note).toContain('模型出错');
+      // 原因跟着回包走：只说「模型出错」调用方分不出是没配、没额度还是请求根本没发出去。
+      expect(result.modelError).toContain('模型请求函数没接上');
+      const last = logLines(h.dataDir).at(-1);
+      expect(last?.modelError).toContain('模型请求函数没接上');
     } finally {
       h.dispose();
     }
