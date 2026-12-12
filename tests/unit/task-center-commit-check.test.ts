@@ -36,10 +36,13 @@ interface CommitCheckModule {
     runGit: RunGit,
   ) => Promise<CommitCheckResult>;
   runGitWith: (exec: ExecCapability | null) => RunGit;
+  decodeGitPath: (raw: string) => string;
 }
 
 const moduleUrl = new URL('../../plugins/task-board/server/commit-check.mjs', import.meta.url).href;
-const { checkCommits, runGitWith } = (await import(moduleUrl)) as unknown as CommitCheckModule;
+const { checkCommits, decodeGitPath, runGitWith } = (await import(
+  moduleUrl
+)) as unknown as CommitCheckModule;
 
 const dir = 'D:/工作副本';
 
@@ -234,5 +237,10 @@ describe('任务中心：runGitWith 用基座执行器跑 git', () => {
     expect(result.reason).toBe('');
     expect(result.verified).toBe(true);
     expect(result.files).toEqual([{ status: 'M', path: 'src/login/a.ts' }]);
+  });
+
+  it('git 把中文路径写成八进制转义时还原成原文', () => {
+    expect(decodeGitPath('"docs/\\350\\257\\264\\346\\230\\216.md"')).toBe('docs/说明.md');
+    expect(decodeGitPath('docs/说明.md')).toBe('docs/说明.md');
   });
 });
