@@ -531,6 +531,8 @@ test('S26 打不开：文件不在只留重试，头部默认程序置灰，1024
   const { electronApp, page } = await launchApp();
   const files = fixtures();
   try {
+    // 云端 runner 的屏幕只有 1024 宽，Electron 窗口会跟着缩；先固定成宽档，别让初始态直接落进浮层。
+    await page.setViewportSize({ width: 1280, height: 800 });
     await openPreview(page, files.missing);
     const pane = page.locator('[data-kind="preview-pane"]');
     const failure = page.locator('[data-kind="preview-failure"]');

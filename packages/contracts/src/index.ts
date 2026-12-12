@@ -1324,6 +1324,14 @@ export * from './dispatch-session.js';
 export * from './portable.js';
 export * from './local-address.js';
 export * from './task-delivery.js';
+// 交付收集与任务中心按名字直接取这几项；显式再导出一次，避免星号导出在云端 Node 上被同名类型遮住。
+export {
+  MAX_NEW_FILE_BYTES,
+  MAX_TOTAL_DIFF_CHARS,
+  buildArtifacts,
+  diffText,
+  safeRelativePath,
+} from './task-delivery.js';
 export * from './user-extensions.js';
 export * from './user-mcp.js';
 export {

@@ -30,8 +30,8 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run lint:tokens
-      - run: pnpm run test:unit
       - run: pnpm run build
+      - run: pnpm run test:unit
 
   e2e:
     name: 端到端（第 ${{ matrix.shard }} 份，共 4 份）
