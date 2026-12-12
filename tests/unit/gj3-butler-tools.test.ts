@@ -142,6 +142,24 @@ describe('GJ3 工具接真实服务', () => {
     runtime.dispose();
   });
 
+  it('BUTLER-001 打包版把插件数据放在「设置」下时也能定位到「缓存/日志」', async () => {
+    // 真实数据文件夹布局：数据\设置\插件数据\butler，日志在 数据\缓存\日志。
+    const settingsDataDir = join(process.cwd(), '运行数据', '设置', '插件数据', 'butler');
+    const list = vi.fn(() => ['2026-12-12.log']);
+    const readText = vi.fn(() => '一行\n两行\n');
+    const fs = vi.fn((scope: unknown) => {
+      expect(scope).toMatchObject({ allow: [expect.stringContaining(join('缓存', '日志'))] });
+      return { list, readText };
+    });
+    const runtime = createButlerRuntime({ fs }, { dataDir: settingsDataDir });
+
+    const result = await tool(runtime, 'BUTLER-001').execute('call-log', {});
+
+    expect(result.isError).not.toBe(true);
+    expect(resultDetails(result)['file']).toBe('2026-12-12.log');
+    runtime.dispose();
+  });
+
   it('BUTLER-001 缺文件能力时返回中文原因', async () => {
     const runtime = createButlerRuntime({}, { dataDir: logDataDir });
     const result = await tool(runtime, 'BUTLER-001').execute('call-log', {});

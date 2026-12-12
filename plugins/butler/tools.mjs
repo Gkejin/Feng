@@ -56,7 +56,7 @@ function safeJson(value) {
   }
 }
 
-/** 从内核给的数据目录反推日志目录；只认清单里的「缓存/插件数据/butler」旁边那份「缓存/日志」。 */
+/** 从内核给的数据目录反推日志目录；只认清单里的「插件数据/<插件>」旁边那份「缓存/日志」。 */
 function resolveLogDir(options) {
   if (typeof options.logDir === 'string' && options.logDir.trim() !== '') {
     const injected = resolve(options.logDir);
@@ -73,12 +73,17 @@ function resolveLogDir(options) {
   if (basename(pluginDataDir) !== '插件数据') {
     return { ok: false, reason: '运行数据目录不在插件数据清单范围内，不能读日志' };
   }
-  // 程序自己生成的东西都在数据文件夹下的「缓存」里，日志和插件数据是它下面的兄弟目录。
-  const cache = dirname(pluginDataDir);
-  if (basename(cache) !== '缓存') {
-    return { ok: false, reason: '插件数据不在数据文件夹的缓存里，不能定位日志目录' };
+  // 数据文件夹分「我的」「设置」「缓存」三块：插件数据在「设置」下（打包版 数据\设置\插件数据\butler），
+  // 日志在「缓存」下（数据\缓存\日志）。老布局把插件数据放在「缓存」里，两种都认。
+  const section = dirname(pluginDataDir);
+  const sectionName = basename(section);
+  if (sectionName === '缓存') {
+    return { ok: true, dir: join(section, '日志') };
   }
-  return { ok: true, dir: join(cache, '日志') };
+  if (sectionName === '设置') {
+    return { ok: true, dir: join(dirname(section), '缓存', '日志') };
+  }
+  return { ok: false, reason: '插件数据不在数据文件夹的「设置」或「缓存」里，不能定位日志目录' };
 }
 
 function scopedFs(options, allow) {
