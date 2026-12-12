@@ -90,6 +90,7 @@ describe('各家 AI 搜索笔记', () => {
       fake.value,
     );
     expect(fake.asked).toEqual([{ question: '按钮怎么对齐', limit: 5 }]);
+    expect(fake.optionCalls[0]).toEqual({ smart: false, budgetMs: 3_500 });
     expect(result['mode']).toBe('按意思找的索引还在算（3/10 段），这次主要按字面找');
     expect(result['passages']).toEqual([
       expect.objectContaining({ file: '记忆/界面.md', heading: '按钮', startLine: 2, endLine: 3 }),
@@ -139,7 +140,7 @@ describe('各家 AI 搜索笔记', () => {
       { type: 'knowledge', op: 'search', question: '按钮', smart: true },
       fake.value,
     );
-    expect(record['options']).toEqual({ smart: true });
+    expect(record['options']).toEqual({ smart: true, budgetMs: 3_500 });
     expect(result['mode']).toBe('索引加对话模型扩词重排');
 
     for (const [mode, label] of [

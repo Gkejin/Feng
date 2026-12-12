@@ -1396,7 +1396,12 @@ export default function apply(ctx, resources) {
     };
     const timeoutNotes = [];
     // 整次搜索封顶：每一步的时限按剩余预算收紧，预算用完就不再等这步。
-    const budgetEnd = Date.now() + searchBudgetMs();
+    // 成员会话经 MCP 搜时传更短的预算（3.5 秒），到点按字面结果交；界面里的搜索仍用全局预算。
+    const wantedBudget =
+      Number.isFinite(options.budgetMs) && options.budgetMs > 0
+        ? Math.min(options.budgetMs, searchBudgetMs())
+        : searchBudgetMs();
+    const budgetEnd = Date.now() + wantedBudget;
     const budgetOf = (cap) => Math.max(0, Math.min(cap, budgetEnd - Date.now()));
     /** 记一步超时：步骤名和等了多久写进 timings，说明里同一步只记一句。 */
     const noteTimeout = (step, waitedMs) => {

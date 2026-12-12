@@ -14,6 +14,8 @@ import { MODE_CHAT, MODE_CHAT_VECTOR, MODE_LITERAL, MODE_VECTOR } from './knowle
 export const READ_MAX_LINES = 300;
 export const READ_MAX_CHARS = 60_000;
 const SEARCH_DEFAULT = 5;
+/** 成员会话等搜索的上限：整次 3.5 秒，到点按字面结果交，不再让模型重排拖满两分钟。 */
+const MCP_SEARCH_BUDGET_MS = 3_500;
 /** 给模型看的路径：相对知识目录，斜杠统一成 /，搜索结果里的 file 原样拿来读。 */
 function fileOf(directory, path) {
   return relative(directory, path).split(sep).join('/');
@@ -56,6 +58,7 @@ export async function handleKnowledgeMcp(command, deps) {
     });
     const found = await deps.search(directory, command.question, limit, filters, {
       smart: command.smart === true,
+      budgetMs: MCP_SEARCH_BUDGET_MS,
     });
     let passages = found.passages ?? [];
     // 整张跨范围扫描图只为带筛选的重找和「有几篇没进搜索」那句话服务。
