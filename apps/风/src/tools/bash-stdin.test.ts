@@ -1,5 +1,6 @@
 // 风起的命令拿到的标准输入：读 stdin 的程序要立刻拿到 EOF，python -、cat 才不会挂住会话。
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,6 +9,14 @@ import { createLocalShellOperations } from './bash.ts';
 // 挂住的命令会一直等到超时被杀、退出码不是 0，所以只要求它在超时前自己结束；超时给宽：机器忙时 Git Bash 起一次要好几秒
 // （12-11 交回核对 24 份单测并跑时，原来的 4 秒超时把没挂住的 cat 判成了失败）。
 const EXEC_TIMEOUT_MS = 30_000;
+
+// 本机 PATH 里不一定有 bash；有 Git Bash 时用它的绝对路径，连真的 bash 一起验。
+const 真Bash =
+  spawnSync('bash', ['--version'], { stdio: 'ignore' }).status === 0
+    ? 'bash'
+    : ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find(
+        (path) => existsSync(path),
+      );
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -77,11 +86,11 @@ describe('风起的命令拿到的标准输入', () => {
     EXEC_TIMEOUT_MS + 15_000,
   );
 
-  it(
+  it.skipIf(真Bash === undefined)(
     '真 bash：读标准输入的 cat 几秒内结束，读不到脚本文本',
     async () => {
       const ops = createLocalShellOperations('bash', () => ({
-        shell: 'bash',
+        shell: 真Bash!,
         args: ['-s'],
         commandTransport: 'stdin' as const,
       }));

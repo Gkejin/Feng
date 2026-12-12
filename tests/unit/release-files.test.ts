@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -41,6 +41,18 @@ function work(): string {
   const dir = mkdtempSync(join(tmpdir(), 'pa-unit-release-'));
   roots.push(dir);
   return dir;
+}
+
+// Node 22.23 的 fs.cpSync 在本机把中文目标目录名写成乱码（程序 → 绋嬪簭），
+// 这里用 mkdirSync/copyFileSync 自己递归拷，保证中文目录名原样保留。
+function copyTree(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const source = join(from, entry.name);
+    const target = join(to, entry.name);
+    if (entry.isDirectory()) copyTree(source, target);
+    else copyFileSync(source, target);
+  }
 }
 
 function program(dir: string, version: string, builtAt: string, code: string): string {
@@ -202,7 +214,7 @@ describe('出发布', () => {
     });
     const installed = join(dir, '风');
     mkdirSync(installed);
-    cpSync(built, join(installed, L.programDir), { recursive: true });
+    copyTree(built, join(installed, L.programDir));
     writeFileSync(join(installed, L.launcher), 'launcher 1.0.0');
     program(built, '1.1.0', at(2), 'code v2');
     const manifest = await writeRelease({
@@ -270,7 +282,7 @@ describe('出发布', () => {
 
     const installed = join(dir, '风');
     mkdirSync(installed);
-    cpSync(built, join(installed, L.programDir), { recursive: true });
+    copyTree(built, join(installed, L.programDir));
     writeFileSync(join(installed, L.launcher), 'launcher 1.0.0');
 
     program(built, '1.1.0', at(2), 'code v2');
@@ -414,7 +426,7 @@ describe('出发布', () => {
     // 模拟本机已经升级到 v2
     const installedV2 = join(dir, '风-v2');
     mkdirSync(installedV2);
-    cpSync(built, join(installedV2, L.programDir), { recursive: true });
+    copyTree(built, join(installedV2, L.programDir));
     writeFileSync(join(installedV2, L.launcher), 'launcher 1.0.0');
 
     // v3：再出一次纯差量测试版
@@ -464,7 +476,7 @@ describe('出发布', () => {
     // 现装的没变文件和底版对不上（例如手动动过 风.exe）：退回用底版完整包加差量包拼出 v3
     const installedOdd = join(dir, '风-改过');
     mkdirSync(installedOdd);
-    cpSync(built, join(installedOdd, L.programDir), { recursive: true });
+    copyTree(built, join(installedOdd, L.programDir));
     writeFileSync(join(installedOdd, L.programDir, '风.exe'), 'electron 改过');
     writeFileSync(
       join(installedOdd, L.programDir, L.versionFile),

@@ -3,20 +3,13 @@
 // 为什么单独一个脚本：exe 路径要现找（每次出包目录名/文件名可能变），且只在产物态设这个环境变量。
 // 测的是系统临时目录里的副本：Playwright 起 Electron 要靠 --inspect 连上主进程，出包时 EnableNodeCliInspectArguments 熔丝是关的
 // （不让别人往装好的应用上挂调试器），直接起它会一直等不到调试口，用例全部超时。所以只复制程序文件，在副本上打开这一根熔丝来测，测完删掉；成品目录不动，它的熔丝由 verify:fuses 查。
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { unpackedDirOf } from './build-output.mjs';
+import { copyTree } from './copy-tree.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const unpacked = unpackedDirOf(root);
@@ -45,8 +38,7 @@ try {
   const copyDir = join(copyRoot, 'app');
   // 有人直接双击过出好的程序时，旁边会多出「数据」：不跟着复制，测试用临时数据目录，不另留副本。
   const excluded = new Set([join(unpacked, '数据')]);
-  cpSync(unpacked, copyDir, {
-    recursive: true,
+  copyTree(unpacked, copyDir, {
     filter: (source) => !excluded.has(source),
   });
   const fuses = await import('@electron/fuses');

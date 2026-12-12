@@ -98,4 +98,4 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createButlerTools(options)` | 函数 | 446 | 建固定 6 条工具；依赖都从 options 注入，工具本身不找全局状态。 |
+| `createButlerTools(options)` | 函数 | 470 | 建固定 6 条工具；依赖都从 options 注入，工具本身不找全局状态。 |

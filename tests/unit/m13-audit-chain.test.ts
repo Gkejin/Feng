@@ -2,7 +2,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -22,6 +21,7 @@ import {
   type AuditKind,
 } from '../../packages/contracts/src/index';
 import { createAuditWriter } from '../../apps/base/src/audit';
+import { copyTree } from '../../scripts/copy-tree.mjs';
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const migrationsDir = join(repoRoot, 'packages/store/migrations');
@@ -191,7 +191,7 @@ describe('M13 审计哈希链', () => {
     const dir = mkdtempSync(join(tmpdir(), 'm13-audit-legacy-'));
     dirs.push(dir);
     const oldMigrations = join(dir, 'migrations-before-007');
-    cpSync(migrationsDir, oldMigrations, { recursive: true });
+    copyTree(migrationsDir, oldMigrations);
     // 按迁移文件名定位 007：删掉它及它之后的所有迁移，只留 007 之前的（到 006 为止）。
     // 只删 007 会让 008、009 把 user_version 推到 9，重开时 007 反而被跳过。
     const fromTarget = readdirSync(oldMigrations)

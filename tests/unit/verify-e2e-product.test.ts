@@ -15,7 +15,7 @@ describe('产物用例跟出包熔丝对得上', () => {
     };
     const script = readFileSync(join(ROOT, 'scripts', 'verify-e2e-product.mjs'), 'utf8');
     if (pkg.build.electronFuses.enableNodeCliInspectArguments) return;
-    expect(script).toMatch(/cpSync\(unpacked, copyDir/u);
+    expect(script).toMatch(/copyTree\(unpacked, copyDir/u);
     expect(script).toMatch(/\[FuseV1Options\.EnableNodeCliInspectArguments\]:\s*true/u);
     expect(script).toMatch(/flipFuses\(exePath,/u);
     expect(script).toMatch(/const exePath = join\(copyDir, exeName\)/u);

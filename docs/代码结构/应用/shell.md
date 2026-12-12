@@ -257,11 +257,11 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `SHORTCUT_STATUS_CHANNEL` | 常量 | 9 |  |
 | `SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 11 | 界面晚加载时主动来取：注册可能早于建窗，那时界面还没挂监听，推送会丢。 |
 | `ShortcutStatus` | 接口 | 13 |  |
-| `lastShortcutStatus()` | 函数 | 28 |  |
-| `ShortcutWindow` | 接口 | 33 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
-| `ShortcutWindowHost` | 接口 | 43 | 主进程交给快捷键的窗口能力：取当前窗，没有就现建并等页面加载完。 |
-| `installGlobalShortcut(host, accelerator)` | 函数 | 116 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
-| `updateQuickAskShortcut(accelerator)` | 函数 | 134 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
+| `lastShortcutStatus()` | 函数 | 30 |  |
+| `ShortcutWindow` | 接口 | 35 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
+| `ShortcutWindowHost` | 接口 | 45 | 主进程交给快捷键的窗口能力：取当前窗，没有就现建并等页面加载完。 |
+| `installGlobalShortcut(host, accelerator)` | 函数 | 124 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
+| `updateQuickAskShortcut(accelerator)` | 函数 | 142 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
 
 ### `src/host-bridge.ts`
 

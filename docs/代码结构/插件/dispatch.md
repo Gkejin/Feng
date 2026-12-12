@@ -173,8 +173,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `TOOLS` | 常量 | 158 |  |
 | `isWriteCenterTool(name)` | 函数 | 766 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
 | `checkToolArgs(name, args)` | 函数 | 1044 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1082 |  |
-| `createMcpServer(options)` | 函数 | 1469 |  |
+| `toolNamesFor(role, options)` | 函数 | 1084 |  |
+| `createMcpServer(options)` | 函数 | 1480 |  |
 
 ### `mcp/direct.mjs`
 
@@ -211,9 +211,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `formatWaitDuration(ms)` | 函数 | 35 | 把等了几毫秒写成给人看的话：不满一分钟按秒写，满一分钟才按分钟写（30 秒别报成 1 分钟）。 |
 | `isWriteCenterCommand(command)` | 函数 | 54 | 这条管道命令是不是会写任务中心/派活的命令。 |
 | `timeoutError(command, timeoutMs)` | 函数 | 71 | 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，结构化标记让 MCP 那头认得出，回头按请求号查回执、别直接重发一遍。 |
-| `knowledgeFallback(command, error, direct)` | 函数 | 94 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
-| `defaultTaskMcpPipePath()` | 函数 | 200 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
-| `connectPipeBridge(path, onclose, token)` | 函数 | 214 |  |
+| `knowledgeFallback(command, error, direct)` | 函数 | 99 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
+| `defaultTaskMcpPipePath()` | 函数 | 205 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
+| `connectPipeBridge(path, onclose, token)` | 函数 | 219 |  |
 
 ### `mcp/wait.mjs`
 

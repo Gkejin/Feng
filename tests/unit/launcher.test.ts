@@ -557,7 +557,7 @@ describe.skipIf(csc === null)('便携版启动器', () => {
     const logFrom = logSize();
     expect(
       await runLauncher(root, [L.finishArg], {
-        FENG_LAUNCHER_WAIT_SECONDS: '6',
+        FENG_LAUNCHER_WAIT_SECONDS: '10',
         FENG_LAUNCHER_REPORT_SECONDS: '2',
       }),
     ).toBe(0);

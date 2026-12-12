@@ -490,17 +490,17 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `DispatchStateView` | 接口 | 164 |  |
 | `DispatchStateEvent` | 接口 | 205 |  |
 | `DISPATCH_NOTICE_KINDS` | 常量 | 215 | 派活通知的全部种类，只在这一处列。壳按这张表放行，表外的种类在壳里就被丢掉、界面收不到；派活插件新加一种通知要同时加进来，tests/unit/dispatch-notice-kinds.test.ts 会扫插件源码对账。 |
-| `DispatchNoticeKind` | 类型 | 259 |  |
-| `DispatchNoticeEvent` | 接口 | 261 |  |
-| `TaskBoardStateEvent` | 接口 | 270 |  |
-| `TaskBoardLogEvent` | 接口 | 276 |  |
-| `DispatchEvent` | 类型 | 282 |  |
-| `TaskBoardEvent` | 类型 | 283 |  |
-| `isSelfReleaseView(value)` | 函数 | 302 | 派活状态里那份出新版是不是这个样子：界面只认长得对的。 |
-| `parseDecisionOption(value)` | 函数 | 335 |  |
-| `isSubmittableDecision(value)` | 函数 | 339 |  |
-| `parseDispatchEvent(value)` | 函数 | 423 |  |
-| `parseTaskBoardEvent(value)` | 函数 | 463 |  |
+| `DispatchNoticeKind` | 类型 | 260 |  |
+| `DispatchNoticeEvent` | 接口 | 262 |  |
+| `TaskBoardStateEvent` | 接口 | 271 |  |
+| `TaskBoardLogEvent` | 接口 | 277 |  |
+| `DispatchEvent` | 类型 | 283 |  |
+| `TaskBoardEvent` | 类型 | 284 |  |
+| `isSelfReleaseView(value)` | 函数 | 303 | 派活状态里那份出新版是不是这个样子：界面只认长得对的。 |
+| `parseDecisionOption(value)` | 函数 | 336 |  |
+| `isSubmittableDecision(value)` | 函数 | 340 |  |
+| `parseDispatchEvent(value)` | 函数 | 424 |  |
+| `parseTaskBoardEvent(value)` | 函数 | 464 |  |
 
 ### `src/mcp-bridge.ts`
 
@@ -510,15 +510,15 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `taskMcpPipeName(identity)` | 函数 | 4 | 管道名按 Windows 用户和主机隔离；名字不是凭据，不能单靠它授权。 |
 | `TaskMcpCommandRejection` | 类型 | 17 | 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。布尔版 isTaskMcpCommand 保留给现有调用方兼容。 |
 | `TaskMcpCommandCheck` | 类型 | 27 |  |
-| `explainTaskMcpCommand(value)` | 函数 | 84 |  |
-| `isTaskMcpCommand(value)` | 函数 | 184 |  |
-| `KNOWLEDGE_SEARCH_MAX` | 常量 | 189 | 搜索笔记一次最多给几段。 |
-| `TaskMcpKnowledgeCommand` | 类型 | 195 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
-| `isTaskMcpKnowledgeCommand(value)` | 函数 | 214 |  |
-| `GEMINI_PROMPT_MAX` | 常量 | 241 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
-| `TaskMcpGeminiCommand` | 类型 | 247 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
-| `isTaskMcpGeminiCommand(value)` | 函数 | 256 |  |
-| `TASK_CENTER_JOURNAL_FILE` | 常量 | 280 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
+| `explainTaskMcpCommand(value)` | 函数 | 87 |  |
+| `isTaskMcpCommand(value)` | 函数 | 200 |  |
+| `KNOWLEDGE_SEARCH_MAX` | 常量 | 205 | 搜索笔记一次最多给几段。 |
+| `TaskMcpKnowledgeCommand` | 类型 | 211 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
+| `isTaskMcpKnowledgeCommand(value)` | 函数 | 230 |  |
+| `GEMINI_PROMPT_MAX` | 常量 | 257 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
+| `TaskMcpGeminiCommand` | 类型 | 263 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
+| `isTaskMcpGeminiCommand(value)` | 函数 | 272 |  |
+| `TASK_CENTER_JOURNAL_FILE` | 常量 | 296 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
 
 ### `src/member-feng.ts`
 

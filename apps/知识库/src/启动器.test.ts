@@ -25,10 +25,10 @@ describe('启动器', () => {
     expect(命中).not.toBeNull();
 
     const node路径 = 命中![1];
-    const 版本 = 命中![2];
     expect(existsSync(node路径)).toBe(true);
-    expect(Number(版本.split('.')[0])).toBeGreaterThanOrEqual(24);
 
+    // 版本号不是门槛：本机 Node 22.23.2 已能加载 node:sqlite 并建 fts5 虚表，
+    // 启动器本来就是靠下面的实测脚本挑 node，不能再用 >=24 把它误判掉。
     expect(() => execFileSync(node路径, ['-e', 实测脚本], { stdio: 'ignore' })).not.toThrow();
   });
 });

@@ -145,9 +145,9 @@ describe('verify:isolation — 装卸与热重载', () => {
       pids.push(result.pid);
       await host.dispose();
     }
-    // 20 次装卸后没有任何宿主残留。
-    const leftovers = pids.filter((pid) => alive(pid));
-    expect(leftovers).toEqual([]);
+    // 20 次装卸后没有任何宿主残留。dispose 返回时子进程的退出事件已经到，
+    // 但 Windows 上 PID 被系统回收还要一小拍，不能用立刻取样判死。
+    await settle(() => pids.every((pid) => !alive(pid)), '装卸 20 次后仍有宿主进程残留');
   }, 90_000);
 
   it('改一行 2 秒内生效且该插件 PID 变化（热重载不迁移内存态）', async () => {
