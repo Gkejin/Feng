@@ -351,7 +351,12 @@ export async function expandQuery(question, target, options = {}) {
     terms.push(value.slice(0, 80));
     if (terms.length >= EXPAND_MAX) break;
   }
-  return terms.length > 0 ? terms : null;
+  if (terms.length === 0) {
+    // 回话有字却拆不出词：不说一声就成了没头没尾的「模型出错」，查不出是哪一步。
+    if (typeof options.onFailure === 'function') options.onFailure('扩词回话里没有能用的词');
+    return null;
+  }
+  return terms;
 }
 
 /**

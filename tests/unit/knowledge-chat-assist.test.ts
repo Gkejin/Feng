@@ -36,6 +36,7 @@ interface Passage {
 interface McpResult {
   mode: string;
   note?: string;
+  modelError?: string;
   timings?: { indexMs: number; literalMs: number; modelMs: number };
   passages: Passage[];
 }
@@ -124,6 +125,8 @@ interface SetupOptions {
   hostReply?: (path: string, body: Record<string, unknown>) => unknown;
   /** 外壳代发一直不回：用来验预算一到就退回字面。 */
   hangHost?: boolean;
+  /** 指定扩词回话给哪几个词；挑段照旧把候选倒过来。 */
+  expandTerms?: string[];
 }
 
 function setup(options: SetupOptions = {}) {
@@ -197,6 +200,26 @@ function setup(options: SetupOptions = {}) {
     if (options.hangHost === true) return new Promise(() => undefined);
     const path = typeof args['path'] === 'string' ? args['path'] : '';
     const body = (args['body'] ?? {}) as Record<string, unknown>;
+    if (options.expandTerms !== undefined) {
+      const user = contentOf(body);
+      if (user.includes('备选段落')) {
+        const picked = user
+          .split('\n')
+          .filter((line) => /^\d+\. /u.test(line))
+          .map((line) => Number(line.slice(0, line.indexOf('.'))))
+          .reverse();
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          body: { choices: [{ message: { content: JSON.stringify(picked) } }] },
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        body: { choices: [{ message: { content: JSON.stringify(options.expandTerms) } }] },
+      });
+    }
     if (options.hostReply !== undefined) return Promise.resolve(options.hostReply(path, body));
     return Promise.resolve({ ok: true, status: 200, body: smartReply(body) });
   };
@@ -501,6 +524,47 @@ describe('知识库主力对话模型', () => {
       });
       expect(result.passages.length).toBeGreaterThan(0);
       expect(h.calls.some((call) => call.url.includes('embeddings'))).toBe(false);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('扩词给的词逐个检索：合成一句查会一条都命不中，逐个查能捞回来', async () => {
+    // 模型给的词里有一个库里根本没有：合成一句查（FTS 默认 AND）整句 0 条，
+    // 逐个查时其余几个词照样能命中（2026-12-12 实测：带目录筛选的问句全靠这一步补）。
+    const h = setup({ chatModel: 'svc/chat-model', expandTerms: ['独有的词丁', '库里没有的字丙'] });
+    try {
+      // 问句本身在库里命不中（长问句按短语查），强命中 0 条，走扩词。
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '念了三遍又找不着的那句话',
+        limit: 3,
+      });
+      expect(result.passages.some((passage) => passage.text.includes('独有的词丁'))).toBe(true);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('没检索到候选段时不让模型排序，说明照实写，不写成模型出错', async () => {
+    // 库里一条都沾不上：模型扩了词也补不回来。这时模型没出错，说明不能写「模型出错」把人引去查模型。
+    const h = setup({
+      chatModel: 'svc/chat-model',
+      expandTerms: ['库里没有的字甲', '库里没有的字乙'],
+    });
+    try {
+      const result = await h.service.mcp({
+        type: 'knowledge',
+        op: 'search',
+        question: '念了三遍又找不着的那句话',
+        limit: 3,
+      });
+      expect(result.passages).toEqual([]);
+      expect(result.note).toBe('扩词后仍没检索到候选段，模型没参与排序');
+      expect(result.modelError).toBeUndefined();
+      // 扩词一次，挑段一次都没发：没候选就不该再把段落列表交给模型。
+      expect(h.hostCalls).toHaveLength(1);
     } finally {
       h.dispose();
     }

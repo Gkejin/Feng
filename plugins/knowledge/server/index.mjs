@@ -1202,6 +1202,33 @@ export default function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 扩词后的词逐个检索再合并：合成一句查会按「这些词都在同一段里」去找，
+   * 只要有一个词库里没有就一条都命不中（2026-12-12 实测：带目录筛选问「测过的东西怎么记账」，
+   * 字面一条没有，模型给的词也因为合成一句查而补不上）。
+   * 预算到了就把已经查到的先交回，不白跑；索引这次搜索开头已经刷过，这几路不再各刷一遍。
+   */
+  async function 逐词检索(词表, limit, filters, 截止毫秒) {
+    const 合并 = [];
+    const 见过 = new Set();
+    let 截断 = false;
+    for (const 词 of 词表) {
+      if (Date.now() > 截止毫秒) {
+        截断 = true;
+        break;
+      }
+      const hits = await indexedPassages(词, limit, filters, true);
+      if (hits === null) continue;
+      for (const item of hits) {
+        const key = `${item.path}:${item.startLine}`;
+        if (见过.has(key)) continue;
+        见过.add(key);
+        合并.push(item);
+      }
+    }
+    return { passages: 合并, 截断 };
+  }
+
   /** 索引命中走和扫图同一套筛选口径：dir/heading/tags 都在插件侧做，和 SQL 兜底互为补充。 */
   function filterKnowledgePassagesFromSearch(passages, filters) {
     const fields = knowledgeFilterFields(filters);
@@ -1398,6 +1425,9 @@ export default function apply(ctx, resources) {
       // 模型调用也走带时限的小函数：就算请求不响应中断，也不会把搜索拖住。
       const controller = new globalThis.AbortController();
       const modelStart = Date.now();
+      // 这两句只给说明用：模型扩没扩出词、是不是因为没候选段才没让模型排序。
+      let 有扩词 = false;
+      let 没候选 = false;
       const budgetTimer = globalThis.setTimeout(() => {
         modelTimedOut = true;
         controller.abort();
@@ -1423,16 +1453,19 @@ export default function apply(ctx, resources) {
         }
         const pool = [...indexed];
         if (Array.isArray(terms) && terms.length > 0) {
+          有扩词 = true;
+          const 扩词开始 = Date.now();
           const extraWait = await withDeadline(
             '字面检索',
-            indexedPassages(terms.join(' '), candidateLimit, filters),
+            逐词检索(terms, candidateLimit, filters, Date.now() + budgetOf(literalWaitMs())),
             budgetOf(literalWaitMs()),
           );
           if (isDeadline(extraWait)) {
             noteTimeout('字面检索', extraWait.waitedMs);
-          } else if (extraWait !== null) {
+          } else {
+            if (extraWait.截断 === true) noteTimeout('字面检索', Date.now() - 扩词开始);
             const seen = new Set(pool.map((item) => `${item.path}:${item.startLine}`));
-            for (const item of extraWait) {
+            for (const item of extraWait.passages) {
               const key = `${item.path}:${item.startLine}`;
               if (!seen.has(key)) {
                 seen.add(key);
@@ -1441,26 +1474,31 @@ export default function apply(ctx, resources) {
             }
           }
         }
-        const rankedWait = await withDeadline(
-          '模型调用',
-          rerankPassages(pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES), question, chatTarget, {
-            fetch: chatFetch(),
-            hostCall: hostModelCall,
-            timeoutMs: chatTimeoutMs(),
-            topN: wanted,
-            signal: controller.signal,
-            onFailure: 记模型失败,
-          }),
-          budgetOf(chatTimeoutMs()),
-        );
-        if (isDeadline(rankedWait)) {
-          modelTimedOut = true;
-          timings.timedOut.push({ step: '模型调用', waitedMs: rankedWait.waitedMs });
-        } else if (rankedWait?.ok === true) {
-          passages = rankedWait.passages;
-          usedChat = true;
-        } else if (typeof rankedWait?.reason === 'string') {
-          记模型失败(rankedWait.reason);
+        // 没有候选段就别让模型排序：没东西可排它不会失败，写成「模型出错」会把人引到错的地方。
+        if (pool.length === 0) {
+          没候选 = true;
+        } else {
+          const rankedWait = await withDeadline(
+            '模型调用',
+            rerankPassages(pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES), question, chatTarget, {
+              fetch: chatFetch(),
+              hostCall: hostModelCall,
+              timeoutMs: chatTimeoutMs(),
+              topN: wanted,
+              signal: controller.signal,
+              onFailure: 记模型失败,
+            }),
+            budgetOf(chatTimeoutMs()),
+          );
+          if (isDeadline(rankedWait)) {
+            modelTimedOut = true;
+            timings.timedOut.push({ step: '模型调用', waitedMs: rankedWait.waitedMs });
+          } else if (rankedWait?.ok === true) {
+            passages = rankedWait.passages;
+            usedChat = true;
+          } else if (typeof rankedWait?.reason === 'string') {
+            记模型失败(rankedWait.reason);
+          }
         }
       } catch (error) {
         // 模型那半绝不往外抛；这里兜底，命中照字面结果来。
@@ -1475,7 +1513,14 @@ export default function apply(ctx, resources) {
       }
       // 界面说明保持原来的短句；具体原因走 modelError 字段写进日志，查错时能看清是哪一步失败。
       if (!usedChat) {
-        modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
+        if (没候选 && modelFailure === '' && !modelTimedOut) {
+          // 模型没出错，只是没东西可排：说明照实写，别让人去查模型。
+          modelNote = 有扩词
+            ? '扩词后仍没检索到候选段，模型没参与排序'
+            : '没检索到候选段，模型没参与排序';
+        } else {
+          modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
+        }
         const emptyNote = emptyReplyNote(modelFailure);
         if (emptyNote !== '') modelNote = emptyNote;
       }
