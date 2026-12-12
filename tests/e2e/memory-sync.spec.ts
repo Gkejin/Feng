@@ -10,12 +10,17 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { openStore } from '../../packages/store/src/db';
 import { launchApp } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
+
+import type * as StoreApi from '@feng/store';
+
+const require = createRequire(import.meta.url);
+const { openStore } = require('@feng/store') as typeof StoreApi;
 
 /**
  * 测试计划合套 B：记忆同步到外部客户端 + 记忆远程 Git 同步。

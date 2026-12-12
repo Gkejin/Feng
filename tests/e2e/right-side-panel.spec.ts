@@ -1,12 +1,16 @@
 // 覆盖：apps/ui/src/components/side-panel plugins/task-board/client plugins/worktrees plugins/acp-driver
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { openStore } from '../../packages/store/src/db';
-import { createTaskCenterStore } from '../../packages/store/src/task-center';
 import { launchApp, prepareShot, setWindowWidth } from './helpers/appWindow';
+
+import type * as StoreApi from '@feng/store';
+
+const require = createRequire(import.meta.url);
+const { openStore, createTaskCenterStore } = require('@feng/store') as typeof StoreApi;
 
 /**
  * 右栏三组（测试计划合套 A）：1440 宽右栏常驻，一次验完「工作环境」「改动文件」「生成文件」。

@@ -148,8 +148,12 @@ export function refreshSessions(): void {
   void command({ op: 'reviewSessions' });
 }
 
+/** 界面上已经点过忽略的建议：后端重扫慢一拍时再送回来也不再显示，直到页面重开。 */
+const ignoredSuggestionIds = new Set<string>();
+
 /** 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 */
 export function dropSuggestion(id: string): void {
+  ignoredSuggestionIds.add(id);
   storeRef?.setState((state) =>
     state.review === null
       ? state
@@ -268,13 +272,22 @@ function receive(event: Dict): void {
   const state = parsed.state;
   const before = storeRef?.getState() ?? EMPTY;
   const magpieOff = state.op === 'magpieCandidates' && state.code === MEMORY_MAGPIE_OFF_CODE;
+  const review =
+    state.review === undefined
+      ? undefined
+      : {
+          ...state.review,
+          suggestions: state.review.suggestions.filter(
+            (suggestion) => !ignoredSuggestionIds.has(suggestion.id),
+          ),
+        };
   patch({
     healthLoading: state.op === 'health' ? false : before.healthLoading,
     reviewLoading: state.op === 'reviewSessions' ? false : before.reviewLoading,
     magpieLoading: state.op === 'magpieCandidates' ? false : before.magpieLoading,
     remoteLoading: state.op === 'remoteSync' ? false : before.remoteLoading,
     ...(state.health === undefined ? {} : { health: state.health }),
-    ...(state.review === undefined ? {} : { review: state.review }),
+    ...(review === undefined ? {} : { review }),
     ...(state.magpie === undefined ? {} : { magpie: state.magpie }),
     ...(state.op === 'magpieCandidates' ? { magpieOff } : {}),
     ...(magpieOff ? { magpie: null } : {}),

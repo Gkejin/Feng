@@ -71,6 +71,59 @@ describe('复查建议忽略', () => {
     expect(store.getState().review?.suggestions.map((item) => item.id)).toEqual(['keep']);
     stop();
   });
+
+  it('后端慢一拍把已忽略的建议又送回来，界面也不再显示', async () => {
+    const store = createLocalStore();
+    const handlers: ((event: Record<string, unknown>) => void)[] = [];
+    const bridge: MemoryBridge = {
+      command: () => Promise.resolve(undefined),
+      subscribe: (handler) => {
+        handlers.push(handler);
+        return () => undefined;
+      },
+      getSettings: () => Promise.resolve({ values: {} }),
+      patchSettings: () => Promise.resolve(undefined),
+    };
+    const stop = startMemory(store, bridge);
+    await settle();
+    const suggestions = [
+      {
+        id: 'keep',
+        text: '先查缓存再查数据库',
+        count: 3,
+        sessions: [],
+        firstSeenAt: 1,
+        lastSeenAt: 2,
+        suggestedLabel: '缓存',
+      },
+      {
+        id: 'drop',
+        text: '先查数据库再查缓存',
+        count: 3,
+        sessions: [],
+        firstSeenAt: 1,
+        lastSeenAt: 2,
+        suggestedLabel: '数据库',
+      },
+    ];
+    store.setState((state) => ({
+      ...state,
+      review: { checkedAt: 1, sessionsScanned: 2, issues: [], suggestions },
+    }));
+    dropSuggestion('drop');
+    handlers[0]?.({
+      type: 'memory/state',
+      pluginId: 'memory',
+      state: {
+        op: 'reviewSessions',
+        blocks: [],
+        changes: [],
+        review: { checkedAt: 2, sessionsScanned: 3, issues: [], suggestions },
+      },
+    });
+    expect(store.getState().review?.suggestions.map((item) => item.id)).toEqual(['keep']);
+    stop();
+  });
 });
 
 describe('远程仓库地址被设置拒收', () => {

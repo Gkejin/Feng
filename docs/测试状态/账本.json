@@ -149,10 +149,10 @@
     },
     "tests/e2e/m11-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "8451414688aebf99",
-      "coreFingerprint": "55c44bf5e88cc333",
-      "at": "2026-12-11T18:36:55.591Z",
-      "commit": "8ae7776bea3f"
+      "ownFingerprint": "ae4d83bc34649016",
+      "coreFingerprint": "067a79b13aa80b94",
+      "at": "2026-12-12T19:46:01.858Z",
+      "commit": "447cf807c478"
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
@@ -786,10 +786,10 @@
     },
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
-      "ownFingerprint": "6cf79ef38d471d9d",
-      "coreFingerprint": "55c44bf5e88cc333",
-      "at": "2026-12-11T18:36:55.591Z",
-      "commit": "8ae7776bea3f"
+      "ownFingerprint": "72b8fdaf9964eeac",
+      "coreFingerprint": "067a79b13aa80b94",
+      "at": "2026-12-12T19:47:26.378Z",
+      "commit": "447cf807c478"
     },
     "tests/e2e/shell-prefs-and-order.spec.ts": {
       "result": "过",

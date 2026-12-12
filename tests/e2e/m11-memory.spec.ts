@@ -1,13 +1,18 @@
 // 覆盖：plugins/health plugins/memory apps/ui/src/components/health plugins/memory/client/ui
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { openStore } from '../../packages/store/src/db';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, reviewShots } from './helpers/appWindow';
 import { makeFengHome } from './helpers/fengHome';
+
+import type * as StoreApi from '@feng/store';
+
+const require = createRequire(import.meta.url);
+const { openStore } = require('@feng/store') as typeof StoreApi;
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
