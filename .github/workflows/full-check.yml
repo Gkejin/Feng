@@ -53,6 +53,8 @@ jobs:
       # 端到端会直接 import @feng/contracts 的运行时导出；构建后再强制全量编一次契约，
       # 不让增量缓存决定产物，导致 diffText / ACP_DRIVER_PLUGIN_ID 找不到。
       - run: pnpm exec tsc -p packages/contracts/tsconfig.json --incremental false
+      # 界面把契约包产物算作自己的源，必须在契约重建之后重打界面，产物才算新。
+      - run: pnpm run build:ui
       - name: 契约导出自检
         run: |
           node -e "import('@feng/contracts').then(m=>{const need=['diffText','ACP_DRIVER_PLUGIN_ID'];const miss=need.filter(k=>!(k in m));if(miss.length){throw new Error('契约根目录缺导出：'+miss.join('、'))}console.log('契约根目录导出齐全')})"
