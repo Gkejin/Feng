@@ -26,6 +26,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:vendor
+      - run: pnpm run build:contracts
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run lint:tokens
