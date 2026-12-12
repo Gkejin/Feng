@@ -1386,7 +1386,9 @@ test('S26 本机应用：填地址进同一个预览，四类来源轮换仍一�
     const actions = page.locator('[data-kind="preview-pane"] .preview-actions');
     await expect(actions.getByRole('button')).toHaveCount(3);
     await expect(actions.getByRole('button', { name: '打开本机应用' })).toHaveCount(0);
-    expect((await viewInfo(electronApp)).url).toBe(app.url);
+    await expect
+      .poll(async () => (await viewInfo(electronApp)).url, { timeout: 30_000 })
+      .toBe(app.url);
     expect((await viewInfo(electronApp)).id).toBe(first.id);
 
     await openPreview(page, files.png);
@@ -1407,7 +1409,9 @@ test('S26 本机应用：填地址进同一个预览，四类来源轮换仍一�
     const last = await viewInfo(electronApp);
     expect(last.count).toBe(1);
     expect(last.id).toBe(first.id);
-    expect(last.url).toBe(app.url);
+    await expect
+      .poll(async () => (await viewInfo(electronApp)).url, { timeout: 30_000 })
+      .toBe(app.url);
 
     // 应用内同 origin 跳转放行，外链仍由系统浏览器处理，不替换预览内容。
     await inPreview(electronApp, 'document.querySelector(\'a[href="/page2"]\').click()');

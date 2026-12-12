@@ -53,13 +53,19 @@ async function portFree(port) {
 
 async function main() {
   for (const step of ['build:contracts', 'build:base']) {
-    const build = spawnSync(`npx pnpm run ${step}`, {
-      cwd: root,
-      stdio: 'ignore',
-      shell: true,
-    });
-    if (build.status !== 0) {
-      throw new Error(`${step} 失败，退出码 ${String(build.status)}`);
+    let build = null;
+    // 同一轮出包里 npx/pnpm 偶发拿不到锁或被杀软扫住，重试一次；两次都非零才算真失败。
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      build = spawnSync(`npx pnpm run ${step}`, {
+        cwd: root,
+        stdio: 'ignore',
+        shell: true,
+      });
+      if (build.status === 0) break;
+      if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    if (build === null || build.status !== 0) {
+      throw new Error(`${step} 失败，退出码 ${String(build?.status)}`);
     }
   }
 

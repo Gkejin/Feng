@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -74,6 +74,9 @@ function setup() {
   // 字面索引建好之后才放进来：这段只能靠按意思找命中。
   const semanticOnly = join(notes, '小路.md');
   writeFileSync(semanticOnly, '# 小路\n\n猫的小路和树荫很安静。\n');
+  // 云端文件时间戳粒度粗，同秒写入会被扫图当成旧文件；把 mtime 往后推，确保这一轮一定重扫。
+  const future = new Date(Date.now() + 5_000);
+  utimesSync(semanticOnly, future, future);
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -447,6 +450,8 @@ describe('再多找仍走按意思找', () => {
     // 字面索引建好之后才放进来：这篇只能靠按意思找到，篇名「红果子」、小标题「西红柿」。
     const 红果子 = join(plugin.notes, '红果子.md');
     writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
+    const 果实未来 = new Date(Date.now() + 5_000);
+    utimesSync(红果子, 果实未来, 果实未来);
     try {
       const first = await searchReady(plugin.service, plugin.notes, 5);
       expect(first?.semantic.state).toBe('ready');

@@ -18,8 +18,7 @@ export function runGitWith(exec) {
     if (typeof exec !== 'object' || exec === null || typeof exec.run !== 'function') return null;
     let result;
     try {
-      // core.quotepath=false：中文文件名不转成八进制转义，退回原因和 files 里都是原样路径。
-      result = await exec.run('git', ['-c', 'core.quotepath=false', '-C', dir, ...args], {
+      result = await exec.run('git', ['-C', dir, ...args], {
         timeoutMs: COMMIT_CHECK_TIMEOUT_MS,
       });
     } catch {
@@ -29,6 +28,35 @@ export function runGitWith(exec) {
     if (typeof result?.code !== 'number') return null;
     return { ok: result.code === 0, out: String(result?.stdout ?? '').trim() };
   };
+}
+
+/**
+ * git 在 core.quotepath 默认开着时，会把非 ASCII 文件名写成 "docs/\350\257\264..."。
+ * 退回原因和 files 要给人看，按 C 风格转义还原成 UTF-8 原路径。
+ */
+export function decodeGitPath(raw) {
+  const text = str(raw);
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text;
+  const inner = text.slice(1, -1);
+  const bytes = [];
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if (char !== '\\') {
+      bytes.push(...Buffer.from(char, 'utf8'));
+      continue;
+    }
+    const next = inner[index + 1] ?? '';
+    const octal = inner.slice(index + 1, index + 4);
+    if (/^[0-7]{3}$/u.test(octal)) {
+      bytes.push(Number.parseInt(octal, 8));
+      index += 3;
+      continue;
+    }
+    const escapes = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, '\\': 92, '"': 34 };
+    bytes.push(escapes[next] ?? next.charCodeAt(0));
+    index += 1;
+  }
+  return Buffer.from(bytes).toString('utf8');
 }
 
 /**
@@ -83,7 +111,7 @@ export async function checkCommits(task, hashes, summary, runGit) {
       .filter((line) => line !== '')
       .map((line) => {
         const [status, ...rest] = line.split('\t');
-        const raw = rest[rest.length - 1] ?? '';
+        const raw = decodeGitPath(rest[rest.length - 1] ?? '');
         const path = prefix !== '' && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
         return { status: str(status).trim(), path };
       })
