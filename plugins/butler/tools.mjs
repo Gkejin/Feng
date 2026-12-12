@@ -135,8 +135,27 @@ async function readLogTool(options) {
         !name.includes('/') &&
         !name.includes('\\'),
     )
-    .sort((left, right) => right.localeCompare(left, 'zh-CN'));
+    .filter((name) => name.toLowerCase().endsWith('.log'));
+  // 「最新」按文件最后改动时刻挑：按名字排会把 gemini-… 这类英文名的旧日志排到「基座-今天.log」前面，
+  // 读出来的是前几天的日志。拿不到时刻（文件能力没给 modifiedAt）才退回按名字排。
+  const ranked = [];
   for (const name of candidates) {
+    let modifiedAt = 0;
+    try {
+      if (typeof fs.scoped.modifiedAt === 'function') {
+        modifiedAt = await fs.scoped.modifiedAt(join(target.dir, name));
+      }
+    } catch {
+      modifiedAt = 0;
+    }
+    ranked.push({ name, modifiedAt });
+  }
+  ranked.sort((left, right) =>
+    left.modifiedAt === right.modifiedAt
+      ? right.name.localeCompare(left.name, 'zh-CN')
+      : right.modifiedAt - left.modifiedAt,
+  );
+  for (const { name } of ranked) {
     let text;
     try {
       text = await fs.scoped.readText(join(target.dir, name));

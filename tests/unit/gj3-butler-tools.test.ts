@@ -160,6 +160,25 @@ describe('GJ3 工具接真实服务', () => {
     runtime.dispose();
   });
 
+  it('BUTLER-001 按改动时刻挑最新：今天的中文名日志压过前几天的英文名日志', async () => {
+    const dataDir = join(process.cwd(), '运行数据', '设置', '插件数据', 'butler');
+    const list = vi.fn(() => ['gemini-2026-12-09.log', '基座-2026-12-12.log']);
+    const readText = vi.fn((path: string) =>
+      String(path).includes('基座') ? '今天的日志\n' : '前几天的旧日志\n',
+    );
+    const modifiedAt = vi.fn((path: string) =>
+      String(path).includes('基座') ? 1_797_066_172_000 : 1_796_800_000_000,
+    );
+    const fs = vi.fn(() => ({ list, readText, modifiedAt }));
+    const runtime = createButlerRuntime({ fs }, { dataDir });
+
+    const result = await tool(runtime, 'BUTLER-001').execute('call-log-newest', {});
+
+    expect(result.isError).not.toBe(true);
+    expect(resultDetails(result)['file']).toBe('基座-2026-12-12.log');
+    runtime.dispose();
+  });
+
   it('BUTLER-001 缺文件能力时返回中文原因', async () => {
     const runtime = createButlerRuntime({}, { dataDir: logDataDir });
     const result = await tool(runtime, 'BUTLER-001').execute('call-log', {});
