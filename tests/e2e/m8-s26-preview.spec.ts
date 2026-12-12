@@ -1135,6 +1135,10 @@ test('S26 浮层压到预览：开通知时原生视图让位，关掉就回来'
 });
 
 test('S26 截图：浮层压在预览上，浅深两色 1280 与 1024', async () => {
+  test.skip(
+    process.env['CI'] === 'true',
+    'GitHub runner 的原生视图边界和窗口管理器和本机不同，浮层截图只在本机拍',
+  );
   test.setTimeout(300_000);
   const { electronApp, page } = await launchApp();
   const files = fixtures();

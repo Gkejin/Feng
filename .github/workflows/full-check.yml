@@ -50,9 +50,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
-      # 端到端会直接 import @feng/contracts 的运行时导出；构建后再显式编一次契约，
-      # 防止增量构建在云端跳过契约包，导致 diffText / ACP_DRIVER_PLUGIN_ID 找不到。
-      - run: pnpm run build:contracts
+      # 端到端会直接 import @feng/contracts 的运行时导出；构建后再强制全量编一次契约，
+      # 不让增量缓存决定产物，导致 diffText / ACP_DRIVER_PLUGIN_ID 找不到。
+      - run: pnpm exec tsc -p packages/contracts/tsconfig.json --incremental false
+      - name: 契约导出自检
+        run: |
+          node -e "import('@feng/contracts').then(m=>{const need=['diffText','ACP_DRIVER_PLUGIN_ID'];const miss=need.filter(k=>!(k in m));if(miss.length){throw new Error('契约根目录缺导出：'+miss.join('、'))}console.log('契约根目录导出齐全')})"
+          Push-Location plugins/acp-driver
+          node -e "import('@feng/contracts').then(m=>{const need=['diffText','ACP_DRIVER_PLUGIN_ID'];const miss=need.filter(k=>!(k in m));if(miss.length){throw new Error('插件目录解析到缺导出的契约：'+import.meta.resolve('@feng/contracts'))}console.log('插件目录导出齐全：'+import.meta.resolve('@feng/contracts'))})"
+          Pop-Location
       - run: pnpm exec playwright test --config config/playwright.config.ts --shard=${{ matrix.shard }}/4
       - if: failure()
         uses: actions/upload-artifact@v4
