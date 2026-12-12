@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:43`）
-- `knowledge/log-error`（`server/index.mjs:1703`）
+- `knowledge/log-error`（`server/index.mjs:1976`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:1901`）
+- `knowledge/command`（`server/index.mjs:2183`）
 
 ## 文件
 
@@ -178,7 +178,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 253 |  |
+| `default(ctx, resources)` | 函数 | 292 |  |
 
 ### `server/knowledge-chat.mjs`
 

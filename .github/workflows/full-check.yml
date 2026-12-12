@@ -50,6 +50,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      # 端到端会直接 import @feng/contracts 的运行时导出；构建后再显式编一次契约，
+      # 防止增量构建在云端跳过契约包，导致 diffText / ACP_DRIVER_PLUGIN_ID 找不到。
+      - run: pnpm run build:contracts
       - run: pnpm exec playwright test --config config/playwright.config.ts --shard=${{ matrix.shard }}/4
       - if: failure()
         uses: actions/upload-artifact@v4

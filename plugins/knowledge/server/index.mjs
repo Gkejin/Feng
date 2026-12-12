@@ -5,9 +5,18 @@
  * 带密钥的模型服务插件拿不到明文，请求一律请外壳代发（host:modelServicesCall）。
  * 卸载时释放扫描缓存、索引定时器与在途请求。
  */
-import { Buffer } from 'node:buffer';
-import { join, dirname, relative, resolve, isAbsolute, basename, extname, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { Buffer } from "node:buffer";
+import {
+  join,
+  dirname,
+  relative,
+  resolve,
+  isAbsolute,
+  basename,
+  extname,
+  sep,
+} from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   askHost,
   FENG_MODEL_SETTING_KEY,
@@ -18,8 +27,8 @@ import {
   normalizeBaseUrl,
   parseModelServices,
   resolveModelChoice,
-} from '@feng/contracts';
-import { redact } from '@feng/redact';
+} from "@feng/contracts";
+import { redact } from "@feng/redact";
 import {
   scanKnowledgeGraph,
   refreshKnowledgeGraph,
@@ -32,10 +41,17 @@ import {
   searchPassages,
   searchImages,
   createKnowledgeFileValidator,
-} from './knowledge-search.mjs';
-import { passageKey, createKnowledgeIndexer, mergeByRank } from './knowledge-embeddings.mjs';
-import { handleKnowledgeMcp } from './knowledge-mcp.mjs';
-import { KNOWLEDGE_COMMAND_EVENT, handleKnowledgeCommand } from './commands.mjs';
+} from "./knowledge-search.mjs";
+import {
+  passageKey,
+  createKnowledgeIndexer,
+  mergeByRank,
+} from "./knowledge-embeddings.mjs";
+import { handleKnowledgeMcp } from "./knowledge-mcp.mjs";
+import {
+  KNOWLEDGE_COMMAND_EVENT,
+  handleKnowledgeCommand,
+} from "./commands.mjs";
 import {
   LITERAL_HIT_THRESHOLD,
   MODE_CHAT,
@@ -46,7 +62,7 @@ import {
   expandQuery,
   rerankPassages,
   resolveChatTarget,
-} from './knowledge-chat.mjs';
+} from "./knowledge-chat.mjs";
 
 /** 扫描图留 30 秒：笔记改了，最多半分钟后资料库和各家 AI 就查得到新的。 */
 const KNOWLEDGE_GRAPH_TTL_MS = 30_000;
@@ -68,7 +84,7 @@ const SEMANTIC_CANDIDATES = 50;
 /** 搜索日志单文件上限：超过就轮转成 调用.1.jsonl，只留一份旧的。 */
 const KNOWLEDGE_LOG_MAX_BYTES = 5 * 1024 * 1024;
 /** 日志写失败时发一条提醒，经事件送给界面；不拖累搜索结果。 */
-const KNOWLEDGE_LOG_ERROR_EVENT = 'knowledge/log-error';
+const KNOWLEDGE_LOG_ERROR_EVENT = "knowledge/log-error";
 /** 知识库主力对话模型一次请求最多等这么久；超时就退回字面结果。 */
 const KNOWLEDGE_CHAT_TIMEOUT_MS = 30_000;
 /** 搜索等在途建库的上限：等不到照读老库，在途那次继续在后台跑，不拖住搜索。 */
@@ -87,13 +103,14 @@ const KNOWLEDGE_SEARCH_BUDGET_MS = 60_000;
 const KNOWLEDGE_RERANK_CANDIDATES = 12;
 /** apps/知识库 的仓库根：优先读 FENG_REPO_ROOT，未设时回落到源码位置（仅开发期找默认范围配置用）。 */
 const KNOWLEDGE_BASE_ROOT =
-  process.env['FENG_REPO_ROOT'] ?? fileURLToPath(new URL('../../../', import.meta.url));
+  process.env["FENG_REPO_ROOT"] ??
+  fileURLToPath(new URL("../../../", import.meta.url));
 /** 风的源码仓库位置：有值且目录在时，docs/代码结构、docs/机制、docs/测试状态 按它收进索引。 */
-const KNOWLEDGE_REPO_ROOT_SETTING_KEY = 'knowledge.repoRoot';
+const KNOWLEDGE_REPO_ROOT_SETTING_KEY = "knowledge.repoRoot";
 /** 任务中心服务名：和派活读的是同一个全名，借基座 reflect 取，清单里声明为可选。 */
-const CENTER_SERVICE = 'task-board:center';
+const CENTER_SERVICE = "task-board:center";
 /** 文档目录的名字：判「这个仓库是不是风的仓库」就认这三份里的第一份。 */
-const CODE_DOCS_SUBDIR = join('docs', '代码结构');
+const CODE_DOCS_SUBDIR = join("docs", "代码结构");
 /**
  * 索引库放在数据文件夹的「缓存/知识库」，和命令行按 FENG_DATA_DIR 算同一处。
  * 打包后没设 FENG_DATA_DIR 时按插件数据目录往上三层（设置/插件数据/knowledge）倒推数据文件夹；
@@ -101,17 +118,32 @@ const CODE_DOCS_SUBDIR = join('docs', '代码结构');
  */
 function knowledgeIndexFileOf(resources) {
   const fromEnv =
-    typeof process.env['FENG_DATA_DIR'] === 'string' ? process.env['FENG_DATA_DIR'].trim() : '';
-  if (fromEnv !== '') return join(resolve(fromEnv), '缓存', '知识库', 'knowledge.sqlite');
-  const pluginDataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
-  if (pluginDataDir !== '') {
-    return join(resolve(pluginDataDir, '..', '..', '..'), '缓存', '知识库', 'knowledge.sqlite');
+    typeof process.env["FENG_DATA_DIR"] === "string"
+      ? process.env["FENG_DATA_DIR"].trim()
+      : "";
+  if (fromEnv !== "")
+    return join(resolve(fromEnv), "缓存", "知识库", "knowledge.sqlite");
+  const pluginDataDir =
+    typeof resources?.dataDir === "string" ? resources.dataDir.trim() : "";
+  if (pluginDataDir !== "") {
+    return join(
+      resolve(pluginDataDir, "..", "..", ".."),
+      "缓存",
+      "知识库",
+      "knowledge.sqlite",
+    );
   }
-  return join(KNOWLEDGE_BASE_ROOT, '运行数据', '缓存', '知识库', 'knowledge.sqlite');
+  return join(
+    KNOWLEDGE_BASE_ROOT,
+    "运行数据",
+    "缓存",
+    "知识库",
+    "knowledge.sqlite",
+  );
 }
 
 function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
@@ -149,12 +181,12 @@ function isDeadline(value) {
  * 回超时标记而不是空串，外层才分得清「超时」和「候选目录都不存在」，超时一律交后台补推。
  */
 function 推断超时标记(时限) {
-  return { timedOut: true, step: '仓库位置推断', waitedMs: 时限 };
+  return { timedOut: true, step: "仓库位置推断", waitedMs: 时限 };
 }
 
 function textOf(values, key) {
   const value = values?.[key];
-  return typeof value === 'string' ? value : '';
+  return typeof value === "string" ? value : "";
 }
 
 /**
@@ -165,13 +197,13 @@ function textOf(values, key) {
  */
 function hostImageAnalyzer(ctx, resources) {
   const hostAsk =
-    isRecord(resources) && typeof resources.askHost === 'function'
+    isRecord(resources) && typeof resources.askHost === "function"
       ? resources.askHost
       : (op, args) => askHost(ctx, op, args);
   return async (bytes) => {
     try {
-      const base64 = Buffer.from(bytes).toString('base64');
-      const result = await hostAsk('analyzeImage', { data: base64 });
+      const base64 = Buffer.from(bytes).toString("base64");
+      const result = await hostAsk("analyzeImage", { data: base64 });
       return isRecord(result) ? result : null;
     } catch {
       return null;
@@ -186,13 +218,17 @@ function hostImageAnalyzer(ctx, resources) {
  */
 function hostModelCaller(ctx, resources) {
   const hostAsk =
-    isRecord(resources) && typeof resources.askHost === 'function'
+    isRecord(resources) && typeof resources.askHost === "function"
       ? resources.askHost
       : (op, args) => askHost(ctx, op, args);
   return async (serviceId, path, body) => {
     try {
-      const result = await hostAsk('modelServicesCall', { serviceId, path, body });
-      return isRecord(result) ? result : { ok: false, reason: '外壳没回话' };
+      const result = await hostAsk("modelServicesCall", {
+        serviceId,
+        path,
+        body,
+      });
+      return isRecord(result) ? result : { ok: false, reason: "外壳没回话" };
     } catch (error) {
       return {
         ok: false,
@@ -234,8 +270,9 @@ function adaptFs(scopedFs) {
     },
     async readFile(path) {
       // 老作用域只给 readText：补上字节回退，免得扫描图读不到笔记。
-      if (typeof scopedFs.readBytes === 'function') return scopedFs.readBytes(path);
-      return Buffer.from(await scopedFs.readText(path), 'utf8');
+      if (typeof scopedFs.readBytes === "function")
+        return scopedFs.readBytes(path);
+      return Buffer.from(await scopedFs.readText(path), "utf8");
     },
     realpath: (path) => scopedFs.realpath(path),
     async stat(path) {
@@ -244,7 +281,9 @@ function adaptFs(scopedFs) {
       return { size, mtimeMs };
     },
     writeFile: (path, data) =>
-      typeof data === 'string' ? scopedFs.writeText(path, data) : scopedFs.writeBytes(path, data),
+      typeof data === "string"
+        ? scopedFs.writeText(path, data)
+        : scopedFs.writeBytes(path, data),
     mkdir: (path) => scopedFs.mkdir(path),
     rename: (from, to) => scopedFs.rename(from, to),
   };
@@ -255,22 +294,24 @@ export default function apply(ctx, resources) {
 
   /** 开一个作用域文件能力；ctx.fs 缺失时当场说清，不偷偷读本机文件。 */
   function openFs(scope) {
-    if (typeof ctx?.fs !== 'function') {
-      throw new Error('ctx.fs 不可用，资料库读不了文件');
+    if (typeof ctx?.fs !== "function") {
+      throw new Error("ctx.fs 不可用，资料库读不了文件");
     }
     return ctx.fs(scope);
   }
 
   /** 从 ctx 取设置服务；单元测试可经 resources.settingsService 注入假服务。 */
   function resolveSettingsService() {
-    const fromCtx = ctx?.['settings:service'];
+    const fromCtx = ctx?.["settings:service"];
     const injected = resources?.settingsService;
     return isRecord(injected) ? injected : isRecord(fromCtx) ? fromCtx : null;
   }
 
   /** 从 ctx 取模型服务；按意思找要先接上它，缺了就只按词找。 */
   function resolveModelService() {
-    return isRecord(ctx?.['model-services:service']) ? ctx['model-services:service'] : null;
+    return isRecord(ctx?.["model-services:service"])
+      ? ctx["model-services:service"]
+      : null;
   }
 
   const modelService = resolveModelService();
@@ -281,23 +322,28 @@ export default function apply(ctx, resources) {
   function semanticChoice(values) {
     if (knowledgeIndexer === null || modelService === null) return null;
     const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
-    const chosen = resolveModelChoice(services, values[KNOWLEDGE_EMBEDDING_SETTING_KEY]);
-    return chosen?.service.type === 'openai-compatible' ? chosen : null;
+    const chosen = resolveModelChoice(
+      services,
+      values[KNOWLEDGE_EMBEDDING_SETTING_KEY],
+    );
+    return chosen?.service.type === "openai-compatible" ? chosen : null;
   }
 
   async function getSettings() {
     const service = resolveSettingsService();
-    if (!isRecord(service) || typeof service.all !== 'function') {
-      throw new Error('设置服务不可用');
+    if (!isRecord(service) || typeof service.all !== "function") {
+      throw new Error("设置服务不可用");
     }
     const view = await service.all();
-    return { values: isRecord(view) && isRecord(view.values) ? view.values : {} };
+    return {
+      values: isRecord(view) && isRecord(view.values) ? view.values : {},
+    };
   }
 
   /** 注入或默认的 fetch：单测用它挡掉真实网络。 */
   function chatFetch() {
     const injected = resources?.chatFetch;
-    return typeof injected === 'function' ? injected : globalThis.fetch;
+    return typeof injected === "function" ? injected : globalThis.fetch;
   }
 
   /**
@@ -306,15 +352,17 @@ export default function apply(ctx, resources) {
    */
   function emptyReplyNote(reason) {
     if (/回话里没有文字/u.test(reason)) {
-      return '上游模型只回了思考或空内容，按字面结果';
+      return "上游模型只回了思考或空内容，按字面结果";
     }
-    return '';
+    return "";
   }
 
   /** 注入或默认的模型请求超时。 */
   function chatTimeoutMs() {
     const injected = resources?.chatTimeoutMs;
-    return typeof injected === 'number' && Number.isFinite(injected) && injected > 0
+    return typeof injected === "number" &&
+      Number.isFinite(injected) &&
+      injected > 0
       ? injected
       : KNOWLEDGE_CHAT_TIMEOUT_MS;
   }
@@ -322,7 +370,9 @@ export default function apply(ctx, resources) {
   /** 注入或默认的等在途建库上限；0 表示不等，直接照读老库。 */
   function indexWaitMs() {
     const injected = resources?.indexWaitMs;
-    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+    return typeof injected === "number" &&
+      Number.isFinite(injected) &&
+      injected >= 0
       ? injected
       : KNOWLEDGE_INDEX_WAIT_MS;
   }
@@ -330,7 +380,9 @@ export default function apply(ctx, resources) {
   /** 注入或默认的字面检索等待上限；0 表示跳过这一步。 */
   function literalWaitMs() {
     const injected = resources?.literalWaitMs;
-    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+    return typeof injected === "number" &&
+      Number.isFinite(injected) &&
+      injected >= 0
       ? injected
       : KNOWLEDGE_LITERAL_WAIT_MS;
   }
@@ -338,7 +390,9 @@ export default function apply(ctx, resources) {
   /** 注入或默认的取对话模型等待上限；0 表示跳过这一步。 */
   function chatTargetWaitMs() {
     const injected = resources?.chatTargetWaitMs;
-    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+    return typeof injected === "number" &&
+      Number.isFinite(injected) &&
+      injected >= 0
       ? injected
       : KNOWLEDGE_CHAT_TARGET_WAIT_MS;
   }
@@ -346,7 +400,9 @@ export default function apply(ctx, resources) {
   /** 注入或默认的整次搜索封顶时长。 */
   function searchBudgetMs() {
     const injected = resources?.searchBudgetMs;
-    return typeof injected === 'number' && Number.isFinite(injected) && injected >= 0
+    return typeof injected === "number" &&
+      Number.isFinite(injected) &&
+      injected >= 0
       ? injected
       : KNOWLEDGE_SEARCH_BUDGET_MS;
   }
@@ -361,20 +417,26 @@ export default function apply(ctx, resources) {
     if (chosen !== null) {
       const type = chosen.service.type;
       const target = {
-        api: type === 'anthropic' ? 'anthropic-messages' : 'openai-completions',
+        api: type === "anthropic" ? "anthropic-messages" : "openai-completions",
         baseUrl: normalizeBaseUrl(type, chosen.service.baseUrl),
         model: chosen.model,
-        apiKey: '',
+        apiKey: "",
         secretRef: chosen.service.secretRef,
       };
       // 带密钥的服务插件拿不到明文：只记服务编号，请求请外壳代发。
       if (target.secretRef > 0) target.serviceId = chosen.service.id;
       return target;
     }
-    const dataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
-    if (dataDir === '') return null;
+    const dataDir =
+      typeof resources?.dataDir === "string" ? resources.dataDir.trim() : "";
+    if (dataDir === "") return null;
     try {
-      const file = join(resolve(dataDir, '..', '..', '..'), '设置', '风', '设置.json');
+      const file = join(
+        resolve(dataDir, "..", "..", ".."),
+        "设置",
+        "风",
+        "设置.json",
+      );
       const raw = await openFs({ readonlyAllow: [file] }).readText(file);
       return JSON.parse(raw);
     } catch {
@@ -389,9 +451,10 @@ export default function apply(ctx, resources) {
    */
   async function chatTargetOf(values) {
     const raw = textOf(values, KNOWLEDGE_CHAT_SETTING_KEY);
-    if (raw === '') return null;
+    if (raw === "") return null;
     const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
-    const fengConfig = raw === KNOWLEDGE_CHAT_REUSE_FENG ? await fengChatConfig(values) : null;
+    const fengConfig =
+      raw === KNOWLEDGE_CHAT_REUSE_FENG ? await fengChatConfig(values) : null;
     const target = resolveChatTarget(raw, { services, fengConfig });
     if (target === null) return null;
     // 带密钥的服务只记服务编号（resolveChatTarget 已填好），请求请外壳代发。
@@ -400,10 +463,10 @@ export default function apply(ctx, resources) {
 
   // 向量文件落在插件数据目录：经 ctx.fs() 默认可写作用域，不直接碰 fs。
   const vectorDir =
-    typeof resources?.dataDir === 'string' && resources.dataDir !== ''
-      ? join(resources.dataDir, '知识索引')
-      : '';
-  const vectorFs = vectorDir === '' ? null : adaptFs(openFs());
+    typeof resources?.dataDir === "string" && resources.dataDir !== ""
+      ? join(resources.dataDir, "知识索引")
+      : "";
+  const vectorFs = vectorDir === "" ? null : adaptFs(openFs());
   const knowledgeIndexer =
     vectorFs === null
       ? null
@@ -445,8 +508,8 @@ export default function apply(ctx, resources) {
    * 别的平台不压：Linux 上两个只差大小写的文件夹就是两份目录，压平了会把它们当成同一份。
    */
   function realpathKey(path) {
-    let key = resolve(String(path ?? '')).replace(/[\\/]+$/u, '');
-    if (process.platform === 'win32') key = key.toLowerCase();
+    let key = resolve(String(path ?? "")).replace(/[\\/]+$/u, "");
+    if (process.platform === "win32") key = key.toLowerCase();
     return key;
   }
 
@@ -470,7 +533,8 @@ export default function apply(ctx, resources) {
     // 先按归一写法直接比（去尾斜杠、Windows 压小写）：同一种目录的大小写、末尾斜杠差异
     // 在这里就认出来，不必依赖宿主的 realpath——宿主 realpath 只放行登记过的写法，
     // 「再多找」换一种写法问同一个文件夹时会越界返回 null，按意思找就整条路退化成只按字面。
-    if (realpathKey(graphCache.directory) === realpathKey(normalized)) return true;
+    if (realpathKey(graphCache.directory) === realpathKey(normalized))
+      return true;
     if (graphCacheRealPending !== null) await graphCacheRealPending;
     if (graphCacheReal === null) return false;
     // 短名和长名 resolve 之后仍不一样（8.3 短名）：拿真实目录再比一次。
@@ -481,10 +545,10 @@ export default function apply(ctx, resources) {
   /** 一份目录的真实路径：宿主 realpath 不放行（越界、不存在）时回 null，不往外抛。 */
   async function realpathOf(directory, normalized) {
     try {
-      const actual = await adaptFs(openFs({ readonlyAllow: [directory, normalized] })).realpath(
-        normalized,
-      );
-      return typeof actual === 'string' && actual !== '' ? actual : null;
+      const actual = await adaptFs(
+        openFs({ readonlyAllow: [directory, normalized] }),
+      ).realpath(normalized);
+      return typeof actual === "string" && actual !== "" ? actual : null;
     } catch {
       return null;
     }
@@ -497,11 +561,18 @@ export default function apply(ctx, resources) {
   async function getKnowledgeGraph(directory, wait = false) {
     const normalized = resolve(directory);
     const matched = await graphCacheMatches(directory, normalized);
-    const fresh = !disposed && matched && Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS;
+    const fresh =
+      !disposed &&
+      matched &&
+      Date.now() - graphCache.at < KNOWLEDGE_GRAPH_TTL_MS;
     if (fresh) return graphCache.graph;
     const previous = matched ? graphCache.graph : null;
     if (!disposed && previous !== null && graphRefreshInFlight === null) {
-      const running = refreshKnowledgeGraph(directory, previous, knowledgeFsFor(directory))
+      const running = refreshKnowledgeGraph(
+        directory,
+        previous,
+        knowledgeFsFor(directory),
+      )
         .then((graph) => {
           if (!disposed) rememberGraphCache(directory, normalized, graph);
           return graph;
@@ -511,13 +582,21 @@ export default function apply(ctx, resources) {
           graphRefreshInFlight = null;
         });
       graphRefreshInFlight = running;
-    } else if (!disposed && previous === null && graphRefreshInFlight === null) {
+    } else if (
+      !disposed &&
+      previous === null &&
+      graphRefreshInFlight === null
+    ) {
       const running = scanKnowledgeGraph(directory, knowledgeFsFor(directory))
         .then((graph) => {
           if (!disposed) rememberGraphCache(directory, normalized, graph);
           return graph;
         })
-        .catch(() => ({ nodes: [], links: [], skipped: { count: 0, reasons: [] } }))
+        .catch(() => ({
+          nodes: [],
+          links: [],
+          skipped: { count: 0, reasons: [] },
+        }))
         .finally(() => {
           graphRefreshInFlight = null;
         });
@@ -528,7 +607,9 @@ export default function apply(ctx, resources) {
       return graph;
     }
     // 搜索不等待：有旧图先用旧图，没有就返回空图，后台扫完下次自然有。
-    return previous ?? { nodes: [], links: [], skipped: { count: 0, reasons: [] } };
+    return (
+      previous ?? { nodes: [], links: [], skipped: { count: 0, reasons: [] } }
+    );
   }
 
   /**
@@ -564,22 +645,24 @@ export default function apply(ctx, resources) {
    * 索引正在建是 indexing，否则 ready。字段跟真搜的 semantic 一路。
    */
   function passagesStatus(values) {
-    if (semanticChoice(values) === null) return { state: 'off' };
-    return activeIndexing !== null ? { ...activeIndexing } : { state: 'ready', total: 0 };
+    if (semanticChoice(values) === null) return { state: "off" };
+    return activeIndexing !== null
+      ? { ...activeIndexing }
+      : { state: "ready", total: 0 };
   }
 
   /** 用户在模型服务里选的嵌入模型：只认 OpenAI 兼容服务；没选、选的不能用都当只按词找。 */
   async function semanticPassages(question, graph, values) {
     const chosen = semanticChoice(values);
     if (chosen === null) {
-      return { passages: [], status: { state: 'off' } };
+      return { passages: [], status: { state: "off" } };
     }
     // 免密服务（密钥编号 0）直接空密钥发；要密钥的插件拿不到明文，只记服务编号请外壳代发。
     const target = {
       baseUrl: chosen.service.baseUrl,
       model: chosen.model,
-      apiKey: '',
-      serviceId: chosen.service.secretRef > 0 ? chosen.service.id : '',
+      apiKey: "",
+      serviceId: chosen.service.secretRef > 0 ? chosen.service.id : "",
     };
     let keyed = passageKeysCache.get(graph);
     if (keyed === undefined) {
@@ -593,8 +676,12 @@ export default function apply(ctx, resources) {
       passageKeysCache.set(graph, keyed);
     }
     const status = await knowledgeIndexer.ensure(keyed.items, target);
-    if (status.state === 'indexing') {
-      activeIndexing = { state: 'indexing', done: status.done, total: status.total };
+    if (status.state === "indexing") {
+      activeIndexing = {
+        state: "indexing",
+        done: status.done,
+        total: status.total,
+      };
       const token = ++indexingToken;
       void knowledgeIndexer
         .idle()
@@ -609,8 +696,16 @@ export default function apply(ctx, resources) {
     // 按意思找这条路多留候选：字面命中一多，两路都中的段会把按意思找的前 20 全占满，
     // 只靠按意思找到的段（如只写「西红柿」的那篇）排在 20 名开外，留位也拿不到它。
     // 按词那路照旧 20：那是索引本身的上限，这里放宽的只是向量召回。
-    const found = await knowledgeIndexer.search(question, target, SEMANTIC_CANDIDATES);
-    if (!found.ok) return { passages: [], status: { state: 'failed', reason: found.reason } };
+    const found = await knowledgeIndexer.search(
+      question,
+      target,
+      SEMANTIC_CANDIDATES,
+    );
+    if (!found.ok)
+      return {
+        passages: [],
+        status: { state: "failed", reason: found.reason },
+      };
     // 向量索引的 key 只存正文；同一段在扫图里带路径行号、在字面索引里带另一套路径写法。
     // 按正文找回扫图里那一段的完整出处，交回的段落才能和字面那路对上、界面显示得到出处。
     const byText = new Map();
@@ -628,13 +723,14 @@ export default function apply(ctx, resources) {
 
   /** 索引库可由单测换掉，默认跟 apps/知识库 的命令行同一份。 */
   const knowledgeIndexFile =
-    typeof resources?.knowledgeIndexFile === 'string' && resources.knowledgeIndexFile !== ''
+    typeof resources?.knowledgeIndexFile === "string" &&
+    resources.knowledgeIndexFile !== ""
       ? resources.knowledgeIndexFile
       : knowledgeIndexFileOf(resources);
 
   /** 建字面索引的最短间隔；单测可经 resources.indexRefreshIntervalMs 注入。 */
   const indexRefreshIntervalMs =
-    typeof resources?.indexRefreshIntervalMs === 'number' &&
+    typeof resources?.indexRefreshIntervalMs === "number" &&
     Number.isFinite(resources.indexRefreshIntervalMs) &&
     resources.indexRefreshIntervalMs >= 0
       ? resources.indexRefreshIntervalMs
@@ -656,11 +752,12 @@ export default function apply(ctx, resources) {
   async function storedRangeConfig(默认) {
     let opened;
     try {
-      const sqlite = await import('../../../apps/知识库/src/sqlite.ts');
+      const sqlite = await import("../../../apps/知识库/src/sqlite.ts");
       opened = sqlite.打开索引数据库(knowledgeIndexFile);
-      const 标记 = sqlite.读取索引状态(opened.db, '范围配置');
-      const 配置 = typeof 标记 === 'string' && 标记 !== '' ? JSON.parse(标记) : null;
-      if (isRecord(配置) && Array.isArray(配置['索引范围'])) return 配置;
+      const 标记 = sqlite.读取索引状态(opened.db, "范围配置");
+      const 配置 =
+        typeof 标记 === "string" && 标记 !== "" ? JSON.parse(标记) : null;
+      if (isRecord(配置) && Array.isArray(配置["索引范围"])) return 配置;
     } catch {
       // 库还没建或读不了：按默认范围来。
     } finally {
@@ -675,29 +772,34 @@ export default function apply(ctx, resources) {
    */
   async function buildKnowledgeIndex() {
     const [{ 创建默认范围配置 }, { 建立索引 }] = await Promise.all([
-      import('../../../apps/知识库/src/范围默认值.ts'),
-      import('../../../apps/知识库/src/索引.ts'),
+      import("../../../apps/知识库/src/范围默认值.ts"),
+      import("../../../apps/知识库/src/索引.ts"),
     ]);
     const 文档根目录 = await repoRootOf(await valuesOrEmpty());
     const 默认 = 创建默认范围配置(KNOWLEDGE_BASE_ROOT, 文档根目录);
     const 配置 = await storedRangeConfig(默认);
     // 打包后默认范围按 app.asar 里的程序根目录拼，拼出来的目录不存在；早先已写进库里的这类范围一并去掉。
     const 索引范围 = 配置.索引范围
-      .filter((项) => !insideAppArchive(String(项.根目录 ?? '')))
+      .filter((项) => !insideAppArchive(String(项.根目录 ?? "")))
       .map((项) => ({ ...项 }));
     const { roots } = await knowledgeScope();
     // 默认范围里的文档目录（代码结构、机制、测试状态）按它们自己的名字收进索引，不笼统记成
     // 「资料文件夹」：库里写着的范围是旧的那份时不带新加的文档目录，这里补进来时也要认得出是哪份。
     const 默认名称 = new Map(
       默认.索引范围
-        .filter((项) => typeof 项.根目录 === 'string' && 项.根目录 !== '')
+        .filter((项) => typeof 项.根目录 === "string" && 项.根目录 !== "")
         .map((项) => [resolve(项.根目录), 项.名称]),
     );
     for (const 根目录 of roots) {
       if (insideAppArchive(根目录)) continue;
       const 绝对 = resolve(根目录);
-      if (索引范围.some((项) => within(resolve(String(项.根目录 ?? '')), 绝对))) continue;
-      索引范围.push({ 名称: 默认名称.get(绝对) ?? '资料文件夹', 根目录: 绝对, 遍历: '递归' });
+      if (索引范围.some((项) => within(resolve(String(项.根目录 ?? "")), 绝对)))
+        continue;
+      索引范围.push({
+        名称: 默认名称.get(绝对) ?? "资料文件夹",
+        根目录: 绝对,
+        遍历: "递归",
+      });
     }
     建立索引({
       数据库路径: knowledgeIndexFile,
@@ -732,7 +834,7 @@ export default function apply(ctx, resources) {
     indexRefreshStartedAt = Date.now();
     const 本次 = Promise.resolve()
       .then(() =>
-        typeof resources?.buildKnowledgeIndex === 'function'
+        typeof resources?.buildKnowledgeIndex === "function"
           ? resources.buildKnowledgeIndex({ 数据库路径: knowledgeIndexFile })
           : buildKnowledgeIndex(),
       )
@@ -762,13 +864,13 @@ export default function apply(ctx, resources) {
    */
   async function repoRootOf(values) {
     const configured = textOf(values, KNOWLEDGE_REPO_ROOT_SETTING_KEY).trim();
-    if (configured !== '' && (await hasCodeDocs(configured))) return configured;
+    if (configured !== "" && (await hasCodeDocs(configured))) return configured;
     // 单测可经 resources.repoRoot 直接指定，不走设置也不问任务中心。
-    if (typeof resources?.repoRoot === 'string' && resources.repoRoot !== '') {
+    if (typeof resources?.repoRoot === "string" && resources.repoRoot !== "") {
       return resources.repoRoot;
     }
     const inferred = await inferRepoRoot();
-    if (inferred === '') return configured;
+    if (inferred === "") return configured;
     if (configured !== inferred) await rememberRepoRoot(inferred);
     return inferred;
   }
@@ -780,8 +882,11 @@ export default function apply(ctx, resources) {
   async function hasCodeDocs(directory) {
     const target = join(directory, CODE_DOCS_SUBDIR);
     try {
-      const fs = typeof ctx?.fs === 'function' ? ctx.fs({ readonlyAllow: [target] }) : null;
-      if (fs === null || typeof fs.list !== 'function') return false;
+      const fs =
+        typeof ctx?.fs === "function"
+          ? ctx.fs({ readonlyAllow: [target] })
+          : null;
+      if (fs === null || typeof fs.list !== "function") return false;
       await fs.list(target);
       return true;
     } catch {
@@ -792,7 +897,7 @@ export default function apply(ctx, resources) {
   // 推断成功才记死：任务中心往往比资料库晚装载，开机那次搜索推不出来不能永久放弃，
   // 过一阵子下次搜索照旧再推；补出来一次就一直用，不再反复扫任务中心。
   let repoRootInferSettled = false;
-  let repoRootInferred = '';
+  let repoRootInferred = "";
   // 一轮搜索里推不出来就别重复探目录（一次搜索会多处调 repoRootOf）；下一轮 findPassages 重置后再推。
   let repoRootInferFailedThisSearch = false;
   // 超时那轮后台接着推完照样记下；同时只跑一份推断。
@@ -807,25 +912,25 @@ export default function apply(ctx, resources) {
    */
   let 仓库推断日志队列 = Promise.resolve();
   const 仓库推断日志目录 =
-    typeof resources?.dataDir === 'string' && resources.dataDir !== ''
-      ? join(resolve(resources.dataDir, '..', '..', '..'), '知识日志')
-      : '';
-  const 仓库推断日志文件 = join(仓库推断日志目录, '仓库推断.jsonl');
+    typeof resources?.dataDir === "string" && resources.dataDir !== ""
+      ? join(resolve(resources.dataDir, "..", "..", ".."), "知识日志")
+      : "";
+  const 仓库推断日志文件 = join(仓库推断日志目录, "仓库推断.jsonl");
   function 记仓库推断(步骤, 成功, 细节) {
     try {
-      if (仓库推断日志目录 === '') return;
+      if (仓库推断日志目录 === "") return;
       const line = JSON.stringify({
         at: new Date().toISOString(),
         步骤,
         成功: 成功 === true,
-        细节: typeof 细节 === 'string' ? 细节.slice(0, 500) : '',
+        细节: typeof 细节 === "string" ? 细节.slice(0, 500) : "",
       });
       const fs = ctx.fs({ allow: [仓库推断日志目录] });
       // appendText 只往末尾写一行：原来 readText + writeText 整份追加，慢且几行并发会互相覆盖。
       // 串行排队保证同一轮的多行按步骤顺序落盘；排队写在后台，搜索不等它。
       const 本次 = 仓库推断日志队列.then(async () => {
         await fs.mkdir(仓库推断日志目录);
-        await fs.appendText(仓库推断日志文件, line + '\n');
+        await fs.appendText(仓库推断日志文件, line + "\n");
       });
       // 排队写失败也要让后面的行接着写，不让一次失败把整条日志链断掉。
       仓库推断日志队列 = 本次.catch(() => undefined);
@@ -837,11 +942,11 @@ export default function apply(ctx, resources) {
   /** 从任务中心现成的服务读派活记录，挑出现过最多、又有 docs/代码结构 的仓库位置；都不成回空串。 */
   function inferRepoRoot() {
     if (repoRootInferSettled) return Promise.resolve(repoRootInferred);
-    if (repoRootInferFailedThisSearch) return Promise.resolve('');
+    if (repoRootInferFailedThisSearch) return Promise.resolve("");
     // 整体带时限：取任务中心服务、center.view()、逐个候选目录探文档、写推断日志排队，
     // 全在这一段里。任何一步慢住都只有这轮推不出来，绝不让一次搜索等到管道超时。
     const 时限 =
-      typeof resources?.repoInferTimeoutMs === 'number' &&
+      typeof resources?.repoInferTimeoutMs === "number" &&
       Number.isFinite(resources.repoInferTimeoutMs) &&
       resources.repoInferTimeoutMs > 0
         ? resources.repoInferTimeoutMs
@@ -852,121 +957,158 @@ export default function apply(ctx, resources) {
       let center;
       try {
         // 和 worktrees 一样：先借基座 reflect 按「插件:能力」全名取，取不到再用直挂的 ctx 全名。
-        const reflect = ctx?.['reflect'];
+        const reflect = ctx?.["reflect"];
         center =
-          isRecord(reflect) && typeof reflect['get'] === 'function'
-            ? reflect['get'](CENTER_SERVICE)
+          isRecord(reflect) && typeof reflect["get"] === "function"
+            ? reflect["get"](CENTER_SERVICE)
             : ctx?.[CENTER_SERVICE];
       } catch (error) {
         center = null;
-        记仓库推断('取任务中心服务', false, String(error));
+        记仓库推断("取任务中心服务", false, String(error));
       }
       记仓库推断(
-        '取任务中心服务',
+        "取任务中心服务",
         center != null,
-        center == null ? '任务中心服务不可用' : '已取到',
+        center == null ? "任务中心服务不可用" : "已取到",
       );
-      await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
+      await withDeadline(
+        "推断日志收尾",
+        仓库推断日志队列,
+        Math.max(1, deadline - Date.now()),
+      );
       // 到点回超时标记（不是 null）：null 是「真读到视图、候选目录都不存在」，超时那轮得交后台补推。
       if (!还有时间()) return 推断超时标记(时限);
       const view =
-        isRecord(center) && typeof center.view === 'function'
+        isRecord(center) && typeof center.view === "function"
           ? await withDeadline(
-              '读任务视图',
+              "读任务视图",
               Promise.resolve(center.view()),
               Math.max(1, deadline - Date.now()),
             )
           : null;
       if (isDeadline(view)) {
-        记仓库推断('读任务视图', false, `超时 ${view.waitedMs}ms，本轮不推`);
+        记仓库推断("读任务视图", false, `超时 ${view.waitedMs}ms，本轮不推`);
         // 读视图超时和整体超时同一种处理：交回超时标记，外层照「超时」走后台补推。
         return view;
       }
-      if (view === null && center != null) 记仓库推断('读任务视图', false, 'view 不可用');
-      const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
-      记仓库推断('读任务视图', view !== null, `任务数 ${tasks.length}`);
-      await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
+      if (view === null && center != null)
+        记仓库推断("读任务视图", false, "view 不可用");
+      const tasks =
+        isRecord(view) && Array.isArray(view["tasks"]) ? view["tasks"] : [];
+      记仓库推断("读任务视图", view !== null, `任务数 ${tasks.length}`);
+      await withDeadline(
+        "推断日志收尾",
+        仓库推断日志队列,
+        Math.max(1, deadline - Date.now()),
+      );
       if (!还有时间()) return 推断超时标记(时限);
       // 先把 repoPath 去重记次数：任务中心约 2000 件，一样的路径只探一次目录。
       const counts = new Map();
       for (const task of tasks) {
         const repoPath =
-          isRecord(task) && typeof task['repoPath'] === 'string' ? task['repoPath'].trim() : '';
-        if (repoPath === '') continue;
+          isRecord(task) && typeof task["repoPath"] === "string"
+            ? task["repoPath"].trim()
+            : "";
+        if (repoPath === "") continue;
         counts.set(repoPath, (counts.get(repoPath) ?? 0) + 1);
       }
       // 出现多的先探，撞到有 docs/代码结构 的就是要补的那个。
       const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-      记仓库推断('去重仓库路径', ordered.length > 0, `候选数 ${ordered.length}`);
-      let best = '';
+      记仓库推断(
+        "去重仓库路径",
+        ordered.length > 0,
+        `候选数 ${ordered.length}`,
+      );
+      let best = "";
       for (const [repoPath] of ordered) {
         if (!还有时间()) break;
         const ok = await hasCodeDocs(repoPath);
-        记仓库推断('探目录 docs/代码结构', ok, `${repoPath} → ${ok ? '命中' : '无文档'}`);
+        记仓库推断(
+          "探目录 docs/代码结构",
+          ok,
+          `${repoPath} → ${ok ? "命中" : "无文档"}`,
+        );
         if (ok) {
           best = repoPath;
           break;
         }
       }
-      await withDeadline('推断日志收尾', 仓库推断日志队列, Math.max(1, deadline - Date.now()));
+      await withDeadline(
+        "推断日志收尾",
+        仓库推断日志队列,
+        Math.max(1, deadline - Date.now()),
+      );
       // 到点跳出循环不是「候选目录都不存在」：外层总时限还没到时内层先到点，这里得回超时标记，
       // 外层才照「超时」起后台补推；只有真探完所有候选才回 null。
-      if (best === '') return 还有时间() ? null : 推断超时标记(时限);
+      if (best === "") return 还有时间() ? null : 推断超时标记(时限);
       return best;
     })();
-    return withDeadline('仓库位置推断', 本轮, 时限).then(async (result) => {
+    return withDeadline("仓库位置推断", 本轮, 时限).then(async (result) => {
       // 超时（读视图超时、探目录到点、整体时限到点）和「候选目录确实都不存在」分开：
       // 超时只说明这轮没等到，不能当成任务中心里没有仓库根，一律交后台补推。
       const 超时 = isDeadline(result);
-      if (超时 || result === null || result === '') {
+      if (超时 || result === null || result === "") {
         if (超时) {
-          const 超时步骤 = typeof result.step === 'string' ? result.step : '仓库位置推断';
-          const 等了多久 = typeof result.waitedMs === 'number' ? result.waitedMs : 时限;
+          const 超时步骤 =
+            typeof result.step === "string" ? result.step : "仓库位置推断";
+          const 等了多久 =
+            typeof result.waitedMs === "number" ? result.waitedMs : 时限;
           // 外层总时限抢先到时，内层「读任务视图」那行可能还没落盘，这里补一笔。
-          if (超时步骤 !== '读任务视图') {
-            记仓库推断('读任务视图', false, `超时 ${等了多久}ms，本轮不推`);
+          if (超时步骤 !== "读任务视图") {
+            记仓库推断("读任务视图", false, `超时 ${等了多久}ms，本轮不推`);
           }
           // 超时那轮不丢：后台用宽裕时限接着推完，推出就写盘；同时只跑一份。
-          记仓库推断('推断结束', false, `超时 ${超时步骤} ${等了多久}ms，后台接着推`);
+          记仓库推断(
+            "推断结束",
+            false,
+            `超时 ${超时步骤} ${等了多久}ms，后台接着推`,
+          );
           if (repoRootInferBackground === null) {
             repoRootInferBackground = (async () => {
               const found = await inferRepoRootUnbounded();
-              if (found === '') {
-                记仓库推断('后台补推', false, '后台也没推出，下次搜索再推');
-                return '';
+              if (found === "") {
+                记仓库推断("后台补推", false, "后台也没推出，下次搜索再推");
+                return "";
               }
               // 补推不限时：这期间插件可能已被热卸载，卸载后不再写设置。
               if (disposed) {
-                记仓库推断('后台补推', false, `插件已卸载，不写 ${found}`);
-                return '';
+                记仓库推断("后台补推", false, `插件已卸载，不写 ${found}`);
+                return "";
               }
               // 这期间用户也可能在设置页手设了有效的仓库根：已有就不覆盖，照用户设的用。
-              const 现值 = textOf(await valuesOrEmpty(), KNOWLEDGE_REPO_ROOT_SETTING_KEY).trim();
-              if (现值 !== '' && (await hasCodeDocs(现值))) {
-                记仓库推断('后台补推', false, `设置里已有 ${现值}，不覆盖 ${found}`);
+              const 现值 = textOf(
+                await valuesOrEmpty(),
+                KNOWLEDGE_REPO_ROOT_SETTING_KEY,
+              ).trim();
+              if (现值 !== "" && (await hasCodeDocs(现值))) {
+                记仓库推断(
+                  "后台补推",
+                  false,
+                  `设置里已有 ${现值}，不覆盖 ${found}`,
+                );
                 return 现值;
               }
               repoRootInferred = found;
               repoRootInferSettled = true;
               await rememberRepoRoot(found);
-              记仓库推断('后台补推', true, `推出 ${found}`);
+              记仓库推断("后台补推", true, `推出 ${found}`);
               return found;
             })()
-              .catch(() => '')
+              .catch(() => "")
               .finally(() => {
                 repoRootInferBackground = null;
               });
           }
         } else {
           // 真读到视图、候选目录确实都不存在（没超时）：不后台重探，照旧下一轮搜索再推。
-          记仓库推断('推断结束', false, '本轮没推出仓库位置，下次搜索再推');
+          记仓库推断("推断结束", false, "本轮没推出仓库位置，下次搜索再推");
         }
         repoRootInferFailedThisSearch = true;
-        return '';
+        return "";
       }
       repoRootInferred = result;
       repoRootInferSettled = true;
-      记仓库推断('推断结束', true, `推出 ${result}`);
+      记仓库推断("推断结束", true, `推出 ${result}`);
       return result;
     });
   }
@@ -978,34 +1120,42 @@ export default function apply(ctx, resources) {
   async function inferRepoRootUnbounded() {
     let center;
     try {
-      const reflect = ctx?.['reflect'];
+      const reflect = ctx?.["reflect"];
       center =
-        isRecord(reflect) && typeof reflect['get'] === 'function'
-          ? reflect['get'](CENTER_SERVICE)
+        isRecord(reflect) && typeof reflect["get"] === "function"
+          ? reflect["get"](CENTER_SERVICE)
           : ctx?.[CENTER_SERVICE];
     } catch {
       center = null;
     }
-    const view = isRecord(center) && typeof center.view === 'function' ? await center.view() : null;
-    const tasks = isRecord(view) && Array.isArray(view['tasks']) ? view['tasks'] : [];
+    const view =
+      isRecord(center) && typeof center.view === "function"
+        ? await center.view()
+        : null;
+    const tasks =
+      isRecord(view) && Array.isArray(view["tasks"]) ? view["tasks"] : [];
     const counts = new Map();
     for (const task of tasks) {
       const repoPath =
-        isRecord(task) && typeof task['repoPath'] === 'string' ? task['repoPath'].trim() : '';
-      if (repoPath === '') continue;
+        isRecord(task) && typeof task["repoPath"] === "string"
+          ? task["repoPath"].trim()
+          : "";
+      if (repoPath === "") continue;
       counts.set(repoPath, (counts.get(repoPath) ?? 0) + 1);
     }
-    for (const [repoPath] of [...counts.entries()].sort((a, b) => b[1] - a[1])) {
+    for (const [repoPath] of [...counts.entries()].sort(
+      (a, b) => b[1] - a[1],
+    )) {
       if (await hasCodeDocs(repoPath)) return repoPath;
     }
-    return '';
+    return "";
   }
 
   /** 把补出来的仓库位置写进设置，设置页里看得见、改得了；写不进去不影响这次收索引。 */
   async function rememberRepoRoot(directory) {
     try {
       const service = resolveSettingsService();
-      if (!isRecord(service) || typeof service.set !== 'function') return;
+      if (!isRecord(service) || typeof service.set !== "function") return;
       service.set(KNOWLEDGE_REPO_ROOT_SETTING_KEY, directory);
     } catch {
       // 设置写不进去也照这次补出来的位置用，下次再补。
@@ -1014,18 +1164,21 @@ export default function apply(ctx, resources) {
 
   /** 可搜范围：资料文件夹加上知识库默认配置里的各根目录；单测可注入隔离仓库路径。 */
   async function knowledgeScope() {
-    if (typeof resources?.knowledgeScope === 'function') return resources.knowledgeScope();
+    if (typeof resources?.knowledgeScope === "function")
+      return resources.knowledgeScope();
     const { values } = await getSettings();
-    const directory = textOf(values, 'knowledge.directory');
-    const roots = directory === '' ? [] : [directory];
+    const directory = textOf(values, "knowledge.directory");
+    const roots = directory === "" ? [] : [directory];
     try {
-      const mod = await import('../../../apps/知识库/src/范围默认值.ts');
+      const mod = await import("../../../apps/知识库/src/范围默认值.ts");
       const 文档根目录 = await repoRootOf(values);
-      for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT, 文档根目录)['索引范围']) {
-        const root = item['根目录'];
+      for (const item of mod.创建默认范围配置(KNOWLEDGE_BASE_ROOT, 文档根目录)[
+        "索引范围"
+      ]) {
+        const root = item["根目录"];
         if (
-          typeof root === 'string' &&
-          root !== '' &&
+          typeof root === "string" &&
+          root !== "" &&
           !insideAppArchive(root) &&
           !roots.includes(root)
         )
@@ -1038,9 +1191,12 @@ export default function apply(ctx, resources) {
     // docs/代码结构、docs/机制，可库里明明建了这几份；只按默认范围筛，它们被整批筛掉，
     // 搜 watchAlert 这类代码里的名字一条都回不来（2026-12-08 实测）。
     const stored = await storedRangeConfig(null);
-    for (const item of Array.isArray(stored?.['索引范围']) ? stored['索引范围'] : []) {
-      const root = item?.['根目录'];
-      if (typeof root === 'string' && root !== '' && !roots.includes(root)) roots.push(root);
+    for (const item of Array.isArray(stored?.["索引范围"])
+      ? stored["索引范围"]
+      : []) {
+      const root = item?.["根目录"];
+      if (typeof root === "string" && root !== "" && !roots.includes(root))
+        roots.push(root);
     }
     return { directory, roots };
   }
@@ -1052,40 +1208,44 @@ export default function apply(ctx, resources) {
 
   function within(root, path) {
     const rel = relative(root, path);
-    return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+    return (
+      rel === "" ||
+      (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+    );
   }
   /**
    * 一段命中所在的目录，和扫文件那侧算 dir 的算法一样：相对所在范围根目录，
    * '.' 记空、去掉开头 './'、路径分隔符统一成 /。带目录筛选时要靠它认位置。
    */
   function dirOfPath(root, path) {
-    const id = relative(root, path).split(sep).join('/');
+    const id = relative(root, path).split(sep).join("/");
     const parent = dirname(id);
-    return parent === '.' ? '' : parent.replace(/^\.\//u, '');
+    return parent === "." ? "" : parent.replace(/^\.\//u, "");
   }
 
   function titlePathOf(row) {
     try {
-      const value = JSON.parse(String(row['标题路径'] ?? ''));
-      if (Array.isArray(value) && value.length > 0) return value.map((item) => String(item));
+      const value = JSON.parse(String(row["标题路径"] ?? ""));
+      if (Array.isArray(value) && value.length > 0)
+        return value.map((item) => String(item));
     } catch {
       // 老库没写 JSON 列，退回文本列。
     }
-    const text = String(row['标题路径文本'] ?? '');
-    return text === '' ? [String(row['标题'] ?? '')] : text.split(' > ');
+    const text = String(row["标题路径文本"] ?? "");
+    return text === "" ? [String(row["标题"] ?? "")] : text.split(" > ");
   }
 
   /** 索引段的笔记名：一级标题优先，没有就用文件名，和扫图那路的 noteTitle 一个口径。 */
   function noteTitleFromHit(hit, path) {
     const pathParts = titlePathOf(hit);
     for (const part of pathParts) {
-      if (part !== '') return part;
+      if (part !== "") return part;
     }
-    const heading = String(hit['标题'] ?? '');
-    if (heading !== '' && Number(hit['标题层级'] ?? 0) === 1) return heading;
+    const heading = String(hit["标题"] ?? "");
+    if (heading !== "" && Number(hit["标题层级"] ?? 0) === 1) return heading;
     const name = basename(path);
     const extension = extname(name);
-    return extension === '' ? name : name.slice(0, -extension.length);
+    return extension === "" ? name : name.slice(0, -extension.length);
   }
 
   /**
@@ -1096,11 +1256,17 @@ export default function apply(ctx, resources) {
    */
   function sqlFiltersOf(filters) {
     const fields =
-      filters !== null && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
+      filters !== null && typeof filters === "object" && !Array.isArray(filters)
+        ? filters
+        : {};
     const sql = {};
-    if (typeof fields.heading === 'string' && fields.heading !== '')
+    if (typeof fields.heading === "string" && fields.heading !== "")
       sql.标题关键词 = fields.heading;
-    if (Array.isArray(fields.tags) && typeof fields.tags[0] === 'string' && fields.tags[0] !== '')
+    if (
+      Array.isArray(fields.tags) &&
+      typeof fields.tags[0] === "string" &&
+      fields.tags[0] !== ""
+    )
       sql.标签名 = fields.tags[0];
     return Object.keys(sql).length === 0 ? {} : { 筛选: sql };
   }
@@ -1110,27 +1276,34 @@ export default function apply(ctx, resources) {
    * skipRefresh 为真时跳过建索引：调用方（findPassages）已经带时限地刷新过，
    * 这里再无条件刷新会把一次搜索建两次索引，间隔为 0 时尤其明显。
    */
-  async function indexedPassages(question, limit, filters, skipRefresh = false) {
+  async function indexedPassages(
+    question,
+    limit,
+    filters,
+    skipRefresh = false,
+  ) {
     // 先按需建一次增量索引：新加、改过、删掉的笔记这次搜索就看得到；
     // 等在途的那次最多 10 秒，等不到照读老库，建库继续在后台跑。
     if (skipRefresh !== true) {
-      await withDeadline('刷新索引', refreshKnowledgeIndex(), indexWaitMs());
+      await withDeadline("刷新索引", refreshKnowledgeIndex(), indexWaitMs());
     }
     try {
       // 插件不直接碰 fs：用 ctx.fs 的 size 试探索引库在不在。
-      await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(knowledgeIndexFile);
+      await openFs({ readonlyAllow: [knowledgeIndexFile] }).size(
+        knowledgeIndexFile,
+      );
     } catch {
       return null;
     }
     let opened;
     try {
       const [sqlite, embedded] = await Promise.all([
-        import('../../../apps/知识库/src/sqlite.ts'),
-        import('../../../apps/知识库/src/嵌入.ts'),
+        import("../../../apps/知识库/src/sqlite.ts"),
+        import("../../../apps/知识库/src/嵌入.ts"),
       ]);
       opened = sqlite.打开索引数据库(knowledgeIndexFile);
       // 带 dir 时不把前缀下推给 SQLite（口径不同会全空），改取足候选，在插件侧按绝对路径筛。
-      const hasDir = typeof filters?.dir === 'string' && filters.dir !== '';
+      const hasDir = typeof filters?.dir === "string" && filters.dir !== "";
       const hits = await embedded.搜索混合(opened.db, {
         查询词: question,
         嵌入函数: undefined,
@@ -1139,19 +1312,25 @@ export default function apply(ctx, resources) {
       });
       const { directory, roots } = await knowledgeScope();
       const 范围根 = [
-        ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
+        ...new Set(
+          [directory, ...roots].filter(
+            (root) => typeof root === "string" && root !== "",
+          ),
+        ),
       ];
       const 锚点 = knowledgeDirAnchorsOf(范围根);
       const 候选 = [];
       for (const hit of hits) {
-        const path = String(hit['文件路径'] ?? '');
+        const path = String(hit["文件路径"] ?? "");
         // 和扫文件那侧一样先按资料文件夹再按各范围根目录找，先命中的那个就是算 dir 的基准。
         const root = 范围根.find((item) => within(item, path));
         if (root === undefined) continue;
         候选.push({ hit, path, root });
       }
       // 索引可能还没刷到最新（间隔内不重建），文件可能已被删：按路径批量查一遍，没了的丢掉。
-      const scoped = openFs({ readonlyAllow: [...new Set(候选.map((item) => item.path))] });
+      const scoped = openFs({
+        readonlyAllow: [...new Set(候选.map((item) => item.path))],
+      });
       const 还在 = await Promise.all(
         候选.map(async (item) => {
           try {
@@ -1170,19 +1349,19 @@ export default function apply(ctx, resources) {
           path: item.path,
           // 出处要「笔记名 · 小标题 · 行号」，不能再让两处都填最深层标题。
           title: noteTitleFromHit(hit, item.path),
-          heading: String(hit['标题'] ?? ''),
+          heading: String(hit["标题"] ?? ""),
           dir: hasDir
-            ? userDirOf(锚点, item.path, String(filters?.dir ?? ''))
+            ? userDirOf(锚点, item.path, String(filters?.dir ?? ""))
             : dirOfPath(item.root, item.path),
           titlePath: titlePathOf(hit),
-          tags: Array.isArray(hit['标签列表']) ? hit['标签列表'] : [],
-          startLine: Number(hit['起始行'] ?? 0),
-          endLine: Number(hit['结束行'] ?? 0),
-          text: String(hit['内容'] ?? ''),
+          tags: Array.isArray(hit["标签列表"]) ? hit["标签列表"] : [],
+          startLine: Number(hit["起始行"] ?? 0),
+          endLine: Number(hit["结束行"] ?? 0),
+          text: String(hit["内容"] ?? ""),
           deprecated: sqlite.是否降权(hit),
           // 按词兜底召回的命中带弱标记；决定要不要扩词补搜时只数强命中。
-          弱命中: hit['弱命中'] === true,
-          score: Number(hit['分值'] ?? 0),
+          弱命中: hit["弱命中"] === true,
+          score: Number(hit["分值"] ?? 0),
           // 命中词下面只给最终交回的几段补；先占位成数组，界面读 matched.length 不会崩。
           matched: [],
         });
@@ -1193,7 +1372,10 @@ export default function apply(ctx, resources) {
       // 字面索引那路原先一律给空数组，界面就把靠关键词搜到的段落都标成「按意思找到的」。
       return kept.slice(0, limit).map((passage) => ({
         ...passage,
-        matched: passageMatchedTerms(question, `${passage.title}\n${passage.text}`),
+        matched: passageMatchedTerms(
+          question,
+          `${passage.title}\n${passage.text}`,
+        ),
       }));
     } catch {
       return null;
@@ -1235,16 +1417,17 @@ export default function apply(ctx, resources) {
     if (Object.keys(fields).length === 0) return passages;
     return passages.filter((passage) => {
       if (fields.dir !== undefined) {
-        const dir = String(passage.dir ?? '')
-          .split('\\')
-          .join('/')
-          .replace(/^\.\//u, '');
-        if (dir !== fields.dir && !dir.startsWith(fields.dir + '/')) return false;
+        const dir = String(passage.dir ?? "")
+          .split("\\")
+          .join("/")
+          .replace(/^\.\//u, "");
+        if (dir !== fields.dir && !dir.startsWith(fields.dir + "/"))
+          return false;
       }
       if (fields.heading !== undefined) {
         const titlePath = Array.isArray(passage.titlePath)
-          ? passage.titlePath.join(' > ')
-          : String(passage.heading ?? '');
+          ? passage.titlePath.join(" > ")
+          : String(passage.heading ?? "");
         if (!titlePath.includes(fields.heading)) return false;
       }
       if (fields.tags !== undefined) {
@@ -1270,17 +1453,23 @@ export default function apply(ctx, resources) {
     const running = (async () => {
       const { roots } = await knowledgeScope();
       const scanRoots = [
-        ...new Set([directory, ...roots].filter((root) => typeof root === 'string' && root !== '')),
+        ...new Set(
+          [directory, ...roots].filter(
+            (root) => typeof root === "string" && root !== "",
+          ),
+        ),
       ];
       const scoped = adaptFs(openFs({ readonlyAllow: scanRoots }));
-      const graphs = await Promise.all(scanRoots.map((root) => scanKnowledgeGraph(root, scoped)));
+      const graphs = await Promise.all(
+        scanRoots.map((root) => scanKnowledgeGraph(root, scoped)),
+      );
       const nodes = [];
       const seen = new Set();
       graphs.forEach((graph, index) => {
         for (const node of graph.nodes) {
           if (seen.has(node.path)) continue;
           seen.add(node.path);
-          nodes.push({ ...node, id: index + ':' + node.id });
+          nodes.push({ ...node, id: index + ":" + node.id });
         }
       });
       const graph = { nodes, links: [] };
@@ -1315,19 +1504,26 @@ export default function apply(ctx, resources) {
    */
   function shapedPassages(list) {
     if (!Array.isArray(list)) return [];
-    const 文字 = (value) => (typeof value === 'string' ? value : '');
+    const 文字 = (value) => (typeof value === "string" ? value : "");
     const 行号 = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
     return list.map((item) => {
       const passage = isRecord(item) ? item : {};
       const titlePath = Array.isArray(passage.titlePath)
-        ? passage.titlePath.map(文字).filter((part) => part !== '')
+        ? passage.titlePath.map(文字).filter((part) => part !== "")
         : [];
       // 出处统一：篇名取标题路径第一级，小标题取最后一级。字面索引那路只记了最深层标题
       // （「番茄第 1 茬」），扫图那路带完整路径（「菜园笔记 1 > 番茄第 1 茬」）；两路合并去重时
       // 保留的是字面索引那份，界面拼【序号】时篇名就丢了。出口按标题路径补齐，同一段不管
       // 从哪路来出处都一样（2026-12-12「再多找」后【1】丢篇名）。
-      const 篇名 = titlePath.length > 0 ? titlePath[0] : 文字(passage.title);
-      const 小标题 = titlePath.length > 1 ? titlePath[titlePath.length - 1] : 文字(passage.heading);
+      const 篇名 =
+        titlePath[0] ??
+        (文字(passage.title) !== ""
+          ? 文字(passage.title)
+          : basename(文字(passage.path)).replace(/\.[^.]+$/u, ""));
+      const 小标题 =
+        titlePath.length > 1
+          ? titlePath[titlePath.length - 1]
+          : 文字(passage.heading);
       return {
         ...passage,
         path: 文字(passage.path),
@@ -1336,7 +1532,7 @@ export default function apply(ctx, resources) {
         dir: 文字(passage.dir),
         titlePath,
         tags: Array.isArray(passage.tags)
-          ? passage.tags.filter((tag) => typeof tag === 'string')
+          ? passage.tags.filter((tag) => typeof tag === "string")
           : [],
         startLine: 行号(passage.startLine),
         endLine: 行号(passage.endLine),
@@ -1344,32 +1540,40 @@ export default function apply(ctx, resources) {
         deprecated: passage.deprecated === true,
         score: Number.isFinite(passage.score) ? passage.score : 0,
         matched: Array.isArray(passage.matched)
-          ? passage.matched.filter((term) => typeof term === 'string')
+          ? passage.matched.filter((term) => typeof term === "string")
           : [],
       };
     });
   }
 
   /** 一次搜索先走毫秒级 SQLite 字面加标题索引；命中太少或带 smart 时按需扩词重排，向量仍是选填。 */
-  async function findPassages(directory, question, values, limit, filters, options = {}) {
+  async function findPassages(
+    directory,
+    question,
+    values,
+    limit,
+    filters,
+    options = {},
+  ) {
     // 新一轮搜索：上一轮推不出来记的失败标记清掉，允许再推一次。
     repoRootInferFailedThisSearch = false;
     const wanted = limit ?? SEARCH_DEFAULT;
     const candidateLimit = Math.max(wanted, LITERAL_HIT_THRESHOLD);
     // 各步耗时（毫秒）：增量索引、字面检索、模型，随回包一起交回；超时步记在 timedOut 里。
     const timings = { indexMs: 0, literalMs: 0, modelMs: 0, timedOut: [] };
-    let modelNote = '';
+    let modelNote = "";
     // 模型那半失败的具体原因：HTTP 几、请求怎么失败、回话哪里不对，写进说明和调用日志。
-    let modelFailure = '';
+    let modelFailure = "";
     const 记模型失败 = (reason) => {
-      if (modelFailure !== '') return;
-      const 文字 = typeof reason === 'string' ? reason.trim() : '';
-      if (文字 !== '') modelFailure = 文字;
+      if (modelFailure !== "") return;
+      const 文字 = typeof reason === "string" ? reason.trim() : "";
+      if (文字 !== "") modelFailure = 文字;
     };
     const timeoutNotes = [];
     // 整次搜索封顶：每一步的时限按剩余预算收紧，预算用完就不再等这步。
     const budgetEnd = Date.now() + searchBudgetMs();
-    const budgetOf = (cap) => Math.max(0, Math.min(cap, budgetEnd - Date.now()));
+    const budgetOf = (cap) =>
+      Math.max(0, Math.min(cap, budgetEnd - Date.now()));
     /** 记一步超时：步骤名和等了多久写进 timings，说明里同一步只记一句。 */
     const noteTimeout = (step, waitedMs) => {
       timings.timedOut.push({ step, waitedMs });
@@ -1378,41 +1582,45 @@ export default function apply(ctx, resources) {
       }
     };
     /** 回包上的说明：模型那半用原有两句，其余超时步逐句拼上。 */
-    const noteOf = () => [modelNote, ...timeoutNotes].filter((item) => item !== '').join('；');
+    const noteOf = () =>
+      [modelNote, ...timeoutNotes].filter((item) => item !== "").join("；");
 
     // 增量索引：按需刷新字面索引库，按修改时间加大小只补变了的；最多等 10 秒，等不到照读老库。
     const indexStart = Date.now();
     const refreshed = await withDeadline(
-      '刷新索引',
+      "刷新索引",
       refreshKnowledgeIndex(),
       budgetOf(indexWaitMs()),
     );
     timings.indexMs = Date.now() - indexStart;
-    if (isDeadline(refreshed)) noteTimeout('刷新索引', refreshed.waitedMs);
+    if (isDeadline(refreshed)) noteTimeout("刷新索引", refreshed.waitedMs);
 
     // 字面检索：SQLite 全文加标题索引。
     const literalStart = Date.now();
     const indexedWait = await withDeadline(
-      '字面检索',
+      "字面检索",
       indexedPassages(question, candidateLimit, filters, true),
       budgetOf(literalWaitMs()),
     );
     timings.literalMs = Date.now() - literalStart;
     const indexed = isDeadline(indexedWait) ? null : indexedWait;
-    if (isDeadline(indexedWait)) noteTimeout('字面检索', indexedWait.waitedMs);
+    if (isDeadline(indexedWait)) noteTimeout("字面检索", indexedWait.waitedMs);
 
     // 取对话模型：配不上或这一步超时都只按字面找。
     const targetWait = await withDeadline(
-      '取对话模型',
+      "取对话模型",
       chatTargetOf(values),
       budgetOf(chatTargetWaitMs()),
     );
     const chatTarget = isDeadline(targetWait) ? null : targetWait;
-    if (isDeadline(targetWait)) noteTimeout('取对话模型', targetWait.waitedMs);
+    if (isDeadline(targetWait)) noteTimeout("取对话模型", targetWait.waitedMs);
 
     const semanticOn = semanticChoice(values) !== null;
     // 兜底召回只沾零星字窗的弱命中不算数：口语问句照样要走扩词补搜和重排。
-    const 强命中数 = indexed === null ? 0 : indexed.filter((item) => item.弱命中 !== true).length;
+    const 强命中数 =
+      indexed === null
+        ? 0
+        : indexed.filter((item) => item.弱命中 !== true).length;
     const needChat =
       chatTarget !== null &&
       indexed !== null &&
@@ -1434,7 +1642,7 @@ export default function apply(ctx, resources) {
       }, chatTimeoutMs());
       try {
         const termsWait = await withDeadline(
-          '模型调用',
+          "模型调用",
           expandQuery(question, chatTarget, {
             fetch: chatFetch(),
             hostCall: hostModelCall,
@@ -1447,7 +1655,10 @@ export default function apply(ctx, resources) {
         let terms = null;
         if (isDeadline(termsWait)) {
           modelTimedOut = true;
-          timings.timedOut.push({ step: '模型调用', waitedMs: termsWait.waitedMs });
+          timings.timedOut.push({
+            step: "模型调用",
+            waitedMs: termsWait.waitedMs,
+          });
         } else if (Array.isArray(termsWait)) {
           terms = termsWait;
         }
@@ -1456,15 +1667,23 @@ export default function apply(ctx, resources) {
           有扩词 = true;
           const 扩词开始 = Date.now();
           const extraWait = await withDeadline(
-            '字面检索',
-            逐词检索(terms, candidateLimit, filters, Date.now() + budgetOf(literalWaitMs())),
+            "字面检索",
+            逐词检索(
+              terms,
+              candidateLimit,
+              filters,
+              Date.now() + budgetOf(literalWaitMs()),
+            ),
             budgetOf(literalWaitMs()),
           );
           if (isDeadline(extraWait)) {
-            noteTimeout('字面检索', extraWait.waitedMs);
+            noteTimeout("字面检索", extraWait.waitedMs);
           } else {
-            if (extraWait.截断 === true) noteTimeout('字面检索', Date.now() - 扩词开始);
-            const seen = new Set(pool.map((item) => `${item.path}:${item.startLine}`));
+            if (extraWait.截断 === true)
+              noteTimeout("字面检索", Date.now() - 扩词开始);
+            const seen = new Set(
+              pool.map((item) => `${item.path}:${item.startLine}`),
+            );
             for (const item of extraWait.passages) {
               const key = `${item.path}:${item.startLine}`;
               if (!seen.has(key)) {
@@ -1479,24 +1698,32 @@ export default function apply(ctx, resources) {
           没候选 = true;
         } else {
           const rankedWait = await withDeadline(
-            '模型调用',
-            rerankPassages(pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES), question, chatTarget, {
-              fetch: chatFetch(),
-              hostCall: hostModelCall,
-              timeoutMs: chatTimeoutMs(),
-              topN: wanted,
-              signal: controller.signal,
-              onFailure: 记模型失败,
-            }),
+            "模型调用",
+            rerankPassages(
+              pool.slice(0, KNOWLEDGE_RERANK_CANDIDATES),
+              question,
+              chatTarget,
+              {
+                fetch: chatFetch(),
+                hostCall: hostModelCall,
+                timeoutMs: chatTimeoutMs(),
+                topN: wanted,
+                signal: controller.signal,
+                onFailure: 记模型失败,
+              },
+            ),
             budgetOf(chatTimeoutMs()),
           );
           if (isDeadline(rankedWait)) {
             modelTimedOut = true;
-            timings.timedOut.push({ step: '模型调用', waitedMs: rankedWait.waitedMs });
+            timings.timedOut.push({
+              step: "模型调用",
+              waitedMs: rankedWait.waitedMs,
+            });
           } else if (rankedWait?.ok === true) {
             passages = rankedWait.passages;
             usedChat = true;
-          } else if (typeof rankedWait?.reason === 'string') {
+          } else if (typeof rankedWait?.reason === "string") {
             记模型失败(rankedWait.reason);
           }
         }
@@ -1513,16 +1740,18 @@ export default function apply(ctx, resources) {
       }
       // 界面说明保持原来的短句；具体原因走 modelError 字段写进日志，查错时能看清是哪一步失败。
       if (!usedChat) {
-        if (没候选 && modelFailure === '' && !modelTimedOut) {
+        if (没候选 && modelFailure === "" && !modelTimedOut) {
           // 模型没出错，只是没东西可排：说明照实写，别让人去查模型。
           modelNote = 有扩词
-            ? '扩词后仍没检索到候选段，模型没参与排序'
-            : '没检索到候选段，模型没参与排序';
+            ? "扩词后仍没检索到候选段，模型没参与排序"
+            : "没检索到候选段，模型没参与排序";
         } else {
-          modelNote = modelTimedOut ? '模型超时，按字面结果' : '模型出错，按字面结果';
+          modelNote = modelTimedOut
+            ? "模型超时，按字面结果"
+            : "模型出错，按字面结果";
         }
         const emptyNote = emptyReplyNote(modelFailure);
-        if (emptyNote !== '') modelNote = emptyNote;
+        if (emptyNote !== "") modelNote = emptyNote;
       }
     }
     if (passages.length === 0) passages = (indexed ?? []).slice(0, wanted);
@@ -1531,7 +1760,9 @@ export default function apply(ctx, resources) {
         // 索引一条都没命中时才退回扫图找一次（无筛选的普通搜索）；带 dir/heading/tags 的搜索
         // 全在索引里筛，不靠这里兜底，也就不会等整张扫描图。有现成旧图就直接用（过期时后台刷新）。
         const hasFilters =
-          filters !== null && typeof filters === 'object' && Object.keys(filters).length > 0;
+          filters !== null &&
+          typeof filters === "object" &&
+          Object.keys(filters).length > 0;
         const ready = hasFilters
           ? await graphIfReady(directory)
           : await getKnowledgeGraph(directory, true);
@@ -1547,11 +1778,11 @@ export default function apply(ctx, resources) {
       }
       return {
         passages: shapedPassages(passages),
-        semantic: { state: 'off' },
+        semantic: { state: "off" },
         mode: usedChat ? MODE_CHAT : MODE_LITERAL,
         timings,
-        ...(modelFailure === '' ? {} : { modelError: modelFailure }),
-        ...(noteOf() === '' ? {} : { note: noteOf() }),
+        ...(modelFailure === "" ? {} : { modelError: modelFailure }),
+        ...(noteOf() === "" ? {} : { note: noteOf() }),
       };
     }
     // 选了向量模型：字面（或扩词后的）和语义两路按倒数排名合并。
@@ -1559,16 +1790,23 @@ export default function apply(ctx, resources) {
     const graph = await graphIfReady(directory);
     if (graph === null) primeGraphInBackground(directory);
     const keyword =
-      graph === null ? [] : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
+      graph === null
+        ? []
+        : searchPassages(question, { graph, limit: 20, ...(filters ?? {}) });
     const base =
-      passages.length > 0 ? passages : indexed !== null && indexed.length > 0 ? indexed : keyword;
+      passages.length > 0
+        ? passages
+        : indexed !== null && indexed.length > 0
+          ? indexed
+          : keyword;
     const semantic =
       graph === null
         ? {
             passages: [],
             status: {
-              state: 'failed',
-              reason: '资料还在后台整理，这次先按字面找了，等几秒再问就能按意思找',
+              state: "failed",
+              reason:
+                "资料还在后台整理，这次先按字面找了，等几秒再问就能按意思找",
             },
           }
         : await semanticPassages(question, graph, values);
@@ -1577,8 +1815,11 @@ export default function apply(ctx, resources) {
     // 一页名额被占光，只写「西红柿」的那段就挤不进来（2026-12-11「再多找」回归）。
     // 只按「同一篇的同一行」认：路径归一斜杠、Windows 压小写（短名长名两种写法也算同一篇）。
     const 段键 = (passage) => {
-      let path = typeof passage?.path === 'string' ? passage.path.replace(/\\/gu, '/') : '';
-      if (process.platform === 'win32') path = path.toLowerCase();
+      let path =
+        typeof passage?.path === "string"
+          ? passage.path.replace(/\\/gu, "/")
+          : "";
+      if (process.platform === "win32") path = path.toLowerCase();
       const 行号 = Number.isInteger(passage?.startLine) ? passage.startLine : 0;
       return `${path}:${行号}`;
     };
@@ -1601,29 +1842,37 @@ export default function apply(ctx, resources) {
     const semanticOnly = semantic.passages.filter(
       (item) =>
         !baseKeys.has(段键(item)) &&
-        passageMatchedTerms(question, `${item.title ?? ''}\n${item.text ?? ''}`).length === 0,
+        passageMatchedTerms(question, `${item.title ?? ""}\n${item.text ?? ""}`)
+          .length === 0,
     );
     // 按意思找按分数排序，取靠前的几段留位；按语义名次先补，名次一样才看合并名次。
-    const semanticRanks = new Map(semantic.passages.map((item, rank) => [段键(item), rank]));
+    const semanticRanks = new Map(
+      semantic.passages.map((item, rank) => [段键(item), rank]),
+    );
     const 补进来 = [...semanticOnly]
       .sort(
         (left, right) =>
-          (semanticRanks.get(段键(left)) ?? 0) - (semanticRanks.get(段键(right)) ?? 0),
+          (semanticRanks.get(段键(left)) ?? 0) -
+          (semanticRanks.get(段键(right)) ?? 0),
       )
       .slice(0, Math.floor(wanted / SEMANTIC_ONLY_QUOTA));
     if (补进来.length > 0) {
       const 已有 = new Set(merged.map(段键));
       const 要插 = 补进来.filter((item) => !已有.has(段键(item)));
       // 从末尾换：只动名次最低的那几段，前面的顺序原样不动。
-      merged.splice(Math.max(0, merged.length - 要插.length), 要插.length, ...要插);
+      merged.splice(
+        Math.max(0, merged.length - 要插.length),
+        要插.length,
+        ...要插,
+      );
     }
     return {
       passages: shapedPassages(merged),
       semantic: semantic.status,
       mode: usedChat ? MODE_CHAT_VECTOR : MODE_VECTOR,
       timings,
-      ...(modelFailure === '' ? {} : { modelError: modelFailure }),
-      ...(noteOf() === '' ? {} : { note: noteOf() }),
+      ...(modelFailure === "" ? {} : { modelError: modelFailure }),
+      ...(noteOf() === "" ? {} : { note: noteOf() }),
     };
   }
 
@@ -1638,20 +1887,44 @@ export default function apply(ctx, resources) {
     }
   }
 
-  async function search(directory, question, limit = SEARCH_DEFAULT, options = {}) {
+  async function search(
+    directory,
+    question,
+    limit = SEARCH_DEFAULT,
+    options = {},
+  ) {
     return tracked(async () => {
       const { values } = await getSettings();
-      return findPassages(directory, question, values, limit, undefined, options);
+      return findPassages(
+        directory,
+        question,
+        values,
+        limit,
+        undefined,
+        options,
+      );
     });
   }
 
-  async function passages(directory, question, limit = SEARCH_DEFAULT, options = {}) {
+  async function passages(
+    directory,
+    question,
+    limit = SEARCH_DEFAULT,
+    options = {},
+  ) {
     return tracked(async () => {
       const { values } = await getSettings();
       if (options.statusOnly === true) {
         return { passages: [], semantic: passagesStatus(values) };
       }
-      return findPassages(directory, question, values, limit, undefined, options);
+      return findPassages(
+        directory,
+        question,
+        values,
+        limit,
+        undefined,
+        options,
+      );
     });
   }
 
@@ -1659,9 +1932,9 @@ export default function apply(ctx, resources) {
     return tracked(async () => {
       const { values } = await getSettings();
       const directory =
-        typeof options.directory === 'string' && options.directory !== ''
+        typeof options.directory === "string" && options.directory !== ""
           ? options.directory
-          : textOf(values, 'knowledge.directory');
+          : textOf(values, "knowledge.directory");
       const graph = await getKnowledgeGraph(directory, true);
       return recommendRelatedNotes(path, {
         directory,
@@ -1680,8 +1953,8 @@ export default function apply(ctx, resources) {
   async function images(directory, query, color, style, options = {}) {
     return tracked(async () => {
       const analyze = options.analyze;
-      if (typeof analyze !== 'function') {
-        throw new Error('searchImages 需要注入 analyze');
+      if (typeof analyze !== "function") {
+        throw new Error("searchImages 需要注入 analyze");
       }
       return searchImages(directory, query, color, style, {
         ...knowledgeFsFor(directory),
@@ -1699,20 +1972,21 @@ export default function apply(ctx, resources) {
   function warnKnowledgeLog(error) {
     const reason = error instanceof Error ? error.message : String(error);
     const message = `资料库搜索日志没写成，这次搜索没记进日志：${reason}`;
-    if (typeof ctx?.emit === 'function') {
+    if (typeof ctx?.emit === "function") {
       ctx.emit(KNOWLEDGE_LOG_ERROR_EVENT, {
         type: KNOWLEDGE_LOG_ERROR_EVENT,
-        pluginId: 'knowledge',
+        pluginId: "knowledge",
         message,
       });
     }
   }
 
   async function appendKnowledgeLog(line) {
-    if (typeof resources?.dataDir !== 'string' || resources.dataDir === '') return;
-    const logDir = join(resources.dataDir, '知识日志');
-    const logFile = join(logDir, '调用.jsonl');
-    const rotatedFile = join(logDir, '调用.1.jsonl');
+    if (typeof resources?.dataDir !== "string" || resources.dataDir === "")
+      return;
+    const logDir = join(resources.dataDir, "知识日志");
+    const logFile = join(logDir, "调用.jsonl");
+    const rotatedFile = join(logDir, "调用.1.jsonl");
     try {
       const scoped = openFs();
       await scoped.mkdir(logDir);
@@ -1736,11 +2010,12 @@ export default function apply(ctx, resources) {
   /** 从命令里取筛选条件，只记有值的；日志照原样记，不在这里校验。 */
   function knowledgeLogFilters(command) {
     const filters = {};
-    if (typeof command.dir === 'string' && command.dir !== '') filters.dir = command.dir;
-    if (typeof command.heading === 'string' && command.heading !== '')
+    if (typeof command.dir === "string" && command.dir !== "")
+      filters.dir = command.dir;
+    if (typeof command.heading === "string" && command.heading !== "")
       filters.heading = command.heading;
     if (Array.isArray(command.tags))
-      filters.tags = command.tags.filter((tag) => typeof tag === 'string');
+      filters.tags = command.tags.filter((tag) => typeof tag === "string");
     return filters;
   }
 
@@ -1753,17 +2028,17 @@ export default function apply(ctx, resources) {
     // 搜索原始回包里的 timings（含超时步）留给日志用；MCP 回包只透出毫秒字段。
     let rawTimings = null;
     // 模型那半失败的具体原因也留给日志。
-    let rawModelError = '';
+    let rawModelError = "";
     const handled = handleKnowledgeMcp(command, {
       directory: async () => {
         const { values } = await getSettings();
-        const value = values['knowledge.directory'];
-        return typeof value === 'string' && isAbsolute(value) ? value : null;
+        const value = values["knowledge.directory"];
+        return typeof value === "string" && isAbsolute(value) ? value : null;
       },
       graph: async (directory) => {
         const started = Date.now();
         // 读原文必须落在真的扫描节点上，可以等后台那次；搜索一律只拿现成图。
-        if (command.op !== 'search') {
+        if (command.op !== "search") {
           const graph = await mcpGraph(directory);
           graphMs += Date.now() - started;
           return graph;
@@ -1786,7 +2061,8 @@ export default function apply(ctx, resources) {
           options,
         );
         rawTimings = isRecord(found?.timings) ? found.timings : null;
-        rawModelError = typeof found?.modelError === 'string' ? found.modelError : '';
+        rawModelError =
+          typeof found?.modelError === "string" ? found.modelError : "";
         return found;
       },
       validate: async (directory, node) => {
@@ -1812,22 +2088,22 @@ export default function apply(ctx, resources) {
       platform: process.platform,
     });
     // 只有搜索记日志；读原文是顺带的读文件，不算一次知识搜索。
-    if (command.op !== 'search') return handled;
+    if (command.op !== "search") return handled;
     return handled.then(
       async (result) => {
         const passages = Array.isArray(result?.passages) ? result.passages : [];
         await appendKnowledgeLog(
           `${JSON.stringify({
             time: new Date().toISOString(),
-            caller: '在线',
-            question: redact(String(command.question ?? '')),
+            caller: "在线",
+            question: redact(String(command.question ?? "")),
             filters: knowledgeLogFilters(command),
             limit: command.limit ?? SEARCH_DEFAULT,
             hits: passages.length,
-            mode: String(result?.mode ?? ''),
+            mode: String(result?.mode ?? ""),
             files: passages
-              .map((passage) => String(passage.file ?? ''))
-              .filter((file) => file !== ''),
+              .map((passage) => String(passage.file ?? ""))
+              .filter((file) => file !== ""),
             // 各步耗时和超时步（步骤名、等了多久）随日志一起记下。
             // queuedMs=收到命令到开始搜索（含前面的排队），graphMs=扫图，totalMs=整次。
             timings: {
@@ -1840,10 +2116,10 @@ export default function apply(ctx, resources) {
               graphMs,
               totalMs: Date.now() - receivedAt,
             },
-            ...(typeof result?.note === 'string' && result.note !== ''
+            ...(typeof result?.note === "string" && result.note !== ""
               ? { note: result.note }
               : {}),
-            ...(rawModelError === '' ? {} : { modelError: rawModelError }),
+            ...(rawModelError === "" ? {} : { modelError: rawModelError }),
           })}\n`,
         );
         return result;
@@ -1853,14 +2129,16 @@ export default function apply(ctx, resources) {
         await appendKnowledgeLog(
           `${JSON.stringify({
             time: new Date().toISOString(),
-            caller: '在线',
-            question: redact(String(command.question ?? '')),
+            caller: "在线",
+            question: redact(String(command.question ?? "")),
             filters: knowledgeLogFilters(command),
             limit: command.limit ?? SEARCH_DEFAULT,
             hits: 0,
-            mode: '',
+            mode: "",
             files: [],
-            error: redact(error instanceof Error ? error.message : String(error)),
+            error: redact(
+              error instanceof Error ? error.message : String(error),
+            ),
           })}\n`,
         );
         throw error;
@@ -1874,10 +2152,14 @@ export default function apply(ctx, resources) {
       const { values } = await getSettings();
       const target = await chatTargetOf(values);
       if (target === null) {
-        return { ok: false, answer: '', reason: '还没配知识库问答用的主力对话模型' };
+        return {
+          ok: false,
+          answer: "",
+          reason: "还没配知识库问答用的主力对话模型",
+        };
       }
       const clean = Array.isArray(passages)
-        ? passages.map((item) => ({ text: redact(String(item?.text ?? '')) }))
+        ? passages.map((item) => ({ text: redact(String(item?.text ?? "")) }))
         : [];
       return answerQuestion(question, clean, target, {
         fetch: chatFetch(),
@@ -1891,13 +2173,13 @@ export default function apply(ctx, resources) {
   const analyzeImage = hostImageAnalyzer(ctx, resources);
 
   const stopProvide =
-    isRecord(resources) && typeof resources.provide === 'function'
-      ? resources.provide('service', service)
+    isRecord(resources) && typeof resources.provide === "function"
+      ? resources.provide("service", service)
       : null;
 
   // 命令事件只做校验和转交，数据仍走上面的 service。
   const stopCommand =
-    typeof ctx?.on === 'function'
+    typeof ctx?.on === "function"
       ? ctx.on(KNOWLEDGE_COMMAND_EVENT, (payload) =>
           handleKnowledgeCommand(ctx, service, payload, {
             getSettings,
@@ -1913,7 +2195,10 @@ export default function apply(ctx, resources) {
     // 不再按 TTL 清 graphCache：搜索按意思找认「这个目录扫过」，清掉后即使后台在重扫，
     // 下一次搜索也会误当从没扫过而整条路退化成只按字面找（2026-12-11「再多找」回归）。
     // 图只在刷新成功时换新、卸载时清空，过期状态由 graphIfReady 记在后台刷新里。
-    if (mcpGraphCache !== null && Date.now() - mcpGraphCache.at >= KNOWLEDGE_GRAPH_TTL_MS) {
+    if (
+      mcpGraphCache !== null &&
+      Date.now() - mcpGraphCache.at >= KNOWLEDGE_GRAPH_TTL_MS
+    ) {
       mcpGraphCache = null;
     }
   }, KNOWLEDGE_CACHE_SWEEP_MS);
@@ -1935,8 +2220,8 @@ export default function apply(ctx, resources) {
       void token;
     }
     inFlight.clear();
-    if (typeof stopCommand === 'function') stopCommand();
-    if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') {
+    if (typeof stopCommand === "function") stopCommand();
+    if (isRecord(stopProvide) && typeof stopProvide.dispose === "function") {
       stopProvide.dispose();
     }
   };
