@@ -130,6 +130,12 @@ export function createRunCommands(shared) {
    * 这件在任务中心离手以后，按它把会话关掉、让出成员名额（见 releaseFinishedDirectSessions）。
    */
   const directSessions = new Map();
+  /**
+   * 已经收下的派活请求号 → 当时的任务号。
+   * 调用方（任务中心 MCP）超时后照回包重发同一笔时带的是同一个请求号：这件可能已经在跑或已经排着，
+   * 再走一遍就会为同一件活另起第二条会话（t2197 复审）。没带请求号的老调用方照旧每次都派。
+   */
+  const seenDispatchRequests = new Map();
   // 口吻检查的临时任务卡与脚本执行都借用基座的受控能力，不在插件里直接用 fs / child_process。
   const toneDeps =
     typeof shared.ctx?.fs === 'function' &&
@@ -258,6 +264,30 @@ export function createRunCommands(shared) {
     const requestedSessionId = str(record['sessionId']);
     const selfStartedSession = requestedSessionId === '';
     const sessionId = selfStartedSession ? `m9-${taskId}` : requestedSessionId;
+    // 同一笔派活只认一次：带同一个请求号重发的，当场认出来、不再起第二条会话。
+    const requestId = str(record['requestId']);
+    if (requestId !== '') {
+      const firstTaskId = seenDispatchRequests.get(requestId);
+      if (firstTaskId !== undefined) {
+        logLine(
+          'info',
+          `同一笔派活重发（请求号 ${requestId}）：${firstTaskId} 已经收过，不再起会话`,
+        );
+        shared.notices.emitNotice(
+          'dispatch_repeated',
+          `同一笔派活（请求号 ${requestId}）已经送过，没再起第二条会话`,
+          [],
+          firstTaskId,
+        );
+        shared.stateEmit.emitState();
+        return;
+      }
+      seenDispatchRequests.set(requestId, taskId);
+      if (seenDispatchRequests.size > 500) {
+        const oldest = seenDispatchRequests.keys().next().value;
+        if (oldest !== undefined) seenDispatchRequests.delete(oldest);
+      }
+    }
     // 中心里已经有这件（按编号派）：字段不齐当场回失败，不领下来再让成员照空范围做。
     const cardFieldProblem = shared.planStart.centerCardFieldProblemOf({ taskId, sessionId });
     if (cardFieldProblem !== '') {

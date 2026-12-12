@@ -73,9 +73,14 @@ export function timeoutError(command, timeoutMs) {
   const waited = formatWaitDuration(timeoutMs);
   if (isWriteCenterCommand(command)) {
     const requestId = centerRequestIdOf(command);
-    const error = new Error(
-      `命令已送出、基座还没回话，可能已经生效${requestId === '' ? '' : `（请求号 ${requestId}）`}；先按请求号查结果，别直接重试`,
-    );
+    const payload = isRecord(command) && isRecord(command['payload']) ? command['payload'] : {};
+    const tail = requestId === '' ? '' : `（请求号 ${requestId}）`;
+    // 派活超时按任务号确认：请求号是给「重试认同一笔」用的，回执在派活那边、不在任务中心。
+    const message =
+      payload['op'] === 'dispatch'
+        ? `派活命令已送出、基座还没回话，会话可能已经起来了${tail}；先按任务号确认，要重试就带同一个请求号，别直接重发`
+        : `命令已送出、基座还没回话，可能已经生效${tail}；先按请求号查结果，别直接重试`;
+    const error = new Error(message);
     error.writeTimeout = true;
     error.requestId = requestId;
     return error;

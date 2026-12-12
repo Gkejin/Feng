@@ -1063,11 +1063,7 @@ export function checkToolArgs(name, args) {
     // __commanderBeatWho 是调度工具顺带刷在岗动静的内部标记，不是给人填的参数：不校验、也不挡。
     // idempotencyKey / requestId 是写命令超时回包带出来、调用方原样带回的重试号，各工具都收
     //（超时文案里写 requestId，schema 里写 idempotencyKey，两个名字都认）。
-    if (
-      field === '__commanderBeatWho' ||
-      field === 'idempotencyKey' ||
-      field === 'requestId'
-    ) {
+    if (field === '__commanderBeatWho' || field === 'idempotencyKey' || field === 'requestId') {
       continue;
     }
     const fieldSchema = properties[field];
@@ -1508,6 +1504,8 @@ export function createMcpServer(options = {}) {
   let initialized = false;
   /** 这条连接见过的任务中心回执按请求编号存一份：并发里另一条命中的回包带上我这份时也取得到。 */
   const centerReceipts = new Map();
+  /** 派活请求号 → 当时的任务号：重试带同一个号就还是同一件，不会另起一个新任务号。 */
+  const dispatchRequestTaskIds = new Map();
   // 等交回时订阅管道推送：给了 options.pushStream 就照给的；没给时只在连得到活的风（设了数据文件夹或
   // 管道名）才去订阅，单测里没这两样就不碰本机的管道。订阅不上、老版本的风不支持推送就退回按间隔查。
   const openPushStream =
@@ -2620,14 +2618,43 @@ export function createMcpServer(options = {}) {
           return ok(id, toolResult(value, isError));
         }
         if (name === 'dispatch_task') {
+          // 请求号：调用方带的就沿用，没带自己起一个。同一个号永远对应同一个任务号：
+          // 超时后照回包重试时派活那边按号认出是同一笔，不会为同一件活另起第二条会话。
+          const requestId = pickRequestId(args) || `mcp-dispatch-${randomUUID()}`;
+          const askedTaskId = typeof args['taskId'] === 'string' ? args['taskId'] : '';
           const taskId =
-            typeof args['taskId'] === 'string' && args['taskId'] !== ''
-              ? args['taskId']
-              : `mcp-${process.pid}-${Date.now()}`;
+            askedTaskId !== ''
+              ? askedTaskId
+              : (dispatchRequestTaskIds.get(requestId) ?? `mcp-${process.pid}-${Date.now()}`);
+          dispatchRequestTaskIds.set(requestId, taskId);
+          if (dispatchRequestTaskIds.size > 500) {
+            const oldest = dispatchRequestTaskIds.keys().next().value;
+            if (oldest !== undefined) dispatchRequestTaskIds.delete(oldest);
+          }
           // 连不上后台就当场报错：不发命令、不写库、不记待写，免得任务进库却没人起会话。
           // 记下发命令的时刻：回执里的失败必须是这之后才记下的，上一次重派的旧失败不算。
           const sentAt = Date.now();
-          const reply = await sendDispatch(commandFor(name, { ...args, taskId }, conversationId));
+          let reply;
+          try {
+            reply = await sendDispatch(
+              commandFor(name, { ...args, taskId, requestId }, conversationId),
+            );
+          } catch (error) {
+            // 派活命令超时：会话可能已经起来了，不能报成失败让调用方盲重发（重发会多起一条会话）。
+            if (!isWriteTimeout(error)) throw error;
+            return ok(
+              id,
+              toolResult(
+                {
+                  taskId,
+                  requestId,
+                  status: 'unconfirmed',
+                  note: '派活命令已送出、基座还没回话，会话可能已经起来了：先用 task_wait 或 query_task 按 taskId 确认；要重试就带同一个 requestId，派活不会为同一笔另起第二条会话',
+                },
+                false,
+              ),
+            );
+          }
           if (reply === DISPATCH_BACKEND_DOWN) {
             return ok(id, toolResult({ error: DISPATCH_OFFLINE_ERROR }, true));
           }

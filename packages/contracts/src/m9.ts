@@ -229,6 +229,7 @@ export const DISPATCH_NOTICE_KINDS = [
   'dispatch_rules_blocked',
   'dispatch_rules_missing',
   'dispatch_rules_queued',
+  'dispatch_repeated',
   'duty_blocked',
   'model_override',
   'quota_blocked',
