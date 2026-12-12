@@ -921,6 +921,63 @@ describe('看门狗原因上报与只报警挂起', () => {
     expect(onIdle).not.toHaveBeenCalled();
   });
 
+  it('retryNow 半截里有没收完的工具调用：交出的消息剔掉该块，正文留着', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const onIdle = vi.fn();
+    const onAlert = vi.fn();
+    let control: WatchdogControl | undefined;
+    let calls = 0;
+    const inner: StreamFn = (_m, _c, opts) => {
+      calls += 1;
+      const stream = createAssistantMessageEventStream();
+      opts?.signal?.addEventListener('abort', () => undefined);
+      queueMicrotask(() => {
+        stream.push({ type: 'start', partial: assistantMessage('', 'stop') });
+        const withText = assistantMessage('前半截', 'stop');
+        stream.push({
+          type: 'text_delta',
+          contentIndex: 0,
+          delta: '前半截',
+          partial: withText,
+        });
+        // 工具调用刚开始、参数还没写完就断流：这条块不能跟着半截交出去。
+        const unfinished: AssistantMessage = {
+          ...withText,
+          content: [
+            { type: 'text', text: '前半截' },
+            { type: 'toolCall', id: 'call-1', name: 'Bash', arguments: {} },
+          ],
+        };
+        stream.push({ type: 'toolcall_start', contentIndex: 1, partial: unfinished });
+        stream.push({
+          type: 'toolcall_delta',
+          contentIndex: 1,
+          delta: '{"command":"ls',
+          partial: unfinished,
+        });
+      });
+      return stream;
+    };
+    const stream = await withIdleWatchdog(inner, {
+      onIdle,
+      onAlert,
+      onControl: (given) => {
+        control = given;
+      },
+    })(model(), emptyContext(), {});
+    await vi.advanceTimersByTimeAsync(0);
+    control?.retryNow();
+    const result = await collect(stream);
+    // 正文原样留着；参数没写完的工具调用块被剔掉，下一次请求不会带着坏参数。
+    expect(result.content.map((part) => part.type)).toEqual(['text']);
+    expect(result.content[0]).toMatchObject({ type: 'text', text: '前半截' });
+    expect(result.stopReason).toBe('error');
+    expect(classifyTurn(result)).toBe('interrupted');
+    expect(calls).toBe(1);
+    expect(onIdle).not.toHaveBeenCalled();
+  });
+
   it('retryNow 已吐半截正文：不拼接，按 retry.ts 的中途断了交给会话接着说完', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(0);

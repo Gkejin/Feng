@@ -78,6 +78,29 @@ function hasToolCall(message: AssistantMessage): boolean {
   return message.content.some((part) => part.type === 'toolCall');
 }
 
+/**
+ * 半截回复里的工具调用只留「已经收完且参数是合法 JSON」的那些。
+ * 没等到 toolcall_end 就断流的块，参数可能只写了一半；带进下一次请求会被上游拒，
+ * 还会留下没有结果的工具调用。正文和已经写完的块照留。
+ */
+function withoutUnfinishedToolCalls(
+  message: AssistantMessage,
+  completed: ReadonlySet<number>,
+): AssistantMessage {
+  const unfinished = message.content.some(
+    (part, index) =>
+      part.type === 'toolCall' && (!completed.has(index) || part.argumentsError !== undefined),
+  );
+  if (!unfinished) return message;
+  return {
+    ...message,
+    content: message.content.filter(
+      (part, index) =>
+        part.type !== 'toolCall' || (completed.has(index) && part.argumentsError === undefined),
+    ),
+  };
+}
+
 function textBlocks(message: AssistantMessage): string[] {
   return message.content.flatMap((part) => (part.type === 'text' ? [part.text] : []));
 }
@@ -340,6 +363,8 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
     let waitAlerts = 0;
     /** 最近一份流事件自带的半截快照：retryNow 改道时原样交回会话，不和新回复拼接。 */
     let lastPartial: AssistantMessage | undefined;
+    /** 这一份回复里已经收到 toolcall_end 的工具调用位置：没收完的块断流时不能带走。 */
+    const completedToolCalls = new Set<number>();
     let firstEventRetries = 0;
     let attemptId = 0;
     let attemptAbort: AbortController | undefined;
@@ -511,6 +536,9 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
           if (!finished) proxy.push(event);
           // 记住最近一份半截快照：retryNow 中途改道时把已吐出的内容原样交回会话，不和新回复拼接。
           if ('partial' in event) lastPartial = event.partial;
+          // 一条回复从头开始时清空：上一份没收完的块不能算进这一份。
+          if (event.type === 'start') completedToolCalls.clear();
+          if (event.type === 'toolcall_end') completedToolCalls.add(event.contentIndex);
           if (event.type === 'done' || event.type === 'error') finished = true;
         }
         if (id === attemptId && !finished) {
@@ -594,8 +622,13 @@ export function withIdleWatchdog(inner: StreamFn, options: WatchdogOptions): Str
         // 先掐掉挂着的那次请求，别让它在后台继续占着上游额度。
         attemptAbort?.abort();
         if (timer !== undefined) clearTimer(timer);
+        // 断流时还没收完的工具调用块参数可能只写了一半：交出去之前剔掉，正文和写完的块照留。
+        const partial =
+          lastPartial === undefined
+            ? timeoutMessage(model)
+            : withoutUnfinishedToolCalls(lastPartial, completedToolCalls);
         const message: AssistantMessage = {
-          ...(lastPartial ?? timeoutMessage(model)),
+          ...partial,
           stopReason: 'error',
           errorMessage: '立刻重问这一次：上游只吐了半截正文，按中途断了处理，由会话接着说完',
           timestamp: Date.now(),
