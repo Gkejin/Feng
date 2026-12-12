@@ -149,11 +149,11 @@ describe('任务中心本机 MCP 管道', () => {
     expect(isTaskMcpCommand(command('scheduler', 'submit'))).toBe(false);
     expect(isTaskMcpCommand(command('scheduler', 'heartbeat'))).toBe(false);
     expect(isTaskMcpCommand(command('scheduler', 'requeue'))).toBe(false);
-    // 执行者只认看当前、卡住、续期。
-    for (const action of ['current', 'stuck', 'renew']) {
+    // 执行者认看当前、卡住、续期，心跳也要放行（t2109：跑活的要能报活）。
+    for (const action of ['current', 'stuck', 'renew', 'heartbeat']) {
       expect(isTaskMcpCommand(command('executor', action))).toBe(true);
     }
-    for (const action of ['submit', 'heartbeat', 'requeue', 'publish', 'accept']) {
+    for (const action of ['submit', 'requeue', 'publish', 'accept']) {
       expect(isTaskMcpCommand(command('executor', action))).toBe(false);
     }
   });

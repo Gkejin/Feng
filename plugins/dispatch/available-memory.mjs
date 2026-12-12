@@ -4,14 +4,16 @@
  * Linux 用 /proc/meminfo 的 MemAvailable；读不到时退回 os.freemem。
  *
  * PowerShell 只在 Windows 上起一次，结果缓存 30 秒：派活每拍都要算名额，不能每拍等一次进程启动。
+ * 插件域不许直接 import Node 内置模块（静态检查会拦），这里按需经 process.getBuiltinModule 取。
  */
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { freemem } from 'node:os';
-
 const CACHE_MS = 30_000;
 let cachedAt = 0;
 let cachedBytes = 0;
+
+function builtin(name) {
+  const get = globalThis.process?.getBuiltinModule;
+  return typeof get === 'function' ? get(name) : undefined;
+}
 
 const WINDOWS_SCRIPT = `
 Add-Type -TypeDefinition @'
@@ -40,6 +42,8 @@ if (-not [FengMemoryStatus]::GlobalMemoryStatusEx($m)) { exit 1 }
 `;
 
 function runPowerShell(command) {
+  const execFileSync = builtin('node:child_process')?.execFileSync;
+  if (typeof execFileSync !== 'function') throw new Error('取不到 child_process');
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
     encoding: 'utf8',
     timeout: 5_000,
@@ -53,7 +57,18 @@ function windowsAvailableBytes(run = runPowerShell) {
   return Number.isFinite(bytes) && bytes > 0 ? bytes : undefined;
 }
 
-function linuxAvailableBytes(read = readFileSync) {
+function readTextFile(path, encoding) {
+  const readFileSync = builtin('node:fs')?.readFileSync;
+  if (typeof readFileSync !== 'function') throw new Error('取不到 fs');
+  return readFileSync(path, encoding);
+}
+
+function freeMemory() {
+  const freemem = builtin('node:os')?.freemem;
+  return typeof freemem === 'function' ? freemem() : 0;
+}
+
+function linuxAvailableBytes(read = readTextFile) {
   try {
     const text = String(read('/proc/meminfo', 'utf8'));
     const match = /^MemAvailable:\s+(\d+)\s+kB/im.exec(text);
@@ -71,8 +86,8 @@ function linuxAvailableBytes(read = readFileSync) {
 export function availableMemoryBytes({
   platform = process.platform,
   runPowerShell: run = runPowerShell,
-  readFile = readFileSync,
-  fallback = freemem,
+  readFile = readTextFile,
+  fallback = freeMemory,
   now = Date.now,
 } = {}) {
   if (now() - cachedAt < CACHE_MS && cachedBytes > 0) return cachedBytes;

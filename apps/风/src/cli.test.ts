@@ -2559,9 +2559,57 @@ describe('命令行挂任务中心', () => {
     });
   });
 
-  it('系统临时目录里的调试脚本不进改动清单，仓库外其他绝对路径照旧进', async () => {
+  it('工作目录自己就在系统临时目录里：同目录写文件照常进改动清单', async () => {
     const bridge = fakeTaskBridge();
     const cwd = tempSessionsDir();
+    const inside = join(cwd, 'debug.mjs');
+    let turns = 0;
+    const streamFn: StreamFn = () => {
+      turns += 1;
+      if (turns === 1) {
+        return streamOf(
+          message({
+            stopReason: 'toolUse',
+            content: [
+              {
+                type: 'toolCall',
+                id: 'tc-1',
+                name: 'write',
+                arguments: { path: inside, content: 'debug\n' },
+              },
+            ] as AssistantMessage['content'],
+          }),
+        );
+      }
+      return streamOf(replyOf('状态：做完'));
+    };
+    const code = await runWithTask(
+      { taskId: 't12', cwd },
+      {
+        streamFn,
+        taskBridge: bridge,
+        gitRun: fakeGit((args) => {
+          const key = args.join(' ');
+          if (key === 'rev-parse --git-dir') return '.git\n';
+          if (key === 'rev-parse --git-common-dir') return '.git\n';
+          if (key === 'rev-parse HEAD') return 'head222\n';
+          if (key === 'rev-parse --abbrev-ref HEAD') return 'main\n';
+          return undefined;
+        }),
+        settings: { ...settings, 工具: { write: true } },
+      },
+    );
+
+    expect(code).toBe(0);
+    const submit = bridge.calls.find((call) => call.payload.action === 'submit');
+    expect(submit?.payload.input.changedFiles).toEqual(['debug.mjs']);
+  });
+
+  it('系统临时目录里的调试脚本不进改动清单，仓库外其他绝对路径照旧进', async () => {
+    const bridge = fakeTaskBridge();
+    // 工作目录放在系统临时目录外：这样临时目录里的调试脚本才会被当成「仓库外」丢掉。
+    const cwd = mkdtempSync(join(dirname(realpathSync.native(tmpdir())), 'feng-cli-cwd-'));
+    cleanups.push(() => rmSync(cwd, { recursive: true, force: true }));
     const gitRun = fakeGit((args) => {
       const key = args.join(' ');
       if (key === 'rev-parse --git-dir') return '.git\n';
