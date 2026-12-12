@@ -144,6 +144,7 @@ import {
   matchRunningBase,
   retireRunningBase,
   startSupervisedBase,
+  updateStartAddressTimeoutMs,
   type DaemonState,
   type SupervisedDaemon,
 } from './src/daemon';
@@ -4145,9 +4146,33 @@ async function start(): Promise<void> {
     !app.isPackaged,
     {
       startMode: initialStartMode,
-      ...(failuresPerStep !== null ? { failuresPerStep } : {}),
+      // 换版后第一次（带 --更新完成）：跟启动器一个口径等 300 秒，别在安全软件首扫时把新版插件判成失败、降档跳过；
+      // 这趟也不降档：后台真起不来就停在正常档重拉，到点写不出「启动成功」，由启动器换回旧版。
+      ...(process.argv.includes(PORTABLE_LAYOUT.verifyArg)
+        ? {
+            addressTimeoutMs: updateStartAddressTimeoutMs(),
+            failuresPerStep: Number.MAX_SAFE_INTEGER,
+          }
+        : failuresPerStep !== null
+          ? { failuresPerStep }
+          : {}),
       hooks: { programRoot, onStoreFault },
+      onStartFailure: (report) => {
+        const waited = (report.waitedMs / 1000).toFixed(1);
+        const why =
+          report.reason === 'exit'
+            ? `后台自己退了（退出码 ${String(report.exitCode ?? '未知')}）`
+            : report.reason === 'spawn-error'
+              ? '起后台进程就报错'
+              : `等地址超时（${waited} 秒）`;
+        shellLog(
+          `[启动] 第 ${String(report.attempt)} 次没连上，${report.mode} 档，等了 ${waited} 秒：${why}`,
+        );
+      },
       onDowngrade: (event) => {
+        shellLog(
+          `[启动] 降到 ${event.to} 档：${event.from} 档连败 ${String(event.failures)} 次，先按上次可用配置试`,
+        );
         startModeSwitch = event;
         pushStartModeState();
       },

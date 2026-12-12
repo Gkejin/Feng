@@ -212,8 +212,24 @@ export const RETIRE_RUNNING_BASE_POLL_MS = 100;
 /** 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 */
 export const DETACHED_BASE_START_TIMEOUT_MS = 15_000;
 export const DETACHED_BASE_START_POLL_MS = 100;
+/** 换版后第一次（带 --更新完成）起后台：和启动器等「启动成功」同一个口径，默认 300 秒。 */
+export const DETACHED_BASE_UPDATE_TIMEOUT_MS = 300_000;
+export const LAUNCHER_HEALTH_SECONDS_ENV_KEY = 'FENG_LAUNCHER_HEALTH_SECONDS';
 export const RUN_AS_NODE_ENV_KEY = 'ELECTRON_RUN_AS_NODE';
 export const FENG_DATA_DIR_ENV_KEY = 'FENG_DATA_DIR';
+
+/** 换版后第一次启动时等地址的时限：认启动器那个环境变量，没设或不合法就 300 秒。 */
+export function updateStartAddressTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[LAUNCHER_HEALTH_SECONDS_ENV_KEY];
+  if (raw === undefined || raw.trim() === '') {
+    return DETACHED_BASE_UPDATE_TIMEOUT_MS;
+  }
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return DETACHED_BASE_UPDATE_TIMEOUT_MS;
+  }
+  return Math.floor(seconds * 1000);
+}
 
 /**
  * 等基座地址文件可用。不能只看文件在不在：旧进程留下的死地址也要跳过，
@@ -671,6 +687,15 @@ export interface SupervisedDaemon {
   switchMode: (mode: StartMode) => void;
 }
 
+/** 一趟没连上的明细：只用来写日志，不参与退避和降档判断。 */
+export interface BaseStartFailureReport {
+  readonly attempt: number;
+  readonly mode: StartMode;
+  readonly waitedMs: number;
+  readonly reason: 'address-timeout' | 'exit' | 'spawn-error';
+  readonly exitCode: number | null;
+}
+
 export interface SupervisedDaemonOptions {
   /** 起始档位；壳每次启动都从 normal 开始，之后的降档由本函数自己记账。 */
   readonly startMode?: StartMode;
@@ -682,6 +707,8 @@ export interface SupervisedDaemonOptions {
   readonly onDowngrade?: (event: StartModeSwitch) => void;
   /** 基座没握手就退出时上报阶段文件里的失败；握手成功时上报 null。 */
   readonly onStartupFailure?: (failure: StartupFailure | null) => void;
+  /** 每趟没连上都报一笔：第几趟、哪一档、等了多久、是等地址超时还是进程退出。壳写进窗口日志。 */
+  readonly onStartFailure?: (report: BaseStartFailureReport) => void;
   /** 请旧基座退出；只给单测换成假的，平时先 POST /shutdown，失败才发 SIGTERM。 */
   readonly retire?: (
     pid: number,
@@ -798,7 +825,20 @@ export function startSupervisedBase(
   };
 
   /** 没连上就把阶段文件里的失败和档位一起记账，再按退避重拉。 */
-  const recordFailureAndRetry = (): void => {
+  const recordFailureAndRetry = (detail?: {
+    readonly waitedMs: number;
+    readonly reason: BaseStartFailureReport['reason'];
+    readonly exitCode: number | null;
+  }): void => {
+    if (detail !== undefined) {
+      options.onStartFailure?.({
+        attempt: attempt + 1,
+        mode: tracker.getMode(),
+        waitedMs: detail.waitedMs,
+        reason: detail.reason,
+        exitCode: detail.exitCode,
+      });
+    }
     const startupFailure = readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME));
     options.onStartupFailure?.(startupFailure);
     const failure = tracker.recordFailureBeforeHandshake(startupFailure);
@@ -900,7 +940,7 @@ export function startSupervisedBase(
       // 它已经拿着单实例锁：等地址的这段时间里用户点退出，也必须把这个子进程结束掉。
       pendingChild = child;
     } catch {
-      recordFailureAndRetry();
+      recordFailureAndRetry({ waitedMs: 0, reason: 'spawn-error', exitCode: null });
       return;
     }
     const expected: RunningBaseExpectation = {
@@ -919,7 +959,14 @@ export function startSupervisedBase(
             : { timeoutMs: options.addressTimeoutMs }),
           ...(options.addressPollMs === undefined ? {} : { pollMs: options.addressPollMs }),
         }));
-    void waitAddress(dirs.cache, expected).then(
+    // 等地址的这段时间里进程先退了就别干等到时限：早点记账重拉。
+    const exitedEarly = new Promise<never>((_resolve, reject) => {
+      child.once('exit', (code) => {
+        reject(Object.assign(new Error('基座还没写地址就退了'), { exitCode: code }));
+      });
+    });
+    const startedAt = Date.now();
+    void Promise.race([waitAddress(dirs.cache, expected), exitedEarly]).then(
       (address) => {
         if (stopped) {
           return;
@@ -950,7 +997,11 @@ export function startSupervisedBase(
         if (pendingChild === child) {
           pendingChild = null;
         }
-        recordFailureAndRetry();
+        recordFailureAndRetry({
+          waitedMs: Date.now() - startedAt,
+          reason: child.exitCode === null && child.signalCode === null ? 'address-timeout' : 'exit',
+          exitCode: child.exitCode,
+        });
       },
     );
   }

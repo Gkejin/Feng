@@ -34,6 +34,7 @@ import {
   startBase,
   startSupervisedBase,
   stopChild,
+  updateStartAddressTimeoutMs,
   waitForDetachedBaseAddress,
 } from './daemon';
 import type { DataDirs } from './data-root';
@@ -265,6 +266,13 @@ describe('buildStandaloneBaseSpawnPlan', () => {
 describe('waitForDetachedBaseAddress', () => {
   it('默认最多等 15 秒', () => {
     expect(DETACHED_BASE_START_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it('换版后第一次按启动器口径等，认 FENG_LAUNCHER_HEALTH_SECONDS，没设就 300 秒', () => {
+    expect(updateStartAddressTimeoutMs({})).toBe(300_000);
+    expect(updateStartAddressTimeoutMs({ FENG_LAUNCHER_HEALTH_SECONDS: '2' })).toBe(2_000);
+    expect(updateStartAddressTimeoutMs({ FENG_LAUNCHER_HEALTH_SECONDS: '不是数字' })).toBe(300_000);
+    expect(updateStartAddressTimeoutMs({ FENG_LAUNCHER_HEALTH_SECONDS: '0' })).toBe(300_000);
   });
 
   it('地址文件对不上就一直等，读到了就返回', async () => {
@@ -1312,6 +1320,39 @@ describe('窗口自己起后台（脱离窗口）', () => {
       daemon.stop();
     } finally {
       vi.useRealTimers();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('后台还没写地址就退了：立刻记一笔退出，不干等到时限，也不杀它', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const fake = createFakeDetachedChild(7406);
+      const onStartFailure = vi.fn();
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        { spawnBase: () => fake.child, addressTimeoutMs: 100_000, onStartFailure },
+      );
+      await vi.waitFor(() => expect(fake.unref).toHaveBeenCalled());
+
+      Object.assign(fake.child, { exitCode: 0 });
+      fake.emitExit();
+      await vi.waitFor(() => expect(onStartFailure).toHaveBeenCalledTimes(1));
+      expect(onStartFailure).toHaveBeenCalledWith({
+        attempt: 1,
+        mode: 'normal',
+        waitedMs: expect.any(Number),
+        reason: 'exit',
+        exitCode: 0,
+      });
+      expect(fake.kill).not.toHaveBeenCalled();
+      daemon.stop();
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
