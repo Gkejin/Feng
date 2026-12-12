@@ -185,6 +185,25 @@ describe('任务中心 MCP 超时与请求号幂等', () => {
     expect(String(reply.value['note'])).toContain('requestId');
   });
 
+  it('照超时文案带 requestId 重试不被参数校验拒掉，并按同一个号认同一笔', async () => {
+    const down = vi.fn(() =>
+      Promise.reject(timeoutError(centerCommand('publish', 'mcp-center-alias'), 30000)),
+    );
+    const server = await ready(down);
+    const reply = await call(server, 'task_publish', {
+      title: '新卡',
+      goal: '做完',
+      steps: ['做'],
+      verify: '过',
+      writeScope: ['src/a.ts'],
+      taskType: '开发',
+      requestId: 'mcp-center-alias',
+    });
+    expect(down).toHaveBeenCalledTimes(1);
+    expect(reply.isError).toBe(false);
+    expect(reply.value).toMatchObject({ commandSent: true, requestId: 'mcp-center-alias' });
+  });
+
   it('写工具名单和服务端的幂等动作对齐：提意见、批准都在里面', () => {
     for (const name of [
       'task_publish',

@@ -1061,9 +1061,15 @@ export function checkToolArgs(name, args) {
   for (const [field, value] of Object.entries(args)) {
     if (value === undefined) continue;
     // __commanderBeatWho 是调度工具顺带刷在岗动静的内部标记，不是给人填的参数：不校验、也不挡。
-    // idempotencyKey 是写命令超时回包带出来、调用方原样带回的重试号，各工具都收。
-    if (field === '__commanderBeatWho' || field === 'idempotencyKey') continue;
-    if (name === 'query_task' && field === 'requestId') continue;
+    // idempotencyKey / requestId 是写命令超时回包带出来、调用方原样带回的重试号，各工具都收
+    //（超时文案里写 requestId，schema 里写 idempotencyKey，两个名字都认）。
+    if (
+      field === '__commanderBeatWho' ||
+      field === 'idempotencyKey' ||
+      field === 'requestId'
+    ) {
+      continue;
+    }
     const fieldSchema = properties[field];
     if (!isRecord(fieldSchema)) {
       problems.push(
@@ -1083,6 +1089,15 @@ export function toolNamesFor(role, options = {}) {
   const base = role === 'executor' ? EXECUTOR_TOOL_NAMES : TOOL_NAMES;
   // 主脑名单本来就含资料库两件；管家名单也含它们，合起来要去重。
   return options.butler === true ? [...new Set([...base, ...BUTLER_TOOL_NAMES])] : base;
+}
+
+/** 请求编号两个名字都认：schema 里叫 idempotencyKey，超时文案里叫 requestId。 */
+function pickRequestId(args) {
+  for (const name of ['idempotencyKey', 'requestId']) {
+    const value = args[name];
+    if (typeof value === 'string' && value !== '') return value;
+  }
+  return '';
 }
 
 /** 管家状态里按请求编号认领这一次的工具结果。 */
@@ -1596,10 +1611,9 @@ export function createMcpServer(options = {}) {
       const callInput = beatOn ? { ...args, __commanderBeatWho: owner } : args;
       // 请求编号：调用方从超时回包带回的就原样沿用，任务中心按它认「这是同一笔」不会重复执行；
       // 没带才自己起一个随机号，保证不同进程、重开服务都不撞号。
-      const givenRequestId =
-        typeof args['idempotencyKey'] === 'string' && args['idempotencyKey'] !== ''
-          ? args['idempotencyKey']
-          : '';
+      // 超时文案里写的是 requestId，schema 里写的是 idempotencyKey：两个名字都收，
+      // 照文案带 requestId 重试的调用方不会被参数校验当场拒掉、退化成不带号重发。
+      const givenRequestId = pickRequestId(args);
       const requestId = givenRequestId || `mcp-center-${randomUUID()}`;
       const action = CENTER_ACTIONS[name];
       // 群聊里由风登记的任务也一样带派活方那段对话号：中心存进 sourceConversationId 再发给界面。
