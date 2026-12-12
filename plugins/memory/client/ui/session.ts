@@ -148,6 +148,21 @@ export function refreshSessions(): void {
   void command({ op: 'reviewSessions' });
 }
 
+/** 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 */
+export function dropSuggestion(id: string): void {
+  storeRef?.setState((state) =>
+    state.review === null
+      ? state
+      : {
+          ...state,
+          review: {
+            ...state.review,
+            suggestions: state.review.suggestions.filter((suggestion) => suggestion.id !== id),
+          },
+        },
+  );
+}
+
 export function refreshClients(): void {
   void command({ op: 'clients' });
 }

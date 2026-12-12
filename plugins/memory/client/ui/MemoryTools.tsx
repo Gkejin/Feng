@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MemoryClientStatus } from './model';
 import {
+  dropSuggestion,
   pushRemoteNow,
   refreshClients,
   refreshSessions,
@@ -124,6 +125,7 @@ export function MemoryCheckTools({
   }, [bridge]);
 
   const ignore = (id: string): void => {
+    dropSuggestion(id);
     void Promise.resolve()
       .then(() => bridge.command({ op: 'ignoreRepeatedConclusion', suggestionId: id }))
       .then(() => refreshSessions())

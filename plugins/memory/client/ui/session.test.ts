@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   createLocalStore,
+  dropSuggestion,
   pushRemoteNow,
   remoteRejectReason,
   saveRemoteSettings,
@@ -31,6 +32,46 @@ const ACCEPTED = { applied: ['memory.gitRemoteUrl', 'memory.gitAutoPush'], rejec
 
 /** 等这一轮的承诺链都跑完。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('复查建议忽略', () => {
+  it('点忽略后先在界面上拿掉这条，不等后端重扫', async () => {
+    const store = createLocalStore();
+    const { bridge } = fakeBridge(ACCEPTED);
+    const stop = startMemory(store, bridge);
+    await settle();
+    store.setState((state) => ({
+      ...state,
+      review: {
+        checkedAt: 1,
+        sessionsScanned: 2,
+        issues: [],
+        suggestions: [
+          {
+            id: 'keep',
+            text: '先查缓存再查数据库',
+            count: 3,
+            sessions: [],
+            firstSeenAt: 1,
+            lastSeenAt: 2,
+            suggestedLabel: '缓存',
+          },
+          {
+            id: 'drop',
+            text: '先查数据库再查缓存',
+            count: 3,
+            sessions: [],
+            firstSeenAt: 1,
+            lastSeenAt: 2,
+            suggestedLabel: '数据库',
+          },
+        ],
+      },
+    }));
+    dropSuggestion('drop');
+    expect(store.getState().review?.suggestions.map((item) => item.id)).toEqual(['keep']);
+    stop();
+  });
+});
 
 describe('远程仓库地址被设置拒收', () => {
   it('带账号密码、带空格各说一句中文原因；没被拒回空串', () => {

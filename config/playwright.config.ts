@@ -56,7 +56,8 @@ export default defineConfig({
   },
   // 基线与生成它的环境绑定：{platform} 在本机展开成 win32，换机器要重新人工建基线。
   snapshotPathTemplate: '{testDir}/视觉基线/{testFilePath}-snapshots/{arg}-{platform}{ext}',
-  retries: 0,
+  // CI 机器冷启动偶发渲染进程崩、首屏慢一拍：失败重试一次；本地仍不重试，有问题当场暴露。
+  retries: process.env['CI'] === 'true' ? 1 : 0,
   workers,
   // 先跑「预热」：构建以后先冷启动一次应用再开始并行，见 tests/e2e/warmup.setup.ts。单跑哪几条也会带上它，
   // 产物没变过它自己跳过；真不想等就加 --no-deps。

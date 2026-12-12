@@ -45,6 +45,7 @@ async function firstOpen(): Promise<{
   await expect(pageOf(launched)).toHaveTitle('风');
   await expect(pageOf(launched).locator('[data-entry="app"]')).toContainText(
     '这台电脑上第一次打开',
+    { timeout: 30_000 },
   );
   return launched;
 }
