@@ -30,6 +30,7 @@ import {
   RETRY_MAX_MS,
   SOURCE_CLIENT_ENV_KEY,
   STARTUP_FAILURE_FILE_NAME,
+  type BaseStartFailureReport,
   type SpawnBase,
   startBase,
   startSupervisedBase,
@@ -70,13 +71,15 @@ interface FakeDetachedChild {
   unref: ReturnType<typeof vi.fn>;
   kill: ReturnType<typeof vi.fn>;
   emitExit: () => void;
+  /** 像真进程一样把退出码落上去再发 exit。 */
+  markExit: (code?: number) => void;
 }
 
 function createFakeDetachedChild(pid = 7300): FakeDetachedChild {
   const emitter = Object.assign(new EventEmitter(), {
     pid,
     killed: false,
-    exitCode: null,
+    exitCode: null as number | null,
     signalCode: null,
     unref: vi.fn(() => emitter),
     kill: vi.fn(() => true),
@@ -87,6 +90,10 @@ function createFakeDetachedChild(pid = 7300): FakeDetachedChild {
     unref: emitter.unref,
     kill: emitter.kill,
     emitExit: () => emitter.emit('exit', 0),
+    markExit: (code = 0) => {
+      emitter.exitCode = code;
+      emitter.emit('exit', code);
+    },
   };
 }
 
@@ -1340,16 +1347,14 @@ describe('窗口自己起后台（脱离窗口）', () => {
       );
       await vi.waitFor(() => expect(fake.unref).toHaveBeenCalled());
 
-      Object.assign(fake.child, { exitCode: 0 });
-      fake.emitExit();
+      fake.markExit(0);
       await vi.waitFor(() => expect(onStartFailure).toHaveBeenCalledTimes(1));
-      expect(onStartFailure).toHaveBeenCalledWith({
-        attempt: 1,
-        mode: 'normal',
-        waitedMs: expect.any(Number),
-        reason: 'exit',
-        exitCode: 0,
-      });
+      const report = onStartFailure.mock.calls[0]?.[0] as BaseStartFailureReport;
+      expect(report.attempt).toBe(1);
+      expect(report.mode).toBe('normal');
+      expect(report.reason).toBe('exit');
+      expect(report.exitCode).toBe(0);
+      expect(report.waitedMs).toBeGreaterThanOrEqual(0);
       expect(fake.kill).not.toHaveBeenCalled();
       daemon.stop();
     } finally {
