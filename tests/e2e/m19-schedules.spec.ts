@@ -300,10 +300,14 @@ test('M19 定时任务：catchUp=latest 关掉应用过两个整分钟再启动�
     );
     const catchUpMs = Date.parse(String(caughtUp.lastRun));
     expect(Number.isNaN(catchUpMs)).toBe(false);
-    // lastRun 按计划时刻记（63c3539、69e3204）：补的是停机窗口里错过的最近那一次，记的就是那个整分钟，
-    // 不是重启的时刻；后面再查派活记录只有一条，说明不是定时器又到点派出来的。
+    // lastRun 按计划时刻记（63c3539、69e3204）：补的是最近一个已到点的整分钟，记的就是那个整分钟，
+    // 不是重启的时刻。重启加上等待连上可能跨过下一分钟（本机实测 18:28:05 起、18:29 才补完），
+    // 那一分钟同样落在停机窗口里，补它也算对；所以只限定在重启所在那一分钟到下一分钟之间。
+    const relaunchBoundaryMs = Math.floor(relaunchAtMs / MINUTE_MS) * MINUTE_MS;
     expect(catchUpMs).toBeGreaterThanOrEqual(secondBoundaryMs);
-    expect(catchUpMs).toBe(Math.floor(relaunchAtMs / MINUTE_MS) * MINUTE_MS);
+    expect(catchUpMs).toBeGreaterThanOrEqual(relaunchBoundaryMs);
+    expect(catchUpMs).toBeLessThan(relaunchBoundaryMs + 2 * MINUTE_MS);
+    expect(catchUpMs % MINUTE_MS).toBe(0);
 
     // 只补一次：派活记录只有一条，也没有「上一次还没结束」这类重复补跑的痕迹。
     await waitForSchedTaskCount(second.electronApp, 1, 15_000);

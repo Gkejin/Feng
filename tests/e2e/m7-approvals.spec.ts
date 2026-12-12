@@ -169,6 +169,9 @@ const fullCard = {
 };
 
 test('M7 审批服务：五样字段、批准拒绝改一步、只读自动放行、计划先行、同类合并与节流', async () => {
+  // 这一条连着起应用、连基座、走五轮审批，本机负载高时 60 秒不够（19:48 那轮到 115 秒被杀），
+  // 放到 180 秒；判定内容不变。
+  test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();

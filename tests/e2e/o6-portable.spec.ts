@@ -79,6 +79,19 @@ test('O6 首次启动：测试数据目录下开关后自动建好「主对话�
       })
       .toBe(true);
 
+    // 建好主对话和写出第一句是两步，主对话先到；这句问候可能晚一拍，先等它真出现再取状态。
+    await expect
+      .poll(
+        async () => {
+          const states = (await readDebug(electronApp))?.groupStates ?? [];
+          return states
+            .flatMap((state) => state.page?.messages ?? [])
+            .some((item) => item.id.startsWith('app-health-'));
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
+
     const states = (await readDebug(electronApp))?.groupStates ?? [];
     const main = states
       .flatMap((state) => state.groups ?? [])
