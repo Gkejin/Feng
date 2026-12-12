@@ -80,8 +80,8 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
       // 空白模板只有骨架，带进对话没用，不打开「新对话带上规则」。
       expect(values['memory.loadRules']).not.toBe(true);
 
-      // 主对话首次打开就自动建好并发了欢迎语，不再是 6 条示例的空态。
-      await expect(page.locator('.first-chat-example')).toHaveCount(0);
+      // 主对话首次打开就自动建好并发了欢迎语，不再是 6 条示例的空态。云端首次建会话慢，给 30 秒。
+      await expect(page.locator('.first-chat-example')).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await first.electronApp.close();
     }

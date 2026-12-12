@@ -460,8 +460,11 @@ describe('任务中心：交回照收、异步核完提交号再决定退回', (
       run(_command, args) {
         return new Promise<ExecResult>((resolve) => {
           setTimeout(() => {
-            const stdout =
-              args[2] === 'cat-file' ? 'commit' : args[2] === 'show' ? 'M\tsrc/login/a.ts' : '';
+            const stdout = args.includes('cat-file')
+              ? 'commit'
+              : args.includes('show')
+                ? 'M\tsrc/login/a.ts'
+                : '';
             resolve({ code: 0, stdout, stderr: '', timedOut: false });
           }, 50);
         });

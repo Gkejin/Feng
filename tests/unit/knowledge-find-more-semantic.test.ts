@@ -457,9 +457,9 @@ describe('再多找仍走按意思找', () => {
         (passage) =>
           resolve(passage.path) === resolve(红果子) && passage.text.includes('西红柿喜欢阳光'),
       );
-      // 云端文件时间戳粒度粗，后台扫图可能比首次搜索晚一拍：等到红果子真进扫图再断言。
-      for (let attempt = 0; attempt < 40 && 只靠意思 === undefined; attempt += 1) {
-        await sleep(50);
+      // 云端文件时间戳粒度粗、并发扫图慢：最多等 12 秒，等红果子真进扫图再断言。
+      for (let attempt = 0; attempt < 120 && 只靠意思 === undefined; attempt += 1) {
+        await sleep(100);
         more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
         只靠意思 = more.passages.find(
           (passage) =>

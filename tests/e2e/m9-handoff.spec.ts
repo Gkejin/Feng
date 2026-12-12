@@ -114,8 +114,10 @@ test('S28 换成员接手：新成员那一轮第一块是接手提示，提要�
     await expect(recap).not.toContainText('s28-task');
     await expect(recap).not.toContainText('s28-group');
     await expect(recap).toContainText('已定事项');
-    // 展开的就是成员收到的那段话：他第一句里带着同一段提要。
-    await expect(page.locator('[data-entry="turn"]')).toContainText('请接着做：接着整理发布说明');
+    // 展开的就是成员收到的那段话：他第一句里带着同一段提要。云端假成员回话比本机慢，给 30 秒。
+    await expect(page.locator('[data-entry="turn"]')).toContainText('请接着做：接着整理发布说明', {
+      timeout: 30_000,
+    });
     const previous = notice.getByRole('button', { name: '看上一位的记录' });
     await expect(previous).toBeVisible();
     await previous.click();

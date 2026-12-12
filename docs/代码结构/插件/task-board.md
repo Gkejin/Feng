@@ -613,7 +613,7 @@
 | --- | --- | --- | --- |
 | `COMMIT_CHECK_TIMEOUT_MS` | 常量 | 10 | 用基座注入的执行器跑 git 的参数：exec.run('git', ['-C', dir, ...args], { timeoutMs: 5000 })。核提交号的几条命令都是很快的只读命令，5 秒到点算核不了。 |
 | `runGitWith(exec)` | 函数 | 16 | 起进程能力由基座注入，本模块不直接引 child_process。 exec 为空、起不来、超时都返回 null，调用方按核不了放行，不当成提交号不存在。 |
-| `checkCommits(task, hashes, summary, runGit)` | 函数 | 40 | 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里（12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。写范围判定和交回时同一套（center/scope.mjs 的 outOfScope），git 改由参数 runGit(dir, args) 异步跑。返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。 |
+| `checkCommits(task, hashes, summary, runGit)` | 函数 | 41 | 交回核真：提交号得在任务仓库里真实存在，提交改的文件也得在这件的写范围里（12-06 t1180 交回贴了个不存在的 a3f9c21、目录也不存在，任务中心照收成待验收）。写范围判定和交回时同一套（center/scope.mjs 的 outOfScope），git 改由参数 runGit(dir, args) 异步跑。返回 { reason, verified, files }：reason 是退回原因，verified 表示确实核过，files 是提交改动文件及 A/M/D 状态。核不了时 reason 空、verified 假，照旧放行（仓库位置不是能读的工作副本时）。 |
 
 ### `server/handoff.mjs`
 

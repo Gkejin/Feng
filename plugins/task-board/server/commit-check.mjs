@@ -18,7 +18,8 @@ export function runGitWith(exec) {
     if (typeof exec !== 'object' || exec === null || typeof exec.run !== 'function') return null;
     let result;
     try {
-      result = await exec.run('git', ['-C', dir, ...args], {
+      // core.quotepath=false：中文文件名不转成八进制转义，退回原因和 files 里都是原样路径。
+      result = await exec.run('git', ['-c', 'core.quotepath=false', '-C', dir, ...args], {
         timeoutMs: COMMIT_CHECK_TIMEOUT_MS,
       });
     } catch {
