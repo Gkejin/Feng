@@ -280,7 +280,10 @@
 
 /* 拖起时原位留一个同高的虚线框，内容先藏起来。 */
 .side-foot-reorder > li.is-placeholder {
+  /* 拖起占位的虚线框是设计规格，不套焦点环令牌；1px 与内缩 2px 是固定值。 */
+  /* stylelint-disable-next-line declaration-property-value-allowed-list */
   outline: 1px dashed var(--c-line);
+  /* stylelint-disable-next-line declaration-property-value-allowed-list */
   outline-offset: -2px;
   border-radius: var(--radius-sm);
 }
@@ -335,7 +338,7 @@
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
+  margin: var(--space-hair-negative);
   padding: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);

@@ -4,7 +4,7 @@ import { staleAlertText } from './stale-alert';
 
 /**
  * 对话没在跑时给的固定空数组：选择器每次都返回同一个引用。返回新的 [] 时 zustand 当成状态一直在变、一直重画，
- * React 报 #185（更新死循环），时间线页脚画不出来（t1978）。
+ * React 报错 185（更新死循环），时间线页脚画不出来（t1978）。
  */
 const NO_RUNNING: readonly string[] = [];
 

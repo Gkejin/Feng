@@ -77,6 +77,13 @@
   --focus-ring-offset: 2px;
   --focus-ring: var(--focus-ring-width) solid var(--c-focus-ring);
 
+  /* 1–2px 的固定细线、半档间距和单行行高：只给占位框、状态点、用量条这类不能再套 4px 刻度的地方。 */
+  --space-hair: 1px;
+  --space-hair-negative: -1px;
+  --space-0-5: 2px;
+  --leading-none: 1;
+  --radius-2: 2px;
+
   --overlay-blur: 16px;
   --overlay-opacity: 0.72;
   --overlay-border: rgba(255, 255, 255, 0.1);

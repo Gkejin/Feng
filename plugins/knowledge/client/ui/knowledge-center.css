@@ -273,11 +273,11 @@
 }
 
 .knowledge-answer-cite {
-  padding: 0 1px;
+  padding: 0 var(--space-hair);
 }
 
 /* 跳过来的那段：焦点落在整段上，用焦点环标出来。 */
 .knowledge-passages > li:focus-visible {
-  outline: 2px solid var(--c-focus);
-  outline-offset: 2px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
