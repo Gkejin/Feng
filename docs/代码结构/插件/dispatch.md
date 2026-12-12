@@ -58,8 +58,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `availableMemoryBytes({…})` | 函数 | 71 | 读一次可用内存（字节）。platform、runPowerShell、readFile、fallback、now 都可注入，测试不碰真系统。 |
-| `clearAvailableMemoryCache()` | 函数 | 90 | 测试用：清掉缓存，换一份注入的读数。 |
+| `availableMemoryBytes({…})` | 函数 | 86 | 读一次可用内存（字节）。platform、runPowerShell、readFile、fallback、now 都可注入，测试不碰真系统。 |
+| `clearAvailableMemoryCache()` | 函数 | 105 | 测试用：清掉缓存，换一份注入的读数。 |
 
 ### `center-dispatch.mjs`
 
@@ -290,13 +290,13 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `RUNNER` | 常量 | 13 | 出新版的跑腿程序，经受控执行用风自己带的 Node 起。 |
-| `RELEASE_TIMEOUT_MS` | 常量 | 15 | 整轮检查加打包一般十几分钟，三个小时还没完就发预警请上级定夺，不强杀。 |
+| `RELEASE_TIMEOUT_MS` | 常量 | 15 | 测试版只跑受影响的检查再打包，一般几分钟；三个小时还没完就发预警请上级定夺，不强杀。 |
 | `STATE_FILE` | 常量 | 17 | 插件数据目录里存这一份状态的文件。 |
 | `LOG_DIR` | 常量 | 19 | 插件数据目录里放每次记录的文件夹。 |
 | `isFengSourceManifest(text)` | 函数 | 30 | 是不是 Feng 的源码：package.json 叫 feng，而且有出发布那条命令。 |
-| `failedStepOf(log)` | 函数 | 76 | 从记录里找卡在哪一步，用日常话说：哪个阶段（整轮检查里再细到哪一项）没过；端到端没过的再带上最多三条用例名。找不到就说「没跑起来」。 |
-| `logFileName(now)` | 函数 | 112 | 记录文件名：出新版-年月日-时分秒.txt，按时间排得开。 |
-| `createSelfRelease(deps)` | 函数 | 137 | deps： - run(repoPath, logFile) → Promise<{ code, timedOut }>：起跑腿程序，等它跑完； - isFengSource(repoPath) → Promise<boolean>； - readRelease(repoPath) → Promise<{ version, builtAt }>：源码「发布」里更新清单写的版本和打包时间； - readText(path)、writeState(text)、readState() → 记录和状态文件的读写，读不到给空串； - logFile(now) → 这次记录写在哪； - emitNotice(kind, message, details)、note(taskIds, text)、changed()、now()； - onTimeoutAlert?({ taskIds, elapsedMs, tailOutput })：到 3 小时只报警不杀进程；setTimeout/clearTimeout 可注入给测试。 |
+| `failedStepOf(log)` | 函数 | 77 | 从记录里找卡在哪一步，用日常话说：哪个阶段（整轮检查里再细到哪一项）没过；端到端没过的再带上最多三条用例名。找不到就说「没跑起来」。 |
+| `logFileName(now)` | 函数 | 113 | 记录文件名：出新版-年月日-时分秒.txt，按时间排得开。 |
+| `createSelfRelease(deps)` | 函数 | 138 | deps： - run(repoPath, logFile) → Promise<{ code, timedOut }>：起跑腿程序，等它跑完； - isFengSource(repoPath) → Promise<boolean>； - readRelease(repoPath) → Promise<{ version, builtAt }>：源码「发布」里更新清单写的版本和打包时间； - readText(path)、writeState(text)、readState() → 记录和状态文件的读写，读不到给空串； - logFile(now) → 这次记录写在哪； - emitNotice(kind, message, details)、note(taskIds, text)、changed()、now()； - onTimeoutAlert?({ taskIds, elapsedMs, tailOutput })：到 3 小时只报警不杀进程；setTimeout/clearTimeout 可注入给测试。 |
 
 ### `self-release/runner.mjs`
 

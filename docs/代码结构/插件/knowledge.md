@@ -26,11 +26,11 @@
 发出的事件（`ctx.emit`）：
 
 - `knowledge/state`（`server/commands.mjs:43`）
-- `knowledge/log-error`（`server/index.mjs:1737`）
+- `knowledge/log-error`（`server/index.mjs:1855`）
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:1939`）
+- `knowledge/command`（`server/index.mjs:2057`）
 
 ## 文件
 
@@ -178,7 +178,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 257 |  |
+| `migrateKnowledgeLogs(fs, oldDir, newDir)` | 函数 | 122 | 把数据文件夹第一层「知识日志」并进插件数据目录的同一份，并完删旧文件、空目录。只动调用.jsonl 和仓库推断.jsonl 两份；旧目录里还有别的东西就留着，不删。读旧写新都失败时保留旧文件，宁可多留一份也不丢日志。 |
+| `default(ctx, resources)` | 函数 | 334 |  |
 
 ### `server/knowledge-chat.mjs`
 
@@ -217,7 +218,7 @@
 | --- | --- | --- | --- |
 | `READ_MAX_LINES` | 常量 | 14 | 一次最多读多少行、多少字：长笔记分几次读，免得一次塞满对方的上下文。 |
 | `READ_MAX_CHARS` | 常量 | 15 |  |
-| `handleKnowledgeMcp(command, deps)` | 函数 | 45 |  |
+| `handleKnowledgeMcp(command, deps)` | 函数 | 47 |  |
 
 ### `server/knowledge-search.mjs`
 
