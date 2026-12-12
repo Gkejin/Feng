@@ -121,7 +121,7 @@ function isRecord(value) {
  */
 export async function migrateKnowledgeLogs(fs, oldDir, newDir) {
   if (oldDir === '' || newDir === '' || oldDir === newDir) return;
-  let names = [];
+  let names;
   try {
     names = await fs.list(oldDir);
   } catch {
@@ -132,7 +132,7 @@ export async function migrateKnowledgeLogs(fs, oldDir, newDir) {
     if (!names.includes(name)) continue;
     const oldFile = join(oldDir, name);
     const newFile = join(newDir, name);
-    let oldText = '';
+    let oldText;
     try {
       oldText = await fs.readText(oldFile);
     } catch {
@@ -917,14 +917,11 @@ export default function apply(ctx, resources) {
   const 仓库推断日志文件 = join(仓库推断日志目录, '仓库推断.jsonl');
   // 数据文件夹第一层还留着旧「知识日志」的，起插件时并进上面这份新位置。
   // 后台做，不拖住插件装载；并完删旧文件与空目录，别的文件不动。
-  let 知识日志迁移 = Promise.resolve();
   if (仓库推断日志目录 !== '') {
     const 旧知识日志目录 = join(resolve(resources.dataDir, '..', '..', '..'), '知识日志');
     try {
       const fs = ctx.fs({ allow: [旧知识日志目录, 仓库推断日志目录] });
-      知识日志迁移 = migrateKnowledgeLogs(fs, 旧知识日志目录, 仓库推断日志目录).catch(
-        () => undefined,
-      );
+      void migrateKnowledgeLogs(fs, 旧知识日志目录, 仓库推断日志目录).catch(() => undefined);
     } catch {
       // 没有文件能力就不并，日志照旧写新位置。
     }
