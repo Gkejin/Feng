@@ -353,18 +353,18 @@ describe('做新版的跑腿程序', () => {
     ).toEqual({ PATH: 'C:/node', ELECTRON_MIRROR: 'https://mirror.example' });
     expect(releaseCommand('win32', 'C:/Windows/system32/cmd.exe')).toEqual({
       command: 'C:/Windows/system32/cmd.exe',
-      args: ['/d', '/s', '/c', '"npx pnpm pack:发布"'],
+      args: ['/d', '/s', '/c', '"npx pnpm 出测试版"'],
       verbatim: true,
     });
     expect(releaseCommand('linux')).toEqual({
       command: 'npx',
-      args: ['pnpm', 'pack:发布'],
+      args: ['pnpm', '出测试版'],
       verbatim: false,
     });
   });
 
   it.runIf(process.platform === 'win32')(
-    '真起一次：在源码文件夹里经 cmd 跑 npx，输出追加进记录，退出码原样交回，风的变量没带过去',
+    '真起一次：在源码文件夹里经 cmd 跑 npx 出测试版，输出追加进记录，退出码原样交回，风的变量没带过去',
     () => {
       const repo = tempDir();
       const bin = tempDir();
@@ -376,6 +376,7 @@ describe('做新版的跑腿程序', () => {
           '@echo off',
           'echo CWD=%CD%',
           'echo ARGS=%1',
+          'echo ARGS2=%2',
           'if defined FENG_DATA_DIR echo LEAK',
           'exit /b 3',
         ].join('\r\n'),
@@ -394,6 +395,7 @@ describe('做新版的跑腿程序', () => {
       const log = readFileSync(logFile, 'utf8');
       expect(log).toContain(`CWD=${repo}`);
       expect(log).toContain('ARGS=pnpm');
+      expect(log).toContain('ARGS2=出测试版');
       expect(log).not.toContain('LEAK');
       expect(log).toContain('做新版退出码 3');
     },

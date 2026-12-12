@@ -3,7 +3,7 @@
  * 风改自己（有源码的那条路）：改 Feng 源码的活验收通过、改动并回去以后，派活排队出一次新版。
  * 一次只出一份；出的时候又并进来新改动，等这次出完再出一次。出好、没出成都记进那几件任务、发通知，
  * 「关于与更新」从派活状态里读这一份显示。
- * 真正跑出发布的是 self-release/runner.mjs：派活经基座的受控执行起它，它在源码里跑整轮检查再打包。
+ * 真正跑出测试版的是 self-release/runner.mjs：派活经基座的受控执行起它，它在源码里跑本机测试版检查再打包。
  * 到 3 小时只发预警请上级定夺，不强杀进程；只有外部 signal（风关掉、插件卸载）才终止出新版进程。
  * 状态存一份在插件数据目录：风在出新版时被关掉，下次打开标成没出成，能再出一次。
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 /** 出新版的跑腿程序，经受控执行用风自己带的 Node 起。 */
 export const RUNNER = fileURLToPath(new URL('./self-release/runner.mjs', import.meta.url));
-/** 整轮检查加打包一般十几分钟，三个小时还没完就发预警请上级定夺，不强杀。 */
+/** 测试版只跑受影响的检查再打包，一般几分钟；三个小时还没完就发预警请上级定夺，不强杀。 */
 export const RELEASE_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 /** 插件数据目录里存这一份状态的文件。 */
 export const STATE_FILE = '做新版.json';
@@ -45,6 +45,7 @@ export function isFengSourceManifest(text) {
 const PHASES = [
   [/^清掉旧产物/u, '编译'],
   [/^整轮检查/u, '整轮检查'],
+  [/^测试版检查/u, '测试版检查'],
   [/^electron-builder/u, '打包程序'],
   [/^出包后核对/u, '出包后核对'],
   [/^编启动器/u, '编启动器'],
@@ -52,7 +53,7 @@ const PHASES = [
   [/^写进「发布」/u, '写进「发布」文件夹'],
 ];
 
-/** 整轮检查里各条命令（pnpm 打的「$ 命令」）是哪一项检查；从后往前找，第一条认得出的就是没过的那项。 */
+/** 测试版检查里各条命令（pnpm 打的「$ 命令」）是哪一项检查；从后往前找，第一条认得出的就是没过的那项。 */
 const CHECKS = [
   [/playwright/u, '端到端测试'],
   [/vitest/u, '单元测试'],
@@ -85,7 +86,7 @@ export function failedStepOf(log) {
   });
   if (phaseAt === -1) return '没跑起来';
   let step = nameOf(PHASES, phase) ?? `「${phase}」这一步`;
-  if (step === '整轮检查') {
+  if (step === '整轮检查' || step === '测试版检查') {
     for (let index = lines.length - 1; index > phaseAt; index -= 1) {
       const line = lines[index] ?? '';
       if (!line.startsWith('$ ')) continue;
@@ -166,7 +167,10 @@ export function createSelfRelease(deps) {
       taskIds: [...taskIds],
     };
     publish();
-    deps.emitNotice('self_release', '改动并回去了，正在做新版：跑整轮检查再打包，一般要十几分钟');
+    deps.emitNotice(
+      'self_release',
+      '改动并回去了，正在做新版：跑受影响的检查再出测试版，一般几分钟',
+    );
     deps.note(taskIds, '改动并回去了，开始做新版');
     const logFile = view.logFile;
     let timeoutHandle = null;

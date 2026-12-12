@@ -1,7 +1,7 @@
 /* global process */
 /**
  * 做新版的跑腿程序：派活插件经基座的受控执行起它（node runner.mjs <源码文件夹> <记录文件>），
- * 它在源码里跑「npx pnpm pack:发布」，全部输出追加进记录文件，最后用同一个退出码退出。
+ * 它在源码里跑「npx pnpm 出测试版」，全部输出追加进记录文件，最后用同一个退出码退出。
  * 它是单独的进程，不在插件宿主里跑，所以能自己起子进程、写记录（和成员的 ACP 端一样）。
  *
  * 风自己的环境变量一律不带过去：出发布里的端到端会起好几个风，带着数据文件夹、基座端口和令牌、
@@ -35,10 +35,10 @@ export function releaseCommand(platform = process.platform, comspec = process.en
   return platform === 'win32'
     ? {
         command: comspec || 'cmd.exe',
-        args: ['/d', '/s', '/c', '"npx pnpm pack:发布"'],
+        args: ['/d', '/s', '/c', '"npx pnpm 出测试版"'],
         verbatim: true,
       }
-    : { command: 'npx', args: ['pnpm', 'pack:发布'], verbatim: false };
+    : { command: 'npx', args: ['pnpm', '出测试版'], verbatim: false };
 }
 
 function main() {

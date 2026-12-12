@@ -21,7 +21,7 @@
 | 离线待写补写 | 风没开时，派活和改动作记进待写文件，风打开后按先后补写；查看走只读库；库不在、被占、读不出都退回记待写，不静默写坏（`mcp/offline.mjs`、`mcp/replay-journal-direct.mjs`、`mcp/direct.mjs`） |
 | MCP 工具 | 按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`） |
 | 项目规则提醒 | 不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`） |
-| 出新版 | 改 Feng 源码的活并回去后，排队出一次新版，跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`） |
+| 出新版 | 改 Feng 源码的活并回去后，排队出一次本机测试版（只跑受影响的检查、出差量包），跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`） |
 | 口吻检查 | 任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`） |
 | 事件驱动派活 | 不挂 30 秒主轮询：任务中心状态帧、会话起停、命令回执、交回收尾各推一拍（`tickCenter`），镜像续租在 ACP 回帧上按节流走，被挡下的待派件在队列变化和空位事件上重试；静默会话探测只还有会话在跑时按需挂一个单次定时器，会话全结束就清掉，空闲时零 `setInterval`（`server/index.mjs`） |
 | 当场推派活方 | 成员交回、任务中心报失联／卡住／没进展／疑似卡死、空位补位补上了活，都当场推给派活方那个对话（镜像收了就照派活记录里的 `requesterConversationId`），查不到派活方的发一条通知，不再等下一拍轮询（`server/index.mjs`） |
