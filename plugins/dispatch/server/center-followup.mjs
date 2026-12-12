@@ -10,9 +10,9 @@ import { isRecord, str } from './util.mjs';
  * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createCenterFollowup(shared) {
-  /** 交回正文：成员这一轮报上来的话；没正文就明说，不拿空串糊过去。 */
+  /** 交回正文：成员这一轮真正说的话（lastReply）优先，没有才退回固定状态行 body；都没有就明说，不拿空串糊过去。 */
   function centerSubmitSummary(record) {
-    const detail = [str(record['title']), str(record['body'])]
+    const detail = [str(record['title']), str(record['lastReply']) || str(record['body'])]
       .filter((item) => item !== '')
       .join('：')
       .trim();
@@ -49,7 +49,7 @@ export function createCenterFollowup(shared) {
     if (center === null) return;
     shared.centerMirror.delete(sessionId);
     if (reason === 'completed') {
-      const handoff = str(record['body']).split('\n')[0].slice(0, 80);
+      const handoff = (str(record['lastReply']) || str(record['body'])).split('\n')[0].slice(0, 80);
       shared.mirror.notifyRequester(
         mirror,
         `${shared.memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
@@ -78,9 +78,13 @@ export function createCenterFollowup(shared) {
         shared.runCenter(shared.tickCenter);
         return;
       }
+      // 验收备注带上成员这一轮说的话：只写标题的话，任务卡上看不出活到底做成了什么样。
+      const replyText = (str(record['lastReply']) || str(record['body'])).trim();
       const accepted = center['accept']?.(shared.SCHEDULER_ACTOR, {
         taskId: mirror.taskId,
-        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}`,
+        note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}${
+          replyText === '' ? '' : `；${replyText.slice(0, 300)}`
+        }`,
         fromDispatch: true,
       });
       if (accepted?.ok !== true) {

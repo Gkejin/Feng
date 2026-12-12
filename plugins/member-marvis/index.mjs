@@ -769,7 +769,7 @@ export function createMarvisService(options = {}) {
     });
   }
 
-  function emitAttention(session, reason, title, body) {
+  function emitAttention(session, reason, title, body, lastReply = '') {
     emit(MEMBER_ATTENTION_EVENT, {
       type: MEMBER_ATTENTION_EVENT,
       pluginId: 'member-marvis',
@@ -779,6 +779,8 @@ export function createMarvisService(options = {}) {
       reason,
       title,
       body,
+      // 正文固定是状态行；成员这一轮真正说的话单独带上，任务中心交回正文照它取，别只剩「第 N 轮完成」。
+      ...(str(lastReply) === '' ? {} : { lastReply: str(lastReply) }),
       taskComplete: reason === 'completed',
     });
   }
@@ -1005,7 +1007,13 @@ ${MARVIS_REOPEN_HINT}`
         text: handback,
         rawText: lastReply,
       });
-      emitAttention(session, 'completed', 'Marvis 已完成', `第 ${session.round} 轮完成。`);
+      emitAttention(
+        session,
+        'completed',
+        'Marvis 已完成',
+        `第 ${session.round} 轮完成。`,
+        lastReply,
+      );
       const cards = await driver.listPendingCards(session.conversationId);
       const approvalCards = await enqueueCards(session, Array.isArray(cards) ? cards : []);
       emitState(session.id, 'running', session);

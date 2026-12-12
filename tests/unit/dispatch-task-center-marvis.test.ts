@@ -93,6 +93,31 @@ describe('派给 marvis 的活在任务中心有镜像且跟着会话结果变',
     expect(h.tasks()[0]?.review?.note).toContain('dispatch_task');
   });
 
+  it('完成事件带上成员这一轮真正说的话：交回正文不能只剩「第 1 轮完成」', async () => {
+    const h = await makeHarness();
+    await h.dispatch({
+      ...marvisTask,
+      taskId: 'mcp-marvis-reply',
+      sessionId: 'm9-mcp-marvis-reply',
+    });
+
+    await h.emit(ATTENTION_EVENT, {
+      type: ATTENTION_EVENT,
+      pluginId: 'member-marvis',
+      memberId: 'marvis',
+      sessionId: 'm9-mcp-marvis-reply',
+      round: 1,
+      reason: 'completed',
+      title: 'Marvis 已完成',
+      body: '第 1 轮完成。',
+      lastReply: '现在是 2026-12-12 17:00（东八区）。',
+      taskComplete: true,
+    });
+
+    // lastReply 优先：标题加正文里得能看到成员说的那句话。
+    expect(JSON.stringify(h.tasks()[0])).toContain('现在是 2026-12-12');
+  });
+
   it('会话关闭却没交回结果：中心那件按进程退出标失联，不再一直挂 queued', async () => {
     const h = await makeHarness();
     await h.dispatch({
