@@ -330,7 +330,7 @@ export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_IND
    * 写日志是旁路：写不进去不拖累搜索。
    */
   async function appendKnowledgeLog(line) {
-    const logDir = join(dataDir, '知识日志');
+    const logDir = join(dataDir, '设置', '插件数据', 'knowledge', '知识日志');
     const logFile = join(logDir, '调用.jsonl');
     try {
       await mkdir(logDir, { recursive: true });

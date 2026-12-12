@@ -138,6 +138,11 @@ function applyPlugin(
   };
 }
 
+/** 直查按数据文件夹算插件数据目录：设置/插件数据/knowledge。 */
+function pluginDataOf(root: string): string {
+  return join(root, '设置', '插件数据', 'knowledge');
+}
+
 /** 读插件数据目录里那份调用日志，解析成行。 */
 function logLines(root: string): KnowledgeLogEntry[] {
   const text = readFileSync(join(root, '知识日志', '调用.jsonl'), 'utf8').trim();
@@ -157,7 +162,7 @@ describe('离线直查写搜索日志', () => {
     });
     await bridge.sendCommand({ type: 'knowledge', op: 'search', question: '对齐', limit: 3 });
 
-    const entries = logLines(root);
+    const entries = logLines(pluginDataOf(root));
     expect(entries).toHaveLength(1);
     const entry = entries[0]!;
     expect(entry.caller).toBe('离线');
@@ -179,7 +184,7 @@ describe('离线直查写搜索日志', () => {
     });
     await bridge.sendCommand({ type: 'knowledge', op: 'search', question: '查无此词xyz' });
 
-    const entries = logLines(root);
+    const entries = logLines(pluginDataOf(root));
     expect(entries).toHaveLength(1);
     expect(entries[0]!.hits).toBe(0);
     expect(entries[0]!.files).toEqual([]);
@@ -200,9 +205,9 @@ describe('离线直查写搜索日志', () => {
       question: `对齐的钥匙 ${SECRET}`,
     });
 
-    const raw = readFileSync(join(root, '知识日志', '调用.jsonl'), 'utf8');
+    const raw = readFileSync(join(pluginDataOf(root), '知识日志', '调用.jsonl'), 'utf8');
     expect(raw).not.toContain(SECRET);
-    const entry = logLines(root)[0]!;
+    const entry = logLines(pluginDataOf(root))[0]!;
     expect(entry.question).toContain('对齐');
     expect(entry.question).not.toContain(SECRET);
   });

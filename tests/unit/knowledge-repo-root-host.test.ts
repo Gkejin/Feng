@@ -103,15 +103,15 @@ async function 造真宿主(opts: {
       centerValue = 新任务(tasks);
     },
     日志文本: () => {
-      // 推断日志按数据文件夹那层写（和调用.jsonl 同级），不是插件私有数据目录深处。
+      // 推断日志按插件数据目录写（和调用.jsonl 同级），数据文件夹第一层不再有。
       try {
-        return readFileSync(join(root, '数据文件夹', '知识日志', '仓库推断.jsonl'), 'utf8');
+        return readFileSync(join(dataDir, '知识日志', '仓库推断.jsonl'), 'utf8');
       } catch {
         return '';
       }
     },
-    旧日志路径: join(dataDir, '知识日志', '仓库推断.jsonl'),
-    日志路径: join(root, '数据文件夹', '知识日志', '仓库推断.jsonl'),
+    旧日志路径: join(root, '数据文件夹', '知识日志', '仓库推断.jsonl'),
+    日志路径: join(dataDir, '知识日志', '仓库推断.jsonl'),
     停止,
   };
 }

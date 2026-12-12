@@ -115,6 +115,83 @@ function isRecord(value) {
 }
 
 /**
+ * 把数据文件夹第一层「知识日志」并进插件数据目录的同一份，并完删旧文件、空目录。
+ * 只动调用.jsonl 和仓库推断.jsonl 两份；旧目录里还有别的东西就留着，不删。
+ * 读旧写新都失败时保留旧文件，宁可多留一份也不丢日志。
+ */
+export async function migrateKnowledgeLogs(fs, oldDir, newDir) {
+  if (oldDir === '' || newDir === '' || oldDir === newDir) return;
+  let names = [];
+  try {
+    names = await fs.list(oldDir);
+  } catch {
+    return;
+  }
+  let 动过 = false;
+  for (const name of ['调用.jsonl', '仓库推断.jsonl']) {
+    if (!names.includes(name)) continue;
+    const oldFile = join(oldDir, name);
+    const newFile = join(newDir, name);
+    let oldText = '';
+    try {
+      oldText = await fs.readText(oldFile);
+    } catch {
+      continue;
+    }
+    let newText = '';
+    try {
+      newText = await fs.readText(newFile);
+    } catch {
+      // 新位置还没这份文件，照旧只并旧的那些行。
+    }
+    const lines = [];
+    for (const [source, text] of [
+      [0, oldText],
+      [1, newText],
+    ]) {
+      for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (line === '') continue;
+        let at = '';
+        try {
+          const parsed = JSON.parse(line);
+          if (isRecord(parsed) && typeof parsed['at'] === 'string') at = parsed['at'];
+        } catch {
+          // 坏行照原样留着，时间排到最后，排查时还能看到。
+        }
+        lines.push({ line, at, source });
+      }
+    }
+    lines.sort((left, right) => {
+      if (left.at === right.at) return left.source - right.source;
+      if (left.at === '') return 1;
+      if (right.at === '') return -1;
+      return left.at.localeCompare(right.at);
+    });
+    try {
+      await fs.mkdir(newDir);
+      await fs.writeText(newFile, `${lines.map((item) => item.line).join('\n')}\n`);
+    } catch {
+      continue;
+    }
+    try {
+      await fs.remove(oldFile, { recursive: false, force: true });
+      动过 = true;
+    } catch {
+      // 删不掉就留着，下次启动再并一次；新文件已经写全。
+    }
+  }
+  if (!动过) return;
+  try {
+    // 先确认空了再删：还有别的文件就原样留着，不碰别的。
+    const rest = await fs.list(oldDir);
+    if (rest.length === 0) await fs.remove(oldDir, { recursive: true, force: true });
+  } catch {
+    // 目录里还有别的东西或删不掉：留着，别动别的文件。
+  }
+}
+
+/**
  * 给一步等待加时限：Promise 和定时器赛跑，到时回超时标记、不抛错，
  * 被等的那步留在后台自己落地，不会拖住调用方。超时之后原 Promise 才落地的
  * 拒绝由空 catch 兜底，不会变成未处理拒绝；先落地的拒绝照常传给调用方。
@@ -821,18 +898,31 @@ export default function apply(ctx, resources) {
   let repoRootInferBackground = null;
 
   /**
-   * 推断每一步的成败写进风数据文件夹下的 知识日志/仓库推断.jsonl，
-   * 和调用.jsonl 同一层；排查打包版推不出来时看这一份就够。
-   * 插件数据目录是「数据文件夹/设置/插件数据/knowledge」，从它往上三层才是数据文件夹；
-   * 早先按插件数据目录写，日志藏在深层，排查时按数据文件夹找根本找不到。
+   * 推断每一步的成败写进插件数据目录的 知识日志/仓库推断.jsonl，和在线调用日志同一层。
+   * 数据文件夹第一层不再放日志：AGENTS.md 定了第一层只放四个固定文件夹。
    * 读设置、建索引都不等它；日志写失败照旧完成推断，不拖累搜索。
    */
   let 仓库推断日志队列 = Promise.resolve();
   const 仓库推断日志目录 =
     typeof resources?.dataDir === 'string' && resources.dataDir !== ''
-      ? join(resolve(resources.dataDir, '..', '..', '..'), '知识日志')
+      ? join(resolve(resources.dataDir), '知识日志')
       : '';
+
   const 仓库推断日志文件 = join(仓库推断日志目录, '仓库推断.jsonl');
+  // 数据文件夹第一层还留着旧「知识日志」的，起插件时并进上面这份新位置。
+  // 后台做，不拖住插件装载；并完删旧文件与空目录，别的文件不动。
+  let 知识日志迁移 = Promise.resolve();
+  if (仓库推断日志目录 !== '') {
+    const 旧知识日志目录 = join(resolve(resources.dataDir, '..', '..', '..'), '知识日志');
+    try {
+      const fs = ctx.fs({ allow: [旧知识日志目录, 仓库推断日志目录] });
+      知识日志迁移 = migrateKnowledgeLogs(fs, 旧知识日志目录, 仓库推断日志目录).catch(
+        () => undefined,
+      );
+    } catch {
+      // 没有文件能力就不并，日志照旧写新位置。
+    }
+  }
   function 记仓库推断(步骤, 成功, 细节) {
     try {
       if (仓库推断日志目录 === '') return;
