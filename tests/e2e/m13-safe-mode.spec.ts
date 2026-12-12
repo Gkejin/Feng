@@ -46,7 +46,8 @@ interface StartModeHelpers {
 
 /** 给 last-good 档造一份固定时间、指纹匹配当前插件的上次可用配置。 */
 async function createLastGoodDataDir(): Promise<string> {
-  const { LAST_GOOD_CONFIG_FILE_NAME, SAFE_MODE_PLUGIN_IDS, writeLastGoodConfig } = startModeHelpers();
+  const { LAST_GOOD_CONFIG_FILE_NAME, SAFE_MODE_PLUGIN_IDS, writeLastGoodConfig } =
+    startModeHelpers();
   const dataDir = mkdtempSync(join(tmpdir(), 'pa-e2e-s37-lastgood-'));
   await writeLastGoodConfig({
     configPath: join(dataDir, LAST_GOOD_CONFIG_FILE_NAME),
