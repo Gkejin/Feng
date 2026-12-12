@@ -883,8 +883,6 @@ let settingsSourceReady = false;
  */
 const STARTUP_UPDATE_TIMEOUT_MS = 120_000;
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null;
-/** 这次挂起是第二实例转交的：第二实例只转交，超时也不能把主实例带走。 */
-let startupUpdateForwarded = false;
 
 function clearStartupUpdateTimeout(): void {
   if (startupUpdateTimer === null) return;
@@ -895,15 +893,17 @@ function clearStartupUpdateTimeout(): void {
 /** 挂起一次启动时的 --更新 转交；设置没到要等，到了就取消兜底。 */
 function queueStartupUpdate(forwarded = false): void {
   startupUpdatePending = true;
-  if (forwarded) startupUpdateForwarded = true;
+  // 自己那份要单独记：设置到了或超时后，只有它能决定主实例退不退。
+  if (!forwarded) startupUpdateOwn = true;
   if (startupUpdateTimer !== null) return;
   startupUpdateTimer = setTimeout(() => {
     startupUpdateTimer = null;
     startupUpdatePending = false;
+    const own = startupUpdateOwn;
+    startupUpdateOwn = false;
     shellLog('[命令行更新] 设置一直没到，--更新 没法查新版：等了两分钟，按失败退出');
-    // 第二实例只是转交：它的命令行自己已经退出，这里不能再把主实例退出。
-    if (!startupUpdateForwarded) process.exit(1);
-    startupUpdateForwarded = false;
+    // 只有主实例自己那份 --更新 才按失败退出：第二实例转交的请求只记日志，主实例照常跑。
+    if (own) process.exit(1);
   }, STARTUP_UPDATE_TIMEOUT_MS);
 }
 
@@ -914,9 +914,10 @@ function applyShellSettings(view: SettingsView): void {
   clearStartupUpdateTimeout();
   if (startupUpdatePending) {
     startupUpdatePending = false;
-    const forwarded = startupUpdateForwarded;
-    startupUpdateForwarded = false;
-    void updateFromCommandLine({ forwarded });
+    const own = startupUpdateOwn;
+    startupUpdateOwn = false;
+    // 同一份更新只跑一趟：主实例自己那份优先，失败按自己的份退出；只有转交时按转交路径不退出。
+    void updateFromCommandLine({ forwarded: !own });
   }
   notifier.updateSettings(view.values);
   notifierSettings = settingsFromValues(view.values);
@@ -1637,6 +1638,10 @@ let firstHandshakeLogged = false;
 let updateStarted = false;
 /** 风没开时带 --更新 起来：握手先记着，等设置到了再查，免得空来源按 GitHub 查。 */
 let startupUpdatePending = false;
+/** 主实例自己带 --更新：设置没到时挂起，失败必须按自己的那份决定退不退。 */
+let startupUpdateOwn = false;
+/** 已经在查新版或换版：第二次转交只记日志，不叠第二个启动器。 */
+let updateRunning = false;
 
 function onHandshake(handshake: Handshake): void {
   if (!firstHandshakeLogged) {
@@ -1842,6 +1847,8 @@ const quitShell = createShellQuitter({
 
 /** 连基座一起退：托盘「退出风（含后台）」、系统关机、换版本交接、启动失败走这条。 */
 function quitApp(trigger: ShellQuitTrigger = 'tray-quit'): void {
+  // 一进退出就先立标记：更新流程正收尾时再来的转交请求一律忽略，别叠第二次换版。
+  quitting = true;
   // 退出期间成员断线会冒「成员出错了」「ACP 命令失败」，这些不该再弹；只退界面时照旧提醒。
   if (quitScopeOf(trigger) === 'with-base') {
     notifier.setQuiet(true);
@@ -4198,11 +4205,18 @@ async function updateFromCommandLine(
     // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「退出风（含后台）」那条路一起收掉。
     if (!options.forwarded) quitApp();
   };
+  // 更新中或已经在退出：连着来的转交请求只记一行日志，不再查、不再起第二个启动器。
+  if (updateRunning || quitting) {
+    shellLog('[命令行更新] 已经在更新或正在退出，这次 --更新 请求忽略');
+    if (!options.forwarded) quitApp();
+    return;
+  }
+  if (!settingsSourceReady) {
+    queueStartupUpdate(options.forwarded === true);
+    return;
+  }
+  updateRunning = true;
   try {
-    if (!settingsSourceReady) {
-      queueStartupUpdate(options.forwarded === true);
-      return;
-    }
     const checked = await checkWithSettingsGate(
       { ready: () => settingsSourceReady, check: (manual) => portableUpdate.check(manual) },
       true,
@@ -4221,6 +4235,8 @@ async function updateFromCommandLine(
     fail(`[命令行更新] 没换成：${state.message}`);
   } catch (error: unknown) {
     fail('[命令行更新] 出错', error);
+  } finally {
+    updateRunning = false;
   }
 }
 

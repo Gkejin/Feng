@@ -175,6 +175,7 @@ describe('命令行更新等设置里的更新来源', () => {
     );
     // 挂起时真置等待标记，并起超时兜底；两分钟没等到设置就记日志、按失败退出。
     expect(queue).toContain('startupUpdatePending = true');
+    expect(queue).toContain('if (!forwarded) startupUpdateOwn = true');
     expect(queue).toContain('setTimeout(');
     const timeoutConst = between(SHELL_MAIN, 'const STARTUP_UPDATE_TIMEOUT_MS =', ';');
     expect(timeoutConst).toBe('const STARTUP_UPDATE_TIMEOUT_MS = 120_000');
@@ -182,12 +183,50 @@ describe('命令行更新等设置里的更新来源', () => {
     expect(queue).toContain('shellLog(');
     expect(queue).toContain('设置一直没到，--更新 没法查新版');
     expect(queue).toContain('按失败退出');
-    expect(codeOnly(queue)).toContain('if (!startupUpdateForwarded) process.exit(1)');
+    expect(codeOnly(queue)).toContain('if (own) process.exit(1)');
+    // 自己那份失败退不退只看自己的标志：转交来的请求不替它做决定。
+    const timeoutBody = between(
+      queue,
+      'startupUpdateTimer = setTimeout(',
+      'STARTUP_UPDATE_TIMEOUT_MS);',
+    );
+    expect(codeOnly(timeoutBody)).toContain('const own = startupUpdateOwn');
+    expect(codeOnly(timeoutBody)).toContain('if (own) process.exit(1)');
     // 设置真到了就取消兜底：applyShellSettings 调的时候还没取消会白记一条超时。
     expect(apply.indexOf('clearStartupUpdateTimeout()')).toBeLessThan(
-      apply.indexOf('void updateFromCommandLine({ forwarded })'),
+      apply.indexOf('void updateFromCommandLine({ forwarded: !own })'),
     );
     // 转交来的等超时只记日志，绝不把主实例退出。
+  });
+
+  it('自己那份和转交的分开记：设置到了优先跑自己那份，失败按自己的份退出', () => {
+    const queue = between(
+      SHELL_MAIN,
+      'function queueStartupUpdate(',
+      'function applyShellSettings(',
+    );
+    expect(queue).toContain('if (!forwarded) startupUpdateOwn = true');
+    const apply = between(SHELL_MAIN, 'function applyShellSettings(', 'app.enableSandbox()');
+    // 设置到了只跑一趟：有自己那份就按自己的（失败退），只有转交才按转交（失败不退）。
+    expect(apply).toContain('const own = startupUpdateOwn');
+    expect(apply).toContain('void updateFromCommandLine({ forwarded: !own })');
+    expect(apply).toContain('startupUpdateOwn = false');
+  });
+
+  it('更新中和正在退出时再来的转交只记日志，不叠第二个启动器', () => {
+    const command = between(
+      SHELL_MAIN,
+      'async function updateFromCommandLine(',
+      'function restoreExistingWindow()',
+    );
+    expect(command).toContain('if (updateRunning || quitting)');
+    expect(command).toContain('已经在更新或正在退出，这次 --更新 请求忽略');
+    expect(command).toContain('updateRunning = true');
+    expect(command).toContain('finally');
+    expect(command).toContain('updateRunning = false');
+    const quit = between(SHELL_MAIN, 'function quitApp(', 'ipcMain.on(TITLE_BAR_COLORS_CHANNEL');
+    // 退出流程一开始就立标记，apply 起了启动器、quitApp 还没走完时再来的转交也会被挡。
+    expect(quit).toContain('quitting = true');
   });
 
   it('没等到设置时转交门不查新版、不交失败状态，等设置到了才把 staged 结果交回', async () => {
