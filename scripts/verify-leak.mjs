@@ -54,18 +54,20 @@ async function portFree(port) {
 async function main() {
   for (const step of ['build:contracts', 'build:base']) {
     let build = null;
-    // 同一轮出包里 npx/pnpm 偶发拿不到锁或被杀软扫住，重试一次；两次都非零才算真失败。
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
+    let output = '';
+    // 同一轮出包里 npx/pnpm 偶发被杀软扫住、tsc 写不进 dist；退避久一点重试两次，失败把输出带出来。
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
       build = spawnSync(`npx pnpm run ${step}`, {
         cwd: root,
-        stdio: 'ignore',
+        encoding: 'utf8',
         shell: true,
       });
+      output = `${build.stdout ?? ''}${build.stderr ?? ''}`.trim();
       if (build.status === 0) break;
-      if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 2_000));
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 8_000));
     }
     if (build === null || build.status !== 0) {
-      throw new Error(`${step} 失败，退出码 ${String(build?.status)}`);
+      throw new Error(`${step} 失败，退出码 ${String(build?.status)}\n${output.slice(-2_000)}`);
     }
   }
 
