@@ -81,6 +81,9 @@ function rejectCommand(reason: TaskMcpCommandRejection, hint: string): TaskMcpCo
   return { ok: false, reason, hint };
 }
 
+/** 管家插件自己认的六个指令：ask 问它、confirm/cancel 处理确认卡、tool 跑那六个工具、state 取状态。 */
+const BUTLER_COMMAND_OPS = ['ask', 'confirm', 'cancel', 'tool', 'state', 'summary'];
+
 export function explainTaskMcpCommand(value: unknown): TaskMcpCommandCheck {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return rejectCommand('bad-shape', '命令要是一个 JSON 对象');
@@ -170,6 +173,19 @@ export function explainTaskMcpCommand(value: unknown): TaskMcpCommandCheck {
       return rejectCommand(
         'bad-op',
         '群消息命令的 op 要写成 message，收到的是 ' + JSON.stringify(body['op']),
+      );
+    }
+    return { ok: true };
+  }
+
+  // 管家的六个只读/确认类工具（读日志、体检、看成员收发、读设置、改设置、开关插件）都经
+  // butler/command 转给管家插件；不放行这里，MCP 一侧一律被拒成「不认识的命令」（2026-12-12 实测）。
+  if (pluginId === 'butler' && event === 'butler/command') {
+    const op = body['op'];
+    if (typeof op !== 'string' || !BUTLER_COMMAND_OPS.includes(op)) {
+      return rejectCommand(
+        'bad-op',
+        '管家命令的 op 要写成 ' + BUTLER_COMMAND_OPS.join('/') + '，收到的是 ' + JSON.stringify(op),
       );
     }
     return { ok: true };

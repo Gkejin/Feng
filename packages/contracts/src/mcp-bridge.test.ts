@@ -83,4 +83,25 @@ describe('任务中心管道白名单：自领改码件备副本这条路', () =
       if (!check.ok) expect(check.reason).toBe(reason);
     }
   });
+
+  it('管家工具走管道：butler/command 按六个指令放行，别的指令当场拒', () => {
+    const command = {
+      type: 'plugin:event',
+      pluginId: 'butler',
+      event: 'butler/command',
+      payload: { op: 'tool', tool: 'BUTLER-002', params: {}, requestId: 'r1' },
+    };
+    expect(explainTaskMcpCommand(command)).toEqual({ ok: true });
+    expect(isTaskMcpCommand(command)).toBe(true);
+    // 取状态的轮询也放行：等工具结果时每 200 毫秒问一次。
+    const state = structuredClone(command);
+    state.payload = { op: 'state' } as unknown as typeof command.payload;
+    expect(explainTaskMcpCommand(state)).toEqual({ ok: true });
+    // 不认识的指令仍要拒：别把别的插件事件混进这条管道。
+    const wrong = structuredClone(command);
+    wrong.payload = { op: 'reboot' } as unknown as typeof command.payload;
+    const check = explainTaskMcpCommand(wrong);
+    expect(check.ok).toBe(false);
+    if (!check.ok) expect(check.reason).toBe('bad-op');
+  });
 });
