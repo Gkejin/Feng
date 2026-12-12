@@ -9,7 +9,7 @@ import { memberFitDuty } from './member-fit.mjs';
 import { clockText } from './concurrency.mjs';
 import { currentAccount as currentAccountOf } from './quota-account.mjs';
 import { quotaExhaustedOf } from './quota-windows.mjs';
-import { freemem } from 'node:os';
+import { availableMemoryBytes } from './available-memory.mjs';
 import { resolve } from 'node:path';
 
 const TASK_CENTER_SERVICE = 'task-board:center';
@@ -210,11 +210,10 @@ const preflightLogTimes = new Map();
 
 /**
  * 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量
- * （名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走 os.freemem。
- * 注：Windows 上 os.freemem 与「可用物理内存」口径一致（与 Win32_PerfRawData_PerfOS_Memory
- * 的 AvailableBytes、性能计数器 Available MBytes 同值），本机实测都是 1.8GB 上下。
+ * （名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走系统真实可用内存。
+ * Windows 用 GlobalMemoryStatusEx 的 ullAvailPhys，Linux 读 MemAvailable；读不到退回 os.freemem。
  */
-export function freeMemoryBytes(env = process.env, fallback = freemem) {
+export function freeMemoryBytes(env = process.env, fallback = availableMemoryBytes) {
   const raw = env['FENG_E2E_FREE_MEMORY_BYTES'];
   if (raw !== undefined && raw !== '') {
     const bytes = Number(raw);

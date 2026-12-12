@@ -196,7 +196,7 @@ function hostModelCaller(ctx, resources) {
         path,
         body,
       });
-      return isRecord(result) ? result : { ok: false, reason: '外壳没回话' };
+      return isRecord(result) ? result : { ok: false, reason: '没有收到回应' };
     } catch (error) {
       return {
         ok: false,

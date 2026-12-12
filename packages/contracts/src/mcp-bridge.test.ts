@@ -48,13 +48,11 @@ describe('任务中心管道白名单：自领改码件备副本这条路', () =
     }
   });
 
-  it('核对 MCP 执行角色：task_propose 发的 propose(member) 在白名单，task_heartbeat 发的 heartbeat(executor) 仍按现有白名单拦', () => {
+  it('核对 MCP 执行角色：propose(member) 与 heartbeat(executor) 都在白名单', () => {
     // task_propose 用 memberActor 发 propose；task_heartbeat 用 executor 角色发 heartbeat。
     expect(isTaskMcpCommand(centerCommand('propose', 'member'))).toBe(true);
-    const heartbeat = explainTaskMcpCommand(centerCommand('heartbeat', 'executor'));
-    // 现有单测写明执行者只认 current/stuck/renew，heartbeat 仍拦；这里只核对、不放行。
-    expect(heartbeat.ok).toBe(false);
-    if (!heartbeat.ok) expect(heartbeat.reason).toBe('role-action-not-allowed');
+    expect(isTaskMcpCommand(centerCommand('heartbeat', 'executor'))).toBe(true);
+    expect(explainTaskMcpCommand(centerCommand('heartbeat', 'executor')).ok).toBe(true);
   });
 
   it('备副本走派活管道：scheduler 带任务编号放行，漏编号或换角色都拒', () => {

@@ -242,7 +242,7 @@ async function callChat(target, instructions, userText, options = {}) {
     if (serviceId !== '') {
       // 带密钥的服务插件拿不到明文：只交服务编号、接口路径和请求体，鉴权头由外壳补。
       if (typeof options.hostCall !== 'function') {
-        return 报告失败('带密钥的对话模型要外壳代为请求，外壳没接上');
+        return 报告失败('这个模型由风统一转发，风的转发服务还没接上');
       }
       // 交的是逻辑路径：Anthropic 的 /messages 由外壳按服务类型补成 /v1/messages
       // （设置里的地址已剥掉结尾 /v1），这里不自己拼 /v1，免得和外壳拼成两段。
@@ -253,8 +253,8 @@ async function callChat(target, instructions, userText, options = {}) {
       );
       if (!isRecord(outcome) || outcome.ok !== true) {
         return 报告失败(
-          '外壳没代为请求成功：' +
-            (isRecord(outcome) && typeof outcome.reason === 'string' ? outcome.reason : '没回话'),
+          '风的转发服务没有返回成功：' +
+            (isRecord(outcome) && typeof outcome.reason === 'string' ? outcome.reason : '没有回话'),
         );
       }
       body = outcome.body;

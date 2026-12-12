@@ -29,7 +29,7 @@ export type TaskMcpCommandCheck =
   | { readonly ok: false; readonly reason: TaskMcpCommandRejection; readonly hint: string };
 
 const TASK_BOARD_ACTIONS = new Map<string, readonly string[]>([
-  ['executor', ['current', 'stuck', 'renew', 'watchAlert']],
+  ['executor', ['current', 'stuck', 'renew', 'watchAlert', 'heartbeat']],
   ['member', ['propose']],
   [
     'scheduler',

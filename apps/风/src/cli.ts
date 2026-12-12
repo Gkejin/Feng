@@ -3084,9 +3084,9 @@ function writtenPathOf(toolName: string, args: unknown, cwd: string): string | u
   const raw = (args as { path?: unknown }).path;
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
   const absolutePath = resolve(cwd, raw.trim());
-  // 系统临时目录里的调试脚本不是这件在仓库里的改动，交回报上去会被任务中心当场判成写范围外；
-  // 仓库外别的绝对路径照旧报（含 ../ 写法），那里的改动该由任务中心按写范围拦。
-  if (isUnderTempDir(absolutePath)) return undefined;
+  // 工作目录本身就在系统临时目录里时，临时目录不是「仓库外」，相对 cwd 的写入照常算改动；
+  // 只有工作目录在别处、文件写进系统临时目录的调试脚本才丢掉，免得交回被判成写范围外。
+  if (!isUnderTempDir(cwd) && isUnderTempDir(absolutePath)) return undefined;
   const rel = relative(cwd, absolutePath).replace(/\\/gu, '/');
   if (rel === '' || rel === '.') return undefined;
   return rel;

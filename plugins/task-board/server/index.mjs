@@ -266,10 +266,10 @@ export default async function apply(ctx, resources) {
     return run;
   }
   /**
-   * 命令处理器正在跑：中心动作写盘时 onChange 不再另发一次状态，由命令入口收尾统一发一次。
-   * 心跳命令连日记也不排队（每小时的定时写日记照旧由定时器管）。
+   * 命令处理器嵌套深度：中心动作写盘时 onChange 不再另发一次状态，由最外层命令入口收尾统一发一次。
+   * 用深度不用布尔：嵌套命令结束时不能提前清零，否则外层收尾那次状态和日记会漏发。
    */
-  let inCommandHandler = false;
+  let commandHandlerDepth = 0;
   let commandIsHeartbeat = false;
   /** 最近一次任务中心动作的结果：MCP 拿请求编号来认是不是自己那次。 */
   let lastResult = null;
@@ -333,7 +333,7 @@ export default async function apply(ctx, resources) {
     store: storeOf(ctx),
     exec: resources?.exec ?? null,
     onChange: () => {
-      if (inCommandHandler) {
+      if (commandHandlerDepth > 0) {
         // 命令入口收尾会统一 emitState()：这里只管写日记，心跳连日记也不排队。
         if (!commandIsHeartbeat) void queueDiary();
         return;
@@ -817,8 +817,9 @@ export default async function apply(ctx, resources) {
       const op = str(record['op']);
       // 计时日志只认状态快照和心跳这两条高频命令：其余命令不逐条记，免得把日志撑大。
       const timingLabel = op === 'state' ? 'state' : op === 'center' ? str(record['action']) : '';
-      inCommandHandler = true;
-      commandIsHeartbeat = op === 'center' && str(record['action']) === 'heartbeat';
+      commandHandlerDepth += 1;
+      commandIsHeartbeat =
+        commandIsHeartbeat || (op === 'center' && str(record['action']) === 'heartbeat');
       commandStartedAt = performance.now();
       commandLabel = timingLabel;
       commandTimings = null;
@@ -869,9 +870,11 @@ export default async function apply(ctx, resources) {
           return;
         }
       } finally {
-        inCommandHandler = false;
-        commandIsHeartbeat = false;
+        commandHandlerDepth -= 1;
+        if (commandHandlerDepth === 0) commandIsHeartbeat = false;
       }
+      // 嵌套命令由最外层收尾：内层到这里时深度还不为 0，不再发一次状态。
+      if (commandHandlerDepth > 0) return;
       emitState(timingLabel);
       logSlowCommand();
       commandStartedAt = 0;

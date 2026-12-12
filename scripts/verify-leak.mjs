@@ -55,9 +55,11 @@ async function main() {
   for (const step of ['build:contracts', 'build:base']) {
     let build = null;
     let output = '';
-    // 同一轮出包里 npx/pnpm 偶发被杀软扫住、tsc 写不进 dist；退避久一点重试两次，失败把输出带出来。
+    // 同一轮出包里 npx 可能被 corepack 领到另一个 pnpm 版本（12.29 对 12.21 会直接
+    // ERR_PNPM_BAD_PM_VERSION），这里直接调 PATH 上的 pnpm；被杀软扫住、tsc 写不进 dist 时
+    // 退避久一点重试两次，失败把输出带出来。
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      build = spawnSync(`npx pnpm run ${step}`, {
+      build = spawnSync(`pnpm run ${step}`, {
         cwd: root,
         encoding: 'utf8',
         shell: true,

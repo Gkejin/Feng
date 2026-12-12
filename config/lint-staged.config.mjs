@@ -45,7 +45,10 @@ function repoPath(file) {
 export function copyAndStaticTests(files) {
   const list = (Array.isArray(files) ? files : [files]).map(repoPath);
   const commands = [];
-  const copyFiles = list.filter((file) => /\.(mjs|ts|tsx)$/.test(file));
+  // 文案检查和全仓扫描同一口径：跳过 .test./.spec. 文件，碰旧单测不用先改一堆无关测试数据（t1948）。
+  const copyFiles = list.filter(
+    (file) => /\.(mjs|ts|tsx)$/.test(file) && !/\.(test|spec)\.[^/]+$/.test(file),
+  );
   if (copyFiles.length > 0) {
     commands.push(`node scripts/check-copy.mjs --files ${copyFiles.join(' ')}`);
   }

@@ -105,18 +105,18 @@ function isSideSession(session) {
 }
 
 function metaOf(center) {
-  const snapshot = snapshotOf(center);
+  // 只读这七个字段，不为一条 meta 把所有任务深拷贝一遍；任务快照另有 snapshotOf 负责。
   return {
-    seq: snapshot.seq,
-    paused: snapshot.paused,
+    seq: center.seq,
+    paused: center.paused,
     // 谁关的、几点关的也进存档：重读或重启后界面还看得见，不用翻事件表。
-    pausedBy: snapshot.pausedBy,
-    pausedAt: snapshot.pausedAt,
-    schedulerSeenAt: snapshot.schedulerSeenAt,
+    pausedBy: center.pausedBy,
+    pausedAt: center.pausedAt,
+    schedulerSeenAt: center.schedulerSeenAt,
     // 自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算。
-    autoAcceptCount: Number.isFinite(snapshot.autoAcceptCount) ? snapshot.autoAcceptCount : 0,
+    autoAcceptCount: Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0,
     // 在岗指挥：谁、从何时起、最后一次动静，都随 meta 一起存、一起读。
-    commander: snapshot.commander,
+    commander: center.commander,
   };
 }
 

@@ -25,7 +25,7 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:992`）
+- `acp/state`（`center-wiring.mjs:991`）
 - `task-board/command`（`server/index.mjs:596`）
 - `acp/command`（`server/index.mjs:600`）
 - `plugin/log`（`server/index.mjs:651`）
@@ -33,9 +33,9 @@
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`center-wiring.mjs:285`）
-- `health/report`（`center-wiring.mjs:301`）
-- `worktrees/state`（`center-wiring.mjs:804`）
+- `dispatch/state`（`center-wiring.mjs:284`）
+- `health/report`（`center-wiring.mjs:300`）
+- `worktrees/state`（`center-wiring.mjs:803`）
 - `shutdown/prepare`（`server/index.mjs:741`）
 - `dispatch/command`（`server/index.mjs:746`）
 - `groups/session-deleted`（`server/index.mjs:759`）
@@ -53,6 +53,13 @@
 - `member/quota`（`server/index.mjs:1168`）
 
 ## 文件
+
+### `available-memory.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `availableMemoryBytes({…})` | 函数 | 71 | 读一次可用内存（字节）。platform、runPowerShell、readFile、fallback、now 都可注入，测试不碰真系统。 |
+| `clearAvailableMemoryCache()` | 函数 | 90 | 测试用：清掉缓存，换一份注入的读数。 |
 
 ### `center-dispatch.mjs`
 
@@ -85,10 +92,10 @@
 | `planDuty(configured, failed)` | 函数 | 154 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
 | `planRequest(card, task, {…})` | 函数 | 162 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
 | `availableMemberIdsOf(registry, env)` | 函数 | 182 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `freeMemoryBytes(env, fallback)` | 函数 | 217 | 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量（名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走 os.freemem。注：Windows 上 os.freemem 与「可用物理内存」口径一致（与 Win32_PerfRawData_PerfOS_Memory 的 AvailableBytes、性能计数器 Available MBytes 同值），本机实测都是 1.8GB 上下。 |
-| `memorySlots(freeBytes)` | 函数 | 227 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 238 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | 270 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `freeMemoryBytes(env, fallback)` | 函数 | 216 | 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量（名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走系统真实可用内存。 Windows 用 GlobalMemoryStatusEx 的 ullAvailPhys，Linux 读 MemAvailable；读不到退回 os.freemem。 |
+| `memorySlots(freeBytes)` | 函数 | 226 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 237 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | 269 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 
