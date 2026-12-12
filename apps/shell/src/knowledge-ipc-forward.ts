@@ -15,7 +15,10 @@ const NOT_ENABLED = '资料库插件没开：在左栏的「插件中心」打�
  * 否则模型一慢外壳先到点，插件随后送来的字面结果兜底收不到，还错报成插件没开。
  */
 export const KNOWLEDGE_FORWARD_TIMEOUT_MS = 75_000;
+/** 直接回答等主力模型答完，比别的通道长：慢模型答长一点不再报「没等到」，后台还在算。 */
+export const KNOWLEDGE_ASK_TIMEOUT_MS = 180_000;
 const TIMED_OUT = '资料库这次等得太久，没等到结果';
+const ASK_BUSY = '上一次回答还在后台算，等它结束再问';
 
 export type KnowledgeIpcOp = 'graph' | 'images' | 'recommend' | 'passages' | 'ask';
 
@@ -143,8 +146,10 @@ export interface KnowledgeForward {
 export function createKnowledgeForward(
   send: KnowledgeSend,
   timeoutMs = KNOWLEDGE_FORWARD_TIMEOUT_MS,
+  askTimeoutMs = KNOWLEDGE_ASK_TIMEOUT_MS,
 ): KnowledgeForward {
   const waiters = new Map<string, Waiter>();
+  let askInFlight = false;
 
   function acceptEvent(event: unknown): boolean {
     if (!isRecord(event) || event['type'] !== KNOWLEDGE_STATE_EVENT) return false;
@@ -160,36 +165,45 @@ export function createKnowledgeForward(
 
   async function forward(op: KnowledgeIpcOp, payload: Record<string, unknown>): Promise<unknown> {
     const outgoing = outgoingPayload(op, payload);
-    const requestId = 'knowledge-' + randomUUID();
-    const receipt = new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        waiters.delete(requestId);
-        // 等回执等到超时是「太慢」，不是「插件没开」：两者分开报，界面才不会指错路。
-        reject(new Error(TIMED_OUT));
-      }, timeoutMs);
-      waiters.set(requestId, { resolve, reject, timer });
-    });
+    const isAsk = op === 'ask';
+    // 直接回答同一时间只放一个在飞：连点或取消后再问，别把后台模型调用叠成一串白花钱。
+    if (isAsk && askInFlight) return { ok: false, reason: ASK_BUSY };
+    if (isAsk) askInFlight = true;
     try {
-      await send({
-        type: 'plugin:event',
-        pluginId: PLUGIN_ID,
-        event: KNOWLEDGE_COMMAND_EVENT,
-        payload: { ...outgoing, op, requestId },
+      const requestId = 'knowledge-' + randomUUID();
+      const waitMs = isAsk ? askTimeoutMs : timeoutMs;
+      const receipt = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          waiters.delete(requestId);
+          // 等回执等到超时是「太慢」，不是「插件没开」：两者分开报，界面才不会指错路。
+          reject(new Error(TIMED_OUT));
+        }, waitMs);
+        waiters.set(requestId, { resolve, reject, timer });
       });
-    } catch {
-      const waiter = waiters.get(requestId);
-      if (waiter !== undefined) {
-        clearTimeout(waiter.timer);
-        waiters.delete(requestId);
+      try {
+        await send({
+          type: 'plugin:event',
+          pluginId: PLUGIN_ID,
+          event: KNOWLEDGE_COMMAND_EVENT,
+          payload: { ...outgoing, op, requestId },
+        });
+      } catch {
+        const waiter = waiters.get(requestId);
+        if (waiter !== undefined) {
+          clearTimeout(waiter.timer);
+          waiters.delete(requestId);
+        }
+        throw new Error(NOT_ENABLED);
       }
-      throw new Error(NOT_ENABLED);
+      const state = await receipt;
+      if (state['ok'] === false) {
+        const reason = state['error'];
+        throw new Error(typeof reason === 'string' && reason !== '' ? reason : NOT_ENABLED);
+      }
+      return state['result'];
+    } finally {
+      if (isAsk) askInFlight = false;
     }
-    const state = await receipt;
-    if (state['ok'] === false) {
-      const reason = state['error'];
-      throw new Error(typeof reason === 'string' && reason !== '' ? reason : NOT_ENABLED);
-    }
-    return state['result'];
   }
 
   return { forward, acceptEvent };

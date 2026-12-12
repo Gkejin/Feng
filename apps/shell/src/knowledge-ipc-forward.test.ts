@@ -251,6 +251,27 @@ describe('资料库命令按 requestId 认领随后到的回执', () => {
     await expect(done).rejects.not.toThrow('资料库插件没开：在左栏的「插件中心」打开它');
   });
 
+  it('直接回答上一次没回来时不再发第二条，回一句在忙；回来后照常放行', async () => {
+    const h = harness();
+    const first = h.forward.forward('ask', {
+      directory: KB,
+      question: '番茄怎么育苗',
+      passages: [{ text: '苗床保温' }],
+    });
+    const busy = await h.forward.forward('ask', {
+      directory: KB,
+      question: '番茄怎么育苗',
+      passages: [{ text: '苗床保温' }],
+    });
+    expect(busy).toEqual({ ok: false, reason: '上一次回答还在后台算，等它结束再问' });
+    expect(h.sent).toHaveLength(1);
+    h.forward.acceptEvent(
+      receipt(h.requestId(), { op: 'ask', ok: true, result: { ok: true, answer: '先催芽' } }),
+    );
+    await expect(first).resolves.toEqual({ ok: true, answer: '先催芽' });
+    expect(h.sent).toHaveLength(1);
+  });
+
   it('命令根本发不出去时仍报插件没开，和等太久分开', async () => {
     const forward = createKnowledgeForward(
       () => Promise.reject(new Error('插件「knowledge」不在清单里，命令没执行。')),
