@@ -79,7 +79,8 @@ function setup() {
   utimesSync(semanticOnly, future, future);
   // 红果子同样在建索引之后、第一次搜索之前写好：第一次扫图就会带上，不靠后面再补扫。
   const 红果子 = join(notes, '红果子.md');
-  writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
+  // 不写一级标题：篇名由文件名给，正文只有「西红柿」这一节，少一段同名的语义专属段抢留位。
+  writeFileSync(红果子, '## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
