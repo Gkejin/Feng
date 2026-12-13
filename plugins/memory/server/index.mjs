@@ -1034,6 +1034,49 @@ function failure(op, code, error, extra = {}) {
   return { op, code, error, blocks: [], changes: [], ...extra };
 }
 
+/** 设置服务没有变更通知时，多久现读一次复查相关的设置。 */
+const REVIEW_SETTINGS_POLL_MS = 10_000;
+
+/** 宿主定时器回的是 { dispose() }，测试或老宿主可能回别的：能关就关，关不了不报错。 */
+function disposeTimer(handle) {
+  try {
+    if (typeof handle?.dispose === 'function') handle.dispose();
+    else if (handle !== null && handle !== undefined) globalThis.clearTimeout(handle);
+  } catch {
+    // 定时器已经没了。
+  }
+}
+
+/**
+ * 订阅设置变更：设置服务有 subscribe / onChange 就挂上去；
+ * 基座没给插件开变更通知时，退回每 REVIEW_SETTINGS_POLL_MS 现读一次设置、只比复查相关的两项。
+ * 返回退订函数，卸载时调用。
+ */
+function watchSettings(settings, resources, onChange) {
+  const notify = () => {
+    try {
+      onChange();
+    } catch {
+      // 重排失败不影响设置服务。
+    }
+  };
+  for (const name of ['subscribe', 'onChange']) {
+    if (typeof settings?.[name] !== 'function') continue;
+    const stop = settings[name](notify);
+    if (typeof stop === 'function') return () => stop();
+    if (typeof stop?.dispose === 'function') return () => stop.dispose();
+  }
+  const handle = resources?.timer?.setInterval?.(notify, REVIEW_SETTINGS_POLL_MS) ?? null;
+  return () => {
+    try {
+      if (typeof handle?.dispose === 'function') handle.dispose();
+      else if (handle !== null) globalThis.clearInterval(handle);
+    } catch {
+      // 定时器已经没了。
+    }
+  };
+}
+
 export default async function apply(ctx, resources) {
   const memoryStore = ctx[MEMORY_STORE_SERVICE];
   if (!isRecord(memoryStore) || typeof memoryStore.write !== 'function') {
@@ -1325,20 +1368,47 @@ export default async function apply(ctx, resources) {
     }
   }
   // 开机一分钟后先复查一次（关着的时候错过的补上），之后每天到设置里的钟点复查。
-  // 到点时钟点和设置对不上（中途改过），不复查、照新钟点重排。
-  resources?.timer?.setTimeout?.(() => void autoReviewSessions(), 60_000);
+  // 改了「每日复查时间」或开关当场按新值重排；到点时钟点和设置对不上（没来得及重排），
+  // 照旧不复查、照新钟点重排，作兜底。
+  let bootReviewTimer = resources?.timer?.setTimeout?.(() => {
+    bootReviewTimer = null;
+    void autoReviewSessions();
+  }, 60_000);
   function reviewHourOf(values) {
     const hour = values['memory.reviewHour'];
     return typeof hour === 'number' && Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 3;
   }
+  /** 决定定时器怎么排的两项设置拼成一个键：键变了才重排。 */
+  function reviewScheduleKey(values) {
+    return `${reviewHourOf(values)}|${values['memory.sessionReviewEnabled'] === true}`;
+  }
+  let dailyReviewTimer = null;
+  let armedReviewKey = '';
+  function clearDailyReview() {
+    disposeTimer(dailyReviewTimer);
+    dailyReviewTimer = null;
+  }
   function armDailyReview() {
-    const hour = reviewHourOf(latestValues());
-    resources?.timer?.setTimeout?.(() => {
-      const due = new Date().getHours() === reviewHourOf(latestValues());
-      void (due ? autoReviewSessions() : Promise.resolve()).finally(armDailyReview);
-    }, msUntilHour(hour));
+    clearDailyReview();
+    if (disposed) return;
+    const values = latestValues();
+    const hour = reviewHourOf(values);
+    armedReviewKey = reviewScheduleKey(values);
+    dailyReviewTimer =
+      resources?.timer?.setTimeout?.(() => {
+        dailyReviewTimer = null;
+        const due = new Date().getHours() === reviewHourOf(latestValues());
+        void (due ? autoReviewSessions() : Promise.resolve()).finally(armDailyReview);
+      }, msUntilHour(hour)) ?? null;
+  }
+  /** 设置可能改过：复查钟点或开关和排定时器时不一样，就清掉旧定时器照新值重排。 */
+  function rearmIfReviewSettingsChanged() {
+    if (disposed) return;
+    if (reviewScheduleKey(latestValues()) === armedReviewKey) return;
+    armDailyReview();
   }
   armDailyReview();
+  const stopReviewSettingsWatch = watchSettings(settings, resources, rearmIfReviewSettingsChanged);
 
   function emit(state) {
     ctx.emit(MEMORY_STATE_EVENT, {
@@ -1854,6 +1924,11 @@ export default async function apply(ctx, resources) {
   emit({ op: 'ready', blocks: memoryStore.list(), changes: [], clients: knownClients });
   return async () => {
     disposed = true;
+    // 卸载时退订设置、清掉复查定时器，不留到点还在跑的回调。
+    stopReviewSettingsWatch();
+    clearDailyReview();
+    disposeTimer(bootReviewTimer);
+    bootReviewTimer = null;
     for (const stopService of [stopCitationService, stopComposeService]) {
       const dispose = stopService?.['dispose'];
       if (typeof dispose === 'function') {

@@ -147,6 +147,20 @@ function memberRequestFields(record) {
  */
 export function enqueueCard(state, input) {
   const card = buildCard(input);
+  // 同一编号再入队（成员轮询到同一张卡又发一次）：保持幂等。
+  // 还在待批就原样返回、标 duplicate，服务端据此不重复记审计、不重复提醒；
+  // 已撤回或已失效的同号卡说明这张卡又冒出来了，重新打开成待批；已批、已拒的不再改。
+  const givenId = isRecord(input) ? str(input['approvalId']) : '';
+  const same = givenId === '' ? undefined : findCard(state, givenId);
+  if (same !== undefined) {
+    if (same.status === 'withdrawn' || same.status === 'expired') {
+      same.status = 'pending';
+      same.updatedAt = card.updatedAt;
+      delete same.reason;
+      return { card: same, merged: false, reopened: true };
+    }
+    return { card: same, merged: false, duplicate: true };
+  }
   if (isRecord(input) && input['merge'] === false) {
     state.queue.push(card);
     return { card, merged: false };

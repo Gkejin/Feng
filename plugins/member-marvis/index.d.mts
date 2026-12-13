@@ -4,6 +4,8 @@ export declare const MARVIS_MEMBER_ID: 'marvis';
 export declare const MARVIS_CONFIRM_APPROVAL_TYPE: 'marvis_confirm';
 export declare const MARVIS_AUTO_CONFIRM_SETTING: 'autoConfirm.marvis';
 export declare const MARVIS_DRIVER_OPERATIONS: readonly string[];
+/** 本人直接在 Marvis 里点掉卡后，撤回风侧审批卡时写的原因。 */
+export declare const MARVIS_HANDLED_IN_APP_REASON: string;
 export interface MarvisService {
   /**
    * 会话对象：status、conversationId、round；等回答期间带 prompting: true，
@@ -29,6 +31,11 @@ export interface MarvisService {
   handleAcpCommand(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   handleApprovalDecision(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   ensureConnected(): Promise<Record<string, unknown>>;
+  /** 卡片转审批卡入队；同一编号已在队里就不再发 enqueue，返回已有的那张。 */
+  enqueueCards(
+    session: Record<string, unknown>,
+    cards: ReadonlyArray<Record<string, unknown>>,
+  ): Promise<ReadonlyArray<Record<string, unknown>>>;
   runAutoConfirm(): Promise<void>;
   /** 看一眼你自己在 Marvis 里开的对话，有等确认的卡就点掉；测试直接调。 */
   watchOnce(): Promise<void>;

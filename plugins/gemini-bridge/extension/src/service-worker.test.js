@@ -1,12 +1,14 @@
 /*
  * 风 · Gemini 助手 service-worker.js 单测：代码版本握手、重载换新代码、关浏览器（只关本扩展自己开的页）、
- * 自己开的页记进 storage.session（后台被回收重启后还认得）、换新代码垫的页算自己开的、
+ * 自己开的页记进 storage.session（后台被回收重启后还认得）、换新代码垫的页算自己开的
+ * （记进 storage.local：扩展重载会清掉 storage.session，浏览器重启时才清）、
  * 用完删会话的收尾（每种结局都报 cleanup-done）、题目页带一次性串、断线丢题。
  * chrome 接口和 WebSocket 都是假的，不起浏览器、不连连接器。
  */
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RELOAD_DEFERRED_TYPE } from '../../connector/config.mjs';
 
 const CODE = readFileSync(new URL('./service-worker.js', import.meta.url), 'utf8');
 const EXT_ID = 'dkfjckffdmlmjhciddfibbopjpnllnmd';
@@ -24,8 +26,12 @@ function loadWorker(opts = {}) {
   let reloads = 0;
   let windows = opts.windows ?? [{ id: 1, tabs: [{ id: 5, url: 'chrome://newtab/' }] }];
   const sockets = [];
-  // chrome.storage.session 的假实现：后台被回收重启后这份还在，浏览器会话结束才清。
+  // chrome.storage.session 的假实现：后台被回收重启后这份还在，浏览器会话结束才清；
+  // 扩展重载（runtime.reload）也会清，模拟时新起后台不传 ownTabs 就是清空了的。
   const sessionStore = opts.ownTabs ? { ownTabIds: [...opts.ownTabs] } : {};
+  // chrome.storage.local 的假实现：扩展重载后还在。传同一个对象给两次 loadWorker 就是重载前后同一份。
+  const localStore = opts.localStore ?? {};
+  let createFails = false;
 
   class FakeWebSocket {
     constructor(url) {
@@ -84,7 +90,17 @@ function loadWorker(opts = {}) {
         },
       },
       storage: {
-        local: { set: () => undefined, get: (keys, cb) => cb && cb({}) },
+        local: {
+          set: (obj, cb) => {
+            Object.assign(localStore, obj);
+            if (cb) cb();
+          },
+          get: (key, cb) => cb && cb({ [key]: localStore[key] }),
+          remove: (key, cb) => {
+            delete localStore[key];
+            if (cb) cb();
+          },
+        },
         session: {
           set: (obj) => {
             Object.assign(sessionStore, obj);
@@ -101,6 +117,7 @@ function loadWorker(opts = {}) {
       },
       tabs: {
         create: (info, cb) => {
+          if (createFails) throw new Error('开不了页');
           created.push(info);
           cb({ id: nextTabId++ });
         },
@@ -133,8 +150,25 @@ function loadWorker(opts = {}) {
     /** storage.session 里记下的题目页一次性串：关页时作废。 */
     jobTokensInStorage: () =>
       Array.isArray(sessionStore.jobTokens) ? [...sessionStore.jobTokens] : [],
+    /** storage.local 里记下的换新代码垫的空白页。 */
+    padTabsInStorage: () => (Array.isArray(localStore.padTabIds) ? [...localStore.padTabIds] : []),
     setWindows(next) {
       windows = next;
+    },
+    setCreateFails(next) {
+      createFails = next;
+    },
+    /** 浏览器重新启动：走 chrome.runtime.onStartup。 */
+    browserStarted() {
+      for (const fn of listeners.startup ?? []) fn();
+    },
+    /** 页面发来的消息带上发送方地址；回 onMessage 的返回值和 sendResponse 收到的话。 */
+    fromSender(msg, sender) {
+      const replies = [];
+      const returned = (listeners.message ?? []).map((fn) =>
+        fn(msg, sender, (reply) => replies.push(reply)),
+      );
+      return { returned, replies };
     },
     /** 连接打开：后台脚本发握手。 */
     open() {
@@ -189,16 +223,43 @@ describe('Gemini service worker：代码版本和换新代码', () => {
     });
   });
 
-  it('连接器说有新代码：手上没题就重载；有题在跑不打断', async () => {
+  it('连接器说有新代码：手上没题就后台自开换新代码页，由那一页重载', async () => {
     const idle = await ready({ build: '1.0.0.8' });
     idle.fromBridge({ type: 'reload', version: '1.0.0.9' });
-    expect(idle.reloads()).toBe(1);
+    expect(idle.created).toEqual([
+      {
+        url: 'chrome-extension://' + EXT_ID + '/src/reload.html?from=worker',
+        active: false,
+      },
+    ]);
+    // 重载交给那一页（它会先看要不要垫空白页），后台自己不直接重载。
+    expect(idle.reloads()).toBe(0);
+    // 换新代码页算本扩展自己开的。
+    expect(idle.ownTabsInStorage()).toEqual([42]);
+  });
 
+  it('换新代码页开不出来：后台直接重载', async () => {
+    const h = await ready({ build: '1.0.0.8' });
+    h.setCreateFails(true);
+    h.fromBridge({ type: 'reload', version: '1.0.0.9' });
+    expect(h.reloads()).toBe(1);
+  });
+
+  it('有题在跑：不重载、不开换新代码页，回 reload-deferred 让连接器等题收完再发', async () => {
     const busy = await ready({ build: '1.0.0.8' });
     busy.fromBridge({ type: 'ask', id: 'a-1', prompt: '问一句' });
     await settle();
-    busy.fromBridge({ type: 'reload', version: '1.0.0.9' });
+    const before = busy.created.length;
+    busy.fromBridge({ type: 'reload', version: '1.0.0.9+abc123def456' });
     expect(busy.reloads()).toBe(0);
+    expect(busy.created).toHaveLength(before);
+    expect(busy.toBridge().find((m) => m.type === RELOAD_DEFERRED_TYPE)).toEqual({
+      type: 'reload-deferred',
+      version: '1.0.0.9+abc123def456',
+      busy: 1,
+    });
+    // 后台脚本里那个常量和连接器认的是同一个值。
+    expect(CODE).toContain("const RELOAD_DEFERRED_TYPE = '" + RELOAD_DEFERRED_TYPE + "';");
   });
 });
 
@@ -421,9 +482,15 @@ describe('Gemini service worker：用完关浏览器', () => {
 
   it('换新代码垫的空白页：reload.js 报上编号后算本扩展的页，关浏览器时一起关掉', async () => {
     const h = await ready({ build: '1.0.0.9' });
-    // reload.js 垫完空白页（编号 99）再重载，重载前把编号报给后台。
-    h.fromPage({ type: 'own-tab', tabId: 99 }, 99);
-    expect(h.ownTabsInStorage()).toEqual([99]);
+    // reload.js 垫完空白页（编号 99）再重载，重载前把编号报给后台；发消息的是换新代码页本身（编号 7）。
+    const sent = h.fromSender(
+      { type: 'own-tab', tabId: 99 },
+      { tab: { id: 7 }, url: 'chrome-extension://' + EXT_ID + '/src/reload.html' },
+    );
+    // 记的是垫的那一页，写进 storage.local 后才回话（reload.js 等这一下再重载）。
+    expect(h.padTabsInStorage()).toEqual([99]);
+    expect(sent.returned).toContain(true);
+    expect(sent.replies).toEqual([{ ok: true }]);
     h.setWindows([{ id: 1, tabs: [{ id: 99, url: 'chrome://newtab/' }] }]);
     h.fromBridge({ type: 'close-browser', id: 'close-7' });
     expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
@@ -432,6 +499,66 @@ describe('Gemini service worker：用完关浏览器', () => {
       userTabs: 0,
     });
     expect(h.removedWindows).toEqual([1]);
+  });
+
+  it('扩展重载清空了 storage.session：新起的后台从 storage.local 认回垫的空白页，照样关得掉', async () => {
+    const localStore = {};
+    const before = await ready({ build: '1.0.0.8', localStore });
+    before.fromPage({ type: 'own-tab', tabId: 99 }, 7);
+    // 重载：storage.session 清空（新起后台不带 ownTabs），storage.local 还在。
+    const after = await ready({
+      build: '1.0.0.9',
+      localStore,
+      windows: [{ id: 1, tabs: [{ id: 99, url: 'chrome://newtab/' }] }],
+    });
+    expect(after.ownTabsInStorage()).toEqual([]);
+    after.fromBridge({ type: 'close-browser', id: 'close-8' });
+    expect(after.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      id: 'close-8',
+      closed: true,
+      userTabs: 0,
+    });
+    expect(after.removedWindows).toEqual([1]);
+  });
+
+  it('浏览器重新启动：上次垫的空白页编号作废（新页会重用编号），那页算用户的，不关', async () => {
+    const h = await ready({
+      build: '1.0.0.9',
+      localStore: { padTabIds: [99] },
+      windows: [{ id: 1, tabs: [{ id: 99, url: 'chrome://newtab/' }] }],
+    });
+    h.browserStarted();
+    expect(h.padTabsInStorage()).toEqual([]);
+    h.fromBridge({ type: 'close-browser', id: 'close-9' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      closed: false,
+      reason: 'user-tabs',
+      userTabs: 1,
+    });
+    expect(h.removedWindows).toEqual([]);
+  });
+
+  it('记过的垫页编号上已经不是空白页（用户在那页打开了网页）：算用户的页，不关', async () => {
+    const h = await ready({
+      build: '1.0.0.9',
+      localStore: { padTabIds: [99] },
+      windows: [{ id: 1, tabs: [{ id: 99, url: 'https://example.com/' }] }],
+    });
+    h.fromBridge({ type: 'close-browser', id: 'close-10' });
+    expect(h.toBridge().find((m) => m.type === 'close-browser-result')).toMatchObject({
+      closed: false,
+      reason: 'user-tabs',
+    });
+  });
+
+  it('不是本扩展的页发来的垫页消息：不记', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromSender(
+      { type: 'own-tab', tabId: 5 },
+      { tab: { id: 5 }, url: 'https://gemini.google.com/app' },
+    );
+    expect(h.padTabsInStorage()).toEqual([]);
+    expect(h.ownTabsInStorage()).toEqual([]);
   });
 
   it('自己开的页记进 storage.session，关掉后删掉', async () => {

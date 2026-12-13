@@ -1,6 +1,11 @@
 /** M12 Marvis 插件宿主入口：真机运行要先经用户同意；本文件 import 时不连端口、不查进程、不启动 Marvis。 */
 import { dirname, join } from 'node:path';
-import { MARVIS_CDP_URL, findMarvisExe } from '../connection.mjs';
+import {
+  MARVIS_CDP_URL,
+  MARVIS_PORT_STATE,
+  findMarvisExe,
+  probeMarvisPort,
+} from '../connection.mjs';
 import { createMarvisDriver } from '../driver.mjs';
 import { createFakeMarvisDriver } from '../fake-driver.mjs';
 import {
@@ -24,14 +29,13 @@ const INSTALL_SCAN_REASON =
   '该目录已由清单 fengApp.readonlyPaths 声明为只读路径，插件只通过 ctx.fs(scope) 读取。';
 const ONLINE_CHECK_MS = 1500;
 
-/** 调试端口探测：只发一个只读的 /json/version 请求，不拉起、不关闭 Marvis。 */
+/**
+ * 调试端口探测：只发只读的 /json/version（认不出时再看 /json/list），不拉起、不关闭 Marvis。
+ * 9222 被别的程序占着不算 Marvis 在线，自动确认不去碰它。
+ */
 async function marvisPortUp() {
-  try {
-    const response = await globalThis.fetch(`${MARVIS_CDP_URL}/json/version`);
-    return response.ok === true;
-  } catch {
-    return false;
-  }
+  const { state } = await probeMarvisPort((url) => globalThis.fetch(url), MARVIS_CDP_URL);
+  return state === MARVIS_PORT_STATE.marvis;
 }
 
 function isRecord(value) {

@@ -319,10 +319,21 @@ function isExtensionCode(rel) {
   return rel !== BOOTSTRAP_REL && rel !== BUILD_REL && !/\.test\.[cm]?js$/.test(rel);
 }
 
-/** 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>'。内容没变不重写。 */
-export function writeBuildFile(extensionDir, version) {
+/**
+ * 握手比对用的代码版本：清单版本加代码指纹，「1.0.0.3+abc123def456」。
+ * 只比清单版本不够：稳定目录里的清单丢了（被删、写坏），计数就从 1.0.0.1 重数，
+ * 正好撞上 Chrome 里旧代码当年的版本号，握手会误当成新代码已生效；带上指纹，代码不同就对不上。
+ */
+export function buildStamp(version, fingerprint) {
+  const head = String(version ?? '');
+  const tail = String(fingerprint ?? '');
+  return tail === '' ? head : head + '+' + tail;
+}
+
+/** 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>+<指纹>'。内容没变不重写。 */
+export function writeBuildFile(extensionDir, build) {
   const file = join(extensionDir, BUILD_REL);
-  const text = "self.FENG_BUILD = '" + String(version).replace(/[^0-9.]/g, '') + "';\n";
+  const text = "self.FENG_BUILD = '" + String(build).replace(/[^0-9a-f.+]/g, '') + "';\n";
   if (existsSync(file) && readFileSync(file, 'utf8') === text) return false;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, text, 'utf8');
@@ -347,7 +358,13 @@ export function reloadPageUrl(extensionDir) {
   return id === '' ? '' : 'chrome-extension://' + id + '/src/reload.html';
 }
 
-/** 记下 Chrome 里确实已经在跑的扩展代码版本（握手报上来的），没跑上新版时下次开浏览器先换新。 */
+/**
+ * 扩展手上有题、先不重载时回给连接器的那一帧的类型：连接器记下来，等题收完再补发 reload。
+ * 扩展的 service-worker.js 是普通脚本、引不了这里，那边同名常量 RELOAD_DEFERRED_TYPE 照这个值写。
+ */
+export const RELOAD_DEFERRED_TYPE = 'reload-deferred';
+
+/** 记下 Chrome 里确实已经在跑的扩展代码版本（握手报上来的，版本加指纹），没跑上新版时下次开浏览器先换新。 */
 export function runningBuildPath(stateDir) {
   return join(stateDir, '.连接器', '扩展生效版本');
 }
@@ -446,14 +463,18 @@ export function syncExtension(sourceDir, targetDir) {
   walk('');
   const version = writeVersionedManifest(source, target);
   if (version.changed) copied += 1;
-  if (version.version !== '' && writeBuildFile(target, version.version)) copied += 1;
-  return { dir: target, copied, version: version.version };
+  const build = version.version === '' ? '' : buildStamp(version.version, version.fingerprint);
+  if (build !== '' && writeBuildFile(target, build)) copied += 1;
+  // build 只在有清单时带：没清单就没有代码版本，老读法照旧只看 version。
+  return build === ''
+    ? { dir: target, copied, version: version.version }
+    : { dir: target, copied, version: version.version, build };
 }
 
 /** 写稳定目录的清单：源清单照抄，只把 version 换成带计数的版本、version_name 记下代码指纹。 */
 function writeVersionedManifest(source, target) {
   const from = join(source, MANIFEST_NAME);
-  if (!existsSync(from)) return { version: '', changed: false };
+  if (!existsSync(from)) return { version: '', fingerprint: '', changed: false };
   const manifest = JSON.parse(readFileSync(from, 'utf8'));
   const to = join(target, MANIFEST_NAME);
   let previous;
@@ -471,10 +492,12 @@ function writeVersionedManifest(source, target) {
       null,
       2,
     ) + '\n';
-  if (existsSync(to) && readFileSync(to, 'utf8') === text) return { version, changed: false };
+  if (existsSync(to) && readFileSync(to, 'utf8') === text) {
+    return { version, fingerprint, changed: false };
+  }
   mkdirSync(target, { recursive: true });
   writeFileSync(to, text, 'utf8');
-  return { version, changed: true };
+  return { version, fingerprint, changed: true };
 }
 
 export function sanitizeFileNamePart(text) {

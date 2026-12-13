@@ -26,6 +26,11 @@
   // 回答交回后页面删会话最多等这么久，到点不管删没删完都关标签页。
   // 页面删会话最坏要连着发两条请求、各 15 秒（共 30 秒），等 30 秒会和它撞上，留到 45 秒。
   const CLEANUP_WAIT_MS = 45000;
+  // 换新代码页：连接器说有新代码时自开这一页，由它重载整个扩展（只剩它一页时它先垫空白页，免得 Chrome 退出）。
+  // 带 from=worker：这一页知道是后台开的，同一份代码已经重载过时把自己关掉，不留一张空白页。
+  const RELOAD_PAGE = 'src/reload.html?from=worker';
+  // 手上有题时不重载，回给连接器的帧类型；和 connector/config.mjs 的 RELOAD_DEFERRED_TYPE 同一个值。
+  const RELOAD_DEFERRED_TYPE = 'reload-deferred';
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
   try {
@@ -105,6 +110,97 @@
     } catch (e) {
       /* 读不回来就只认这次运行里开的页 */
     }
+  }
+
+  // 换新代码页垫的空白页：runtime.reload() 会把 chrome.storage.session 一起清掉，
+  // 记在那里的话重载后新起的后台就认不出这页、关浏览器时当成用户的页一直不关。
+  // 所以单记进 chrome.storage.local（重载后还在）；浏览器重启后标签页编号会重用，runtime.onStartup 时清空。
+  // 关浏览器时还要这页仍是空白新标签页才算，万一清漏了也碰不到用户正在看的页。
+  const PAD_TABS_KEY = 'padTabIds';
+  const padTabIds = new Set();
+  // 浏览器刚启动、已经清过：启动时读回的旧编号晚到也不再并进来。
+  let padTabsCleared = false;
+
+  function localStore() {
+    try {
+      return (chrome.storage && chrome.storage.local) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** 把垫的空白页编号写进 storage.local；写完（或写不了）再回调。 */
+  function savePadTabs(done) {
+    const finish = function () {
+      if (done) done();
+    };
+    const local = localStore();
+    if (!local || typeof local.set !== 'function') {
+      finish();
+      return;
+    }
+    try {
+      local.set({ [PAD_TABS_KEY]: Array.from(padTabIds) }, finish);
+    } catch (e) {
+      finish();
+    }
+  }
+
+  /** 记下垫的空白页：内存和 storage.local 一起记，写完回调（reload.js 等这一下再重载）。 */
+  function addPadTab(tabId, done) {
+    if (typeof tabId !== 'number') {
+      if (done) done();
+      return;
+    }
+    padTabIds.add(tabId);
+    savePadTabs(done);
+  }
+
+  function forgetPadTab(tabId) {
+    if (!padTabIds.delete(tabId)) return;
+    savePadTabs();
+  }
+
+  /** 后台新起（含扩展重载后）读回垫过的空白页。 */
+  function loadPadTabs() {
+    const local = localStore();
+    if (!local || typeof local.get !== 'function') return;
+    try {
+      local.get(PAD_TABS_KEY, function (saved) {
+        if (padTabsCleared) return;
+        const list = saved && saved[PAD_TABS_KEY];
+        if (!Array.isArray(list)) return;
+        for (const tabId of list) {
+          if (typeof tabId === 'number') padTabIds.add(tabId);
+        }
+      });
+    } catch (e) {
+      /* 读不回来就只认这次运行里垫的页 */
+    }
+  }
+
+  /** 浏览器重新启动：上一次会话的标签页编号作废（会被新页重用），清掉。 */
+  function clearPadTabs() {
+    padTabsCleared = true;
+    padTabIds.clear();
+    const local = localStore();
+    if (!local) return;
+    try {
+      if (typeof local.remove === 'function') local.remove(PAD_TABS_KEY);
+      else if (typeof local.set === 'function') local.set({ [PAD_TABS_KEY]: [] });
+    } catch (e) {
+      /* 清不掉下次关浏览器时还有空白页那道核对兜着 */
+    }
+  }
+
+  /** 垫的那种页：空白新标签页（地址还没出来的也算），别的地址一律不认。 */
+  function isBlankTab(url) {
+    return (
+      url === '' ||
+      url === 'about:blank' ||
+      url.indexOf('chrome://newtab') === 0 ||
+      url.indexOf('chrome://new-tab-page') === 0
+    );
   }
 
   /** 开页时现生成的一次性串：token -> tabId。页面脚本认它，关页时删掉，旧串不再发。 */
@@ -376,10 +472,21 @@
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || typeof msg !== 'object') return;
     // 换新代码页（reload.js）重载前垫的空白页是它自己开的：把编号记进来，关浏览器时算本扩展的页。
+    // 报的是垫的那一页（msg.tabId），不是发消息的换新代码页本身（sender.tab）。只认本扩展自己页发来的。
     if (msg.type === 'own-tab') {
+      const fromUrl = sender && typeof sender.url === 'string' ? sender.url : '';
+      if (fromUrl !== '' && !isOwnPage(fromUrl)) return;
       const fromSender = sender && sender.tab ? sender.tab.id : undefined;
-      addOwnTab(typeof fromSender === 'number' ? fromSender : msg.tabId);
-      return;
+      const tabId = typeof msg.tabId === 'number' ? msg.tabId : fromSender;
+      // 记进 storage.local 写完再回话：reload.js 等到回话才重载，免得重载抢在写盘前面。
+      addPadTab(tabId, function () {
+        try {
+          sendResponse({ ok: true });
+        } catch (e) {
+          /* 那一页已经没了 */
+        }
+      });
+      return true;
     }
     if (
       msg.type !== 'progress' &&
@@ -450,6 +557,7 @@
 
   chrome.tabs.onRemoved.addListener(function (tabId) {
     forgetOwnTab(tabId);
+    forgetPadTab(tabId);
     forgetJobTokensOfTab(tabId);
     for (const [id, ask] of asks) {
       if (ask.tabId !== tabId) continue;
@@ -484,14 +592,18 @@
     if (msg.type === 'pong') return;
 
     if (msg.type === 'reload') {
-      // 连接器说稳定目录里的扩展代码比正在跑的新：手上没题就重载，用上新代码；有题在跑不打断。
-      if (asks.size > 0) return;
-      setStatus('offline', '扩展代码有新版，重载中');
-      try {
-        chrome.runtime.reload();
-      } catch (e) {
-        /* 重载不了就继续用旧代码 */
+      // 连接器说稳定目录里的扩展代码比正在跑的新：手上没题就自开换新代码页重载，用上新代码；
+      // 有题在跑不打断，回 reload-deferred，连接器等题收完再补发。
+      if (asks.size > 0) {
+        send({
+          type: RELOAD_DEFERRED_TYPE,
+          version: typeof msg.version === 'string' ? msg.version : '',
+          busy: asks.size,
+        });
+        return;
       }
+      setStatus('offline', '扩展代码有新版，重载中');
+      openReloadPage();
       return;
     }
 
@@ -542,6 +654,31 @@
     }
   }
 
+  /** 后台开换新代码页（不抢焦点），由它重载；开不出来就直接重载。 */
+  function openReloadPage() {
+    const reloadNow = function () {
+      try {
+        chrome.runtime.reload();
+      } catch (e) {
+        /* 重载不了就继续用旧代码，连接器到点会提示重启 Chrome */
+      }
+    };
+    try {
+      chrome.tabs.create(
+        { url: chrome.runtime.getURL(RELOAD_PAGE), active: false },
+        function (tab) {
+          if (chrome.runtime.lastError || !tab || typeof tab.id !== 'number') {
+            reloadNow();
+            return;
+          }
+          addOwnTab(tab.id);
+        },
+      );
+    } catch (e) {
+      reloadNow();
+    }
+  }
+
   /** 本扩展自己的页（换新代码页）：关浏览器时算本扩展的页，不算用户的页。 */
   function isOwnPage(url) {
     return url.indexOf('chrome-extension://' + chrome.runtime.id + '/') === 0;
@@ -579,8 +716,10 @@
           // 没有页的窗口不是本扩展开的，也不碰。
           let allMine = tabs.length > 0;
           for (const tab of tabs) {
-            if (ownTabIds.has(tab.id) || isOwnPage(String(tab.pendingUrl || tab.url || '')))
-              continue;
+            const url = String(tab.pendingUrl || tab.url || '');
+            if (ownTabIds.has(tab.id) || isOwnPage(url)) continue;
+            // 换新代码页垫的空白页：编号记过、而且还是空白新标签页才算本扩展的。
+            if (padTabIds.has(tab.id) && isBlankTab(url)) continue;
             allMine = false;
             userTabs += 1;
           }
@@ -767,6 +906,8 @@
 
   chrome.runtime.onInstalled.addListener(startBridge);
   chrome.runtime.onStartup.addListener(startBridge);
+  // 浏览器重新启动：上次会话垫的空白页编号作废（新页会重用这些编号）。
+  chrome.runtime.onStartup.addListener(clearPadTabs);
 
   if (hasPairing()) {
     setStatus('offline', '等待连接');
@@ -776,5 +917,6 @@
   // 后台被回收重启时先把上次记下的自己开的页和发出去的串读回来，再连连接器。
   loadOwnTabs();
   loadJobTokens();
+  loadPadTabs();
   startBridge();
 })();
