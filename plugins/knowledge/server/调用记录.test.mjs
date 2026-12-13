@@ -6,11 +6,11 @@ const { handleKnowledgeMcp } = await import(mcpUrl);
 const 记录Url = new URL('./调用记录.mjs', import.meta.url).href;
 const { 本地日期, 摘要问题, 造用量行, 用量文件名 } = await import(记录Url);
 
-const 资料夹 = 'C:/资料';
+const 资料夹 = 'C:\\资料';
 
 function 段落(行号) {
   return {
-    path: `${资料夹}/笔记.md`,
+    path: `${资料夹}\\笔记.md`,
     title: '笔记',
     heading: '按钮',
     dir: '',
@@ -81,7 +81,7 @@ describe('记用量', () => {
 
   it('读原文也记一行：读到记 1，模式写读原文', async () => {
     const 记录 = [];
-    const 文件 = `${资料夹}/笔记.md`;
+    const 文件 = `${资料夹}\\笔记.md`;
     const 依赖 = 假的依赖(记录, {
       graph: async () => ({ nodes: [{ path: 文件, title: '笔记' }] }),
     });
