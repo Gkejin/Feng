@@ -39,6 +39,12 @@ import { isRecord, str } from './util.mjs';
  */
 const DEFAULT_MEMBER_ID = 'feng';
 
+/** 卡里提到 DeepWiki 时按需挂的 MCP：和派满风的 mcpEnvFor 同一份地址与规则。 */
+const DEEPWIKI_SERVER = Object.freeze({
+  name: 'deepwiki',
+  url: 'https://mcp.deepwiki.com/mcp',
+});
+
 /**
  * 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
@@ -316,7 +322,7 @@ export function createPlanStart(shared) {
     return { name: 'gemini', ...launch };
   }
 
-  function mcpServersFor(payload) {
+  function mcpServersFor(payload, prompt = '') {
     const port = str(payload?.['basePort'], process.env['FENG_BASE_PORT'] ?? '');
     const token = str(payload?.['baseToken'], process.env['FENG_BASE_TOKEN'] ?? '');
     const role = shared.taskMcpRoleOf(payload);
@@ -358,6 +364,15 @@ export function createPlanStart(shared) {
     if (!executor) {
       const gemini = geminiMcpServer();
       if (gemini !== null) servers.push(gemini);
+    }
+    // 卡里写了 DeepWiki（标题、目标、步骤、补充都会进 prompt 或 text）的，起会话时接上；
+    // 没写的不接，已有同名项不重复加。规则看的是这张卡本身，不是随包配置。
+    const cardText = [str(payload?.['title']), str(payload?.['text']), str(prompt)].join('\n');
+    if (
+      /deepwiki/iu.test(cardText) &&
+      !servers.some((item) => item.name === DEEPWIKI_SERVER.name)
+    ) {
+      servers.push({ ...DEEPWIKI_SERVER });
     }
     // 状态里亮出来的是主脑那一份；辅助蜂群那份只给它自己的会话，不盖掉主脑的。
     if (!executor && !scheduler) setMcpServers(shared.state, servers);
@@ -576,7 +591,7 @@ export function createPlanStart(shared) {
     });
     // 起会话前核一次入口文件：连接器没装好或被删了就不挂，别让成员带个起不来的 MCP。
     if (str(config?.['mcpRole']) !== 'executor') await refreshGeminiEntry();
-    const servers = mcpServersFor(config);
+    const servers = mcpServersFor(config, prompt);
     const logFile =
       shared.fileFor(config.logFile, memberId) ||
       (typeof config.logFile === 'string' ? config.logFile : '');
