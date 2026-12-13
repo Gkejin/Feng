@@ -1,3 +1,4 @@
+import { normalizeEffort } from '@feng/contracts';
 import { heavyModeOf, inFengRepo } from './heavy.mjs';
 import { taskIdOfSession } from './session-registry.mjs';
 
@@ -986,7 +987,7 @@ export function createCenterDispatcher(deps) {
           sessionId,
           cwd: workspace.cwd,
           model: model === '' ? undefined : model,
-          effort: plan.effort ?? undefined,
+          effort: normalizeEffort(plan.effort) || undefined,
           title: task.title,
           mcpRole: 'executor',
         },

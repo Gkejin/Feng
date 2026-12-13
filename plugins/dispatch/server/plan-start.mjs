@@ -11,7 +11,9 @@ import {
   MEMORY_MCP_DIR_NAME,
   MEMORY_SKILLS_DIR_NAME,
   USER_MCP_DIR_ENV,
+  FENG_THINKING_LEVEL_ENV,
   fengModelEnv,
+  normalizeEffort,
   restStatusAt,
 } from '@feng/contracts';
 import { join } from 'node:path';
@@ -112,7 +114,7 @@ export function createPlanStart(shared) {
         taskId,
         memberId,
         model: str(config?.model),
-        effort: str(config?.effort),
+        effort: normalizeEffort(config?.effort),
         ruleId: '',
         queued: true,
         reasons: [],
@@ -601,9 +603,14 @@ export function createPlanStart(shared) {
     const members = shared.registry();
     if (memberId === shared.FENG_MEMBER_ID && members !== null) {
       const role = config.groupId === BUTLER_GROUP_ID ? 'butler' : 'feng';
-      // 话和会话编号经 ACP 交给风，启动配置里只有它用哪个模型。
+      const effort = normalizeEffort(config.effort);
+      // 话和会话编号经 ACP 交给风，启动配置里只有它用哪个模型、哪档思考。
       shared.registerFengMember(members, () => ({
-        env: { ...fengModelEnv(fengModelLaunch(role)), ...fengMemoryEnv() },
+        env: {
+          ...fengModelEnv(fengModelLaunch(role)),
+          ...fengMemoryEnv(),
+          ...(effort === '' ? {} : { [FENG_THINKING_LEVEL_ENV]: effort }),
+        },
       }));
     }
     // 发话前给在工作副本里干活的成员打检查点：标签记第几轮；打不上不挡活。

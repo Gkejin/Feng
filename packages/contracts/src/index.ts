@@ -1314,6 +1314,7 @@ export * from './acp.js';
 export * from './approvals.js';
 export * from './butler-secrets.js';
 export * from './settings.js';
+export * from './thinking-level.js';
 export * from './slots.js';
 export * from './bridge.js';
 export * from './csp.js';

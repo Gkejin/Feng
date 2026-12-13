@@ -1,4 +1,5 @@
 import type { ResolvedExternalPath } from './portable.js';
+import { DEFAULT_THINKING_LEVEL, THINKING_LEVELS } from './thinking-level.js';
 import { THEME_CUSTOM_SETTING_KEY, USER_PLUGINS_APPROVED_SETTING_KEY } from './user-extensions.js';
 
 export const SETTINGS_VERSION = 'v1';
@@ -492,6 +493,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     defaultValue: '',
     aliases: ['风的模型', '风成员模型', '风用的服务商'],
     description: '风用的模型，空着走路由组',
+  },
+  {
+    key: 'feng.thinkingLevel',
+    group: '模型服务',
+    kind: 'enum',
+    defaultValue: DEFAULT_THINKING_LEVEL,
+    allowed: THINKING_LEVELS,
+    aliases: ['思考程度', '思考深度', '推理强度', '思考档'],
+    description: '风自己用哪一档思考，默认自动',
   },
   {
     key: 'knowledge.chatModel',

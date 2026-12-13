@@ -19,7 +19,13 @@ import {
   type AssistantMessageEventStream,
   type Message as MessageParam,
 } from '@earendil-works/pi-ai';
-import { FENG_MODEL_ENV, TASK_MCP_PROTOCOL, taskMcpPipeName } from '@feng/contracts';
+import { streamSimple, type Model } from '@earendil-works/pi-ai/compat';
+import {
+  FENG_MODEL_ENV,
+  FENG_THINKING_LEVEL_ENV,
+  TASK_MCP_PROTOCOL,
+  taskMcpPipeName,
+} from '@feng/contracts';
 import {
   KEYLESS_API_KEY,
   runCli,
@@ -4984,5 +4990,76 @@ describe('命令行挂任务中心', () => {
       else process.env.FENG_MCP_PIPE = previous;
       await server.close();
     }
+  });
+});
+
+describe('思考程度发请求', () => {
+  /** 真跑一次 cli 截下首轮模型和选项，再用假 fetch 写出请求体，看实际发出去的思考参数。 */
+  async function bodyWith(
+    modelOverrides: Partial<Settings['模型']>,
+    env?: Record<string, string | undefined>,
+  ): Promise<Record<string, unknown>> {
+    let captured:
+      | {
+          model: Model<string>;
+          context: { messages: unknown[] };
+          options: Record<string, unknown>;
+        }
+      | undefined;
+    await runCli(
+      { task: '读文件' },
+      {
+        settings: { ...settings, 模型: { ...settings.模型, ...modelOverrides } },
+        ...(env === undefined ? {} : { env }),
+        sessionsDir: tempSessionsDir(),
+        log: () => undefined,
+        streamFn: (model, context, options) => {
+          captured ??= {
+            model: model as unknown as Model<string>,
+            context: context as unknown as { messages: unknown[] },
+            options: options as unknown as Record<string, unknown>,
+          };
+          return streamOf(message({ content: [{ type: 'text', text: '状态：做完' }] }));
+        },
+      },
+    );
+    if (captured === undefined) throw new Error('没有拿到要截的请求');
+    let body = '';
+    const fetchStub = (_url: unknown, init?: { body?: unknown }) => {
+      body = typeof init?.body === 'string' ? init.body : '';
+      return Promise.resolve(
+        new Response('{"type":"error","error":{"type":"invalid_request_error","message":"stop"}}', {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    };
+    const stream = streamSimple(captured.model, captured.context as never, {
+      ...captured.options,
+      apiKey: 'test-key-not-real',
+      fetch: fetchStub,
+    });
+    for await (const event of stream) void event;
+    return JSON.parse(body) as Record<string, unknown>;
+  }
+
+  it('自动时请求里没有 thinking 字段', async () => {
+    const body = await bodyWith({});
+    expect(body.thinking).toBeUndefined();
+  });
+
+  it('none 时发关思考', async () => {
+    const body = await bodyWith({ 思考程度: 'none' });
+    expect(body.thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('medium 时带对应档', async () => {
+    const body = await bodyWith({ 思考程度: 'medium' });
+    expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 8192, display: 'summarized' });
+  });
+
+  it('派活带来的路线档盖过设置里的档', async () => {
+    const body = await bodyWith({ 思考程度: 'low' }, { [FENG_THINKING_LEVEL_ENV]: 'high' });
+    expect(body.thinking).toMatchObject({ type: 'enabled', budget_tokens: 16384 });
   });
 });

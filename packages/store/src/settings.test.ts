@@ -90,6 +90,15 @@ describe('设置服务三层来源', () => {
     expect(bumped.all().changedDefaults).toContain('theme');
     expect(bumped.get('theme')).toBe('dark');
   });
+
+  it('思考程度默认自动，存得下八档，认不出被拒', () => {
+    const { settings } = makeService();
+    expect(settings.get('feng.thinkingLevel')).toBe('auto');
+    expect(settings.set('feng.thinkingLevel', 'xhigh').applied).toBe(true);
+    expect(settings.get('feng.thinkingLevel')).toBe('xhigh');
+    expect(settings.set('feng.thinkingLevel', '认真').applied).toBe(false);
+    expect(settings.get('feng.thinkingLevel')).toBe('xhigh');
+  });
 });
 
 describe('坏值回退与快照', () => {

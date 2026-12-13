@@ -1,4 +1,5 @@
 /** M9 派活后端状态：两个全局开关、暂停事件、作业登记、审批化写操作与口吻配置。 */
+import { normalizeEffort } from '@feng/contracts';
 import { configuredScriptPath } from './tone-check.mjs';
 import {
   SESSION_PROBE_TIMEOUT_MS,
@@ -406,7 +407,7 @@ export function recordDispatchPlan(state, payload) {
     taskId: str(record['taskId']),
     memberId: str(record['memberId']),
     model: str(record['model']),
-    effort: str(record['effort']),
+    effort: normalizeEffort(record['effort']),
     ruleId: str(record['ruleId']),
     queued: record['queued'] === true,
     reasons,

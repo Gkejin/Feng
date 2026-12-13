@@ -100,6 +100,38 @@ describe('设置 HTTP 接口', () => {
     }
   });
 
+  it('思考程度默认自动，认八档，坏值只拦那一项', async () => {
+    const started = await start(harness());
+    const base = `http://127.0.0.1:${started.port}`;
+    try {
+      const before = (await (
+        await fetch(`${base}/settings`, { headers: headers() })
+      ).json()) as SettingsView;
+      expect(before.values['feng.thinkingLevel']).toBe('auto');
+
+      const patched = await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ 'feng.thinkingLevel': 'high' }),
+      });
+      expect(patched.status).toBe(200);
+      const result = (await patched.json()) as { view: SettingsView };
+      expect(result.view.values['feng.thinkingLevel']).toBe('high');
+
+      const bad = await fetch(`${base}/settings`, {
+        method: 'PATCH',
+        headers: headers(),
+        body: JSON.stringify({ 'feng.thinkingLevel': '认真' }),
+      });
+      expect(bad.status).toBe(200);
+      const badResult = (await bad.json()) as { view: SettingsView; rejected: unknown[] };
+      expect(badResult.rejected).toHaveLength(1);
+      expect(badResult.view.values['feng.thinkingLevel']).toBe('high');
+    } finally {
+      started.server.close();
+    }
+  });
+
   it('请求体过大直接 413', async () => {
     const started = await start(harness());
     try {

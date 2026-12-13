@@ -14,7 +14,11 @@ import {
   clientTaskMcpPipePath,
   ensureBasePipeAddress,
   FENG_MODEL_ENV,
+  FENG_THINKING_LEVEL_ENV,
+  MODEL_THINKING_LEVELS,
   TASK_MCP_PROTOCOL,
+  closestThinkingLevel,
+  normalizeThinkingLevel,
 } from '@feng/contracts';
 import { streamSimple } from '@earendil-works/pi-ai/compat';
 import { FENG_HOME, getSessionsDir } from './config.ts';
@@ -187,6 +191,8 @@ export interface Settings {
     /** 模型上下文窗口。风不再拿它算压缩阈值（压缩交给上游）；缺这一项也不报错。 */
     上下文窗口?: number;
     单次最多输出: number;
+    /** 风自己用哪一档思考；缺省或认不出按自动（不发思考参数）。 */
+    思考程度?: string;
   };
   /** ptc / classic；不设时用 DEFAULT_WORK_MODE（验收后是 ptc）。 */
   模式?: WorkMode;
@@ -1214,6 +1220,17 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     ...extraMcp,
   ];
 
+  // 派活带了路线的 effort 就用路线的，没带用设置里的；认不出按自动。
+  const routeThinking = env[FENG_THINKING_LEVEL_ENV];
+  const chosenThinking = normalizeThinkingLevel(
+    typeof routeThinking === 'string' && routeThinking.trim() !== ''
+      ? routeThinking
+      : settings.模型.思考程度,
+  );
+  // 自定义模型不声明单档，按 pi-ai 默认六档全支持；anthropic 能关思考，openai-completions 的档里没有关。
+  const sendThinking = closestThinkingLevel(chosenThinking, MODEL_THINKING_LEVELS, {
+    canDisableThinking: settings.模型.接口 !== 'openai-completions',
+  });
   const model: AnyApiModel = {
     id: settings.模型.模型名,
     name: settings.模型.模型名,
@@ -1221,15 +1238,13 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     provider: settings.模型.服务,
     baseUrl: settings.模型.地址,
     input: ['text', 'image'],
-    // 不关任何模型的思考：reasoning 为真才让 pi-ai 保留历史 thinking 块；
-    // off 映射设 null，anthropic-messages 就不会写 thinking:{type:"disabled"}。
-    reasoning: settings.模型.接口 === 'anthropic-messages',
+    // 按所选档发思考：none 时把 off 留成可用档，让 anthropic 写 thinking:disabled；
+    // 其余（含自动）把 off 映射 null，不写关思考参数。自动本来就不带 reasoning。
+    reasoning: settings.模型.接口 === 'anthropic-messages' || sendThinking !== undefined,
     ...(settings.模型.接口 === 'anthropic-messages'
-      ? {
-          thinkingLevelMap: { off: null },
-          compat: { allowEmptySignature: true },
-        }
+      ? { compat: { allowEmptySignature: true } }
       : {}),
+    ...(sendThinking === 'off' ? {} : { thinkingLevelMap: { off: null } }),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     // 只是带给模型定义的窗口（请求的 max_tokens 按它夹，pi 原有的做法，这里不动）；
     // 压缩不再看它，缺这一项按 0 处理，等于不声明窗口，也不报错。
@@ -1972,7 +1987,7 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       // 续接时 messages 以系统消息开头，agent-core 不会拿这里的值去换。
       systemPrompt: loadedPrompt?.text ?? '',
       model,
-      thinkingLevel: 'off',
+      thinkingLevel: sendThinking === 'off' || sendThinking === undefined ? 'off' : sendThinking,
       tools,
       messages,
     },

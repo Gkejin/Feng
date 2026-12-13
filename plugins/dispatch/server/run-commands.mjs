@@ -1,5 +1,5 @@
 /** 派活执行、双派、群消息与命令这一块：从 server/index.mjs 的 apply 闭包里拆出来的一块。 */
-import { parseDispatchQuota } from '@feng/contracts';
+import { normalizeEffort, parseDispatchQuota } from '@feng/contracts';
 import { tmpdir } from 'node:os';
 import {
   beginPause,
@@ -162,7 +162,7 @@ export function createRunCommands(shared) {
           tags: Array.isArray(record['tags']) ? record['tags'] : [],
           memberId: str(record['memberId']),
           model: str(record['model']),
-          effort: str(record['effort']),
+          effort: normalizeEffort(record['effort']),
           duty: shared.planStart.dutyOf(record),
         },
         shared.membersHealth.runningCountsByMember(),
@@ -181,7 +181,7 @@ export function createRunCommands(shared) {
     return {
       memberId: str(result['memberId']),
       model: str(result['model']),
-      effort: str(result['effort']),
+      effort: normalizeEffort(result['effort']),
       allowSubSessions: result['allowSameVendorSubSessions'] === true,
       queued: result['queued'] === true,
       ruleId: str(result['ruleId']),
@@ -363,7 +363,8 @@ export function createRunCommands(shared) {
       });
     }
     const plannedModel = rulePlan === null ? record['model'] : str(rulePlan.model) || undefined;
-    const plannedEffort = rulePlan === null ? record['effort'] : str(rulePlan.effort) || undefined;
+    const plannedEffort =
+      normalizeEffort(rulePlan === null ? record['effort'] : rulePlan.effort) || undefined;
     const plannedAllowSubSessions =
       requestedMemberId === '' && rulePlan !== null && rulePlan.allowSubSessions === true;
     const worktreeCwd = shared.worktrees.worktreeCwdOf(record['worktree']);
@@ -509,7 +510,7 @@ export function createRunCommands(shared) {
         taskId,
         memberId: config.memberId,
         model: str(config.model),
-        effort: str(config.effort),
+        effort: normalizeEffort(config.effort),
         ruleId: rulePlan.ruleId,
         queued: rulePlan.queued,
         reasons: rulePlan.reasons,
@@ -567,7 +568,7 @@ export function createRunCommands(shared) {
         taskId,
         memberId: plannedMemberId,
         model: str(plannedModel),
-        effort: str(plannedEffort),
+        effort: normalizeEffort(plannedEffort),
         ruleId: '',
         queued: false,
         reasons: [],
