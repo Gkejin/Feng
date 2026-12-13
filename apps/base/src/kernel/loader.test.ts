@@ -792,6 +792,58 @@ describe('装载超时重试', () => {
     }
   });
 
+  it('接管返回 null 的空壳不记成功：丢掉旧宿主，经工厂新建后再 start', async () => {
+    const root = await makeTimeoutRoot('empty-shell-panel');
+    const kernel = await createKernel();
+    const logs: string[] = [];
+    const attempts: string[] = [];
+    let factories = 0;
+    try {
+      const loader = createPluginLoader({
+        ctx: kernel.ctx,
+        pluginsDir: root,
+        pluginDataDir,
+        slots: createKernelServices().slots,
+        retryStartTimeoutMs: 200,
+        log: (message) => logs.push(message),
+        hostFactory: (options) => {
+          factories += 1;
+          const index = factories;
+          return {
+            pluginId: options.pluginId,
+            start: () => {
+              attempts.push(`start:${index}`);
+              return index === 1
+                ? Promise.reject(new PluginStartTimeoutError('装载超时（10000ms 内没返回）'))
+                : Promise.resolve();
+            },
+            takeOverLateStart: () => {
+              attempts.push(`takeover:${index}`);
+              return Promise.resolve(null);
+            },
+            invoke: () => Promise.resolve(null),
+            dispose: () => {
+              attempts.push(`dispose:${index}`);
+              return Promise.resolve();
+            },
+            onCrash: () => () => undefined,
+          };
+        },
+      });
+      const loaded = await loader.loadAll(await scanPluginManifests(root));
+      expect(attempts).toEqual(['start:1', 'takeover:1', 'dispose:1', 'start:2']);
+      expect(factories).toBe(2);
+      expect(loaded.map((entry) => entry.manifest.id)).toEqual(['empty-shell-panel']);
+      expect(loader.loaded.map((entry) => entry.manifest.id)).toEqual(['empty-shell-panel']);
+      expect(loader.startupFailures).toEqual([]);
+      expect(loader.status.plugins).toEqual(['empty-shell-panel']);
+      expect(logs.some((line) => line.includes('重装成功'))).toBe(true);
+    } finally {
+      await kernel.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('两次都超时：不带进已装列表，状态口留下编号、原因和时间', async () => {
     expect(HOST_START_TIMEOUT_MS).toBe(10_000);
     expect(HOST_RETRY_START_TIMEOUT_MS).toBe(30_000);

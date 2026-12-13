@@ -554,29 +554,28 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
       retry !== null &&
       typeof (retry.host as PluginHost & { takeOverLateStart?: unknown }).takeOverLateStart ===
         'function';
-    const host =
-      canTakeOver && retry !== null
-        ? retry.host
-        : hostFactory({
-            pluginId: manifest.id,
-            ctx,
-            inject: gated,
-            provide: manifest.provides,
-            slots,
-            pluginDir,
-            serverEntry: entryPath,
-            dataDir,
-            readonlyAllow,
-            capabilities,
-            apply: (pluginCtx: Context, resources: PluginResources) =>
-              pluginApply(pluginCtx, resources),
-            log,
-            ...(retry === null
-              ? {}
-              : {
-                  startTimeoutMs: options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
-                }),
-          });
+    const buildHost = (): PluginHost =>
+      hostFactory({
+        pluginId: manifest.id,
+        ctx,
+        inject: gated,
+        provide: manifest.provides,
+        slots,
+        pluginDir,
+        serverEntry: entryPath,
+        dataDir,
+        readonlyAllow,
+        capabilities,
+        apply: (pluginCtx: Context, resources: PluginResources) =>
+          pluginApply(pluginCtx, resources),
+        log,
+        ...(retry === null
+          ? {}
+          : {
+              startTimeoutMs: options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
+            }),
+      });
+    let host: PluginHost = canTakeOver && retry !== null ? retry.host : buildHost();
     try {
       if (retry === null) {
         await host.start(manifest);
@@ -584,11 +583,26 @@ export function createPluginLoader(options: LoaderOptions): PluginLoader {
         const takeover = (host as PluginHost & { takeOverLateStart?: () => Promise<unknown> })
           .takeOverLateStart;
         if (typeof takeover === 'function') {
-          await withTimeout(
+          const handed = await withTimeout(
             Promise.resolve(takeover.call(host)),
             options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
             `插件 ${manifest.id} 重装`,
           );
+          // 接管拿到 null：旧宿主已经把资源释放干净、没留下可用的 fiber，
+          // 不能把它当成装好的空壳推进列表；丢掉旧宿主，用工厂新建一个重新 start。
+          if (handed === null) {
+            try {
+              await host.dispose();
+            } catch (disposeError: unknown) {
+              log(`插件「${manifest.title}」空壳宿主释放失败：${String(disposeError)}`);
+            }
+            host = buildHost();
+            await withTimeout(
+              Promise.resolve(host.start(manifest)),
+              options.retryStartTimeoutMs ?? HOST_RETRY_START_TIMEOUT_MS,
+              `插件 ${manifest.id} 重装`,
+            );
+          }
         } else {
           await withTimeout(
             Promise.resolve(host.start(manifest)),
