@@ -119,6 +119,8 @@ export interface HealthSkippedMember {
 
 export interface HealthReport {
   readonly checkedAt: number;
+  /** 本次报告落盘的文件名（在插件数据目录里）；没写成时为 null。 */
+  readonly reportFile?: string | null;
   /** 本次体检用时（毫秒）。 */
   readonly durationMs: number;
   readonly rows: readonly HealthRow[];

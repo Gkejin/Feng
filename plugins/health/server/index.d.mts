@@ -2,6 +2,7 @@
  * 体检插件入口的类型声明。运行时实现见 server/index.mjs。
  */
 import type { HealthReport } from '../check.mjs';
+import type { SavedHealthReportSummary } from '../reports.mjs';
 
 export interface HealthPluginContext {
   readonly [name: string]: unknown;
@@ -13,10 +14,14 @@ export interface HealthPluginContext {
 
 export interface HealthService {
   runHealthCheck(overrides?: Record<string, unknown>): Promise<HealthReport>;
+  /** 最近几次体检的报告摘要，按时间倒序；默认取 5 份。 */
+  recentReports(limit?: number): Promise<SavedHealthReportSummary[]>;
 }
 
 export interface HealthPluginResources {
   provide(name: string, value: HealthService): { dispose(): void };
+  /** 插件自己的数据目录（基座下发，如 数据/设置/插件数据/health）；体检报告写在这里。 */
+  readonly dataDir?: string;
 }
 
 /** 预热用的只读文件接口，由基座受控 fs 提供。 */

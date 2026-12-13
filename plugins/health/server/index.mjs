@@ -1,6 +1,7 @@
 /**
  * 体检插件入口：启动时只登记服务 health:report 和命令 runHealthCheck，不开定时器。
- * 体检只在被调用时跑一次，跑完把结果发成 health/report 事件。
+ * 体检只在被调用时跑一次，跑完把结果发成 health/report 事件，并把这份报告写进插件数据目录
+ * （只留最近 30 份）；服务上的 recentReports 供设置页翻最近几次。
  */
 import { join } from 'node:path';
 import process from 'node:process';
@@ -22,6 +23,7 @@ import {
   readEnvironmentFromProcess,
 } from '../exec.mjs';
 import { createDataDirProbe } from '../data-dir.mjs';
+import { DEFAULT_RECENT_REPORT_LIMIT, readRecentReports, saveHealthReport } from '../reports.mjs';
 
 const PLUGIN_ID = 'health';
 /** 基座启动时登记的状态服务：只读，列着没装上的插件和原因。 */
@@ -336,6 +338,17 @@ function createButlerModelProbe(ctx) {
 
 export default function apply(ctx, resources) {
   let members = [];
+  const pluginDataDir =
+    typeof resources?.dataDir === 'string' && resources.dataDir !== '' ? resources.dataDir : null;
+  // 报告写插件自己的数据目录：用默认作用域的受控 fs（插件私有目录可写），不掺体检只读白名单。
+  const reportFs = (() => {
+    if (typeof ctx?.fs !== 'function') return null;
+    try {
+      return ctx.fs();
+    } catch {
+      return null;
+    }
+  })();
   const stopRoster = ctx.on(MEMBER_REGISTRY_STATE_EVENT, (payload) => {
     members = membersOf(payload);
   });
@@ -364,6 +377,11 @@ export default function apply(ctx, resources) {
   };
 
   const service = {
+    /** 最近几次体检的报告摘要，按时间倒序；没有报告或读不了时给空数组。 */
+    async recentReports(limit = DEFAULT_RECENT_REPORT_LIMIT) {
+      return readRecentReports({ fs: reportFs, dataDir: pluginDataDir, limit });
+    },
+
     async runHealthCheck(overrides = {}) {
       const readEnvironment = overrides.readEnvironment ?? readEnvironmentFromProcess;
       const env = await readEnvironment();
@@ -383,6 +401,8 @@ export default function apply(ctx, resources) {
           readEnvironment,
         }),
         members: [...members],
+        // 测试用假时钟把「现在」固定住，报告文件名和 checkedAt 才可预期。
+        ...(typeof overrides.now === 'function' ? { now: overrides.now } : {}),
         probeApp: overrides.probeApp ?? createAppProbe(ctx),
         probeDataDir: overrides.probeDataDir ?? createDataDirProbe(ctx, resources),
         probeButlerModel: overrides.probeButlerModel ?? createButlerModelProbe(ctx),
@@ -394,6 +414,9 @@ export default function apply(ctx, resources) {
       if (pluginRows.length > 0) {
         report.rows = [...pluginRows, ...report.rows];
       }
+      // 每次体检（启动自动跑、手动重检、管家调用）都留一份；写盘失败不挡报告照常发出去。
+      const saved = await saveHealthReport({ fs: reportFs, dataDir: pluginDataDir, report });
+      report.reportFile = saved.saved ? saved.file : null;
       emitReport(report);
       return report;
     },
