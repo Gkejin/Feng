@@ -56,7 +56,7 @@
 - 公共文件边界：独立插件改动尽量收在 `plugins/<插件名>/` 内；未先约定契约前不擅自改 `apps/shell/`、`apps/base/`、`packages/contracts/` 或 `apps/ui/src/host/`，不擅自新增第三方依赖（不动 `pnpm-lock.yaml`）；新插件数据优先存各自插件私有数据目录，避免多人同时改动 `packages/store/migrations/` 撞迁移号（必须入主库时先在 PR 说明表结构，合入时统一顺号）。
 - 云端调研随分支落盘：开发前做的技术调研、竞品对照与接口摸底必须按 [技术调研规范](docs/调研/README.md) 和 [文档与目录规范](docs/方案/文档与目录规范.md) 写成脱敏 Markdown 放进 `docs/调研/<主题>/`，随同一个分支和 PR 一并提交以便拉回本地永久留存；不要只留在云端对话框里，也不要存进第三方云笔记软件。
 - 公开技术记忆与隐私隔离：云端只读取本公开仓库的 `AGENTS.md`、`docs/方案/`、`docs/调研/`、`docs/代码结构/`、`docs/机制/`、`docs/测试状态/` 以及 GitHub Issue/PR 上下文，不混读私有记忆仓库，严禁把本机路径、账号邮箱、聊天记录或聊天原话摘录写入代码注释、文档、工单或 PR 评论；**严禁任何代理向公开仓库的工单（Issues）、合并请求（PR）、评论或文档自行上传、粘贴或转贴任何图片/截图**（仓库仅允许白名单目录 `apps/shell/assets/`、`apps/ui/src/assets/`、`tests/e2e/截图/`、`tests/e2e/视觉基线/` 存放受控图标与测试基线，其余位置图片与附件外链会被 `scripts/check-private-paths.mjs` 在提交钩子与自动检查阶段硬拦截）。`docs/代码结构/` 与 `docs/测试状态/` 如合入冲突无需手解，合入后由主力本机统一重跑生成器覆盖。
-- 主力 Windows 本机收口：云端容器为 Linux 环境，真 Windows 桌面窗口的视觉观感、字体配色、交互手感、便携换版与本机命令行成员联动由主力 Windows 本机验收；本机拉取已审通过的 PR 在独立工作副本试合，补跑本机防隐私词检查（`scripts/check-private-paths.mjs`）、密钥扫描、插件卸载不残留检查（`npx pnpm verify:leak`）与真机复核后再合入本地 `main`。
+- 主力 Windows 本机收口：云端容器为 Linux 环境，真 Windows 桌面窗口的视觉观感、字体配色、交互手感、便携换版与本机命令行成员联动由主力 Windows 本机验收；本机拉取已审通过的 PR 在独立工作副本试合，补跑本机防隐私词检查（`scripts/check-private-paths.mjs`）、密钥扫描、插件卸载不残留检查（`npx pnpm verify:leak`）与真机复核后再合入本地 `main`；本机一轮全部改完并通过 `node scripts/public-gate.mjs` 六项公开闸门后，在末尾集中同步 1 次到 `origin/main` 供云端拉取，不按小提交零碎推送（强推覆写历史等破坏性操作另需显式确认）。
 - 免费托管与 CI 资源红线：本项目按 GitHub 免费计划运行（详见 [文档与目录规范](docs/方案/文档与目录规范.md) 第五节），推送分支或提 PR 前必须先在本地或云端容器跑通相关单测与类型检查，不拿半成品高频推送刷满全账号 20 并发作业上限；新增或修改工作流必须保留同分支自动取消旧任务（`concurrency.cancel-in-progress: true`），测试产物仅在失败时上传且留存不超过 7 天，不引入付费托管机型，单个发布文件不超过 2 GiB。
 
 ## 不能碰
