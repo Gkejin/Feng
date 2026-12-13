@@ -189,6 +189,8 @@ declare global {
       uiFrameCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 画布：列出、新建、打开、保存画布；结果经 canvas/state 事件按 requestId 回。 */
       canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 写小说：所有调用一个口子；结果经 novel/state 事件按 requestId 回。 */
+      novelCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 粘贴、拖入的图片字节直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
       canvasPutAsset(payload: {
         readonly canvas: string;

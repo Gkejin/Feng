@@ -27,6 +27,7 @@ import {
   APPROVAL_STATE_EVENT,
   CANVAS_COMMAND_EVENT,
   CANVAS_STATE_EVENT,
+  NOVEL_COMMAND_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -328,6 +329,7 @@ const HOST_APPROVAL_COMMAND_CHANNEL = 'host:approval-command';
 const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
 const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
 const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
+const HOST_NOVEL_COMMAND_CHANNEL = 'host:novel-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
@@ -2147,6 +2149,35 @@ ipcMain.handle(HOST_CANVAS_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
   try {
     return await sendM7PluginCommand('canvas', CANVAS_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/** 写小说界面能发的命令：一次调用，或者大请求分段送。 */
+const NOVEL_COMMAND_OPS = ['novel.call', 'novel.part'] as const;
+
+function isNovelCommandOp(value: unknown): value is string {
+  return typeof value === 'string' && (NOVEL_COMMAND_OPS as readonly string[]).includes(value);
+}
+
+// 写小说：界面发命令，插件后端收 novel/command，回执经 novel/state 事件按 requestId 认领。
+ipcMain.handle(HOST_NOVEL_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('写小说命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isNovelCommandOp(op)) {
+    throw new Error('写小说命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('novel', NOVEL_COMMAND_EVENT, {
       ...payload,
       op,
     });

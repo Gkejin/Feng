@@ -547,6 +547,10 @@ export const GEMINI_BRIDGE_STATE_EVENT = 'gemini-bridge/state';
 /** 画布命令与回执状态：外壳把界面的画布命令经基座转给 canvas 插件，回执按 requestId 认领。 */
 export const CANVAS_COMMAND_EVENT = 'canvas/command';
 export const CANVAS_STATE_EVENT = 'canvas/state';
+/** 写小说：界面经外壳发命令，回执走 novel/state，写作中的流式片段走 novel/event。 */
+export const NOVEL_COMMAND_EVENT = 'novel/command';
+export const NOVEL_STATE_EVENT = 'novel/state';
+export const NOVEL_STREAM_EVENT = 'novel/event';
 
 /** 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 */
 export const KNOWLEDGE_COMMAND_EVENT = 'knowledge/command';
@@ -580,6 +584,8 @@ export const UI_FRAME_OVERALL_STATUS_EVENT = 'ui-frame/overall-status';
 export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
   BUTLER_STATE_EVENT,
   CANVAS_STATE_EVENT,
+  NOVEL_STATE_EVENT,
+  NOVEL_STREAM_EVENT,
   GEMINI_BRIDGE_STATE_EVENT,
   KNOWLEDGE_STATE_EVENT,
   MODEL_SERVICES_STATE_EVENT,
@@ -592,6 +598,8 @@ export interface PassThroughEvent {
   readonly type:
     | typeof BUTLER_STATE_EVENT
     | typeof CANVAS_STATE_EVENT
+    | typeof NOVEL_STATE_EVENT
+    | typeof NOVEL_STREAM_EVENT
     | typeof GEMINI_BRIDGE_STATE_EVENT
     | typeof KNOWLEDGE_STATE_EVENT
     | typeof MODEL_SERVICES_STATE_EVENT
@@ -617,6 +625,7 @@ export type PluginEventCommandName =
   | typeof BUTLER_COMMAND_EVENT
   | typeof GEMINI_BRIDGE_COMMAND_EVENT
   | typeof CANVAS_COMMAND_EVENT
+  | typeof NOVEL_COMMAND_EVENT
   | typeof KNOWLEDGE_COMMAND_EVENT
   | typeof MODEL_SERVICES_COMMAND_EVENT
   | typeof APPROVAL_COMMAND_EVENT
@@ -1111,7 +1120,8 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === SESSION_CLEANUP_COMMAND_EVENT ||
         event === UI_FRAME_COMMAND_EVENT ||
         event === SCHEDULE_COMMAND_EVENT ||
-        event === CANVAS_COMMAND_EVENT
+        event === CANVAS_COMMAND_EVENT ||
+        event === NOVEL_COMMAND_EVENT
       ) ||
       !isRecord(payload)
     ) {

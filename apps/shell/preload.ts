@@ -186,6 +186,8 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'ui-frame/overall-status': 'ui-frame',
   'gemini-bridge/state': 'gemini-bridge',
   'canvas/state': 'canvas',
+  'novel/state': 'novel',
+  'novel/event': 'novel',
   'knowledge/state': 'knowledge',
 };
 
@@ -489,6 +491,12 @@ contextBridge.exposeInMainWorld('fengApp', {
     return ipcRenderer.invoke('host:canvas-command', payload) as Promise<
       readonly PluginClientEntry[]
     >;
+  },
+  novelCommand: (payload: Record<string, unknown>): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('写小说命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:novel-command', payload);
   },
   /** 粘贴、拖入的图片字节直接交外壳落盘，不经过基座 ws。 */
   canvasPutAsset: (payload: {
