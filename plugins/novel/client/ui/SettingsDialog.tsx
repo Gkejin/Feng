@@ -1,5 +1,5 @@
 /** 设置：从风的模型服务里挑模型、分工、每日预算、用量。密钥在风的设置里管，这里碰不到。 */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ROLES,
   type DailyBudget,
@@ -45,22 +45,24 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [services, setServices] = useState<ServiceView[]>([]);
   const [editing, setEditing] = useState<ProfileView | 'new' | null>(null);
   const [budget, setBudget] = useState({ amount: '', currency: 'CNY' });
-  const refresh = () =>
-    run(async () => {
-      setServices(await client.call<ServiceView[]>('listModelServices'));
-      setProfiles(await client.call<ProfileView[]>('listProfiles'));
-      setRoles(await client.call<RoleAssignment>('getRoles'));
-      const u = await client.call<Usage>('usageSummary');
-      setUsage(u);
-      setBudget({
-        amount: u.budget ? String(u.budget.amount) : '',
-        currency: u.budget?.currency ?? 'CNY',
-      });
-    });
+  const refresh = useCallback(
+    () =>
+      run(async () => {
+        setServices(await client.call<ServiceView[]>('listModelServices'));
+        setProfiles(await client.call<ProfileView[]>('listProfiles'));
+        setRoles(await client.call<RoleAssignment>('getRoles'));
+        const u = await client.call<Usage>('usageSummary');
+        setUsage(u);
+        setBudget({
+          amount: u.budget ? String(u.budget.amount) : '',
+          currency: u.budget?.currency ?? 'CNY',
+        });
+      }),
+    [run, client],
+  );
   useEffect(() => {
     void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refresh]);
 
   return (
     <Modal title="模型与用量" onClose={onClose}>
@@ -117,7 +119,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                   ...profiles.map((p) => ({ value: p.id, label: p.name })),
                 ]}
                 onChange={(v) =>
-                  run(async () =>
+                  void run(async () =>
                     setRoles(
                       await client.call<RoleAssignment>('setRoles', {
                         roles: { ...roles, [r]: v || undefined },
@@ -149,7 +151,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <Button
             small
             onClick={() =>
-              run(async () => {
+              void run(async () => {
                 await client.call('setBudget', {
                   budget: budget.amount
                     ? { amount: Number(budget.amount), currency: budget.currency }
@@ -352,7 +354,7 @@ function ProfileEditor({
         <Button
           disabled={busy}
           onClick={() =>
-            run(async () => {
+            void run(async () => {
               const id = await save();
               if (!id) return;
               const r = await client.call<{ ok: boolean; latencyMs: number; message: string }>(

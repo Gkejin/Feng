@@ -62,15 +62,15 @@
 | `ClientContext` | 常量 | 5 |  |
 | `useClient()` | 函数 | 7 |  |
 | `useAction()` | 函数 | 14 | 统一处理异步操作的加载态与错误提示。 |
-| `Button({…})` | 函数 | 41 |  |
-| `Field({…})` | 函数 | 62 |  |
-| `TextInput(props)` | 函数 | 82 |  |
-| `TextArea(props)` | 函数 | 102 |  |
-| `Select(props)` | 函数 | 121 |  |
-| `ErrorLine({…})` | 函数 | 141 |  |
-| `Tabs({…})` | 函数 | 147 |  |
-| `Modal({…})` | 函数 | 172 |  |
-| `lines(v)` | 函数 | 201 | 列表字段：每行一项。 |
+| `Button({…})` | 函数 | 42 |  |
+| `Field({…})` | 函数 | 63 |  |
+| `TextInput(props)` | 函数 | 83 |  |
+| `TextArea(props)` | 函数 | 103 |  |
+| `Select(props)` | 函数 | 122 |  |
+| `ErrorLine({…})` | 函数 | 142 |  |
+| `Tabs({…})` | 函数 | 148 |  |
+| `Modal({…})` | 函数 | 173 |  |
+| `lines(v)` | 函数 | 202 | 列表字段：每行一项。 |
 
 ### `client/ui/NovelApp.tsx`
 
@@ -187,13 +187,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SceneContextInput` | 接口 | 33 |  |
-| `AssembleOptions` | 接口 | 58 |  |
-| `AssembledContext` | 接口 | 71 |  |
-| `PRIORITY` | 常量 | 77 | 区块重要程度：数字越大越重要，越晚被缩减。 |
-| `KIND_LABEL` | 常量 | 137 |  |
-| `THREAD_KIND_LABEL` | 常量 | 145 |  |
-| `assembleSceneContext(input, opts)` | 函数 | 173 |  |
+| `SceneContextInput` | 接口 | 36 |  |
+| `AssembleOptions` | 接口 | 61 |  |
+| `AssembledContext` | 接口 | 74 |  |
+| `PRIORITY` | 常量 | 80 | 区块重要程度：数字越大越重要，越晚被缩减。 |
+| `KIND_LABEL` | 常量 | 140 |  |
+| `THREAD_KIND_LABEL` | 常量 | 148 |  |
+| `assembleSceneContext(input, opts)` | 函数 | 176 |  |
 
 ### `src/core/facts.ts`
 
@@ -226,25 +226,25 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `povRule(pov)` | 函数 | 11 |  |
-| `writerSystemRules(novel)` | 函数 | 22 |  |
-| `SAMPLE_PREFACE` | 常量 | 41 |  |
-| `taskInstruction(opts)` | 函数 | 44 |  |
-| `maxTokensForWords(targetWords, cap)` | 函数 | 68 | 根据目标字数给出输出上限：中文大约每字 1～1.5 token，再留余量。 |
-| `openingsInstruction(count)` | 函数 | 74 |  |
-| `ExtractionInput` | 接口 | 84 |  |
-| `extractionMessages(input)` | 函数 | 94 |  |
-| `ExtractionResult` | 接口 | 144 |  |
-| `ReviewInput` | 接口 | 155 |  |
-| `reviewMessages(input)` | 函数 | 164 |  |
-| `RewriteItem` | 接口 | 210 |  |
-| `rewriteMessages(opts)` | 函数 | 218 |  |
-| `premiseMessages(idea, count)` | 函数 | 283 |  |
-| `styleGuideMessages(samples)` | 函数 | 298 |  |
-| `arcsMessages(novel, entities, rules, count)` | 函数 | 316 |  |
-| `chaptersMessages(opts)` | 函数 | 336 |  |
-| `scenesMessages(opts)` | 函数 | 364 |  |
-| `styleTrialMessages(novel, brief)` | 函数 | 392 |  |
+| `povRule(pov)` | 函数 | 14 |  |
+| `writerSystemRules(novel)` | 函数 | 25 |  |
+| `SAMPLE_PREFACE` | 常量 | 44 |  |
+| `taskInstruction(opts)` | 函数 | 47 |  |
+| `maxTokensForWords(targetWords, cap)` | 函数 | 71 | 根据目标字数给出输出上限：中文大约每字 1～1.5 token，再留余量。 |
+| `openingsInstruction(count)` | 函数 | 77 |  |
+| `ExtractionInput` | 接口 | 87 |  |
+| `extractionMessages(input)` | 函数 | 97 |  |
+| `ExtractionResult` | 接口 | 147 |  |
+| `ReviewInput` | 接口 | 158 |  |
+| `reviewMessages(input)` | 函数 | 167 |  |
+| `RewriteItem` | 接口 | 213 |  |
+| `rewriteMessages(opts)` | 函数 | 221 |  |
+| `premiseMessages(idea, count)` | 函数 | 286 |  |
+| `styleGuideMessages(samples)` | 函数 | 301 |  |
+| `arcsMessages(novel, entities, rules, count)` | 函数 | 319 |  |
+| `chaptersMessages(opts)` | 函数 | 339 |  |
+| `scenesMessages(opts)` | 函数 | 367 |  |
+| `styleTrialMessages(novel, brief)` | 函数 | 395 |  |
 
 ### `src/core/text.ts`
 
@@ -408,7 +408,7 @@ token 估算。
 | `OpenAiClientOptions` | 接口 | 25 |  |
 | `chatCompletionsUrl(baseUrl)` | 函数 | 47 |  |
 | `OpenAiClient` | 类 | 58 |  |
-| `redact(text, key)` | 函数 | 321 | 防止服务商把 Key 原样回显到错误信息里。 |
+| `redact(text, key)` | 函数 | 318 | 防止服务商把 Key 原样回显到错误信息里。 |
 
 ### `src/llm/pricing.ts`
 
@@ -444,18 +444,17 @@ token 估算。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `METHODS` | 常量 | 27 |  |
-| `MethodName` | 类型 | 141 |  |
-| `CallResponse` | 类型 | 143 |  |
-| `createDispatcher(svc)` | 函数 | 146 |  |
-| `describeError(e)` | 函数 | 162 |  |
+| `METHODS` | 常量 | 25 |  |
+| `MethodName` | 类型 | 138 |  |
+| `CallResponse` | 类型 | 140 |  |
+| `createDispatcher(svc)` | 函数 | 143 |  |
+| `describeError(e)` | 函数 | 159 |  |
 
 ### `src/service/logger.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `Logger` | 接口 | 2 | 插件里写日志用的接口；风里接到 plugin/log 事件，独立调试时接到控制台。 |
-| `consoleLogger` | 常量 | 8 |  |
+| `Logger` | 接口 | 2 | 插件里写日志用的接口；风里接到 plugin/log 事件，交基座写日志。 |
 
 ### `src/service/service.ts`
 
@@ -474,20 +473,20 @@ token 估算。
 | `DATA_VERSION` | 常量 | 38 | 文件格式版本；以后改结构时据此迁移。 |
 | `StoreFiles` | 接口 | 41 | 存储用到的文件能力，路径都是相对数据目录的。风里由 ctx.fs() 适配，测试里用内存实现。 |
 | `MemoryFiles` | 类 | 53 | 测试和独立调试用的内存文件。 |
-| `DEFAULT_SETTINGS` | 常量 | 223 |  |
-| `StoreOptions` | 接口 | 230 |  |
-| `NewNovel` | 类型 | 245 |  |
-| `NewEntity` | 类型 | 248 |  |
-| `NewRule` | 类型 | 250 |  |
-| `NewFact` | 类型 | 251 |  |
-| `NewThread` | 类型 | 253 |  |
-| `NewArc` | 类型 | 255 |  |
-| `NewChapter` | 类型 | 256 |  |
-| `NewScene` | 类型 | 259 |  |
-| `NewProfile` | 类型 | 260 |  |
-| `NewProposal` | 类型 | 262 |  |
-| `NotFoundError` | 类 | 266 |  |
-| `NovelStore` | 类 | 291 |  |
+| `DEFAULT_SETTINGS` | 常量 | 229 |  |
+| `StoreOptions` | 接口 | 236 |  |
+| `NewNovel` | 类型 | 251 |  |
+| `NewEntity` | 类型 | 254 |  |
+| `NewRule` | 类型 | 256 |  |
+| `NewFact` | 类型 | 257 |  |
+| `NewThread` | 类型 | 259 |  |
+| `NewArc` | 类型 | 261 |  |
+| `NewChapter` | 类型 | 262 |  |
+| `NewScene` | 类型 | 265 |  |
+| `NewProfile` | 类型 | 266 |  |
+| `NewProposal` | 类型 | 268 |  |
+| `NotFoundError` | 类 | 272 |  |
+| `NovelStore` | 类 | 297 |  |
 
 ### `test/fake-feng.ts`
 

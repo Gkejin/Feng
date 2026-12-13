@@ -3,7 +3,11 @@ import { chatCompletionsUrl, OpenAiClient, redact } from '../src/llm/openai.ts';
 import { LlmError } from '../src/llm/types.ts';
 import { costOf } from '../src/llm/pricing.ts';
 
-type Call = { url: string; body: Record<string, unknown>; headers: Record<string, string> };
+interface Call {
+  url: string;
+  body: Record<string, unknown>;
+  headers: Record<string, string>;
+}
 
 function sse(events: unknown[], { split = 7 } = {}): ReadableStream<Uint8Array> {
   const raw = events
@@ -22,15 +26,15 @@ function sse(events: unknown[], { split = 7 } = {}): ReadableStream<Uint8Array> 
 
 function mockFetch(responses: (() => Response)[]) {
   const calls: Call[] = [];
-  const f = (async (url: string, init: RequestInit) => {
+  const f = ((url: string, init: RequestInit) => {
     calls.push({
       url,
-      body: JSON.parse(String(init.body)),
+      body: JSON.parse(init.body as string) as Record<string, unknown>,
       headers: init.headers as Record<string, string>,
     });
     const r = responses.shift();
-    if (!r) throw new Error('no more responses');
-    return r();
+    if (!r) return Promise.reject(new Error('no more responses'));
+    return Promise.resolve(r());
   }) as unknown as typeof fetch;
   return { f, calls };
 }
@@ -41,7 +45,7 @@ const opts = (f: typeof fetch) => ({
   apiKey: 'sk-test',
   model: 'm1',
   fetch: f,
-  sleep: async () => {},
+  sleep: () => Promise.resolve(),
 });
 
 describe('OpenAiClient', () => {
@@ -122,7 +126,7 @@ describe('OpenAiClient', () => {
     ]);
     const r = await new OpenAiClient(opts(f)).chat({
       messages: [{ role: 'user', content: 'x' }],
-      onDelta: () => {},
+      onDelta: () => undefined,
     });
     expect(r.fallbacks).toEqual(['stream_usage']);
     expect(calls[1]!.body.stream_options).toBeUndefined();
@@ -157,9 +161,9 @@ describe('OpenAiClient', () => {
     const bad = mockFetch([
       () => Response.json({ error: { message: 'Incorrect API key sk-test' } }, { status: 401 }),
     ]);
-    const err = await new OpenAiClient(opts(bad.f))
+    const err = (await new OpenAiClient(opts(bad.f))
       .chat({ messages: [{ role: 'user', content: 'x' }] })
-      .catch((e) => e);
+      .catch((e: unknown) => e)) as LlmError;
     expect(err).toBeInstanceOf(LlmError);
     expect(err.kind).toBe('auth');
     expect(err.message).not.toContain('sk-test');
@@ -177,9 +181,9 @@ describe('OpenAiClient', () => {
       },
     });
     const { f, calls } = mockFetch([() => new Response(body)]);
-    const err = await new OpenAiClient(opts(f))
-      .chat({ messages: [{ role: 'user', content: 'x' }], onDelta: () => {} })
-      .catch((e) => e);
+    const err = (await new OpenAiClient(opts(f))
+      .chat({ messages: [{ role: 'user', content: 'x' }], onDelta: () => undefined })
+      .catch((e: unknown) => e)) as LlmError;
     expect(err.kind).toBe('network');
     expect(err.partial).toBe('写到一半');
     expect(calls).toHaveLength(1);
@@ -192,17 +196,19 @@ describe('OpenAiClient', () => {
         c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(delta('开头'))}\n\n`));
       },
     });
-    const f = (async (_u: string, init: RequestInit) => {
+    const f = ((_u: string, init: RequestInit) => {
       const res = new Response(body);
-      init.signal?.addEventListener('abort', () => body.cancel().catch(() => {}));
-      return res;
+      init.signal?.addEventListener('abort', () => {
+        body.cancel().catch(() => undefined);
+      });
+      return Promise.resolve(res);
     }) as unknown as typeof fetch;
     const p = new OpenAiClient(opts(f)).chat({
       messages: [{ role: 'user', content: 'x' }],
       signal: ctl.signal,
       onDelta: () => ctl.abort(),
     });
-    const err = await p.catch((e) => e);
+    const err = (await p.catch((e: unknown) => e)) as LlmError;
     expect(err.kind).toBe('aborted');
     expect(err.partial).toBe('开头');
   });

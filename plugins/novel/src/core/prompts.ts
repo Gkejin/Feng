@@ -8,6 +8,9 @@
  */
 import type { ChatMessage, Entity, Novel, PointOfView } from './types.ts';
 
+/** 中文排版里的全角空格，写成转义免得被当成怪空白。 */
+const GAP = '\u3000';
+
 export function povRule(pov: PointOfView): string {
   switch (pov) {
     case 'first':
@@ -269,7 +272,7 @@ function bibleBrief(novel: Novel, entities: Entity[], rules: string[]): string {
   return [
     `【作品】${novel.title || '未命名'}`,
     `【一句话故事】${novel.logline || '（未填）'}`,
-    `【类型】${novel.genre || '（未填）'}　【基调】${novel.tone || '（未填）'}　【目标字数】${novel.targetWords || '未定'}`,
+    `【类型】${novel.genre || '（未填）'}${GAP}【基调】${novel.tone || '（未填）'}${GAP}【目标字数】${novel.targetWords || '未定'}`,
     novel.comps.length ? `【对标作品】${novel.comps.join('、')}` : '',
     '【主要人物】',
     chars || '（暂无）',
@@ -374,7 +377,7 @@ export function scenesMessages(opts: {
     {
       role: 'user',
       content: [
-        `【作品】${opts.novel.title}　【一句话故事】${opts.novel.logline}`,
+        `【作品】${opts.novel.title}${GAP}【一句话故事】${opts.novel.logline}`,
         `【设定集条目】${names || '（暂无）'}`,
         `【上一章摘要】${opts.previousSummary || '（无）'}`,
         `【本章】第 ${opts.chapter.idx} 章 ${opts.chapter.title}`,

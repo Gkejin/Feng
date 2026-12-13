@@ -116,7 +116,7 @@ export function createNovelClient(
                 requestId,
                 Number(part['index']),
                 Number(part['total']),
-                String(part['data'] ?? ''),
+                typeof part['data'] === 'string' ? part['data'] : '',
               );
               if (whole !== null) finish(responseOf(JSON.parse(whole)));
             } catch {

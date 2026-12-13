@@ -128,7 +128,7 @@ export class NovelService {
   constructor(deps: ServiceDeps) {
     this.store = deps.store;
     this.models = deps.models;
-    this.emitFn = deps.emit ?? (() => {});
+    this.emitFn = deps.emit ?? (() => undefined);
     this.factory = deps.llmFactory ?? defaultLlmFactory(deps.models);
     this.log = deps.logger;
     this.saveIntervalMs = deps.saveIntervalMs ?? 2000;
@@ -148,7 +148,11 @@ export class NovelService {
   /** 风里配了哪些模型服务（只列开着的；界面拿来选模型）。 */
   async listModelServices(): Promise<ServiceView[]> {
     const list = await this.models.services();
-    return list.map(({ baseUrl: _baseUrl, ...rest }) => rest);
+    // 地址只在后台用，不给界面。
+    return list.map(({ baseUrl, ...rest }) => {
+      void baseUrl;
+      return rest;
+    });
   }
 
   private problemOf(p: LlmProfile, service: ModelServiceInfo | undefined): string | null {
@@ -191,8 +195,7 @@ export class NovelService {
     const p = this.store.createProfile(data);
     // 第一个配置自动承担所有角色。
     const roles = this.getRoles();
-    if (!Object.keys(roles).length)
-      this.setRoles(Object.fromEntries(ROLES.map((r) => [r, p.id])) as RoleAssignment);
+    if (!Object.keys(roles).length) this.setRoles(Object.fromEntries(ROLES.map((r) => [r, p.id])));
     return this.viewOf(p, services);
   }
 
@@ -200,7 +203,7 @@ export class NovelService {
     return this.viewOf(this.store.updateProfile(id, patch), await this.models.services());
   }
 
-  async deleteProfile(id: Id): Promise<void> {
+  deleteProfile(id: Id): void {
     this.store.getProfile(id);
     this.store.deleteProfile(id);
     const roles = this.getRoles();

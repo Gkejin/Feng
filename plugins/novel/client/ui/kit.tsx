@@ -1,5 +1,5 @@
 /** 界面小零件。只用 Tailwind 类名，不引入组件库，接入风后可换成风的 Radix 组件。 */
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
 import type { NovelClient } from './client';
 
 export const ClientContext = createContext<NovelClient | null>(null);
@@ -14,7 +14,8 @@ export function useClient(): NovelClient {
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
+  // 只用到两个 setState，引用保持不变，放进 useEffect 的依赖也不会反复触发。
+  const run = useCallback(async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);
     setError(null);
     try {
@@ -25,18 +26,18 @@ export function useAction() {
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
   return { busy, error, setError, run };
 }
 
-type BtnProps = {
+interface BtnProps {
   children: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
   kind?: 'primary' | 'ghost' | 'danger';
   title?: string;
   small?: boolean;
-};
+}
 
 export function Button({ children, onClick, disabled, kind = 'ghost', title, small }: BtnProps) {
   const base = small ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm';

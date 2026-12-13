@@ -30,6 +30,9 @@ import type {
   ThreadKind,
 } from './types.ts';
 
+/** 中文排版里的全角空格，写成转义免得被当成怪空白。 */
+const GAP = '\u3000';
+
 export interface SceneContextInput {
   novel: Novel;
   rules: Rule[];
@@ -274,7 +277,7 @@ export function assembleSceneContext(
     novel.logline.trim() ? `一句话故事：${novel.logline.trim()}` : '',
     [novel.genre && `类型：${novel.genre}`, novel.tone && `基调：${novel.tone}`]
       .filter(Boolean)
-      .join('　'),
+      .join(GAP),
     arc ? `当前：第 ${arc.idx} 卷《${arc.title}》${arc.goal ? `，本卷冲突：${arc.goal}` : ''}` : '',
   ]
     .filter(Boolean)
@@ -436,7 +439,7 @@ export function assembleSceneContext(
     const linked = scene.threadIds.includes(t.id);
     const plantIdx = idxOf(t.plantChapterId);
     const payIdx = idxOf(t.payoffChapterId);
-    let note = '';
+    let note: string;
     let rank: number;
     let priority: number = PRIORITY.threads;
     if (t.status === 'planned') {
@@ -517,7 +520,7 @@ export function assembleSceneContext(
   const castNames = castIds.map(nameOf).filter(Boolean);
   const targetWords = input.targetWords ?? (scene.targetWords || novel.settings.sceneTargetWords);
   const card = [
-    `第 ${chapter.idx} 章《${chapter.title}》${chapter.goal ? `　本章目的：${chapter.goal}` : ''}`,
+    `第 ${chapter.idx} 章《${chapter.title}》${chapter.goal ? `${GAP}本章目的：${chapter.goal}` : ''}`,
     chapter.beats.trim() ? `本章节拍：\n${chapter.beats.trim()}` : '',
     `本场：第 ${scene.idx} 场《${scene.title || '未命名'}》`,
     [
@@ -526,7 +529,7 @@ export function assembleSceneContext(
       scene.timeNote && `时间：${scene.timeNote}`,
     ]
       .filter(Boolean)
-      .join('　'),
+      .join(GAP),
     scene.goal && `目标：${scene.goal}`,
     scene.conflict && `阻碍：${scene.conflict}`,
     scene.outcome && `结果（写到这里收住）：${scene.outcome}`,

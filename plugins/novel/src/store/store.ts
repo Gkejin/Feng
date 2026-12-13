@@ -57,25 +57,31 @@ export class MemoryFiles implements StoreFiles {
   get files(): Map<string, string> {
     return this.data;
   }
-  async list(dir: string): Promise<string[]> {
+  list(dir: string): Promise<string[]> {
     const prefix = dir ? `${dir}/` : '';
-    return [...this.data.keys()]
-      .filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
-      .map((k) => k.slice(prefix.length));
+    return Promise.resolve(
+      [...this.data.keys()]
+        .filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+        .map((k) => k.slice(prefix.length)),
+    );
   }
-  async read(path: string): Promise<string | null> {
-    return this.data.get(path) ?? null;
+  read(path: string): Promise<string | null> {
+    return Promise.resolve(this.data.get(path) ?? null);
   }
-  async write(path: string, text: string): Promise<void> {
+  write(path: string, text: string): Promise<void> {
     this.writes += 1;
     this.data.set(path, text);
+    return Promise.resolve();
   }
-  async remove(path: string): Promise<void> {
+  remove(path: string): Promise<void> {
     this.data.delete(path);
+    return Promise.resolve();
   }
 }
 
-type Row = { id: Id };
+interface Row {
+  id: Id;
+}
 type PartOf<T> = (row: T) => string;
 
 /** 一张内存表：按插入顺序保存，读出来的都是副本，外面改了不影响存储。 */
@@ -176,7 +182,7 @@ class MemTable<T extends Row> {
   }
 }
 
-type ProposalRow = {
+interface ProposalRow {
   id: Id;
   novelId: Id;
   chapterId: Id;
@@ -184,7 +190,7 @@ type ProposalRow = {
   payload: unknown;
   status: ProposalStatus;
   createdAt: string;
-};
+}
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/u;
 
@@ -325,7 +331,7 @@ export class NovelStore {
     this.maxGenerations = opts.maxGenerations ?? 2000;
     this.files = opts.files ?? null;
     this.flushDelayMs = opts.flushDelayMs ?? 800;
-    this.onFlushError = opts.onFlushError ?? (() => {});
+    this.onFlushError = opts.onFlushError ?? (() => undefined);
     const mark = (part: string) => this.markDirty(part);
     const byNovel = (r: { novelId: Id }) => `novel:${r.novelId}`;
     this.novels = new MemTable<Novel>('novels', (n) => `novel:${n.id}`, mark);
@@ -493,7 +499,7 @@ export class NovelStore {
       this.dirtyParts.clear();
       return;
     }
-    while (this.flushing) await this.flushing.catch(() => {});
+    while (this.flushing) await this.flushing.catch(() => undefined);
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -1082,7 +1088,7 @@ export class NovelStore {
     if (!text.trim()) return null;
     this.getScene(sceneId);
     const last = this.listVersions(sceneId, 1)[0];
-    if (last && last.text === text) return last;
+    if (last?.text === text) return last;
     const v = this.versions.insert({
       id: this.newId(),
       sceneId,

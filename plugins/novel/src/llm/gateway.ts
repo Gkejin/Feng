@@ -176,7 +176,7 @@ export class HostCallClient implements LlmClient {
     const status = /返回了\s*(\d{3})/u.exec(reason)?.[1];
     if (status)
       return new LlmError(kindOfStatus(Number(status)), { status: Number(status), detail: reason });
-    if (/密钥/u.test(reason))
+    if (reason.includes('密钥'))
       return new LlmError('auth', { detail: `${reason}（到风的设置 → 模型服务里处理）` });
     if (/只许请求|请求内容不对|找不到|没有这个服务|关了/u.test(reason))
       return new LlmError('config', { detail: reason });
@@ -185,7 +185,7 @@ export class HostCallClient implements LlmClient {
         detail: '风代发模型请求单次最多等 30 秒，这次没等到回话。可以在模型设置里调小“每段字数”',
       });
     }
-    if (/超时/u.test(reason)) return new LlmError('timeout', { detail: reason });
+    if (reason.includes('超时')) return new LlmError('timeout', { detail: reason });
     return new LlmError('network', { detail: reason });
   }
 }
@@ -203,7 +203,7 @@ function raceAbort<T>(p: Promise<T>, signal: AbortSignal | undefined): Promise<T
       },
       (e) => {
         signal.removeEventListener('abort', onAbort);
-        reject(e);
+        reject(e instanceof Error ? e : new Error(String(e)));
       },
     );
   });
@@ -231,7 +231,7 @@ export function toAnthropic(messages: ChatMessage[]): {
   for (const m of messages) {
     if (m.role === 'system') continue;
     const last = out[out.length - 1];
-    if (last && last.role === m.role) last.content += `\n\n${m.content}`;
+    if (last?.role === m.role) last.content += `\n\n${m.content}`;
     else out.push({ role: m.role, content: m.content });
   }
   if (!out.length || out[0]!.role !== 'user') out.unshift({ role: 'user', content: '请开始。' });

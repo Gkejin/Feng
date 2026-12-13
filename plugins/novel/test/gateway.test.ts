@@ -44,7 +44,7 @@ describe('经风代发的客户端', () => {
       profile: profile(),
       service: service(),
       gateway: gw,
-      sleep: async () => undefined,
+      sleep: () => Promise.resolve(),
     });
     const r = await c.chat({ messages: [{ role: 'user', content: 'x' }], json: true });
     expect(r.fallbacks).toEqual(['json_mode']);
@@ -61,9 +61,9 @@ describe('经风代发的客户端', () => {
       kind: 'auth',
     });
     let t = 0;
-    gw.replies.push(async () => {
+    gw.replies.push(() => {
       t += 29_000;
-      return { ok: false, reason: '连不上这个服务，检查网络或服务地址' };
+      return Promise.resolve({ ok: false, reason: '连不上这个服务，检查网络或服务地址' });
     });
     const slow = new HostCallClient({
       profile: profile(),
@@ -138,7 +138,7 @@ describe('经风代发的客户端', () => {
 
   it('免密的 OpenAI 兼容服务由插件直连（能流式），别的走代发', () => {
     const gw = new FakeGateway();
-    gw.fetch = (async () => new Response('')) as typeof fetch;
+    gw.fetch = () => Promise.resolve(new Response(''));
     const f = defaultLlmFactory(gw);
     expect(
       f(profile(), service({ keyless: true, baseUrl: 'http://127.0.0.1:11434/v1' })),

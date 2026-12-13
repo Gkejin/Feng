@@ -39,8 +39,9 @@ export function SceneEditor(props: {
     };
   }, [client, props.sceneId]);
 
+  const { registerHandle } = props;
   useEffect(() => {
-    props.registerHandle({
+    registerHandle({
       select(start, end) {
         const el = ref.current;
         if (!el) return;
@@ -51,9 +52,8 @@ export function SceneEditor(props: {
         el.scrollTop = ratio * el.scrollHeight - el.clientHeight / 3;
       },
     });
-    // 只在挂载时登记一次；句柄内部通过 ref 取最新的编辑区。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    // 句柄内部通过 ref 取最新的编辑区；registerHandle 是 setState，引用不变，只登记一次。
+  }, [registerHandle]);
 
   // 流式正文
   useEffect(() => {
@@ -170,13 +170,13 @@ export function SceneEditor(props: {
           </Button>
         ) : (
           <>
-            <Button onClick={askOpenings} title="先看三个不同的开头，挑一个再往下写">
+            <Button onClick={() => void askOpenings()} title="先看三个不同的开头，挑一个再往下写">
               三个开头
             </Button>
-            <Button onClick={() => generate('continue')} disabled={!text.trim()}>
+            <Button onClick={() => void generate('continue')} disabled={!text.trim()}>
               续写
             </Button>
-            <Button kind="primary" onClick={() => generate('fresh')}>
+            <Button kind="primary" onClick={() => void generate('fresh')}>
               写这一场
             </Button>
           </>
@@ -212,7 +212,7 @@ export function SceneEditor(props: {
           {openings.map((o, i) => (
             <div key={i} className="mb-3 rounded border border-border p-3">
               <p className="mb-2 whitespace-pre-wrap font-serif text-sm leading-7">{o}</p>
-              <Button small kind="primary" onClick={() => pickOpening(o)}>
+              <Button small kind="primary" onClick={() => void pickOpening(o)}>
                 用这个
               </Button>
             </div>

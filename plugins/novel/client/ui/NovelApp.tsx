@@ -1,5 +1,5 @@
 /** 插件根组件：作品选择 + 三栏（大纲/设定 · 正文 · 场景卡与检查）。 */
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ContextOverrides, Id, Issue, Novel } from '../../src/core/types';
 import { createNovelClient, type NovelClient, type NovelTransport } from './client';
 import {
@@ -49,11 +49,13 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
   const [novels, setNovels] = useState<Novel[] | null>(null);
   const [settings, setSettings] = useState(false);
   const { run, error } = useAction();
-  const loadList = () => run(async () => setNovels(await client.call<Novel[]>('listNovels')));
+  const loadList = useCallback(
+    () => run(async () => setNovels(await client.call<Novel[]>('listNovels'))),
+    [run, client],
+  );
   useEffect(() => {
     void loadList();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadList]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -148,7 +150,7 @@ function NovelList({
             kind="primary"
             disabled={busy || !title.trim()}
             onClick={() =>
-              run(async () => {
+              void run(async () => {
                 const n = await client.call<Novel>('createNovel', {
                   data: { title: title.trim(), logline },
                 });

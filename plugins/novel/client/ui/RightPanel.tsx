@@ -1,5 +1,5 @@
 /** 右栏：场景卡、上下文预览、检查、待确认变更、版本。 */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type {
   ContextOverrides,
   ContextReport,
@@ -123,14 +123,14 @@ function SceneCard({
           <Select
             value={s.povId ?? ''}
             options={[none, ...people.map((p) => ({ value: p.id, label: p.name }))]}
-            onChange={(v) => save({ povId: v || null })}
+            onChange={(v) => void save({ povId: v || null })}
           />
         </Field>
         <Field label="地点">
           <Select
             value={s.locationId ?? ''}
             options={[none, ...places.map((p) => ({ value: p.id, label: p.name }))]}
-            onChange={(v) => save({ locationId: v || null })}
+            onChange={(v) => void save({ locationId: v || null })}
           />
         </Field>
       </div>
@@ -138,7 +138,7 @@ function SceneCard({
         <TextInput
           value={s.timeNote}
           onChange={(timeNote) => setS({ ...s, timeNote })}
-          onBlur={() => save({ timeNote: s.timeNote })}
+          onBlur={() => void save({ timeNote: s.timeNote })}
         />
       </Field>
       <Field label="目标" hint="视角人物这一场想要什么。">
@@ -146,7 +146,7 @@ function SceneCard({
           rows={2}
           value={s.goal}
           onChange={(goal) => setS({ ...s, goal })}
-          onBlur={() => save({ goal: s.goal })}
+          onBlur={() => void save({ goal: s.goal })}
         />
       </Field>
       <Field label="阻碍" hint="谁或什么挡着他。没有阻碍的场景通常是废场。">
@@ -154,7 +154,7 @@ function SceneCard({
           rows={2}
           value={s.conflict}
           onChange={(conflict) => setS({ ...s, conflict })}
-          onBlur={() => save({ conflict: s.conflict })}
+          onBlur={() => void save({ conflict: s.conflict })}
         />
       </Field>
       <Field label="结果" hint="写到哪里收住。模型最容易在这里自作主张，务必写清。">
@@ -162,7 +162,7 @@ function SceneCard({
           rows={2}
           value={s.outcome}
           onChange={(outcome) => setS({ ...s, outcome })}
-          onBlur={() => save({ outcome: s.outcome })}
+          onBlur={() => void save({ outcome: s.outcome })}
         />
       </Field>
       <Field label="必须出现" hint="每行一条。">
@@ -170,7 +170,7 @@ function SceneCard({
           rows={2}
           value={s.mustInclude.join('\n')}
           onChange={(v) => setS({ ...s, mustInclude: v.split('\n') })}
-          onBlur={() => save({ mustInclude: lines(s.mustInclude.join('\n')) })}
+          onBlur={() => void save({ mustInclude: lines(s.mustInclude.join('\n')) })}
         />
       </Field>
       <Field label="此时不能揭示" hint="每行一条。会写进提示词，也会在检查时比对。">
@@ -178,7 +178,7 @@ function SceneCard({
           rows={2}
           value={s.mustAvoid.join('\n')}
           onChange={(v) => setS({ ...s, mustAvoid: v.split('\n') })}
-          onBlur={() => save({ mustAvoid: lines(s.mustAvoid.join('\n')) })}
+          onBlur={() => void save({ mustAvoid: lines(s.mustAvoid.join('\n')) })}
         />
       </Field>
       <Field label="出场人物">
@@ -191,7 +191,9 @@ function SceneCard({
                 type="button"
                 disabled={s.povId === p.id || busy}
                 onClick={() =>
-                  save({ castIds: on ? s.castIds.filter((x) => x !== p.id) : [...s.castIds, p.id] })
+                  void save({
+                    castIds: on ? s.castIds.filter((x) => x !== p.id) : [...s.castIds, p.id],
+                  })
                 }
                 className={`rounded-full border px-2 py-0.5 text-xs ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
               >
@@ -212,7 +214,7 @@ function SceneCard({
                   key={t.id}
                   type="button"
                   onClick={() =>
-                    save({
+                    void save({
                       threadIds: on
                         ? s.threadIds.filter((x) => x !== t.id)
                         : [...s.threadIds, t.id],
@@ -231,11 +233,14 @@ function SceneCard({
           type="number"
           value={String(s.targetWords)}
           onChange={(v) => setS({ ...s, targetWords: Number(v) || 0 })}
-          onBlur={() => save({ targetWords: s.targetWords })}
+          onBlur={() => void save({ targetWords: s.targetWords })}
         />
       </Field>
       <div className="flex gap-2">
-        <Button small onClick={() => save({ status: s.status === 'final' ? 'draft' : 'final' })}>
+        <Button
+          small
+          onClick={() => void save({ status: s.status === 'final' ? 'draft' : 'final' })}
+        >
           {s.status === 'final' ? '改回草稿' : '标为定稿'}
         </Button>
         <Button
@@ -274,8 +279,7 @@ function ContextPreview({
   const [show, setShow] = useState(false);
   useEffect(() => {
     void run(async () => setR(await client.call('previewContext', { sceneId, overrides })));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, sceneId, overrides]);
+  }, [run, client, sceneId, overrides]);
   if (!r) return <ErrorLine error={error} />;
   const { report } = r;
   const toggle = (list: 'pinned' | 'excluded', key: string) => {
@@ -285,7 +289,7 @@ function ContextPreview({
       ...overrides,
       [list]: has ? overrides[list].filter((k) => k !== key) : [...overrides[list], key],
       [other]: overrides[other].filter((k) => k !== key),
-    } as ContextOverrides);
+    });
   };
   const pct = Math.min(100, Math.round((report.totalTokens / report.budget) * 100));
   return (
@@ -446,12 +450,12 @@ function Checks({
     <div>
       <ErrorLine error={error} />
       <div className="mb-3 flex flex-wrap gap-1">
-        <Button small onClick={local} disabled={busy}>
+        <Button small onClick={() => void local()} disabled={busy}>
           本地检查
         </Button>
         <Button
           small
-          onClick={model}
+          onClick={() => void model()}
           disabled={busy}
           title="调用审稿模型找设定矛盾、视角越界等硬伤（花钱）"
         >
@@ -460,7 +464,7 @@ function Checks({
         <Button
           small
           kind="primary"
-          onClick={revise}
+          onClick={() => void revise()}
           disabled={busy || !issues.some((i) => i.located)}
           title="把标出的句子交给改写模型，先看建议再决定"
         >
@@ -502,7 +506,12 @@ function Checks({
               <div>{r.replacement}</div>
             </div>
           ))}
-          <Button small kind="primary" onClick={() => apply(reps)} disabled={busy || !reps.length}>
+          <Button
+            small
+            kind="primary"
+            onClick={() => void apply(reps)}
+            disabled={busy || !reps.length}
+          >
             全部替换
           </Button>
           <Button small onClick={() => setReps(null)}>
@@ -527,19 +536,22 @@ function Proposals({
   const { run, error, busy } = useAction();
   const chapterId = sceneId ? (data.scenes.find((s) => s.id === sceneId)?.chapterId ?? null) : null;
   const [list, setList] = useState<Proposal[]>([]);
-  const refresh = () =>
-    run(async () =>
-      setList(
-        await client.call<Proposal[]>('listProposals', {
-          novelId: data.novel.id,
-          status: 'pending',
-        }),
+  const novelId = data.novel.id;
+  const refresh = useCallback(
+    () =>
+      run(async () =>
+        setList(
+          await client.call<Proposal[]>('listProposals', {
+            novelId,
+            status: 'pending',
+          }),
+        ),
       ),
-    );
+    [run, client, novelId],
+  );
   useEffect(() => {
     void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.novel.id]);
+  }, [refresh]);
   const extract = () =>
     run(async () => {
       if (!chapterId) return;
@@ -569,7 +581,7 @@ function Proposals({
       <p className="mb-2 text-xs text-muted-foreground">
         一章写完后，让记录员读一遍，把这一章带来的变化（摘要、人物状态、新条目、伏笔）列出来。你确认过的才会写进设定集，后面的章节才会用到。
       </p>
-      <Button small kind="primary" onClick={extract} disabled={busy || !chapter}>
+      <Button small kind="primary" onClick={() => void extract()} disabled={busy || !chapter}>
         {busy ? '读稿中…' : chapter ? `回写第 ${chapter.idx} 章` : '先选一个场景'}
       </Button>
       <div className="mt-3">
@@ -577,7 +589,13 @@ function Proposals({
           <p className="text-xs text-muted-foreground">没有待确认的变更。</p>
         ) : null}
         {list.map((p) => (
-          <ProposalRow key={p.id} p={p} data={data} busy={busy} onResolve={resolve} />
+          <ProposalRow
+            key={p.id}
+            p={p}
+            data={data}
+            busy={busy}
+            onResolve={(id, a, p) => void resolve(id, a, p)}
+          />
         ))}
       </div>
     </div>
@@ -674,8 +692,7 @@ function Versions({ sceneId, onRestored }: { sceneId: Id; onRestored: () => void
   const [open, setOpen] = useState<Id | null>(null);
   useEffect(() => {
     void run(async () => setList(await client.call<SceneVersion[]>('listVersions', { sceneId })));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, sceneId]);
+  }, [run, client, sceneId]);
   const label = {
     ai: 'AI 写的',
     partial: '中途停止',
@@ -704,7 +721,7 @@ function Versions({ sceneId, onRestored }: { sceneId: Id; onRestored: () => void
             <Button
               small
               onClick={() =>
-                run(async () => {
+                void run(async () => {
                   await client.call('restoreVersion', { versionId: v.id });
                   onRestored();
                   setList(await client.call<SceneVersion[]>('listVersions', { sceneId }));

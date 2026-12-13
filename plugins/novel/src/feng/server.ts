@@ -39,7 +39,7 @@ import {
 
 /** 风的插件上下文里这一层用到的部分。 */
 export interface FengCtx {
-  on(type: string, listener: (payload: unknown) => void): (() => void) | unknown;
+  on(type: string, listener: (payload: unknown) => void): unknown;
   emit(type: string, payload: unknown): void;
   effect?(fn: () => () => void, name?: string): unknown;
   fs?(scope?: unknown): ScopedFsLike;

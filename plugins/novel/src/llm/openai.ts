@@ -248,10 +248,7 @@ export class OpenAiClient implements LlmClient {
       });
     }
     const tail = filter.flush();
-    if (tail) {
-      shown += tail;
-      req.onDelta!(tail);
-    }
+    if (tail) req.onDelta!(tail);
     const text = stripThink(raw);
     if (!text) throw new LlmError('empty');
     return { text, usage: this.usageOf(usage, req.messages, text), finishReason: finish, model };

@@ -27,8 +27,8 @@ export class FakeGateway implements ModelGateway {
   constructor(list: ModelServiceInfo[] = [service()]) {
     this.list = list;
   }
-  async services() {
-    return this.list.map((s) => ({ ...s }));
+  services() {
+    return Promise.resolve(this.list.map((s) => ({ ...s })));
   }
   async hostCall(
     serviceId: string,

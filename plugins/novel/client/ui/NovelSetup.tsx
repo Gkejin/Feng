@@ -92,7 +92,7 @@ export function NovelSetup({
             small
             disabled={busy || !idea.trim()}
             onClick={() =>
-              run(async () => setPremises(await client.call('suggestPremises', { idea })))
+              void run(async () => setPremises(await client.call('suggestPremises', { idea })))
             }
           >
             {busy ? '想着呢…' : '给我三个方向'}
@@ -210,7 +210,7 @@ export function NovelSetup({
           small
           disabled={busy}
           onClick={() =>
-            run(async () => {
+            void run(async () => {
               await save();
               const r = await client.call<{ styleGuide: string }>('buildStyleGuide', {
                 novelId: n.id,
@@ -225,7 +225,7 @@ export function NovelSetup({
           small
           disabled={busy}
           onClick={() =>
-            run(async () => {
+            void run(async () => {
               await save();
               setTrial(await client.call('styleTrial', { novelId: n.id }));
             })
@@ -242,7 +242,7 @@ export function NovelSetup({
               检查发现 {trial.issues.length} 处 AI 腔：
               {trial.issues
                 .slice(0, 5)
-                .map((i) => i.quote || i.message)
+                .map((i) => (i.quote === undefined || i.quote === '' ? i.message : i.quote))
                 .join('；')}
             </p>
           ) : (

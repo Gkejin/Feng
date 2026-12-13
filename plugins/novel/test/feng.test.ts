@@ -6,7 +6,6 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-// @ts-expect-error 入口是 .mjs，没有类型
 import apply from '../server/index.mjs';
 import { COMMAND_EVENT, STATE_EVENT, STREAM_EVENT } from '../src/feng/protocol.ts';
 import { servicesFrom } from '../src/feng/server.ts';
@@ -38,7 +37,7 @@ function start(service: DevService = SERVICE) {
   ctx = createFakeCtx({ 'model-services:service': devModelServices(service) }, nodeScopedFs());
   dispose = apply(ctx, {
     dataDir: dir,
-    askHost: async (op: string, args: Record<string, unknown>) => {
+    askHost: (op: string, args: Record<string, unknown>) => {
       asks.push({ op, args });
       const body =
         service.type === 'anthropic'
@@ -53,7 +52,7 @@ function start(service: DevService = SERVICE) {
               usage: { prompt_tokens: 100, completion_tokens: 50 },
               model: 'x',
             };
-      return { ok: true, status: 200, body };
+      return Promise.resolve({ ok: true, status: 200, body });
     },
   });
 }

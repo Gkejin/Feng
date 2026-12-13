@@ -108,9 +108,9 @@ export function devServiceFromEnv(env: NodeJS.ProcessEnv = process.env): DevServ
 /** model-services 插件 list() 回包的样子（不带密钥）。 */
 export function devModelServices(svc: DevService | null) {
   return {
-    async list() {
-      if (!svc) return { services: [], problems: [], keys: {} };
-      return {
+    list() {
+      if (!svc) return Promise.resolve({ services: [], problems: [], keys: {} });
+      return Promise.resolve({
         services: [
           {
             id: svc.id,
@@ -128,7 +128,7 @@ export function devModelServices(svc: DevService | null) {
             ? { state: 'set', maskedTail: '' }
             : { state: 'optional', maskedTail: '' },
         },
-      };
+      });
     },
   };
 }

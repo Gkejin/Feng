@@ -5,7 +5,7 @@
  * 其他可见字符每 3.5 个按 1 token。真实用量回来后用 calibrateRatio 修正系数。
  */
 
-const CJK = /[　-〿぀-ヿ㐀-䶿一-鿿豈-﫿＀-￯]/u;
+const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
 
 export function rawTokenEstimate(text: string): number {
   if (!text) return 0;

@@ -7,7 +7,7 @@ export async function* readSse(
   const reader = body.getReader();
   // 有的 fetch 实现中止后不会让正在等待的 read() 结束，这里主动取消。
   const onAbort = () => {
-    reader.cancel(signal?.reason).catch(() => {});
+    reader.cancel(signal?.reason).catch(() => undefined);
   };
   signal?.addEventListener('abort', onAbort, { once: true });
   const decoder = new TextDecoder();

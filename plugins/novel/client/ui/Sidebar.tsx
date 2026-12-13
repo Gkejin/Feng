@@ -130,8 +130,12 @@ function Outline({
           });
       } else {
         for (const s of plan.items) {
-          const { povName: _p, locationName: _l, castNames: _c, ...rest } = s;
-          await client.call('createScene', { chapterId: plan.chapterId, data: rest });
+          // 名字只给人看，存的是 id。
+          const { povName, locationName, castNames, ...data } = s;
+          void povName;
+          void locationName;
+          void castNames;
+          await client.call('createScene', { chapterId: plan.chapterId, data });
         }
       }
       setPlan(null);
@@ -153,7 +157,7 @@ function Outline({
             <span className="hidden gap-0.5 group-hover:flex">
               <Button
                 small
-                onClick={() => move(c.id, c.idx - 1)}
+                onClick={() => void move(c.id, c.idx - 1)}
                 disabled={c.idx === 1 || busy}
                 title="上移"
               >
@@ -161,7 +165,7 @@ function Outline({
               </Button>
               <Button
                 small
-                onClick={() => move(c.id, c.idx + 1)}
+                onClick={() => void move(c.id, c.idx + 1)}
                 disabled={c.idx === data.chapters.length || busy}
                 title="下移"
               >
@@ -169,7 +173,7 @@ function Outline({
               </Button>
               <Button
                 small
-                onClick={() => suggestScenes(c.id)}
+                onClick={() => void suggestScenes(c.id)}
                 disabled={busy}
                 title="按本章节拍拆分场景"
               >
@@ -196,7 +200,7 @@ function Outline({
               </li>
             ))}
             <li>
-              <Button small onClick={() => addScene(c.id)} disabled={busy}>
+              <Button small onClick={() => void addScene(c.id)} disabled={busy}>
                 + 场景
               </Button>
             </li>
@@ -204,10 +208,10 @@ function Outline({
         </div>
       ))}
       <div className="flex gap-1">
-        <Button small onClick={addChapter} disabled={busy}>
+        <Button small onClick={() => void addChapter()} disabled={busy}>
           + 章节
         </Button>
-        <Button small onClick={suggestChapters} disabled={busy}>
+        <Button small onClick={() => void suggestChapters()} disabled={busy}>
           {busy ? '思考中…' : '让策划续写章纲'}
         </Button>
       </div>
@@ -232,7 +236,7 @@ function Outline({
           <p className="mb-2 text-xs text-muted-foreground">
             采用后会追加到大纲里，之后可以逐条修改。
           </p>
-          <Button kind="primary" onClick={applyPlan} disabled={busy}>
+          <Button kind="primary" onClick={() => void applyPlan()} disabled={busy}>
             采用
           </Button>
         </Modal>
@@ -283,7 +287,7 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
             title="切换硬/软规则"
             className={`shrink-0 rounded px-1 text-xs ${r.hard ? 'bg-primary text-primary-foreground' : 'border border-border'}`}
             onClick={() =>
-              run(async () => {
+              void run(async () => {
                 await client.call('updateRule', { id: r.id, patch: { hard: !r.hard } });
                 await reload();
               })
@@ -297,7 +301,7 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
               small
               kind="danger"
               onClick={() =>
-                run(async () => {
+                void run(async () => {
                   await client.call('deleteRule', { id: r.id });
                   await reload();
                 })
@@ -313,7 +317,7 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
         <Button
           small
           onClick={() =>
-            run(async () => {
+            void run(async () => {
               if (!ruleText.trim()) return;
               await client.call('createRule', {
                 novelId: data.novel.id,
@@ -353,7 +357,7 @@ function EntityEditor({
   const client = useClient();
   const { run, error, busy } = useAction();
   const [form, setForm] = useState({
-    kind: entity?.kind ?? ('character' as EntityKind),
+    kind: entity?.kind ?? 'character',
     name: entity?.name ?? '',
     aliases: entity?.aliases.join('\n') ?? '',
     summary: entity?.summary ?? '',
@@ -425,7 +429,7 @@ function EntityEditor({
           onChange={(detail) => setForm({ ...form, detail })}
         />
       </Field>
-      <Button kind="primary" onClick={save} disabled={busy}>
+      <Button kind="primary" onClick={() => void save()} disabled={busy}>
         保存
       </Button>
       {entity ? (
@@ -465,7 +469,7 @@ function EntityEditor({
                       small
                       kind="danger"
                       onClick={() =>
-                        run(async () => {
+                        void run(async () => {
                           await client.call('deleteFact', { id: f.id });
                           await reload();
                         })
@@ -492,7 +496,7 @@ function EntityEditor({
             <Button
               small
               onClick={() =>
-                run(async () => {
+                void run(async () => {
                   if (!fact.attribute.trim() || !fact.value.trim()) return;
                   await client.call('createFact', {
                     novelId: data.novel.id,
@@ -589,7 +593,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
                 <Button
                   small
                   onClick={() =>
-                    run(async () => {
+                    void run(async () => {
                       await client.call('updateThread', {
                         id: t.id,
                         patch: { status: 'resolved' },
@@ -605,7 +609,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
                 small
                 kind="danger"
                 onClick={() =>
-                  run(async () => {
+                  void run(async () => {
                     await client.call('deleteThread', { id: t.id });
                     await reload();
                   })
@@ -671,7 +675,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
           <Button
             small
             onClick={() =>
-              run(async () => {
+              void run(async () => {
                 if (!form.title.trim()) return;
                 await client.call('createThread', {
                   novelId: data.novel.id,
