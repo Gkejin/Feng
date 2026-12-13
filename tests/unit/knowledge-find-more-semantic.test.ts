@@ -77,6 +77,9 @@ function setup() {
   // 云端文件时间戳粒度粗，同秒写入会被扫图当成旧文件；把 mtime 往后推，确保这一轮一定重扫。
   const future = new Date(Date.now() + 5_000);
   utimesSync(semanticOnly, future, future);
+  // 红果子同样在建索引之后、第一次搜索之前写好：第一次扫图就会带上，不靠后面再补扫。
+  const 红果子 = join(notes, '红果子.md');
+  writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -149,7 +152,7 @@ function setup() {
     },
   });
   if (service === undefined) throw new Error('资料库插件没有提供服务');
-  return { service, dispose, notes, semanticOnly, indexFile };
+  return { service, dispose, notes, semanticOnly, 红果子, indexFile };
 }
 
 /**
@@ -448,28 +451,15 @@ describe('再多找仍走按意思找', () => {
       );
     };
     // 先把这篇放进资料夹再建索引和扫图：只写「西红柿/红果子」、不含问句词，仍只能靠按意思找到。
-    const 红果子 = join(plugin.notes, '红果子.md');
-    writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
-    // 时间戳放到 5 秒前，别用未来时间：云端文件系统和扫描器对未来 mtime 的处理不一致，CI 上会一直不进图。
-    const 果实已落 = new Date(Date.now() - 5_000);
-    utimesSync(红果子, 果实已落, 果实已落);
+    const 红果子文件 = plugin.红果子;
     try {
       const first = await searchReady(plugin.service, plugin.notes, 5);
       expect(first?.semantic.state).toBe('ready');
-      // 扫描图缓存 30 秒内算新；把时钟推过 TTL 再要一次图，逼它按新文件增量刷新。
-      // 云端机器快，首搜刚建好图就加文件，不推时钟会拿旧图一直等不到红果子。
-      const base = Date.now();
-      const clock = vi.spyOn(Date, 'now').mockReturnValue(base + 31_000);
-      try {
-        await plugin.service.graph(plugin.notes);
-      } finally {
-        clock.mockRestore();
-      }
 
       let more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
       let 只靠意思 = more.passages.find(
         (passage) =>
-          resolve(passage.path) === resolve(红果子) && passage.text.includes('西红柿喜欢阳光'),
+          resolve(passage.path) === resolve(红果子文件) && passage.text.includes('西红柿喜欢阳光'),
       );
       // 云端文件时间戳粒度粗、并发扫图慢：最多等 24 秒，等红果子真进扫图再断言；CI 忙机曾 12 秒没等到。
       for (let attempt = 0; attempt < 240 && 只靠意思 === undefined; attempt += 1) {
@@ -477,7 +467,8 @@ describe('再多找仍走按意思找', () => {
         more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
         只靠意思 = more.passages.find(
           (passage) =>
-            resolve(passage.path) === resolve(红果子) && passage.text.includes('西红柿喜欢阳光'),
+            resolve(passage.path) === resolve(红果子文件) &&
+            passage.text.includes('西红柿喜欢阳光'),
         );
       }
       expect(more.semantic.state).toBe('ready');
