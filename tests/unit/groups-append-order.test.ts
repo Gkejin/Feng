@@ -24,7 +24,15 @@ function rankOf(message: TestMessage): string {
 
 /** 造一条消息：时刻和 seq 分开给，才能验「乱序追加后顺序仍对」。 */
 function message(id: string, at: number, seq: number, sessionId = 's-1'): TestMessage {
-  return { id, sessionId, text: `第 ${id} 句`, memberId: 'feng', role: 'member', at, seq };
+  return {
+    id,
+    sessionId,
+    text: `第 ${id} 句`,
+    memberId: 'feng',
+    role: 'member',
+    at,
+    seq,
+  };
 }
 
 /** 建一个带 s-1 会话的群，返回这个状态。 */
@@ -83,7 +91,7 @@ describe('appendMessage 按 messageRank 二分插入', () => {
     expect(state.messages.find((row) => row.id === 'm-2')?.text).toBe('改过的第二句');
   });
 
-  it('单会话连续追加 6000 条总耗时在 1 秒内', () => {
+  it('单会话连续追加 6000 条总耗时在 2 秒内', () => {
     const state = baseState();
 
     const started = performance.now();
@@ -98,6 +106,7 @@ describe('appendMessage 按 messageRank 二分插入', () => {
     expect(state.messages[5999]?.id).toBe('m-5999');
     expect(listMessages(state).map((row) => row.id)).toEqual(state.messages.map((row) => row.id));
     console.log(`追加 6000 条耗时 ${elapsed.toFixed(1)} ms`);
-    expect(elapsed).toBeLessThan(1000);
+    // 上限按 CI 忙机留余量：本机约 0.15 秒，CI 曾到 1.04 秒；2 秒仍能挡住退化成整表重排的写法。
+    expect(elapsed).toBeLessThan(2000);
   });
 });

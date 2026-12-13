@@ -126,7 +126,9 @@ async function 造插件(options: {
       },
       ...(options.viaReflect
         ? {
-            reflect: { get: (name: string) => (name === 'task-board:center' ? center : undefined) },
+            reflect: {
+              get: (name: string) => (name === 'task-board:center' ? center : undefined),
+            },
           }
         : { 'task-board:center': center }),
     },
@@ -141,7 +143,9 @@ async function 造插件(options: {
       indexRefreshIntervalMs: 0,
       repoInferTimeoutMs: options.repoInferTimeoutMs,
       ...(options.限制范围
-        ? { knowledgeScope: () => Promise.resolve({ directory: 资料目录, roots: [资料目录] }) }
+        ? {
+            knowledgeScope: () => Promise.resolve({ directory: 资料目录, roots: [资料目录] }),
+          }
         : {}),
     },
   );
@@ -168,10 +172,13 @@ function 造仓库(根: string, 名字: string): string {
 
 const 正斜杠 = (path: string): string => path.split(String.fromCharCode(92)).join('/');
 
-/** 推断日志：插件把每一步写进「数据文件夹/知识日志/仓库推断.jsonl」，后台补推的结论也在里面。 */
+/** 推断日志：插件把每一步写进「插件数据目录/知识日志/仓库推断.jsonl」，后台补推的结论也在里面。 */
 function 读日志(根: string): string {
   try {
-    return readFileSync(join(根, '数据文件夹', '知识日志', '仓库推断.jsonl'), 'utf8');
+    return readFileSync(
+      join(根, '数据文件夹', '设置', '插件数据', 'knowledge', '知识日志', '仓库推断.jsonl'),
+      'utf8',
+    );
   } catch {
     return '';
   }
