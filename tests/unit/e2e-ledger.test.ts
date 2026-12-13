@@ -29,6 +29,7 @@ import {
   splitFingerprints,
   summaryMarkdown,
   taskCenterToken,
+  withLock,
   type Feature,
   type Ledger,
   type ManualEntry,
@@ -1149,6 +1150,79 @@ describe('账本读盘出错不冲掉历史', () => {
         'tests/e2e/p1.spec.ts',
         'tests/e2e/p2.spec.ts',
       ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('账本普通锁的持有进程判活', () => {
+  const lockPath = (dir: string) => join(dir, '.cache/测过账本.lock');
+
+  function lockDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-lock-'));
+    mkdirSync(join(dir, '.cache'), { recursive: true });
+    return dir;
+  }
+
+  it('锁里是已退出进程的号：不等到一分钟，当场接管', () => {
+    const dir = lockDir();
+    try {
+      writeFileSync(
+        lockPath(dir),
+        JSON.stringify({ pid: 2_000_000_000, startedAt: '2026-12-13T00:00:00.000Z' }),
+        'utf8',
+      );
+      const value = withLock(dir, () => '拿到了');
+      expect(value).toBe('拿到了');
+      expect(existsSync(lockPath(dir))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('锁里是活着的进程号：照旧等满一分钟再报错', () => {
+    const dir = lockDir();
+    try {
+      writeFileSync(
+        lockPath(dir),
+        JSON.stringify({ pid: process.pid, startedAt: '2026-12-13T00:00:00.000Z' }),
+        'utf8',
+      );
+      let clock = 0;
+      let sleeps = 0;
+      expect(() =>
+        withLock(dir, () => '不该拿到', {
+          now: () => clock,
+          timeoutMs: 60_000,
+          sleep: (ms) => {
+            clock += ms;
+            sleeps += 1;
+          },
+        }),
+      ).toThrow(/一分钟没放开/);
+      expect(sleeps).toBeGreaterThan(0);
+      expect(clock).toBeGreaterThan(60_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('旧格式空锁读不出进程号：照旧等满一分钟再接管', () => {
+    const dir = lockDir();
+    try {
+      writeFileSync(lockPath(dir), '', 'utf8');
+      let clock = 0;
+      const value = withLock(dir, () => '接管了', {
+        now: () => clock,
+        timeoutMs: 60_000,
+        sleep: (ms) => {
+          clock += ms;
+        },
+      });
+      expect(value).toBe('接管了');
+      expect(clock).toBeGreaterThan(60_000);
+      expect(existsSync(lockPath(dir))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

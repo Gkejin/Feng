@@ -45,6 +45,12 @@ export interface QueryRow {
   状态: string;
   依据: string;
 }
+export interface LedgerLockOptions {
+  now?: () => number;
+  timeoutMs?: number;
+  sleep?: (ms: number) => void;
+}
+export function withLock<T>(root: string, fn: () => T, options?: LedgerLockOptions): T;
 export function fileHashes(root?: string): Map<string, string>;
 export interface CommittedDeclarations {
   declarations: Map<string, string[] | '全部'>;

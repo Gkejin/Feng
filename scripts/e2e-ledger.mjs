@@ -597,17 +597,56 @@ export function queryLedger({ keyword, prints, manualPrints, ledger, declaration
   return rows;
 }
 
-function withLock(root, fn) {
+/**
+ * 记账、汇总用的互斥锁：建锁时写进程号和开始时刻。
+ * 拿不到锁时读锁里的进程号：持锁进程不在了就当场接管；还活着才等到超时；
+ * 读不出进程号的旧格式空锁，等到超时才接管。
+ * options 只给单测调时钟和等待用，生产调用不传。
+ */
+export function withLock(root, fn, options = {}) {
   const lock = join(root, LOCK_FILE);
   mkdirSync(join(root, '.cache'), { recursive: true });
-  const deadline = Date.now() + 60_000;
+  const now = typeof options.now === 'function' ? options.now : Date.now;
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 60_000;
+  const sleep =
+    typeof options.sleep === 'function'
+      ? options.sleep
+      : () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  const deadline = now() + timeoutMs;
   let fd = null;
   while (fd === null) {
     try {
-      fd = openSync(lock, 'wx');
-    } catch {
-      if (Date.now() > deadline) throw new Error(`账本锁 ${LOCK_FILE} 一分钟没放开`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      const nextFd = openSync(lock, 'wx');
+      try {
+        writeFileSync(
+          nextFd,
+          JSON.stringify({ pid: process.pid, startedAt: new Date(now()).toISOString() }) + '\n',
+        );
+      } catch (error) {
+        closeSync(nextFd);
+        rmSync(lock, { force: true });
+        throw error;
+      }
+      fd = nextFd;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      const holder = lockHolder(lock);
+      if (holder !== null && pidRunning(holder.pid)) {
+        if (now() > deadline) throw new Error(`账本锁 ${LOCK_FILE} 一分钟没放开`, { cause: error });
+        sleep(200);
+        continue;
+      }
+      if (holder !== null) {
+        // 持锁进程已经不在：删掉旧锁重来，不再白等一分钟。
+        rmSync(lock, { force: true });
+        continue;
+      }
+      // 旧格式或写了一半的空锁：分不清持有者，照旧等满一分钟再接管。
+      if (now() > deadline) {
+        rmSync(lock, { force: true });
+        continue;
+      }
+      sleep(200);
     }
   }
   try {
