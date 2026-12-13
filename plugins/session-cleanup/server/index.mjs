@@ -1,7 +1,19 @@
 /**
  * 辅助蜂群会话清理插件后端：脚本只出计划、维护清单；真删在同一条串行队列里按成员调 deleteSessions。
+ * 每次真跑（每天自动、手动删、删群会话顺带清）往插件数据目录追加一行回执，只留最近 90 行；
+ * 服务 session-cleanup:receipts 的 recentReceipts 供界面读最近几次。
  */
 import { CLEANUP_PROCESS_TIMEOUT_MS, createProcessExecutor } from '../exec.mjs';
+import {
+  DEFAULT_RECENT_RECEIPT_LIMIT,
+  RECEIPTS_SERVICE_NAME,
+  RECEIPT_TRIGGER_AUTO,
+  RECEIPT_TRIGGER_GROUP,
+  appendCleanupReceipt,
+  buildCleanupReceipt,
+  normalizeTrigger,
+  readRecentReceipts,
+} from '../receipts.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execPath } from 'node:process';
@@ -203,6 +215,44 @@ function emitState(ctx, op, fields) {
   return state;
 }
 
+/** 回执写插件自己的数据目录：默认作用域的受控 fs，写不了不挡这次清理。 */
+async function recordReceipt(ctx, resources, receipt) {
+  try {
+    const scoped = typeof ctx?.fs === 'function' ? ctx.fs() : null;
+    const dataDir = typeof resources?.dataDir === 'string' ? resources.dataDir : '';
+    return await appendCleanupReceipt({ fs: scoped, dataDir, receipt });
+  } catch {
+    return { saved: false, file: null, path: null, lines: 0, dropped: 0, reason: '回执写不了' };
+  }
+}
+
+/** 没跑成也要留一行：脚本没设置、跑挂、超时都算一次，回执里写明原因。 */
+function failureReceipt(trigger, op, reason) {
+  return buildCleanupReceipt({
+    at: Date.now(),
+    trigger,
+    op,
+    ok: false,
+    looked: 0,
+    deleted: 0,
+    deletedByMember: {},
+    notDeleted: 0,
+    notDeletedReasons: [],
+    reason,
+  });
+}
+
+/** 真删掉的按成员数一份；认不出成员的（别人留下的）不计数。 */
+function deletedByMemberOf(rows) {
+  const counts = {};
+  for (const row of rows) {
+    const key = memberKey(row.cli);
+    if (key === '') continue;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
 /** 按成员分组调 deleteSessions；删成的交给脚本 --forget 划掉，没删成的原样回原因。 */
 async function deleteByMembers(ctx, rows, executor, program, scriptPath) {
   const groups = new Map();
@@ -277,9 +327,12 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
   if (op === 'cleanSome' && sessionIds.length === 0)
     return emitState(ctx, op, { ok: false, confirmed, message: '还没给会话编号' });
 
+  const trigger = normalizeTrigger(record['trigger'] ?? dependencies.trigger);
   const scriptPath = await readScriptPath(ctx, resources);
-  if (scriptPath === '')
+  if (scriptPath === '') {
+    await recordReceipt(ctx, resources, failureReceipt(trigger, op, SCRIPT_NOT_SET_MESSAGE));
     return emitState(ctx, op, { ok: false, confirmed, message: SCRIPT_NOT_SET_MESSAGE });
+  }
 
   const args = buildCleanupArgs(op, sessionIds);
   const executor = dependencies.executor ?? createProcessExecutor(resources?.exec);
@@ -289,6 +342,11 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
   try {
     result = await executor(program, argv, { timeoutMs: CLEANUP_TIMEOUT_MS });
   } catch {
+    await recordReceipt(
+      ctx,
+      resources,
+      failureReceipt(trigger, op, '自动清理没跑完；稍后再点一次清理'),
+    );
     return emitState(ctx, op, {
       ok: false,
       confirmed,
@@ -302,6 +360,7 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
       result?.timedOut === true
         ? CLEANUP_TIMEOUT_MS / 1000 + ' 秒没跑完'
         : asString(result?.stderr).split(/\r?\n/)[0] || '退出码 ' + result?.exitCode;
+    await recordReceipt(ctx, resources, failureReceipt(trigger, op, reason));
     return emitState(ctx, op, {
       ok: false,
       confirmed,
@@ -357,6 +416,30 @@ export async function handleSessionCleanupCommand(ctx, resources, payload, depen
         : row,
   );
   for (const row of kept) if (!view.some((item) => item.id === row.id)) sessions.push(row);
+  // 这一趟真删完了，回执只记条数和原因，不记会话编号、路径和对话正文。
+  await recordReceipt(
+    ctx,
+    resources,
+    buildCleanupReceipt({
+      at: Date.now(),
+      trigger,
+      op,
+      ok: true,
+      looked: view.length,
+      deleted: deleted.length,
+      deletedByMember: deletedByMemberOf(deleted),
+      // 没删成的三种都算：脚本自己判定先不删的、成员删失败的、本来就不在的。
+      notDeleted: view.length - deleted.length,
+      notDeletedReasons: [
+        ...view
+          .filter((row) => row.action !== 'delete')
+          .map((row) => row.reason || '脚本判断先不删'),
+        ...kept.map((row) => row.reason),
+        ...missing.map(() => '本来就不在'),
+      ],
+      reason: '',
+    }),
+  );
   return emitState(ctx, op, {
     ok: true,
     confirmed: true,
@@ -406,7 +489,7 @@ export async function handleGroupSessionDeleted(ctx, resources, payload, depende
   return handleSessionCleanupCommand(
     ctx,
     resources,
-    { op: 'cleanSome', sessionIds, confirm: true },
+    { op: 'cleanSome', sessionIds, confirm: true, trigger: RECEIPT_TRIGGER_GROUP },
     dependencies,
   );
 }
@@ -434,6 +517,38 @@ export default function apply(ctx, resources, dependencies = {}) {
   const stopGroupDeleted = ctx.on(GROUPS_SESSION_DELETED_EVENT, (payload) =>
     enqueue(() => handleGroupSessionDeleted(ctx, resources, payload, boundDependencies)),
   );
+  // 回执读法：界面经 session-cleanup:receipts 的 recentReceipts 读最近几次，知道上次几点跑的、删了几条。
+  const pluginDataDir =
+    typeof resources?.dataDir === 'string' && resources.dataDir !== '' ? resources.dataDir : '';
+  const receiptFs = (() => {
+    if (typeof ctx?.fs !== 'function') return null;
+    try {
+      return ctx.fs();
+    } catch {
+      return null;
+    }
+  })();
+  const service = {
+    /** 最近几次清理回执，按时间倒序；没有回执或读不了时给空数组。 */
+    async recentReceipts(limit = DEFAULT_RECENT_RECEIPT_LIMIT) {
+      return readRecentReceipts({ fs: receiptFs, dataDir: pluginDataDir, limit });
+    },
+  };
+  const provided =
+    typeof resources?.provide === 'function'
+      ? resources.provide(RECEIPTS_SERVICE_NAME, service)
+      : null;
+  ctx.effect(
+    () => () => {
+      if (
+        provided !== null &&
+        typeof provided === 'object' &&
+        typeof provided.dispose === 'function'
+      )
+        provided.dispose();
+    },
+    'session-cleanup:receipts',
+  );
   ctx.effect(
     () => () => {
       if (typeof stopCommand === 'function') stopCommand();
@@ -450,7 +565,7 @@ export default function apply(ctx, resources, dependencies = {}) {
         handleSessionCleanupCommand(
           ctx,
           resources,
-          { op: 'cleanAll', confirm: true },
+          { op: 'cleanAll', confirm: true, trigger: RECEIPT_TRIGGER_AUTO },
           boundDependencies,
         ),
       );

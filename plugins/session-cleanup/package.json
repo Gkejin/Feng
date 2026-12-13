@@ -12,7 +12,9 @@
     "category": "维护",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
-    "provides": [],
+    "provides": [
+      "receipts"
+    ],
     "requires": [
       "member-feng:service",
       "member-antigravity:service",
