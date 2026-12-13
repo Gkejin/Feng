@@ -30,7 +30,7 @@
 
 订阅的事件（`ctx.on`）：
 
-- `knowledge/command`（`server/index.mjs:2057`）
+- `knowledge/command`（`server/index.mjs:2083`）
 
 ## 文件
 
@@ -216,9 +216,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `READ_MAX_LINES` | 常量 | 14 | 一次最多读多少行、多少字：长笔记分几次读，免得一次塞满对方的上下文。 |
-| `READ_MAX_CHARS` | 常量 | 15 |  |
-| `handleKnowledgeMcp(command, deps)` | 函数 | 47 |  |
+| `READ_MAX_LINES` | 常量 | 15 | 一次最多读多少行、多少字：长笔记分几次读，免得一次塞满对方的上下文。 |
+| `READ_MAX_CHARS` | 常量 | 16 |  |
+| `handleKnowledgeMcp(command, deps)` | 函数 | 52 | 处理一条知识库命令，并在出口记一行用量：搜索记命中条数和模式，读原文记读没读到。记用量走 deps.recordUsage（在线写插件数据文件夹、离线写数据文件夹），写不进去只吞掉，不影响回包。 |
 
 ### `server/knowledge-search.mjs`
 
@@ -245,3 +245,14 @@
 | `createFileImageIndexStore(filePath, dependencies)` | 函数 | 1169 | 用一份 JSON 文件当索引：读坏了或还没有都当空索引，删了能重建。 |
 | `createKnowledgeFileValidator(source, dependencies)` | 函数 | 1207 | 「知识库」来源的受控文件校验：只放行搜到过、不在符号链接上、且真实路径落在知识库配置范围（资料文件夹或各配置根目录）里的文件；其余一律拒绝并说明原因。 |
 | `analyzeImage(buffer, nativeImage)` | 函数 | 1289 | 读原图尺寸，留一份缩略图（PNG data URL），再按缩略图像素的平均 HSV 与饱和度/明度归类。 |
+
+### `server/调用记录.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `用量文件前缀` | 常量 | 10 | 用量文件名前缀：和 apps/知识库/src/用量.ts 的 用量文件前缀 同一个名字，改一处要两边一起改。 |
+| `问题最多字数` | 常量 | 12 | 问题只记前 80 个字：够看出问的是什么，又不把整段问题抄进日志。 |
+| `本地日期(now)` | 函数 | 19 | 本地日期 YYYY-MM-DD：按用户这一天的自然日分文件、分天汇总。 |
+| `用量文件名(now)` | 函数 | 25 | 这一天的用量文件名。 |
+| `摘要问题(question)` | 函数 | 30 | 问题前 80 个字：先打码再按字截，不把表情截坏，也不把换行带进一行 JSON。 |
+| `造用量行(entry, now)` | 函数 | 47 | 一行一条 JSON：时间、调用方（主助手 / 成员编号 / 在线）、工具、问题前 80 个字、命中条数、耗时毫秒、模式（字面 / 扩词 / 模型超时退回 / 读原文），出错时多一个 error。 |
