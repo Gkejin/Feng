@@ -16,7 +16,7 @@
   - tests/unit/member-marvis-reply.test.ts
   - tests/unit/member-marvis-start-fail.test.ts
   - tests/unit/dispatch-task-center-marvis.test.ts
-最后核对: 2026-12-07 e8185a6
+最后核对: 2026-12-13 b6a5cb4
 ---
 
 # Marvis 成员与自动确认
