@@ -55,6 +55,11 @@ const EXTRA_KINDS = Object.freeze({
     state.sessions
       .filter((session) => typeof session.kind === 'string' && session.kind !== '')
       .map((session) => [session.id, { kind: session.kind }]),
+  /** 派活对话名超长截断时留的任务全名：会话表没有这一列，按会话编号各存一份。 */
+  sessionFullTitle: (state) =>
+    state.sessions
+      .filter((session) => typeof session.fullTitle === 'string' && session.fullTitle !== '')
+      .map((session) => [session.id, { fullTitle: session.fullTitle }]),
   /**
    * 收起状态（收起时刻、这次收起几条、要补上下文的成员）：会话表同样没有这几列，
    * 按会话编号各存一份；没收起过的会话不存，收起过的一次收起一份。
@@ -240,6 +245,17 @@ function restoreExtras(state, extras) {
       const session = state.sessions.find((item) => item.id === extra.id);
       if (session !== undefined && isRecord(payload) && typeof payload['kind'] === 'string') {
         session.kind = payload['kind'];
+      }
+    } else if (extra.kind === 'sessionFullTitle') {
+      // 派活对话的任务全名：会话还在、而且没被人改过名才补回内存。
+      const session = state.sessions.find((item) => item.id === extra.id);
+      if (
+        session !== undefined &&
+        session.titleSource !== 'renamed' &&
+        isRecord(payload) &&
+        typeof payload['fullTitle'] === 'string'
+      ) {
+        session.fullTitle = payload['fullTitle'];
       }
     } else if (extra.kind === 'sessionRewind') {
       // 收起状态也不在会话表里：会话还在才补回内存，没收起过的项读回就不带。

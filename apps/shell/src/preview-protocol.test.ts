@@ -120,12 +120,16 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     expect(mocks.stat).not.toHaveBeenCalled();
   });
 
+  // 读当前文件本身用的是换源时 realpath 核好、记进许可的那条路径（假 realpath 原样返回 C:\\work\\doc.pdf）。
   it('可满足 Range 回 206，并让 createReadStream 只读那一段', async () => {
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=10-19'));
     expect(response?.status).toBe(206);
     expect(response?.headers.get('content-range')).toBe('bytes 10-19/100');
     expect(response?.headers.get('content-length')).toBe('10');
-    expect(mocks.createReadStream).toHaveBeenCalledWith('C:/work/doc.pdf', { start: 10, end: 19 });
+    expect(mocks.createReadStream).toHaveBeenCalledWith('C:\\work\\doc.pdf', {
+      start: 10,
+      end: 19,
+    });
     expect(await response?.text()).toBe('0123456789');
   });
 
@@ -146,7 +150,7 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-1,5-6'));
     expect(response?.status).toBe(200);
     expect(response?.headers.get('content-range')).toBeNull();
-    expect(mocks.createReadStream).toHaveBeenCalledWith('C:/work/doc.pdf');
+    expect(mocks.createReadStream).toHaveBeenCalledWith('C:\\work\\doc.pdf');
     expect(await response?.text()).toBe('whole');
   });
 
@@ -156,7 +160,7 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     controller.setBounds({ x: 0, y: 0, width: 400, height: 300 }, true);
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-9'));
     expect(response?.status).toBe(206);
-    expect(mocks.createReadStream).toHaveBeenCalledWith('C:/work/doc.pdf', { start: 0, end: 9 });
+    expect(mocks.createReadStream).toHaveBeenCalledWith('C:\\work\\doc.pdf', { start: 0, end: 9 });
   });
 
   it('真调 hide() 再 show() 后仍按段读，隐藏不清读盘许可', async () => {
@@ -164,13 +168,15 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     controller.show();
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-9'));
     expect(response?.status).toBe(206);
-    expect(mocks.createReadStream).toHaveBeenCalledWith('C:/work/doc.pdf', { start: 0, end: 9 });
+    expect(mocks.createReadStream).toHaveBeenCalledWith('C:\\work\\doc.pdf', { start: 0, end: 9 });
   });
 
   it('判定与读盘都用 realpath 之后的同一条路径', async () => {
     mocks.realpath.mockImplementation((value: string) =>
       Promise.resolve(value.includes('doc.pdf') ? 'C:\\work\\real.pdf' : value),
     );
+    // 真实路径换源时核好记进许可：重开一次，许可里就是 realpath 之后那条。
+    await controller.openFile('C:\\work\\doc.pdf');
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-9'));
     expect(response?.status).toBe(206);
     expect(mocks.stat).toHaveBeenCalledWith('C:\\work\\real.pdf');
@@ -192,6 +198,41 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     expect(controller.state().status).toBe('failed');
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-9'));
     expect(response?.status).toBe(403);
+  });
+
+  it('藏起再放回后一串并发按段读：当前文件不再逐个 realpath，忙时偶发没核到也不回 403', async () => {
+    controller.setBounds({ x: 0, y: 0, width: 400, height: 300 }, true);
+    controller.setBounds({ x: 0, y: 0, width: 0, height: 0 }, false);
+    controller.setBounds({ x: 0, y: 0, width: 400, height: 300 }, true);
+    mocks.realpath.mockClear();
+    // 机器一忙，放回之后再核当前文件的真实路径就会失败：许可里换源时已经核好，不该受影响。
+    mocks.realpath.mockImplementation(() => Promise.reject(new Error('EBUSY')));
+    const handler = mocks.handler;
+    if (handler === null) throw new Error('协议没挂上');
+    const responses = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        handler(request('C:\\work\\doc.pdf', `bytes=${index * 10}-${index * 10 + 9}`)),
+      ),
+    );
+    expect(responses.map((item) => item.status)).toEqual(Array.from({ length: 8 }, () => 206));
+    expect(mocks.realpath).not.toHaveBeenCalled();
+  });
+
+  it('同目录资源只再核目标一条，当前文件用许可里核好的真实路径', async () => {
+    mocks.realpath.mockClear();
+    const response = await mocks.handler?.(request('C:\\work\\assets\\app.css'));
+    expect(response?.status).toBe(200);
+    expect(mocks.realpath.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual([
+      'C:/work/assets/app.css',
+    ]);
+  });
+
+  it('换源后旧文件的许可连同核好的真实路径一起收回', async () => {
+    await controller.openFile('C:\\other\\next.pdf');
+    const old = await mocks.handler?.(request('C:\\work\\doc.pdf', 'bytes=0-9'));
+    expect(old?.status).toBe(403);
+    const current = await mocks.handler?.(request('C:\\other\\next.pdf', 'bytes=0-9'));
+    expect(current?.status).toBe(206);
   });
 
   it('subst 映射盘根下的同目录文件仍只放当前这一个', async () => {
@@ -216,6 +257,6 @@ describe('preview:// 协议：目录白名单与流式 Range', () => {
     const response = await mocks.handler?.(request('C:\\work\\doc.pdf'));
     expect(response?.status).toBe(200);
     expect(response?.headers.get('content-length')).toBe('100');
-    expect(mocks.createReadStream).toHaveBeenCalledWith('C:/work/doc.pdf');
+    expect(mocks.createReadStream).toHaveBeenCalledWith('C:\\work\\doc.pdf');
   });
 });

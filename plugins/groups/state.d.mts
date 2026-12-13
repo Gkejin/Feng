@@ -33,6 +33,8 @@ export interface SessionRecord {
   updatedAt: number;
   sourceSessionId?: string | null;
   forkMessageId?: string | null;
+  /** 派活按任务标题起名、标题超长被截断时，任务全名记在这里供悬停看；没截断或改过名就没有。 */
+  fullTitle?: string;
   /** 侧边会话标 'side'（只带原会话摘要和摘要之后的对话）；普通分叉和加这个字段之前的老会话没有。 */
   kind?: string;
   /** 帮手小组：最后一次收起时间；没收起过没有。 */
@@ -103,6 +105,8 @@ export interface SessionEnvRecord {
 export interface GroupState {
   groups: GroupRecord[];
   activeGroupId: string;
+  /** 最近一次换群后跟着换上的当前对话；空串是那个群还没有对话。 */
+  currentSessionId?: string;
   sessions: SessionRecord[];
   messages: MessageRecord[];
   inbox: Record<string, unknown>[];
@@ -162,7 +166,10 @@ export function createDefaultGroup(
   state: GroupState,
   members: unknown,
 ): { group: GroupRecord; session: SessionRecord } | null;
+/** 换当前群，并把 state.currentSessionId 换成那个群最近的对话（空群为空串）。 */
 export function switchGroup(state: GroupState, groupId: string): GroupRecord | null;
+/** 群里最近更新、没归档也没进「最近删除」的对话编号；没有回空串。 */
+export function latestSessionIn(state: GroupState, groupId: string): string;
 export function activeGroup(state: GroupState): GroupRecord | null;
 export function setGroupRoles(
   state: GroupState,
@@ -195,6 +202,12 @@ export function removeMember(
   memberId: unknown,
 ): { ok: true; group: GroupRecord } | { ok: false; error: string };
 export function createSession(state: GroupState, input?: unknown): SessionRecord;
+/** 派活对话名最多几个字。 */
+export const DISPATCH_TITLE_MAX: number;
+/** 派活对话名：任务标题首行截到 DISPATCH_TITLE_MAX 个字，超了补「…」。 */
+export function dispatchSessionTitle(taskTitle: unknown): string;
+/** 派活新开对话按任务标题起名；会话已在就原样返回，不改名；标题或编号为空回 null。 */
+export function openDispatchSession(state: GroupState, input?: unknown): SessionRecord | null;
 export function renameSession(
   state: GroupState,
   sessionId: string,

@@ -36,6 +36,8 @@ export interface SessionView {
   readonly deletedAt?: number;
   /** 分叉、旁问分出来的对话：从哪个对话分出来的。 */
   readonly sourceSessionId?: string;
+  /** 派活按任务标题起名、标题被截断时的任务全名：左栏悬停显示它；没截断就没有。 */
+  readonly fullTitle?: string;
 }
 
 /** 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 */

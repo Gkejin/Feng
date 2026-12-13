@@ -371,7 +371,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createSessions(shared)` | 函数 | 27 | 建会话登记这块：登记表、进程判活、对账、失联收口都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createSessions(shared)` | 函数 | 28 | 建会话登记这块：登记表、进程判活、对账、失联收口都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/shutdown-orphans.mjs`
 
@@ -391,6 +391,16 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | --- | --- | --- | --- |
 | `isRecord(value)` | 函数 | 2 | M9 派活插件：全文件通用的小工具：对象判定和取字符串。 |
 | `str(value, fallback)` | 函数 | 6 |  |
+
+### `server/watch-alert-text.mjs`
+
+看门狗预警的给人看的话：按预警种类和领取记录上的结构化字段拼两行自然中文，第一行说发生了什么，第二行说已经怎么处理、要不要人来管。正文不写毫秒数、内部事件名和成员内部编号；原文留在任务中心领取记录的 watchAlert.detail 和任务事件里，后台排查看那边。已经自动处理好的（模型迟迟不开口、还在自动重问次数内这类）只记进任务事件，不弹提示条、不推群聊：quiet 为 true 时调用方不必再报。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `spanText(ms)` | 函数 | 35 | 静了多久说成人话：不到 1 分钟按 1 分钟，满 1 小时说几小时几分钟。 |
+| `watchAlertNotice(input)` | 函数 | 130 | 拼一条预警的通知正文。 input.title 任务标题（没有就用任务号）；input.kind 预警种类（watch_alert 用领取记录上的 kind，hung 事件就是 hung）； input.alert 领取记录上的 watchAlert（可缺）；input.at 事件发生时刻，用来算静了多久；input.raw 原文，原样带回给后台排查。返回 { text, quiet, raw }：text 两行用 \n 分隔；quiet 为 true 表示已自动处理好，不弹提示条、不推群聊。 |
+| `watchAlertQuiet(kind)` | 函数 | 145 | 这一种预警是不是已经自动处理好、不必打扰人。 |
 
 ### `server/worktrees.mjs`
 

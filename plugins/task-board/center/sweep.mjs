@@ -270,7 +270,7 @@ export function sweep(center, now) {
         raise(task, claim, {
           kind: 'max_claim',
           reason: 'claim_over_max',
-          detail: `${claim.memberId} 这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交，请上级定夺`,
+          detail: `这一段做了 ${Math.round(heldFor / 3_600_000)} 小时还没交，请上级定夺`,
           since: claim.claimedAt,
         });
         continue;
@@ -288,7 +288,7 @@ export function sweep(center, now) {
         raise(task, claim, {
           kind: 'heartbeat_lost',
           reason: 'heartbeat_gap',
-          detail: `${claim.memberId} 报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报，请上级定夺`,
+          detail: `成员报过平安，后来 ${Math.round(beatGap / 60_000)} 分钟没再报，请上级定夺`,
           since: claim.heartbeatAt,
         });
         continue;
@@ -297,7 +297,7 @@ export function sweep(center, now) {
         raise(task, claim, {
           kind: 'lease_expired',
           reason: 'lease_expired',
-          detail: `${claim.memberId} 租约到期没人续，请上级定夺`,
+          detail: '成员好一阵没续上在做的这件，请上级定夺',
           since: claim.leaseUntil,
         });
         continue;
@@ -327,7 +327,7 @@ export function sweep(center, now) {
     raise(task, claim, {
       kind: 'lease_expired',
       reason: 'lease_expired',
-      detail: `${claim.memberId} ${lease / 60_000} 分钟没动静，请上级定夺`,
+      detail: `成员 ${lease / 60_000} 分钟没动静，请上级定夺`,
       since: claim.leaseUntil,
     });
   }

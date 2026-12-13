@@ -195,15 +195,25 @@ function applyGroupsState(data: WorkspaceData, event: Dict): WorkspaceData {
     ? list(rawMatches).map(parseSession).filter(nonNull)
     : data.matches;
   const rawMessageMatches = state['messageMatches'];
+  // 后台换了群（别的插件或命令行发的 switchGroup）：手上点开的对话不在新群里就放掉、新建到一半的也收起，
+  // 回到新群最近那条，空群就是空的，别让页头、消息流和输入框停在上一个群的对话上。
+  const activeGroupId = text(state['activeGroupId']);
+  const groupChanged = activeGroupId !== data.activeGroupId;
+  const keepsOpened =
+    data.activeSessionId === '' ||
+    sessions.some(
+      (session) => session.id === data.activeSessionId && session.groupId === activeGroupId,
+    );
   return {
     ...data,
+    ...(groupChanged && !keepsOpened ? { activeSessionId: '', newSessionPending: false } : {}),
     matches,
     messageMatches: Array.isArray(rawMessageMatches)
       ? messageMatches(rawMessageMatches)
       : data.messageMatches,
     ready: true,
     groups: list(state['groups']).map(parseGroup).filter(nonNull),
-    activeGroupId: text(state['activeGroupId']),
+    activeGroupId,
     sessions,
     availableMembers: members,
     timelines,

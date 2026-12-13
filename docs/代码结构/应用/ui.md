@@ -1015,25 +1015,25 @@
 | `MemberOption` | 接口 | 13 |  |
 | `GroupView` | 接口 | 19 |  |
 | `SessionView` | 接口 | 27 |  |
-| `MessageMatch` | 接口 | 42 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
-| `TimelineState` | 接口 | 48 |  |
-| `EMPTY_TIMELINE` | 常量 | 57 |  |
-| `MemberPause` | 接口 | 65 |  |
-| `MemberPauseNotice` | 接口 | 72 |  |
-| `QueuedMessage` | 接口 | 78 | 排队等发的一句：成员都回完了按顺序自动发。 |
-| `ComposerDraft` | 接口 | 84 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
-| `EMPTY_DRAFT` | 常量 | 89 |  |
-| `WorkspaceData` | 接口 | 91 |  |
-| `EMPTY_WORKSPACE` | 常量 | 122 |  |
-| `WorkspaceService` | 接口 | 142 |  |
-| `WORKSPACE` | 常量 | 169 |  |
-| `EMPTY_WORKSPACE_STORE` | 常量 | 172 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
-| `currentSessionId(data, groupId)` | 函数 | 177 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
-| `draftKeyOf(sessionId, groupId)` | 函数 | 191 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
-| `shownSessionId(data)` | 函数 | 197 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
-| `runningInGroup(data, groupId)` | 函数 | 207 |  |
-| `MemberLook` | 接口 | 219 |  |
-| `useMemberLook(service)` | 函数 | 227 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
+| `MessageMatch` | 接口 | 44 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
+| `TimelineState` | 接口 | 50 |  |
+| `EMPTY_TIMELINE` | 常量 | 59 |  |
+| `MemberPause` | 接口 | 67 |  |
+| `MemberPauseNotice` | 接口 | 74 |  |
+| `QueuedMessage` | 接口 | 80 | 排队等发的一句：成员都回完了按顺序自动发。 |
+| `ComposerDraft` | 接口 | 86 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
+| `EMPTY_DRAFT` | 常量 | 91 |  |
+| `WorkspaceData` | 接口 | 93 |  |
+| `EMPTY_WORKSPACE` | 常量 | 124 |  |
+| `WorkspaceService` | 接口 | 144 |  |
+| `WORKSPACE` | 常量 | 171 |  |
+| `EMPTY_WORKSPACE_STORE` | 常量 | 174 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
+| `currentSessionId(data, groupId)` | 函数 | 179 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
+| `draftKeyOf(sessionId, groupId)` | 函数 | 193 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
+| `shownSessionId(data)` | 函数 | 199 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
+| `runningInGroup(data, groupId)` | 函数 | 209 |  |
+| `MemberLook` | 接口 | 221 |  |
+| `useMemberLook(service)` | 函数 | 229 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
 
 ### `src/host/define.ts`
 

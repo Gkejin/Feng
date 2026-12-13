@@ -1442,9 +1442,13 @@ export function createCenterDispatcher(deps) {
         String(previous?.reason ?? '') === reason &&
         Number(previous?.snoozeUntil) > now;
       if (reported) continue;
+      // 原文按这一拍真实原因分开写（记进领取记录和任务事件，供后台排查）；给人看的两行话由
+      // server/watch-alert-text.mjs 按种类另拼，不把「租约」这类程序用语推给人。
       const detail = waiting
         ? `${WAITING_REASON}，已报上级定夺，会话和工作副本都留着`
-        : `会话叫停或租约到期，已报上级定夺，会话和工作副本都留着`;
+        : stopped
+          ? '会话叫停超过时限还没恢复，已报上级定夺，会话和工作副本都留着'
+          : '成员好一阵没续上在做的这件，已报上级定夺，会话和工作副本都留着';
       if (typeof center.watchAlert === 'function') {
         const result = center.watchAlert(DISPATCHER, {
           taskId: entry.taskId,

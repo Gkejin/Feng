@@ -28,6 +28,7 @@ import {
   createGroup,
   createGroupState,
   createSession,
+  openDispatchSession,
   deleteGroup,
   dropRelays,
   ensureSessionTitles,
@@ -757,7 +758,11 @@ export default async function apply(ctx, resources) {
       } else if (op === 'createGroup') {
         createGroup(state, record);
       } else if (op === 'switchGroup') {
-        switchGroup(state, str(record['groupId']));
+        // 当前对话跟着群换：推出去的状态带新群最近那条对话和它的消息页；空群照旧带群号
+        // （对不上任何对话，消息页是空的；空串会被当成「不按对话筛」把所有消息都塞进来），界面据此清掉上一个群的对话。
+        if (switchGroup(state, str(record['groupId'])) !== null) {
+          sessionId = state.currentSessionId || state.activeGroupId;
+        }
       } else if (op === 'setRoles') {
         setGroupRoles(state, str(record['groupId']), record['roles']);
       } else if (op === 'deleteGroup') {
@@ -804,6 +809,13 @@ export default async function apply(ctx, resources) {
         }
       } else if (op === 'createSession') {
         sessionId = createSession(state, record).id;
+      } else if (op === 'openDispatchSession') {
+        // 派活起会话前先按任务标题开好这段对话：已经有的（界面建的、老历史）不动，
+        // 之后成员回话按会话号落进来，sessionFor 找得到就不再建占位的「新对话」。
+        const opened = openDispatchSession(state, record);
+        if (opened === null) return;
+        sessions.set(opened.id, opened);
+        sessionId = opened.id;
       } else if (op === 'renameSession') {
         renameSession(state, str(record['sessionId']), str(record['title']));
       } else if (op === 'listMessages' || op === 'pageMessages') {

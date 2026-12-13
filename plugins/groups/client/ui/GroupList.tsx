@@ -417,7 +417,7 @@ export function GroupList() {
               type="button"
               className="session-item"
               aria-current={selected ? 'true' : undefined}
-              title={title}
+              title={session.fullTitle ?? title}
               onClick={() => openSession(session.id)}
               onContextMenu={(event) => {
                 event.preventDefault();

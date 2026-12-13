@@ -347,3 +347,56 @@ describe('S24 对话选择', () => {
     expect(shownSessionId(pending)).toBe('');
   });
 });
+
+describe('后台换群时手上的对话跟着换', () => {
+  const sessions = [
+    {
+      id: 's-old',
+      groupId: 'g-old',
+      title: '老对话',
+      titleSource: 'renamed',
+      archived: false,
+      createdAt: 1,
+      updatedAt: 5,
+    },
+    {
+      id: 's-new',
+      groupId: 'g-new',
+      title: '新对话',
+      titleSource: 'renamed',
+      archived: false,
+      createdAt: 1,
+      updatedAt: 2,
+    },
+  ];
+  const opened: WorkspaceData = applyEvent(
+    { ...EMPTY_WORKSPACE, activeSessionId: 's-old' },
+    groupsState({ activeGroupId: 'g-old', groups: [], sessions }),
+  );
+
+  it('切到空群：上一个群点开的对话放掉，中栏是空的', () => {
+    const next = applyEvent(
+      opened,
+      groupsState({ activeGroupId: 'g-empty', sessionId: 'g-empty', groups: [], sessions }),
+    );
+    expect(next.activeSessionId).toBe('');
+    expect(shownSessionId(next)).toBe('');
+  });
+
+  it('切到有对话的群：回到那个群最近的一条', () => {
+    const next = applyEvent(
+      opened,
+      groupsState({ activeGroupId: 'g-new', sessionId: 's-new', groups: [], sessions }),
+    );
+    expect(shownSessionId(next)).toBe('s-new');
+  });
+
+  it('界面自己换群时已挑好新群里的对话：留着不动', () => {
+    const picked = { ...opened, activeSessionId: 's-new' };
+    const next = applyEvent(
+      picked,
+      groupsState({ activeGroupId: 'g-new', sessionId: 's-new', groups: [], sessions }),
+    );
+    expect(next.activeSessionId).toBe('s-new');
+  });
+});
