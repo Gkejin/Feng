@@ -67,22 +67,22 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `classifyFailure(title, body)` | 函数 | 28 |  |
-| `stuckReasonOf(reply)` | 函数 | 40 | 回复里单独一行写「卡住：原因」就当报卡住。弱模型常在前面加列表、引用、加粗记号，或写成「卡住了：」，都认；写「卡住：无」「卡住：没有」的是说没卡住。 |
-| `emptyReturnDecision(reply, changedFiles, retriedVersion, taskVersion)` | 函数 | 57 | 空交回怎么处理（和派满风 emptyReturnPlan 一个规矩）：回复去掉空白是空的、也没有改动文件才算空交回；只读件没改动文件是常态，按回复是不是空的判；回复不空、只缺「状态：」行不算空交回。同一版本已经放回过一次就记卡住，否则放回重派一次（version 供调度器记「这版放回过」的记号）。 |
-| `executorPrompt(card, continued)` | 函数 | 82 | 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。 continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。 |
-| `draftPrompt(card)` | 函数 | 103 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
-| `integratePrompt(card, drafts)` | 函数 | 117 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
-| `mergeConflictReturnReason(conflictFiles)` | 函数 | 137 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
-| `returnPrompt(reason, card)` | 函数 | 145 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
-| `clashPathOf(own, other)` | 函数 | 315 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
-| `COMMIT_HOOK_FILES` | 常量 | 350 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
-| `touchesHookFile(task)` | 函数 | 362 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
-| `pick(task, runningModes)` | 函数 | 385 |  |
-| `waitMsSinceQueued(task, now)` | 函数 | 403 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
-| `isSafeTask(task)` | 函数 | 413 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
-| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 425 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
-| `createCenterDispatcher(deps)` | 函数 | 449 |  |
+| `classifyFailure(title, body)` | 函数 | 29 |  |
+| `stuckReasonOf(reply)` | 函数 | 41 | 回复里单独一行写「卡住：原因」就当报卡住。弱模型常在前面加列表、引用、加粗记号，或写成「卡住了：」，都认；写「卡住：无」「卡住：没有」的是说没卡住。 |
+| `emptyReturnDecision(reply, changedFiles, retriedVersion, taskVersion)` | 函数 | 58 | 空交回怎么处理（和派满风 emptyReturnPlan 一个规矩）：回复去掉空白是空的、也没有改动文件才算空交回；只读件没改动文件是常态，按回复是不是空的判；回复不空、只缺「状态：」行不算空交回。同一版本已经放回过一次就记卡住，否则放回重派一次（version 供调度器记「这版放回过」的记号）。 |
+| `executorPrompt(card, continued)` | 函数 | 83 | 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。 continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。 |
+| `draftPrompt(card)` | 函数 | 104 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
+| `integratePrompt(card, drafts)` | 函数 | 118 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
+| `mergeConflictReturnReason(conflictFiles)` | 函数 | 138 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
+| `returnPrompt(reason, card)` | 函数 | 146 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
+| `clashPathOf(own, other)` | 函数 | 316 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
+| `COMMIT_HOOK_FILES` | 常量 | 351 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 363 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
+| `pick(task, runningModes)` | 函数 | 386 |  |
+| `waitMsSinceQueued(task, now)` | 函数 | 404 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
+| `isSafeTask(task)` | 函数 | 414 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
+| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 426 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
+| `createCenterDispatcher(deps)` | 函数 | 450 |  |
 
 ### `center-wiring.mjs`
 
@@ -349,7 +349,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createPlanStart(shared)` | 函数 | 53 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createPlanStart(shared)` | 函数 | 55 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/rules-card.mjs`
 
@@ -424,28 +424,28 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMBER_COOLDOWNS_FILE` | 常量 | 33 | 插件数据目录里存成员冷却的文件：风重启后照它恢复，过恢复时刻的读回时丢掉。 |
-| `createDispatchState(options)` | 函数 | 43 |  |
-| `viewState(state)` | 函数 | 83 |  |
-| `setToneScript(state, scriptPath)` | 函数 | 120 |  |
-| `setRunningSessions(state, sessions)` | 函数 | 126 |  |
-| `setMemberCooldown(state, memberId, reason, until, now)` | 函数 | 135 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
-| `memberCooldownOf(state, memberId, now)` | 函数 | 151 | 成员是不是还在额度冷却里：带 until 的到点自动过期，没 until 的写「额度恢复前」，得由外部清掉。 |
-| `memberCooldownIds(state, now)` | 函数 | 166 | 当前挂着冷却的成员编号：过期条目顺手清掉；派活挑人时按它逐个问 memberCooldownOf。 |
-| `upsertRunningSession(state, session)` | 函数 | 175 |  |
-| `sessionExitInfo(payload, fallbackReason)` | 函数 | 205 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
-| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 241 | 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，死了的从登记里去掉，交回调用方照旧重排。 |
-| `setQueuedTasks(state, tasks)` | 函数 | 285 |  |
-| `beginPause(state, now)` | 函数 | 291 |  |
-| `endPause(state, now, options)` | 函数 | 310 |  |
-| `setReadOnly(state, value)` | 函数 | 340 |  |
-| `serializeMemberCooldowns(state, now)` | 函数 | 347 | 冷却写盘：过恢复时刻的当场丢掉，不在盘上攒过期条目。 |
-| `parseMemberCooldowns(text, now)` | 函数 | 361 | 读回冷却：过恢复时刻的丢掉；只认带原因的条目，坏数据不整盘拖垮。 |
-| `recordOperation(state, payload)` | 函数 | 384 |  |
-| `recordDispatchPlan(state, payload)` | 函数 | 399 | 派活记录：留下这次派给谁、用哪个模型、为什么这么派，供界面以后显示理由。 |
-| `recordDispatchFailure(state, payload)` | 函数 | 420 |  |
-| `recordDecisionRejection(state, message)` | 函数 | 440 |  |
-| `setMcpServers(state, servers)` | 函数 | 446 |  |
+| `MEMBER_COOLDOWNS_FILE` | 常量 | 34 | 插件数据目录里存成员冷却的文件：风重启后照它恢复，过恢复时刻的读回时丢掉。 |
+| `createDispatchState(options)` | 函数 | 44 |  |
+| `viewState(state)` | 函数 | 84 |  |
+| `setToneScript(state, scriptPath)` | 函数 | 121 |  |
+| `setRunningSessions(state, sessions)` | 函数 | 127 |  |
+| `setMemberCooldown(state, memberId, reason, until, now)` | 函数 | 136 | acp/state 是单会话事件；按 sessionId 合并，不能把同家其他会话冲掉。 |
+| `memberCooldownOf(state, memberId, now)` | 函数 | 152 | 成员是不是还在额度冷却里：带 until 的到点自动过期，没 until 的写「额度恢复前」，得由外部清掉。 |
+| `memberCooldownIds(state, now)` | 函数 | 167 | 当前挂着冷却的成员编号：过期条目顺手清掉；派活挑人时按它逐个问 memberCooldownOf。 |
+| `upsertRunningSession(state, session)` | 函数 | 176 |  |
+| `sessionExitInfo(payload, fallbackReason)` | 函数 | 206 | 会话退出时从状态事件里取退出原因和最后几行输出，给任务中心记「会话进程退出」。 |
+| `reclaimLiveSessions(state, registry, isPidAlive)` | 函数 | 242 | 重启对账：pid 还活着的接回 runningSessions，认不出 pid 的留着等成员插件回答，死了的从登记里去掉，交回调用方照旧重排。 |
+| `setQueuedTasks(state, tasks)` | 函数 | 286 |  |
+| `beginPause(state, now)` | 函数 | 292 |  |
+| `endPause(state, now, options)` | 函数 | 311 |  |
+| `setReadOnly(state, value)` | 函数 | 341 |  |
+| `serializeMemberCooldowns(state, now)` | 函数 | 348 | 冷却写盘：过恢复时刻的当场丢掉，不在盘上攒过期条目。 |
+| `parseMemberCooldowns(text, now)` | 函数 | 362 | 读回冷却：过恢复时刻的丢掉；只认带原因的条目，坏数据不整盘拖垮。 |
+| `recordOperation(state, payload)` | 函数 | 385 |  |
+| `recordDispatchPlan(state, payload)` | 函数 | 400 | 派活记录：留下这次派给谁、用哪个模型、为什么这么派，供界面以后显示理由。 |
+| `recordDispatchFailure(state, payload)` | 函数 | 421 |  |
+| `recordDecisionRejection(state, message)` | 函数 | 441 |  |
+| `setMcpServers(state, servers)` | 函数 | 447 |  |
 
 ### `tone-check.mjs`
 

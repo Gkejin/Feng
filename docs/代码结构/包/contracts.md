@@ -424,31 +424,32 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1314 | 从 ./approvals.js |
 | `*` | 转出 | 1315 | 从 ./butler-secrets.js |
 | `*` | 转出 | 1316 | 从 ./settings.js |
-| `*` | 转出 | 1317 | 从 ./slots.js |
-| `*` | 转出 | 1318 | 从 ./bridge.js |
-| `*` | 转出 | 1319 | 从 ./csp.js |
-| `*` | 转出 | 1320 | 从 ./hmr.js |
-| `*` | 转出 | 1321 | 从 ./plugin-host.js |
-| `*` | 转出 | 1322 | 从 ./memory.js |
-| `*` | 转出 | 1323 | 从 ./worktrees.js |
-| `*` | 转出 | 1324 | 从 ./schedules.js |
-| `*` | 转出 | 1325 | 从 ./schedule-plugin.js |
-| `*` | 转出 | 1326 | 从 ./dispatch-rules.js |
-| `*` | 转出 | 1327 | 从 ./task-center.js |
-| `*` | 转出 | 1328 | 从 ./member-feng.js |
-| `*` | 转出 | 1329 | 从 ./member-marvis.js |
-| `*` | 转出 | 1330 | 从 ./host-bridge.js |
-| `*` | 转出 | 1331 | 从 ./feng-prompt.js |
-| `*` | 转出 | 1332 | 从 ./dispatch-quota.js |
-| `*` | 转出 | 1333 | 从 ./dispatch-session.js |
-| `*` | 转出 | 1334 | 从 ./portable.js |
-| `*` | 转出 | 1335 | 从 ./local-address.js |
-| `*` | 转出 | 1336 | 从 ./task-delivery.js |
-| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1338 | 从 ./task-delivery.js |
-| `*` | 转出 | 1345 | 从 ./user-extensions.js |
-| `*` | 转出 | 1346 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1347 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1352 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1317 | 从 ./thinking-level.js |
+| `*` | 转出 | 1318 | 从 ./slots.js |
+| `*` | 转出 | 1319 | 从 ./bridge.js |
+| `*` | 转出 | 1320 | 从 ./csp.js |
+| `*` | 转出 | 1321 | 从 ./hmr.js |
+| `*` | 转出 | 1322 | 从 ./plugin-host.js |
+| `*` | 转出 | 1323 | 从 ./memory.js |
+| `*` | 转出 | 1324 | 从 ./worktrees.js |
+| `*` | 转出 | 1325 | 从 ./schedules.js |
+| `*` | 转出 | 1326 | 从 ./schedule-plugin.js |
+| `*` | 转出 | 1327 | 从 ./dispatch-rules.js |
+| `*` | 转出 | 1328 | 从 ./task-center.js |
+| `*` | 转出 | 1329 | 从 ./member-feng.js |
+| `*` | 转出 | 1330 | 从 ./member-marvis.js |
+| `*` | 转出 | 1331 | 从 ./host-bridge.js |
+| `*` | 转出 | 1332 | 从 ./feng-prompt.js |
+| `*` | 转出 | 1333 | 从 ./dispatch-quota.js |
+| `*` | 转出 | 1334 | 从 ./dispatch-session.js |
+| `*` | 转出 | 1335 | 从 ./portable.js |
+| `*` | 转出 | 1336 | 从 ./local-address.js |
+| `*` | 转出 | 1337 | 从 ./task-delivery.js |
+| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1339 | 从 ./task-delivery.js |
+| `*` | 转出 | 1346 | 从 ./user-extensions.js |
+| `*` | 转出 | 1347 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1348 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1353 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -834,48 +835,48 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_VERSION` | 常量 | 4 |  |
-| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 7 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 10 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 17 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 26 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 29 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 30 |  |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 36 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 47 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 67 |  |
-| `SettingKind` | 类型 | 68 |  |
-| `THEME_MODES` | 常量 | 71 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 72 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 75 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 76 |  |
-| `ThemePackage` | 类型 | 77 |  |
-| `ThemePackageDefinition` | 接口 | 79 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 86 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 104 |  |
-| `SETTING_DEFINITIONS` | 常量 | 125 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 596 |  |
-| `SettingProblem` | 接口 | 601 |  |
-| `SettingsView` | 接口 | 608 |  |
-| `MemberHealthCheckView` | 接口 | 618 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 627 |  |
-| `MemberHealthReportView` | 接口 | 636 |  |
-| `DispatchMemberView` | 接口 | 641 |  |
-| `DispatchConfigView` | 接口 | 656 |  |
-| `DispatchRestPatch` | 接口 | 666 |  |
-| `DispatchMemberPatch` | 接口 | 674 |  |
-| `SettingsChangeEvent` | 接口 | 689 |  |
-| `SettingsPatchResult` | 接口 | 695 |  |
-| `SettingsRestoreResult` | 接口 | 701 |  |
-| `SettingsRestoreTarget` | 类型 | 706 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 712 |  |
-| `isKnownSetting(key)` | 函数 | 748 |  |
-| `definitionOf(key)` | 函数 | 752 |  |
-| `defaultSettingValues()` | 函数 | 756 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 761 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 779 |  |
-| `isSettingsView(value)` | 函数 | 841 |  |
-| `parseSettingsChange(value)` | 函数 | 856 |  |
+| `SETTINGS_VERSION` | 常量 | 5 |  |
+| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 8 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 11 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 18 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 27 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 30 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 31 |  |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 37 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 48 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 68 |  |
+| `SettingKind` | 类型 | 69 |  |
+| `THEME_MODES` | 常量 | 72 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 73 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 76 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 77 |  |
+| `ThemePackage` | 类型 | 78 |  |
+| `ThemePackageDefinition` | 接口 | 80 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 87 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 105 |  |
+| `SETTING_DEFINITIONS` | 常量 | 126 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 606 |  |
+| `SettingProblem` | 接口 | 611 |  |
+| `SettingsView` | 接口 | 618 |  |
+| `MemberHealthCheckView` | 接口 | 628 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 637 |  |
+| `MemberHealthReportView` | 接口 | 646 |  |
+| `DispatchMemberView` | 接口 | 651 |  |
+| `DispatchConfigView` | 接口 | 666 |  |
+| `DispatchRestPatch` | 接口 | 676 |  |
+| `DispatchMemberPatch` | 接口 | 684 |  |
+| `SettingsChangeEvent` | 接口 | 699 |  |
+| `SettingsPatchResult` | 接口 | 705 |  |
+| `SettingsRestoreResult` | 接口 | 711 |  |
+| `SettingsRestoreTarget` | 类型 | 716 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 722 |  |
+| `isKnownSetting(key)` | 函数 | 758 |  |
+| `definitionOf(key)` | 函数 | 762 |  |
+| `defaultSettingValues()` | 函数 | 766 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 771 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 789 |  |
+| `isSettingsView(value)` | 函数 | 851 |  |
+| `parseSettingsChange(value)` | 函数 | 866 |  |
 
 ### `src/slots.ts`
 
@@ -971,6 +972,23 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `TASK_MCP_PUSH_ACK_TIMEOUT_MS` | 常量 | 739 | 默认等订阅回执多久：老版本的风不会理订阅，等这么久就退回按间隔查。 |
 | `openTaskMcpPushStream(options)` | 函数 | 760 | 订阅任务中心推送：连上管道发一条订阅帧，回执说行就回一条能等的流；连不上、这条管道不支持推送（老版本的风、回执报错、等不到回执）都回 null，调用方照旧按间隔查。 |
 | `resolveTaskMcpPushTarget(env)` | 函数 | 880 | 等的人自己算该连哪条管道：FENG_MCP_PIPE 最优先，其次数据文件夹里基座地址文件记的管道；令牌只在基座还活着时用地址文件那份，老外壳那份不验令牌就发空令牌。 |
+
+### `src/thinking-level.ts`
+
+思考程度：每个成员可选八档，默认自动。自动＝请求里不带任何思考参数，跟模型那一头走；none＝关思考；其余按档发，模型没有这一档时按最接近的有的那档发，一样近取低一档。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `THINKING_LEVELS` | 常量 | 8 | 八档：auto 是默认，不发给模型；none 对应关思考；其余是具体思考档。 |
+| `ThinkingLevel` | 类型 | 18 |  |
+| `MODEL_THINKING_LEVELS` | 常量 | 21 | 真正发给模型的思考档（不含 auto；none 单独发关思考 off）。 |
+| `ModelThinkingLevel` | 类型 | 22 |  |
+| `DEFAULT_THINKING_LEVEL` | 常量 | 25 | 默认档：自动，不发思考参数。 |
+| `FENG_THINKING_LEVEL_ENV` | 常量 | 28 | 派活把路线的 effort 经这个环境变量交给风命令行；没给就用设置里的档。 |
+| `isThinkingLevel(value)` | 函数 | 30 |  |
+| `normalizeThinkingLevel(value)` | 函数 | 35 | 把任意文字收成八档：认不出（含空串）按自动。 |
+| `normalizeEffort(value)` | 函数 | 45 | 路线的 effort 收成八档：空串保持空（表示没设），其余认不出按自动。派活记录和启动配置都经它，旧自由文字不会带着怪值一路传下去。 |
+| `closestThinkingLevel(chosen, supported, options)` | 函数 | 56 | 挑最接近的档：给定所选档和模型支持的档，返回要发的档。 - auto：返回 undefined，不发任何思考参数。 - none：模型能关就返回 'off'；关不掉就取它支持的最低档；一个档都不支持也返回 undefined。 - 具体档：模型支持就发它；不支持按档位距离取最近的，一样近取低一档。 |
 
 ### `src/user-extensions.ts`
 
