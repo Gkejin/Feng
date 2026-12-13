@@ -6,6 +6,7 @@ import {
   searchPassages,
 } from './knowledge-search.mjs';
 import { MODE_CHAT, MODE_CHAT_VECTOR, MODE_LITERAL, MODE_VECTOR } from './knowledge-chat.mjs';
+import { 造用量行, 用量文件名 } from './调用记录.mjs';
 /**
  * 给各家 AI 的搜索笔记、读原文：经本机管道来，外壳按设置里的知识目录答。
  * 只读不写；返回的原文先打码，笔记里写着的密钥、令牌不会跟着发给模型服务商。
@@ -44,7 +45,71 @@ const MODE_LABELS = Object.freeze({
 function modeLabel(mode) {
   return MODE_LABELS[mode] ?? mode;
 }
+/**
+ * 处理一条知识库命令，并在出口记一行用量：搜索记命中条数和模式，读原文记读没读到。
+ * 记用量走 deps.recordUsage（在线写插件数据文件夹、离线写数据文件夹），写不进去只吞掉，不影响回包。
+ */
 export async function handleKnowledgeMcp(command, deps) {
+  const startedAt = Date.now();
+  let result = null;
+  let failure = null;
+  try {
+    result = await handleKnowledge(command, deps);
+    return result;
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    await recordUsage(command, deps, result, failure, startedAt);
+  }
+}
+
+/** 这次搜索走的哪条路：模型超时退回、扩词、只按字面。读原文单独记一档。 */
+function usageModeOf(result) {
+  const mode = typeof result?.mode === 'string' ? result.mode : '';
+  const notes = `${typeof result?.note === 'string' ? result.note : ''}${typeof result?.modelError === 'string' ? result.modelError : ''}`;
+  if (notes.includes('超时')) return '模型超时退回';
+  // 「只按字面找：用户没给风选按意思找用的模型」这句里也有「按意思」，得先认只按字面。
+  if (mode.includes('只按字面')) return '字面';
+  if (mode.includes('扩词') || mode.includes('按意思')) return '扩词';
+  return '字面';
+}
+
+/**
+ * 记一行用量：这一行和文件名都在这儿拼好（格式只有一处），
+ * 调用方那边只补调用方名字、把行追加进自己的文件。
+ */
+async function recordUsage(command, deps, result, failure, startedAt) {
+  if (typeof deps?.recordUsage !== 'function') return;
+  const search = command?.op === 'search';
+  const passages = Array.isArray(result?.passages) ? result.passages : [];
+  const error =
+    failure === null ? '' : failure instanceof Error ? failure.message : String(failure);
+  const now = Date.now();
+  const caller = typeof deps?.usageCaller === 'string' ? deps.usageCaller : '';
+  try {
+    await deps.recordUsage({
+      fileName: 用量文件名(now),
+      line: 造用量行(
+        {
+          caller,
+          tool: search ? 'knowledge_search' : 'knowledge_read',
+          question: search ? command?.question : command?.file,
+          // 搜索记命中段数；读原文读到就是 1，出错或没读到记 0。
+          hits: failure !== null ? 0 : search ? passages.length : 1,
+          ms: now - startedAt,
+          mode: search ? usageModeOf(result) : '读原文',
+          ...(error === '' ? {} : { error }),
+        },
+        now,
+      ),
+    });
+  } catch {
+    // 记用量写不进去不影响搜索：这次调用照常回包。
+  }
+}
+
+async function handleKnowledge(command, deps) {
   const directory = await deps.directory();
   if (directory === null) {
     throw new Error('用户还没在风的设置里选资料文件夹，查不了笔记');

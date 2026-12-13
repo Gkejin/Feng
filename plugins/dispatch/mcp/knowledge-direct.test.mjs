@@ -1,6 +1,6 @@
 /* global URL, process */
 // 覆盖：plugins/dispatch/mcp/knowledge-direct（直查认 knowledge.repoRoot，收风的文档三份）
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -107,5 +107,61 @@ describe('直查认 knowledge.repoRoot', () => {
     } finally {
       // 临时目录由 afterEach 删。
     }
+  });
+});
+
+describe('离线直查记用量', () => {
+  it('搜一次、读一次各写一行到数据文件夹 缓存/日志，带调用方和耗时', async () => {
+    const root = tempDir();
+    const directory = join(root, '资料');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, '笔记.md'), '# 笔记\n\n按钮 怎么改\n');
+    makeSettings(root, directory, null);
+    const bridge = createKnowledgeDirectBridge({
+      dataDir: root,
+      indexFile: join(root, '没有.sqlite'),
+    });
+    process.env['FENG_MEMBER_ID'] = 'claude';
+    process.env['FENG_TASK_ROLE'] = 'executor';
+    try {
+      const 搜到 = await bridge.search('按钮');
+      expect(搜到.passages.length).toBeGreaterThan(0);
+      await bridge.read('笔记.md');
+    } finally {
+      delete process.env['FENG_MEMBER_ID'];
+      delete process.env['FENG_TASK_ROLE'];
+    }
+    const 日志目录 = join(root, '缓存', '日志');
+    const 文件表 = readdirSync(日志目录).filter((名字) => 名字.startsWith('资料库调用-'));
+    expect(文件表).toHaveLength(1);
+    const 行表 = readFileSync(join(日志目录, 文件表[0]), 'utf8')
+      .trim()
+      .split('\n')
+      .map((行) => JSON.parse(行));
+    expect(行表.map((行) => 行.tool)).toEqual(['knowledge_search', 'knowledge_read']);
+    expect(行表[0]).toMatchObject({ caller: '成员 claude', question: '按钮', mode: '字面' });
+    expect(行表[0].hits).toBeGreaterThan(0);
+    expect(Number.isInteger(行表[0].ms)).toBe(true);
+    expect(行表[1]).toMatchObject({
+      caller: '成员 claude',
+      tool: 'knowledge_read',
+      mode: '读原文',
+    });
+  });
+
+  it('日志写不进去时搜索照常返回', async () => {
+    const root = tempDir();
+    const directory = join(root, '资料');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, '笔记.md'), '# 笔记\n\n按钮 怎么改\n');
+    makeSettings(root, directory, null);
+    // 「缓存」占成一个文件：日志目录建不出来，写日志一定失败。
+    writeFileSync(join(root, '缓存'), '挡住');
+    const bridge = createKnowledgeDirectBridge({
+      dataDir: root,
+      indexFile: join(root, '没有.sqlite'),
+    });
+    const 搜到 = await bridge.search('按钮');
+    expect(搜到.passages.length).toBeGreaterThan(0);
   });
 });

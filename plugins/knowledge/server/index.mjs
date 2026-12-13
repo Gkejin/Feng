@@ -1885,6 +1885,29 @@ export default function apply(ctx, resources) {
     }
   }
 
+  /**
+   * 资料库调用用量：搜索、读原文各记一行，落在风数据文件夹 缓存/日志/资料库调用-<日期>.jsonl，
+   * 和离线直查那份同一份格式（apps/知识库/src/用量.ts 汇总）。
+   * 数据文件夹的算法和索引库一致：FENG_DATA_DIR 优先，其次插件数据目录往上三层。
+   * 调用方只能记「在线」：成员编号只在各家会话的 MCP 进程里，插件这一侧拿不到。
+   * 写不进去不拖累搜索，也不发提醒（用量是旁路，不是用户要看的结果）。
+   */
+  async function appendUsageLog({ fileName, line }) {
+    const fromEnv =
+      typeof process.env['FENG_DATA_DIR'] === 'string' ? process.env['FENG_DATA_DIR'].trim() : '';
+    const pluginDataDir = typeof resources?.dataDir === 'string' ? resources.dataDir.trim() : '';
+    const root =
+      fromEnv !== ''
+        ? resolve(fromEnv)
+        : pluginDataDir !== ''
+          ? resolve(pluginDataDir, '..', '..', '..')
+          : join(KNOWLEDGE_BASE_ROOT, '运行数据');
+    const logDir = join(root, '缓存', '日志');
+    const scoped = openFs({ allow: [logDir] });
+    await scoped.mkdir(logDir);
+    await scoped.appendText(join(logDir, fileName), line);
+  }
+
   /** 从命令里取筛选条件，只记有值的；日志照原样记，不在这里校验。 */
   function knowledgeLogFilters(command) {
     const filters = {};
@@ -1961,6 +1984,9 @@ export default function apply(ctx, resources) {
         const { roots } = await knowledgeScope();
         return openFs({ readonlyAllow: roots }).readText(path);
       },
+      // 调用方只能记「在线」：成员编号只在各家会话的 MCP 进程里，插件这一侧拿不到。
+      usageCaller: '在线',
+      recordUsage: appendUsageLog,
       platform: process.platform,
     });
     // 只有搜索记日志；读原文是顺带的读文件，不算一次知识搜索。

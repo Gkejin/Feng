@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { 建立索引 } from './索引.ts';
+import { 取最近天数, 读取用量, 汇总用量, 格式化用量 } from './用量.ts';
 import { 枚举待索引文件, 路径属于范围, 读取范围配置 } from './范围.ts';
 import { 创建默认范围配置, 加用户资料范围 } from './范围默认值.ts';
 import { 搜索混合 } from './嵌入.ts';
@@ -12,14 +13,13 @@ import type { 范围配置, 查询命中 } from './类型.ts';
 const 默认配置路径 = resolve(fileURLToPath(new URL('./范围.默认.json', import.meta.url)));
 // 索引是能重建的派生品：和插件一样按 FENG_DATA_DIR 指的数据文件夹算，没给时退回开发时仓库的「运行数据」。
 const 数据文件夹 = process.env['FENG_DATA_DIR']?.trim();
-const 默认数据库路径 = join(
+const 数据根目录 =
   数据文件夹 === undefined || 数据文件夹 === ''
     ? resolve(fileURLToPath(new URL('../../../运行数据/', import.meta.url)))
-    : resolve(数据文件夹),
-  '缓存',
-  '知识库',
-  'knowledge.sqlite',
-);
+    : resolve(数据文件夹);
+const 默认数据库路径 = join(数据根目录, '缓存', '知识库', 'knowledge.sqlite');
+// 资料库调用用量：插件和离线直查都写在数据文件夹的 缓存/日志/资料库调用-<日期>.jsonl。
+const 默认日志目录 = join(数据根目录, '缓存', '日志');
 // 程序根目录：仓库（打包后是安装目录）的根，默认范围里的 数据/我的、术语表、docs/ 都相对它算。
 const 程序根目录 = resolve(fileURLToPath(new URL('../../../', import.meta.url)));
 
@@ -36,6 +36,8 @@ interface 参数表 {
   目录前缀: string | undefined;
   标题关键词: string | undefined;
   标签名: string | undefined;
+  天数: number;
+  日志目录: string;
 }
 
 const 命令别名 = new Map<string, string>([
@@ -51,6 +53,8 @@ const 命令别名 = new Map<string, string>([
   ['build', '建索引'],
   ['状态', '状态'],
   ['status', '状态'],
+  ['用量', '用量'],
+  ['usage', '用量'],
 ]);
 
 function 读下一个(参数: string[], 序号: number, 名称: string): string {
@@ -73,6 +77,8 @@ export function 读取参数(参数: string[]): 参数表 {
     目录前缀: undefined,
     标题关键词: undefined,
     标签名: undefined,
+    天数: 7,
+    日志目录: 默认日志目录,
   };
   const 位置参数: string[] = [];
   for (let 序号 = 0; 序号 < 参数.length; 序号 += 1) {
@@ -126,6 +132,16 @@ export function 读取参数(参数: string[]): 参数表 {
       结果.全量 = true;
       continue;
     }
+    if (当前 === '--天数' || 当前 === '--days') {
+      结果.天数 = Number(读下一个(参数, 序号, 当前));
+      序号 += 1;
+      continue;
+    }
+    if (当前 === '--日志目录' || 当前 === '--log-dir') {
+      结果.日志目录 = resolve(读下一个(参数, 序号, 当前));
+      序号 += 1;
+      continue;
+    }
     if (当前 === '--json') {
       结果.JSON输出 = true;
       continue;
@@ -140,7 +156,8 @@ export function 读取参数(参数: string[]): 参数表 {
     }
   }
   if (结果.命令 === '' && 结果.查询词 !== undefined) 结果.命令 = '搜';
-  if (结果.命令 === '') throw new Error('缺少命令：搜、读、来源、建索引、状态');
+  if (结果.命令 === '') throw new Error('缺少命令：搜、读、来源、建索引、状态、用量');
+  if (!Number.isInteger(结果.天数) || 结果.天数 < 1) throw new Error('天数要从 1 开始');
   if (结果.命令 === '搜' && 结果.查询词 === undefined && 位置参数.length > 0) {
     结果.查询词 = 位置参数.join(' ');
   }
@@ -347,6 +364,18 @@ export async function 主程序(参数: string[]): Promise<void> {
           耗时毫秒 +
           ' 毫秒',
       );
+    }
+    return;
+  }
+
+  if (选项.命令 === '用量') {
+    // 只读：把最近几天的用量文件按天、按调用方汇总，看资料库在干活里到底用没用上。
+    const 条目 = 取最近天数(读取用量(选项.日志目录), 选项.天数, new Date());
+    const 汇总 = 汇总用量(条目);
+    if (选项.JSON输出) {
+      console.log(JSON.stringify(汇总, null, 2));
+    } else {
+      console.log(格式化用量(汇总));
     }
     return;
   }

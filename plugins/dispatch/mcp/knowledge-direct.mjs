@@ -321,8 +321,35 @@ export function createKnowledgeDirectBridge({ dataDir, indexFile = KNOWLEDGE_IND
       },
       // handleKnowledgeMcp 按字符串切行；扫描那边才要字节。
       readFile: (path) => readBytes(path, 'utf8'),
+      usageCaller: callerOf(),
+      recordUsage: appendUsageLog,
       platform: process.platform,
     });
+  }
+
+  /**
+   * 这次是谁在调：派活起的成员会话带 FENG_MEMBER_ID（角色是执行件），
+   * 主助手那一路没有成员编号，记「主助手」。
+   */
+  function callerOf(env = process.env) {
+    const memberId = typeof env['FENG_MEMBER_ID'] === 'string' ? env['FENG_MEMBER_ID'].trim() : '';
+    if (memberId !== '') return `成员 ${memberId}`;
+    const role = typeof env['FENG_TASK_ROLE'] === 'string' ? env['FENG_TASK_ROLE'].trim() : '';
+    return role === 'executor' ? '成员' : '主助手';
+  }
+
+  /**
+   * 资料库调用用量：搜索、读原文各记一行，落在数据文件夹 缓存/日志/资料库调用-<日期>.jsonl。
+   * 和在线那份同一份格式；写不进去不拖累搜索。
+   */
+  async function appendUsageLog({ fileName, line }) {
+    const logDir = join(dataDir, '缓存', '日志');
+    try {
+      await mkdir(logDir, { recursive: true });
+      await appendFile(join(logDir, fileName), line, 'utf8');
+    } catch {
+      // 日志写不进去不拖累搜索。
+    }
   }
 
   /**
