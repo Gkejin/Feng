@@ -450,8 +450,9 @@ describe('再多找仍走按意思找', () => {
     // 先把这篇放进资料夹再建索引和扫图：只写「西红柿/红果子」、不含问句词，仍只能靠按意思找到。
     const 红果子 = join(plugin.notes, '红果子.md');
     writeFileSync(红果子, '# 红果子\n\n## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
-    const 果实未来 = new Date(Date.now() + 5_000);
-    utimesSync(红果子, 果实未来, 果实未来);
+    // 时间戳放到 5 秒前，别用未来时间：云端文件系统和扫描器对未来 mtime 的处理不一致，CI 上会一直不进图。
+    const 果实已落 = new Date(Date.now() - 5_000);
+    utimesSync(红果子, 果实已落, 果实已落);
     try {
       const first = await searchReady(plugin.service, plugin.notes, 5);
       expect(first?.semantic.state).toBe('ready');

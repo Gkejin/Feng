@@ -74,8 +74,12 @@ describe('卸载停掉插件自己开的定时器', () => {
     expect(before).toBeGreaterThan(0);
 
     await loader.unloadAll('测试卸载');
+    // 先等写盘队列落定再记基线：卸载瞬间可能还有一笔已开始的日志写入在路上，
+    // 拿卸载前的行数直接比会把这一笔算成「卸载后还在增长」。
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
+    const afterUnload = (await readFile(logFile, 'utf8')).split('\n').filter(Boolean).length;
     await new Promise<void>((resolve) => setTimeout(resolve, 1200));
-    expect((await readFile(logFile, 'utf8')).split('\n').filter(Boolean).length).toBe(before);
+    expect((await readFile(logFile, 'utf8')).split('\n').filter(Boolean).length).toBe(afterUnload);
 
     await kernel.dispose();
   });
