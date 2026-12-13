@@ -384,6 +384,10 @@ export async function launchApp(
   launchEnv['FENG_TEST_NOTIFY'] = '1';
   // 示例面板只在测试里加载；出给人看的基线可以显式关掉，走正式启动的插件集合。
   launchEnv['FENG_TEST_PLUGINS'] = options.samplePanel === true ? '1' : '0';
+  // 新装会写一次默认停用表（工作台、外部服务、清理帮手对话、开发用的关着）；端到端照旧所有插件开着，
+  // 基座看到这个开关就不写（apps/base/src/default-disabled.ts 的 SKIP_DEFAULT_DISABLED_ENV）。
+  // 用例自己要验新装默认值时给这个变量别的值顶掉，不带跳过。
+  launchEnv['FENG_SKIP_DEFAULT_DISABLED_PLUGINS'] ??= '1';
   // 开始菜单目录指向临时目录：e2e 不在真实开始菜单里建快捷方式（测试专用开关）。
   launchEnv['FENG_START_MENU_DIR'] = startMenuDir;
   // 先拿到 e2e 名额再起应用。排队、起应用各有自己的上限，花掉的时间都补回用例超时，见 appStartTimeoutBudget。

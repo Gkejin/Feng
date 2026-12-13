@@ -9,6 +9,19 @@ export const DISABLED_PLUGINS_SETTING_KEY = 'plugins.disabled';
 /** 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 */
 export const SIDEBAR_PLUGIN_ORDER_SETTING_KEY = 'sidebar.pluginOrder';
 
+/**
+ * 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布；
+ * Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次
+ * sidebar.pluginOrder（插件中心规格 3.7）。
+ */
+export const DEFAULT_PLUGIN_ORDER: readonly string[] = Object.freeze([
+  'memory',
+  'schedule',
+  'knowledge',
+  'page:canvas',
+  'page:gemini-bridge',
+]);
+
 /** 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 */
 export const BACKUP_SCHEDULE_SETTING_KEY = 'backup.schedule';
 

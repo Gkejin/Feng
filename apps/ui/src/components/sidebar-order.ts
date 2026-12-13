@@ -2,21 +2,16 @@
  * 左栏底入口分两组（插件中心规格 3.1、3.5）：上面插件组按用户排的顺序（设置键 sidebar.pluginOrder），
  * 下面必备组顺序固定、不进插件组。这里只放纯函数：排序、移动，入口长什么样由 App 和 ShellParts 管。
  */
+import { DEFAULT_PLUGIN_ORDER } from '@feng/contracts';
 
 /** 必备组三项的编号，依次是任务中心、插件中心、设置；它们不进插件组，也不写进顺序。 */
 export const ESSENTIAL_IDS: readonly string[] = ['page:task-board', 'plugin-center', 'settings'];
 
 /**
- * 顺序里一个都没写时（老用户第一次打开新版）的默认顺序：照原来左栏的顺序，
- * 记忆管理、定时任务、资料库、画布；Gemini 和别的新入口排在这几个后面。
+ * 顺序里一个都没写时（老用户第一次打开新版）的默认顺序，定义放在契约里：
+ * 基座写这一次 sidebar.pluginOrder 时要用同一份，两边各写一份会走散。
  */
-export const DEFAULT_PLUGIN_ORDER: readonly string[] = [
-  'memory',
-  'schedule',
-  'knowledge',
-  'page:canvas',
-  'page:gemini-bridge',
-];
+export { DEFAULT_PLUGIN_ORDER };
 
 export function isEssentialId(id: string): boolean {
   return ESSENTIAL_IDS.includes(id);

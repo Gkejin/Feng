@@ -35,6 +35,7 @@ import {
 import { createAuditWriter } from './audit';
 import { createAvatarStore } from './avatar-store';
 import { createButlerSecretVault } from './butler-secret-vault';
+import { applyFirstRunDefaults } from './default-disabled';
 import { createFengModelLaunchStore } from './feng-model-launch';
 import { readRulesTextDetailed, type RulesTextResult } from './memory-rules';
 import {
@@ -309,6 +310,16 @@ async function main(): Promise<void> {
   const eventBridgeHolder: {
     current: { emit(event: string, payload: Record<string, unknown>): void } | null;
   } = { current: null };
+  // 新装第一次建设置库时写一次默认停用表（成员插件开着，工作台、外部服务、清理帮手对话和开发用的关着）；
+  // 老用户第一次打开新版时补一次左栏顺序。写完就完全照用户的，之后每次启动都不再碰。
+  const firstRunDefaults = applyFirstRunDefaults(settings);
+  if (firstRunDefaults.disabledWritten || firstRunDefaults.orderWritten) {
+    const written = [
+      firstRunDefaults.disabledWritten ? '默认停用表' : '',
+      firstRunDefaults.orderWritten ? '左栏顺序' : '',
+    ].filter((item) => item !== '');
+    log.info('base:settings', `首次打开的默认值写好了：${written.join('、')}`);
+  }
   // 停用清单启动时读一次装出初始状态；运行中由设置变更同步器继续装卸。
   const disabledPluginIds = normalizeDisabledPluginIds(settings.get(DISABLED_PLUGINS_SETTING_KEY));
   // 成员（风、Claude）的子进程按插件根找自己的 ACP 端脚本：打包版里插件的 launch.mjs 被打进
