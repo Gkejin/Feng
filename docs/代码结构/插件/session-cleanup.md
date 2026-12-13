@@ -15,7 +15,7 @@
 | 名称 | 清理帮手对话 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
-| 提供的服务 | 无 |
+| 提供的服务 | `receipts` |
 | 要用的服务 | `member-feng:service`、`member-antigravity:service`、`member-marvis:service` |
 | 权限 | 无 |
 | 插槽 | 无 |
@@ -25,14 +25,14 @@
 
 发出的事件（`ctx.emit`）：
 
-- `session-cleanup/state`（`server/index.mjs:202`）
-- `session-cleanup/auto-cleaned`（`server/index.mjs:467`）
+- `session-cleanup/state`（`server/index.mjs:214`）
+- `session-cleanup/auto-cleaned`（`server/index.mjs:582`）
 
 订阅的事件（`ctx.on`）：
 
-- `session-cleanup/command`（`server/index.mjs:428`）
-- `dispatch/session-record`（`server/index.mjs:431`）
-- `groups/session-deleted`（`server/index.mjs:434`）
+- `session-cleanup/command`（`server/index.mjs:511`）
+- `dispatch/session-record`（`server/index.mjs:514`）
+- `groups/session-deleted`（`server/index.mjs:517`）
 
 ## 文件
 
@@ -96,28 +96,45 @@
 | `CLEANUP_PROCESS_TIMEOUT_MS` | 常量 | 7 |  |
 | `createProcessExecutor(exec)` | 函数 | 10 | 把基座的 exec.run 适配成清理命令用的执行器：程序、参数、超时不变。 |
 
+### `receipts.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `RECEIPTS_SERVICE_NAME` | 常量 | 11 | 服务名：清单 provides 写 receipts，基座拼成 session-cleanup:receipts。 |
+| `RECEIPT_FILE_NAME` | 常量 | 12 |  |
+| `KEEP_RECEIPT_LINES` | 常量 | 14 | 文件里最多留几行；超出的按时间丢最旧的。 |
+| `DEFAULT_RECENT_RECEIPT_LIMIT` | 常量 | 16 | 服务读法默认取几次。 |
+| `RECEIPT_TRIGGER_AUTO` | 常量 | 18 | 触发方式：每天自动跑、设置页手动删、删群会话时顺带清。 |
+| `RECEIPT_TRIGGER_MANUAL` | 常量 | 19 |  |
+| `RECEIPT_TRIGGER_GROUP` | 常量 | 20 |  |
+| `formatReceiptTime(at)` | 函数 | 38 | 给人看的时刻：2026-12-14 10:00:00；时间不对写「时间未知」。 |
+| `normalizeTrigger(value)` | 函数 | 58 | 只认 auto、group 两种，其余（含手动删）按 manual 记。 |
+| `buildCleanupReceipt(receipt)` | 函数 | 98 | 一行回执的定形：写盘和读法都走它，必有的字段每条路都给齐，缺的按 0 或空串。不认识的字段一律丢掉，会话编号、路径和对话正文进不来。 |
+| `appendCleanupReceipt({…})` | 函数 | 169 | 追加一行回执，只留最近 keep 行。没有插件数据目录或受控写口时如实返回 saved:false，不假装写过；写盘失败也不抛，不挡这次清理。 |
+| `readRecentReceipts({…})` | 函数 | 198 | 取最近几次回执，按时间倒序（最新的在前）；没有插件数据目录、文件坏了都给空数组。 |
+
 ### `scripts/清理辅助蜂群会话.cjs`
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PLUGIN_ID` | 常量 | 12 |  |
-| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 13 |  |
-| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 14 |  |
-| `SESSION_CLEANUP_AUTO_CLEANED_EVENT` | 常量 | 15 |  |
-| `DISPATCH_SESSION_RECORD_EVENT` | 常量 | 16 |  |
-| `GROUPS_SESSION_DELETED_EVENT` | 常量 | 18 | 群会话彻底删掉的事件名，和 |
-| `SCRIPT_NOT_SET_MESSAGE` | 常量 | 19 |  |
-| `CLEANUP_TIMEOUT_MS` | 常量 | 20 |  |
-| `AUTO_CLEANUP_FIRST_DELAY_MS` | 常量 | 21 |  |
-| `AUTO_CLEANUP_INTERVAL_MS` | 常量 | 22 |  |
-| `collectGroupSessionIds(ctx, groupSessionId)` | 函数 | 42 | 在清理清单里找这个群会话派出去的条目号；没登记的、坏行、别的群的、没写 groupSessionId 的都不收。 |
-| `parseJsonLines(stdout)` | 函数 | 118 |  |
-| `normalizeRow(row)` | 函数 | 133 |  |
-| `buildCleanupArgs(op, sessionIds)` | 函数 | 150 |  |
-| `readScriptPath(ctx, resources)` | 函数 | 169 |  |
-| `handleSessionCleanupCommand(ctx, resources, payload, dependencies)` | 函数 | 266 | 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 |
-| `registerDispatchSession(ctx, resources, payload, dependencies)` | 函数 | 378 |  |
-| `handleGroupSessionDeleted(ctx, resources, payload, dependencies)` | 函数 | 400 | 群会话彻底删掉：拿清单里属于它的条目号，走 cleanSome 的真删路径，和手工挑几条同一串行队列。 |
-| `default(ctx, resources, dependencies)` | 函数 | 414 |  |
+| `PLUGIN_ID` | 常量 | 24 |  |
+| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 25 |  |
+| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 26 |  |
+| `SESSION_CLEANUP_AUTO_CLEANED_EVENT` | 常量 | 27 |  |
+| `DISPATCH_SESSION_RECORD_EVENT` | 常量 | 28 |  |
+| `GROUPS_SESSION_DELETED_EVENT` | 常量 | 30 | 群会话彻底删掉的事件名，和 |
+| `SCRIPT_NOT_SET_MESSAGE` | 常量 | 31 |  |
+| `CLEANUP_TIMEOUT_MS` | 常量 | 32 |  |
+| `AUTO_CLEANUP_FIRST_DELAY_MS` | 常量 | 33 |  |
+| `AUTO_CLEANUP_INTERVAL_MS` | 常量 | 34 |  |
+| `collectGroupSessionIds(ctx, groupSessionId)` | 函数 | 54 | 在清理清单里找这个群会话派出去的条目号；没登记的、坏行、别的群的、没写 groupSessionId 的都不收。 |
+| `parseJsonLines(stdout)` | 函数 | 130 |  |
+| `normalizeRow(row)` | 函数 | 145 |  |
+| `buildCleanupArgs(op, sessionIds)` | 函数 | 162 |  |
+| `readScriptPath(ctx, resources)` | 函数 | 181 |  |
+| `handleSessionCleanupCommand(ctx, resources, payload, dependencies)` | 函数 | 316 | 演示只要计划；确认那遍拿计划按成员真删，仍在同一条串行队列里。 |
+| `registerDispatchSession(ctx, resources, payload, dependencies)` | 函数 | 461 |  |
+| `handleGroupSessionDeleted(ctx, resources, payload, dependencies)` | 函数 | 483 | 群会话彻底删掉：拿清单里属于它的条目号，走 cleanSome 的真删路径，和手工挑几条同一串行队列。 |
+| `default(ctx, resources, dependencies)` | 函数 | 497 |  |

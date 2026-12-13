@@ -76,7 +76,7 @@
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |
 | [schedule](插件/schedule.md) | 定时任务：你定好「几点、做什么、派给谁」，到点风就自动把这件事派给那位成员干；电脑关着或睡着了错过的，开机或醒来按你选的规矩补上。 | 无 | `dispatch:service`、`dispatch:schedules-store` |
-| [session-cleanup](插件/session-cleanup.md) | 设置页里的「清理帮手对话」：每天自动把派活用过、已经不用的帮手对话清掉，也能自己挑几条马上清；只碰风和 Marvis 干活留下的对话，用户在群里跟风聊天留下的会话和别的对话不列也不碰。 | 无 | `member-feng:service`、`member-antigravity:service`、`member-marvis:service` |
+| [session-cleanup](插件/session-cleanup.md) | 设置页里的「清理帮手对话」：每天自动把派活用过、已经不用的帮手对话清掉，也能自己挑几条马上清；只碰风和 Marvis 干活留下的对话，用户在群里跟风聊天留下的会话和别的对话不列也不碰。 | `receipts` | `member-feng:service`、`member-antigravity:service`、`member-marvis:service` |
 | [settings](插件/settings.md) | settings 只把设置项的分组、schema 和深链声明给宿主。 | `declarations` | 无 |
 | [task-board](插件/task-board.md) | 任务中心整页（左栏底「任务中心」或命令面板「打开任务中心」进）：所有任务在一处看，要你处理的、卡住的、谁在做、排队的、做完的都实时。 | `center` | `task-center:store`、`settings:service` |
 | [ui-frame](插件/ui-frame.md) | ui-frame 把 iframe 面板声明给宿主、提供插件侧消息桥 SDK，并承载提示词模板库和总体状态两件事：后端存模板、算状态，进程内界面（`client/ui/`）把状态画进底部状态栏、把模板交给设置页和输入框。 | `slots` | 无 |
