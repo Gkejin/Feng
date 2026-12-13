@@ -2,7 +2,14 @@
  * 写小说插件的后台逻辑（给测试和别的代码引用）。风加载的入口是 server/index.mjs，界面入口是 client/ui/index.ts。
  */
 export { attachNovel, scopedFiles, servicesFrom, fengGateway, DATA_FOLDER } from './feng/server.ts';
-export type { AttachedNovel, FengCtx, FengResources, NovelBackend, ScopedFsLike, StartOptions } from './feng/server.ts';
+export type {
+  AttachedNovel,
+  FengCtx,
+  FengResources,
+  NovelBackend,
+  ScopedFsLike,
+  StartOptions,
+} from './feng/server.ts';
 export * from './feng/protocol.ts';
 export { NovelService } from './service/service.ts';
 export { METHODS, createDispatcher } from './service/channels.ts';

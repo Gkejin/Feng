@@ -10,9 +10,22 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import apply from '../server/index.mjs';
 import { COMMAND_EVENT, STATE_EVENT, STREAM_EVENT } from '../src/feng/protocol.ts';
 import { servicesFrom } from '../src/feng/server.ts';
-import { createFakeCtx, devModelServices, nodeScopedFs, type DevService, type FakeCtx } from './fake-feng.ts';
+import {
+  createFakeCtx,
+  devModelServices,
+  nodeScopedFs,
+  type DevService,
+  type FakeCtx,
+} from './fake-feng.ts';
 
-const SERVICE: DevService = { id: 'ds', name: 'DeepSeek', type: 'openai-compatible', baseUrl: 'https://api.example.com', models: ['ds-chat'], apiKey: 'sk-never-leak' };
+const SERVICE: DevService = {
+  id: 'ds',
+  name: 'DeepSeek',
+  type: 'openai-compatible',
+  baseUrl: 'https://api.example.com',
+  models: ['ds-chat'],
+  apiKey: 'sk-never-leak',
+};
 
 let dir: string;
 let ctx: FakeCtx;
@@ -27,16 +40,29 @@ function start(service: DevService = SERVICE) {
     dataDir: dir,
     askHost: async (op: string, args: Record<string, unknown>) => {
       asks.push({ op, args });
-      const body = service.type === 'anthropic'
-        ? { content: [{ type: 'text', text: replyText }], usage: { input_tokens: 100, output_tokens: 50 }, stop_reason: 'end_turn', model: 'x' }
-        : { choices: [{ message: { content: replyText }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 50 }, model: 'x' };
+      const body =
+        service.type === 'anthropic'
+          ? {
+              content: [{ type: 'text', text: replyText }],
+              usage: { input_tokens: 100, output_tokens: 50 },
+              stop_reason: 'end_turn',
+              model: 'x',
+            }
+          : {
+              choices: [{ message: { content: replyText }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 100, completion_tokens: 50 },
+              model: 'x',
+            };
       return { ok: true, status: 200, body };
     },
   });
 }
 
 let seq = 0;
-function call(method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+function call(
+  method: string,
+  params: Record<string, unknown> = {},
+): Promise<Record<string, unknown>> {
   const requestId = `t-${++seq}`;
   return new Promise((resolve) => {
     const stop = ctx.watch((type, payload) => {
@@ -99,10 +125,19 @@ describe('风的接入层', () => {
   it('写一场：请外壳代发，请求里没有密钥和地址，片段经 novel/event 推', async () => {
     start();
     const novel = await ok<{ id: string }>('createNovel', { data: { title: '雾港' } });
-    const ch = await ok<{ id: string }>('createChapter', { novelId: novel.id, data: { title: '一' } });
-    const scene = await ok<{ id: string }>('createScene', { chapterId: ch.id, data: { title: '开场', targetWords: 300 } });
+    const ch = await ok<{ id: string }>('createChapter', {
+      novelId: novel.id,
+      data: { title: '一' },
+    });
+    const scene = await ok<{ id: string }>('createScene', {
+      chapterId: ch.id,
+      data: { title: '开场', targetWords: 300 },
+    });
     await ok('createProfile', { data: { name: '写正文', serviceId: 'ds', model: 'ds-chat' } });
-    const r = await ok<{ status: string; text: string }>('generateScene', { sceneId: scene.id, requestId: 'g1' });
+    const r = await ok<{ status: string; text: string }>('generateScene', {
+      sceneId: scene.id,
+      requestId: 'g1',
+    });
     expect(r.status).toBe('ok');
     expect(r.text).toBe(replyText);
     expect(asks).toHaveLength(1);
@@ -112,7 +147,13 @@ describe('风的接入层', () => {
     const body = JSON.stringify(asks[0]!.args['body']);
     expect(body).not.toContain('sk-never-leak');
     expect(body).not.toContain('api.example.com');
-    expect(ctx.emitted.some((e) => e.type === STREAM_EVENT && (e.payload as { event: { type: string } }).event.type === 'delta')).toBe(true);
+    expect(
+      ctx.emitted.some(
+        (e) =>
+          e.type === STREAM_EVENT &&
+          (e.payload as { event: { type: string } }).event.type === 'delta',
+      ),
+    ).toBe(true);
     // 推给界面的东西里也没有密钥
     expect(JSON.stringify(ctx.emitted)).not.toContain('sk-never-leak');
     // 日志只走 plugin/log
@@ -123,7 +164,10 @@ describe('风的接入层', () => {
     start({ ...SERVICE, id: 'cl', type: 'anthropic', apiKey: 'sk-ant-x' });
     const novel = await ok<{ id: string }>('createNovel', { data: { title: 'x' } });
     const ch = await ok<{ id: string }>('createChapter', { novelId: novel.id, data: {} });
-    const scene = await ok<{ id: string }>('createScene', { chapterId: ch.id, data: { targetWords: 300 } });
+    const scene = await ok<{ id: string }>('createScene', {
+      chapterId: ch.id,
+      data: { targetWords: 300 },
+    });
     await ok('createProfile', { data: { name: 'c', serviceId: 'cl', model: 'claude-x' } });
     await ok('generateScene', { sceneId: scene.id, requestId: 'g2' });
     expect(asks[0]!.args['path']).toBe('/messages');
@@ -146,7 +190,10 @@ describe('风的接入层', () => {
   it('切段发来的大请求能收齐', async () => {
     start();
     const novel = await ok<{ id: string }>('createNovel', { data: { title: 'x' } });
-    const payload = JSON.stringify({ method: 'updateNovel', params: { id: novel.id, patch: { logline: '长'.repeat(50) } } });
+    const payload = JSON.stringify({
+      method: 'updateNovel',
+      params: { id: novel.id, patch: { logline: '长'.repeat(50) } },
+    });
     const half = Math.floor(payload.length / 2);
     const done = new Promise<Record<string, unknown>>((resolve) => {
       const stop = ctx.watch((type, p) => {
@@ -157,8 +204,20 @@ describe('风的接入层', () => {
         }
       });
     });
-    ctx.send(COMMAND_EVENT, { op: 'novel.part', requestId: 'big-1', index: 1, total: 2, data: payload.slice(half) });
-    ctx.send(COMMAND_EVENT, { op: 'novel.part', requestId: 'big-1', index: 0, total: 2, data: payload.slice(0, half) });
+    ctx.send(COMMAND_EVENT, {
+      op: 'novel.part',
+      requestId: 'big-1',
+      index: 1,
+      total: 2,
+      data: payload.slice(half),
+    });
+    ctx.send(COMMAND_EVENT, {
+      op: 'novel.part',
+      requestId: 'big-1',
+      index: 0,
+      total: 2,
+      data: payload.slice(0, half),
+    });
     const state = await done;
     expect(state['ok']).toBe(true);
     expect((state['result'] as { logline: string }).logline).toBe('长'.repeat(50));
@@ -169,20 +228,52 @@ describe('认风的模型服务清单', () => {
   it('model-services 的 list() 回包：免密、密钥状态、坏条目', () => {
     const list = servicesFrom({
       services: [
-        { id: 'a', name: 'A', type: 'openai-compatible', baseUrl: 'http://127.0.0.1:11434/v1/', models: ['q'], secretRef: 0, enabled: true },
-        { id: 'b', name: 'B', type: 'anthropic', baseUrl: 'https://api.anthropic.com', models: [], secretRef: 3, enabled: false },
+        {
+          id: 'a',
+          name: 'A',
+          type: 'openai-compatible',
+          baseUrl: 'http://127.0.0.1:11434/v1/',
+          models: ['q'],
+          secretRef: 0,
+          enabled: true,
+        },
+        {
+          id: 'b',
+          name: 'B',
+          type: 'anthropic',
+          baseUrl: 'https://api.anthropic.com',
+          models: [],
+          secretRef: 3,
+          enabled: false,
+        },
         { id: 'c', type: 'gemini' },
         { id: 'a', type: 'openai-compatible' },
       ],
       keys: { b: { state: 'unconfigured', maskedTail: '' } },
     });
     expect(list.map((s) => s.id)).toEqual(['a', 'b']);
-    expect(list[0]).toMatchObject({ keyless: true, keyState: 'optional', baseUrl: 'http://127.0.0.1:11434/v1' });
+    expect(list[0]).toMatchObject({
+      keyless: true,
+      keyState: 'optional',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+    });
     expect(list[1]).toMatchObject({ keyless: false, keyState: 'unconfigured', enabled: false });
   });
 
   it('设置里 models.services 是 JSON 文本时也认', () => {
-    const list = servicesFrom({ services: JSON.stringify([{ id: 'x', name: 'X', type: 'openai-compatible', baseUrl: 'https://x', models: [], secretRef: 1, enabled: true }]) });
+    const list = servicesFrom({
+      services: JSON.stringify([
+        {
+          id: 'x',
+          name: 'X',
+          type: 'openai-compatible',
+          baseUrl: 'https://x',
+          models: [],
+          secretRef: 1,
+          enabled: true,
+        },
+      ]),
+    });
     expect(list[0]!.keyState).toBe('unknown');
   });
 });

@@ -71,6 +71,7 @@
 | [member-registry](插件/member-registry.md) | 成员注册表：登记有哪些成员、各自怎么启动，派活和设置页都从这里认成员 | `registry` | 无 |
 | [memory](插件/memory.md) | 记忆管理：便签读写、撤销、容量、首句拼装、引用回链、同步、体检与会话复盘。 | `citations`、`compose` | `memory:store`、`memory:rules`、`settings:service` |
 | [model-services](插件/model-services.md) | 你自己接入模型服务商、填密钥、给管家和风各挑一个模型，风和成员就用你接的模型跑；不用自己接模型的用户可以把整个插件关掉，风照默认走。 | `service` | `settings:service`、`butler:secret` |
+| [novel](插件/novel.md) | 左栏一个「写小说」入口，打开是一整页写作台：先定设定集和大纲，再按场景卡一场一场写，写完自动查前后矛盾和 AI 腔，定稿后把这一章带来的变化记回设定集。 | `service` | `settings:service` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |

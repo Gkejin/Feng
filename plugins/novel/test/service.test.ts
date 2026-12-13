@@ -3,19 +3,31 @@ import { NovelService, type NovelEvent } from '../src/service/service.ts';
 import { LlmError } from '../src/llm/types.ts';
 import { FakeGateway, FakeLlm, memStore, seedNovel, service, type Script } from './helpers.ts';
 
-async function setup(script: Script[], opts: { pricing?: boolean; segmentWords?: number; gateway?: FakeGateway } = {}) {
+async function setup(
+  script: Script[],
+  opts: { pricing?: boolean; segmentWords?: number; gateway?: FakeGateway } = {},
+) {
   const store = memStore();
   const b = seedNovel(store);
   const events: NovelEvent[] = [];
   const llm = new FakeLlm(script, opts.segmentWords);
   const models = opts.gateway ?? new FakeGateway();
   let now = Date.parse('2026-12-12T08:00:00Z');
-  const svc = new NovelService({ store, models, emit: (e) => events.push(e), llmFactory: () => llm, saveIntervalMs: 0, clock: () => (now += 10) });
+  const svc = new NovelService({
+    store,
+    models,
+    emit: (e) => events.push(e),
+    llmFactory: () => llm,
+    saveIntervalMs: 0,
+    clock: () => (now += 10),
+  });
   await svc.createProfile({
     name: '测试',
     serviceId: 'svc',
     model: 'm',
-    ...(opts.pricing ? { pricing: { input: 1000, cachedInput: 100, output: 2000, currency: 'CNY' } } : {}),
+    ...(opts.pricing
+      ? { pricing: { input: 1000, cachedInput: 100, output: 2000, currency: 'CNY' } }
+      : {}),
   });
   return { store, b, svc, events, llm, models };
 }
@@ -41,7 +53,9 @@ describe('NovelService · 模型配置', () => {
     const p = (await svc.listProfiles())[0]!;
     expect(p.available).toBe(false);
     expect(p.problem).toContain('找不到');
-    await expect(svc.generateScene({ sceneId: (await setup([])).b.s2.id, requestId: 'x' })).rejects.toBeTruthy();
+    await expect(
+      svc.generateScene({ sceneId: (await setup([])).b.s2.id, requestId: 'x' }),
+    ).rejects.toBeTruthy();
   });
 
   it('服务清单不带地址', async () => {
@@ -59,7 +73,9 @@ describe('NovelService · 模型配置', () => {
 
 describe('NovelService · 分段写', () => {
   it('经本体代发时长场景分几段接着写，字数和花费累加', async () => {
-    const { svc, store, b, events, llm } = await setup(['第一段。', '第二段。', '第三段。'], { segmentWords: 400 });
+    const { svc, store, b, events, llm } = await setup(['第一段。', '第二段。', '第三段。'], {
+      segmentWords: 400,
+    });
     store.updateScene(b.s2.id, { targetWords: 1100 });
     const r = await svc.generateScene({ sceneId: b.s2.id, requestId: 'seg' });
     expect(r.status).toBe('ok');
@@ -83,7 +99,9 @@ describe('NovelService · 分段写', () => {
 
 describe('NovelService · 执笔', () => {
   it('写一场：流式推送、存盘、留版本、跑本地检查', async () => {
-    const { svc, store, b, events, llm } = await setup([{ text: '周老板没抬头。\n他深吸一口气，把账本合上。' }]);
+    const { svc, store, b, events, llm } = await setup([
+      { text: '周老板没抬头。\n他深吸一口气，把账本合上。' },
+    ]);
     const r = await svc.generateScene({ sceneId: b.s2.id, requestId: 'r1' });
     expect(r.status).toBe('ok');
     expect(store.getScene(b.s2.id).text).toBe('周老板没抬头。\n他深吸一口气，把账本合上。');
@@ -100,7 +118,9 @@ describe('NovelService · 执笔', () => {
   });
 
   it('中途停止：已写部分保留为 partial 版本', async () => {
-    const { svc, store, b } = await setup([{ text: '一二三四五六七八九十', chunks: ['一二三', '四五六', '七八九十'], abortAfter: 2 }]);
+    const { svc, store, b } = await setup([
+      { text: '一二三四五六七八九十', chunks: ['一二三', '四五六', '七八九十'], abortAfter: 2 },
+    ]);
     store.updateScene(b.s2.id, { text: '旧正文' });
     const r = await svc.generateScene({ sceneId: b.s2.id, requestId: 'r2' });
     expect(r.status).toBe('aborted');
@@ -112,8 +132,12 @@ describe('NovelService · 执笔', () => {
   });
 
   it('出错时保留已写部分并抛出', async () => {
-    const { svc, store, b, events } = await setup([{ text: '', chunks: ['写了一句。'], error: new LlmError('network') }]);
-    await expect(svc.generateScene({ sceneId: b.s2.id, requestId: 'r3' })).rejects.toBeInstanceOf(LlmError);
+    const { svc, store, b, events } = await setup([
+      { text: '', chunks: ['写了一句。'], error: new LlmError('network') },
+    ]);
+    await expect(svc.generateScene({ sceneId: b.s2.id, requestId: 'r3' })).rejects.toBeInstanceOf(
+      LlmError,
+    );
     expect(store.getScene(b.s2.id).text).toBe('写了一句。');
     expect(events.some((e) => e.type === 'error')).toBe(true);
   });
@@ -135,15 +159,22 @@ describe('NovelService · 执笔', () => {
   });
 
   it('每日预算用完后拒绝调用', async () => {
-    const { svc, b } = await setup([{ text: '一段。', usage: { inputTokens: 1000, outputTokens: 1000 } }, { text: '又一段。' }], { pricing: true });
+    const { svc, b } = await setup(
+      [{ text: '一段。', usage: { inputTokens: 1000, outputTokens: 1000 } }, { text: '又一段。' }],
+      { pricing: true },
+    );
     svc.setBudget({ amount: 2, currency: 'CNY' });
     await svc.generateScene({ sceneId: b.s2.id, requestId: 'a' });
     expect(svc.usageSummary().today[0]!.cost).toBeCloseTo(3);
-    await expect(svc.generateScene({ sceneId: b.s2.id, requestId: 'b' })).rejects.toThrow('每日上限');
+    await expect(svc.generateScene({ sceneId: b.s2.id, requestId: 'b' })).rejects.toThrow(
+      '每日上限',
+    );
   });
 
   it('根据真实用量校准估算系数', async () => {
-    const { svc, b, store } = await setup([{ text: '好。', usage: { inputTokens: 5000, outputTokens: 10 } }]);
+    const { svc, b, store } = await setup([
+      { text: '好。', usage: { inputTokens: 5000, outputTokens: 10 } },
+    ]);
     const before = store.listProfiles()[0]!.tokenRatio;
     await svc.generateScene({ sceneId: b.s2.id, requestId: 'c' });
     expect(store.listProfiles()[0]!.tokenRatio).not.toBe(before);
@@ -167,7 +198,9 @@ describe('NovelService · 检查与改写', () => {
     store.updateScene(b.s2.id, { text: '他走进去。他深吸一口气。周老板没说话。' });
     const issues = svc.runLocalChecks({ sceneId: b.s2.id });
     const reps = await svc.reviseFlagged({ sceneId: b.s2.id, issues });
-    expect(reps).toEqual([{ start: 5, end: 12, original: '他深吸一口气。', replacement: '他把手按在柜台上。' }]);
+    expect(reps).toEqual([
+      { start: 5, end: 12, original: '他深吸一口气。', replacement: '他把手按在柜台上。' },
+    ]);
     const r = svc.applyReplacements({ sceneId: b.s2.id, replacements: reps });
     expect(r.applied).toBe(1);
     expect(store.getScene(b.s2.id).text).toBe('他走进去。他把手按在柜台上。周老板没说话。');
@@ -191,24 +224,44 @@ describe('NovelService · 定稿回写', () => {
         threadsResolved: [{ id: 'nope', note: '无效 id 会被忽略' }],
       }),
     ]);
-    const home = store.createFact(b.novel.id, { entityId: b.linzhou.id, attribute: '位置', value: '家' });
-    store.updateScene(b.s2.id, { text: '林舟进了货栈。周老板的袖口露出半张船票。黑衣人站在门外。' });
+    const home = store.createFact(b.novel.id, {
+      entityId: b.linzhou.id,
+      attribute: '位置',
+      value: '家',
+    });
+    store.updateScene(b.s2.id, {
+      text: '林舟进了货栈。周老板的袖口露出半张船票。黑衣人站在门外。',
+    });
     const props = await svc.extractChapter({ chapterId: b.ch2.id });
-    expect(props.map((p) => p.kind)).toEqual(['chapter_summary', 'entity_add', 'fact_set', 'fact_set', 'thread_add']);
+    expect(props.map((p) => p.kind)).toEqual([
+      'chapter_summary',
+      'entity_add',
+      'fact_set',
+      'fact_set',
+      'thread_add',
+    ]);
 
     const linFact = props.find((p) => p.kind === 'fact_set' && p.payload.entityName === '林舟')!;
     expect(linFact.kind === 'fact_set' && linFact.payload.replacesFactId).toBe(home.id);
     svc.resolveProposal({ id: linFact.id, action: 'accept' });
     expect(store.getFact(home.id).untilChapterId).toBe(b.ch2.id);
 
-    const blackFact = props.find((p) => p.kind === 'fact_set' && p.payload.entityName === '黑衣人')!;
-    expect(() => svc.resolveProposal({ id: blackFact.id, action: 'accept' })).toThrow('请先确认新条目');
+    const blackFact = props.find(
+      (p) => p.kind === 'fact_set' && p.payload.entityName === '黑衣人',
+    )!;
+    expect(() => svc.resolveProposal({ id: blackFact.id, action: 'accept' })).toThrow(
+      '请先确认新条目',
+    );
     svc.resolveProposal({ id: props.find((p) => p.kind === 'entity_add')!.id, action: 'accept' });
     svc.resolveProposal({ id: blackFact.id, action: 'accept' });
     const black = store.findEntityByName(b.novel.id, '黑衣人')!;
     expect(store.listFacts(b.novel.id, black.id)[0]!.secret).toBe(true);
 
-    svc.resolveProposal({ id: props[0]!.id, action: 'accept', payload: { summary: '作者改过的摘要' } });
+    svc.resolveProposal({
+      id: props[0]!.id,
+      action: 'accept',
+      payload: { summary: '作者改过的摘要' },
+    });
     expect(store.getChapter(b.ch2.id).summary).toBe('作者改过的摘要');
     svc.resolveProposal({ id: props.find((p) => p.kind === 'thread_add')!.id, action: 'reject' });
     expect(store.listThreads(b.novel.id)).toHaveLength(0);

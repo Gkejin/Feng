@@ -10,7 +10,12 @@
  * 这一层只用可擦除的 TS 语法（风开发时让 Node 直接剥类型运行，发版时 esbuild 打包）。
  */
 import { join } from 'node:path';
-import type { ModelCallPath, ModelGateway, ModelServiceInfo, HostCallResult } from '../llm/gateway.ts';
+import type {
+  ModelCallPath,
+  ModelGateway,
+  ModelServiceInfo,
+  HostCallResult,
+} from '../llm/gateway.ts';
 import { NovelService, type NovelEvent } from '../service/service.ts';
 import { createDispatcher, type CallResponse } from '../service/channels.ts';
 import type { Logger } from '../service/logger.ts';
@@ -48,7 +53,10 @@ export interface ScopedFsLike {
   list(path: string): Promise<string[]>;
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { readonly recursive?: boolean }): Promise<void>;
-  remove(path: string, options?: { readonly recursive?: boolean; readonly force?: boolean }): Promise<void>;
+  remove(
+    path: string,
+    options?: { readonly recursive?: boolean; readonly force?: boolean },
+  ): Promise<void>;
 }
 
 export type HostAsk = (op: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -86,7 +94,8 @@ export const DATA_FOLDER = '写小说';
 /** 把 ScopedFs 包成存储要的四个方法。路径一律是数据文件夹下的相对路径。 */
 export function scopedFiles(fs: ScopedFsLike, root: string): StoreFiles {
   const full = (rel: string) => {
-    if (rel.split('/').some((seg) => seg === '..' || seg === '')) throw new Error(`路径不对：${rel}`);
+    if (rel.split('/').some((seg) => seg === '..' || seg === ''))
+      throw new Error(`路径不对：${rel}`);
     return join(root, ...rel.split('/'));
   };
   const parentOf = (rel: string) => {
@@ -144,13 +153,19 @@ export function servicesFrom(listed: unknown): ModelServiceInfo[] {
     seen.add(id);
     const keyless = item['secretRef'] === 0;
     const keyInfo = keys[id];
-    const keyState = keyless ? 'optional' : isRecord(keyInfo) && typeof keyInfo['state'] === 'string' ? keyInfo['state'] : 'unknown';
+    const keyState = keyless
+      ? 'optional'
+      : isRecord(keyInfo) && typeof keyInfo['state'] === 'string'
+        ? keyInfo['state']
+        : 'unknown';
     out.push({
       id,
       name: text(item['name']) || id,
       type,
       baseUrl: text(item['baseUrl']).replace(/\/+$/u, ''),
-      models: Array.isArray(item['models']) ? item['models'].filter((m): m is string => typeof m === 'string' && m.trim() !== '') : [],
+      models: Array.isArray(item['models'])
+        ? item['models'].filter((m): m is string => typeof m === 'string' && m.trim() !== '')
+        : [],
       enabled: item['enabled'] !== false,
       keyless,
       keyState,
@@ -160,7 +175,11 @@ export function servicesFrom(listed: unknown): ModelServiceInfo[] {
 }
 
 /** 模型网关：清单问 model-services（没装就读设置），请求请本体代发。 */
-export function fengGateway(ctx: FengCtx, resources: FengResources, opts: StartOptions): ModelGateway {
+export function fengGateway(
+  ctx: FengCtx,
+  resources: FengResources,
+  opts: StartOptions,
+): ModelGateway {
   const settingsOf = () => {
     const injected = resources.settingsService;
     const fromCtx = ctx['settings:service'];
@@ -180,20 +199,33 @@ export function fengGateway(ctx: FengCtx, resources: FengResources, opts: StartO
       }
       return [];
     },
-    async hostCall(serviceId: string, path: ModelCallPath, body: Record<string, unknown>): Promise<HostCallResult> {
+    async hostCall(
+      serviceId: string,
+      path: ModelCallPath,
+      body: Record<string, unknown>,
+    ): Promise<HostCallResult> {
       try {
         const result = await opts.askHost('modelServicesCall', { serviceId, path, body });
         if (isRecord(result) && result['ok'] === true) {
-          return { ok: true, status: typeof result['status'] === 'number' ? result['status'] : 200, body: result['body'] };
+          return {
+            ok: true,
+            status: typeof result['status'] === 'number' ? result['status'] : 200,
+            body: result['body'],
+          };
         }
-        const reason = isRecord(result) && typeof result['reason'] === 'string' ? result['reason'] : '没有收到回应';
+        const reason =
+          isRecord(result) && typeof result['reason'] === 'string'
+            ? result['reason']
+            : '没有收到回应';
         return { ok: false, reason };
       } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
       }
     },
   };
-  const f = opts.fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined);
+  const f =
+    opts.fetch ??
+    (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined);
   if (f) gateway.fetch = f;
   return gateway;
 }
@@ -206,7 +238,12 @@ export function fengLogger(ctx: FengCtx): Logger {
       .filter(Boolean)
       .join('；');
     try {
-      ctx.emit(LOG_EVENT, { type: LOG_EVENT, pluginId: PLUGIN_ID, level, message: extra ? `${msg}：${extra}` : msg });
+      ctx.emit(LOG_EVENT, {
+        type: LOG_EVENT,
+        pluginId: PLUGIN_ID,
+        level,
+        message: extra ? `${msg}：${extra}` : msg,
+      });
     } catch {
       // 日志发不出去不影响干活
     }
@@ -219,7 +256,12 @@ export function fengLogger(ctx: FengCtx): Logger {
 }
 
 /** 发回执；太大就切段发。 */
-export function emitReply(ctx: FengCtx, requestId: string, op: string, response: CallResponse): void {
+export function emitReply(
+  ctx: FengCtx,
+  requestId: string,
+  op: string,
+  response: CallResponse,
+): void {
   const state: Record<string, unknown> = { requestId, op, ...response };
   const whole = { type: STATE_EVENT, pluginId: PLUGIN_ID, state };
   if (jsonBytes(whole) <= PART_BYTES + 1024) {
@@ -238,7 +280,8 @@ export function emitReply(ctx: FengCtx, requestId: string, op: string, response:
 
 /** 生成中的事件：正文片段本身也可能偏大，超了就拆成几条 delta。 */
 export function emitStream(ctx: FengCtx, event: NovelEvent): void {
-  const send = (e: NovelEvent) => ctx.emit(STREAM_EVENT, { type: STREAM_EVENT, pluginId: PLUGIN_ID, event: e });
+  const send = (e: NovelEvent) =>
+    ctx.emit(STREAM_EVENT, { type: STREAM_EVENT, pluginId: PLUGIN_ID, event: e });
   if (event.type === 'delta' && jsonBytes(event) > PART_BYTES) {
     for (const piece of splitText(event.text)) send({ ...event, text: piece });
     return;
@@ -247,11 +290,17 @@ export function emitStream(ctx: FengCtx, event: NovelEvent): void {
 }
 
 /** 先把数据读进来、把服务建好。 */
-async function boot(ctx: FengCtx, resources: FengResources, opts: StartOptions, logger: Logger): Promise<NovelBackend> {
+async function boot(
+  ctx: FengCtx,
+  resources: FengResources,
+  opts: StartOptions,
+  logger: Logger,
+): Promise<NovelBackend> {
   let files = opts.files;
   if (!files) {
     const dataDir = typeof resources.dataDir === 'string' ? resources.dataDir : '';
-    if (!dataDir || typeof ctx.fs !== 'function') throw new Error('风没有给写小说插件数据文件夹，没法存稿');
+    if (!dataDir || typeof ctx.fs !== 'function')
+      throw new Error('风没有给写小说插件数据文件夹，没法存稿');
     files = scopedFiles(ctx.fs(), join(dataDir, DATA_FOLDER));
   }
   const store = await NovelStore.load(files, {
@@ -289,7 +338,11 @@ export interface AttachedNovel {
  * 挂上后端。监听立刻挂上（风的 apply 是同步的），读数据在后台进行，
  * 读完之前到的命令先等着，读完再处理。
  */
-export function attachNovel(ctx: FengCtx, resources: FengResources, opts: StartOptions): AttachedNovel {
+export function attachNovel(
+  ctx: FengCtx,
+  resources: FengResources,
+  opts: StartOptions,
+): AttachedNovel {
   const logger = fengLogger(ctx);
   const ready = boot(ctx, resources, opts, logger);
   ready.then(
@@ -304,10 +357,20 @@ export function attachNovel(ctx: FengCtx, resources: FengResources, opts: StartO
     try {
       const backend = await ready;
       if (disposed) return;
-      response = await createDispatcher(backend.service)({ method: payload['method'], params: payload['params'] });
-      if (!response.ok && response.error.kind === 'internal') logger.error(`${String(payload['method'])} 出错`, response.error.message);
+      response = await createDispatcher(backend.service)({
+        method: payload['method'],
+        params: payload['params'],
+      });
+      if (!response.ok && response.error.kind === 'internal')
+        logger.error(`${String(payload['method'])} 出错`, response.error.message);
     } catch (error) {
-      response = { ok: false, error: { kind: 'internal', message: error instanceof Error ? error.message : String(error) } };
+      response = {
+        ok: false,
+        error: {
+          kind: 'internal',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      };
     }
     if (!disposed) emitReply(ctx, requestId, OP_CALL, response);
   };
@@ -326,7 +389,8 @@ export function attachNovel(ctx: FengCtx, resources: FengResources, opts: StartO
         const index = raw['index'];
         const total = raw['total'];
         const data = raw['data'];
-        if (typeof index !== 'number' || typeof total !== 'number' || typeof data !== 'string') throw new Error('分段格式不对');
+        if (typeof index !== 'number' || typeof total !== 'number' || typeof data !== 'string')
+          throw new Error('分段格式不对');
         const whole = parts.add(requestId, index, total, data);
         if (whole === null) return;
         const payload: unknown = JSON.parse(whole);
@@ -334,7 +398,10 @@ export function attachNovel(ctx: FengCtx, resources: FengResources, opts: StartO
         void run(requestId, payload);
         return;
       }
-      emitReply(ctx, requestId, String(op), { ok: false, error: { kind: 'user', message: '这个版本的写小说插件不认这个操作' } });
+      emitReply(ctx, requestId, String(op), {
+        ok: false,
+        error: { kind: 'user', message: '这个版本的写小说插件不认这个操作' },
+      });
     } catch (error) {
       parts.drop(requestId);
       emitReply(ctx, requestId, String(op), {

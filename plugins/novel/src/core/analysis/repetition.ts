@@ -5,7 +5,11 @@
 import { normalizeForMatch } from '../text.ts';
 
 /** 找出 a 与 b 中长度 ≥ minLen 的公共片段（去掉标点后比较），按在 a 中的位置返回。 */
-export function commonRuns(a: string, b: string, minLen: number): { text: string; start: number; end: number }[] {
+export function commonRuns(
+  a: string,
+  b: string,
+  minLen: number,
+): { text: string; start: number; end: number }[] {
   if (!a || !b) return [];
   // a 的规范化字符及其原始下标
   const chars: { c: string; i: number }[] = [];
@@ -46,7 +50,9 @@ export function recurringPhrases(
 ): string[] {
   const len = opts.len ?? 6;
   // 人名、地名等专有名词每章都会出现，不算重复。
-  const exclude = (opts.exclude ?? []).map((e) => normalizeForMatch(e)).filter((e) => e.length >= 2);
+  const exclude = (opts.exclude ?? [])
+    .map((e) => normalizeForMatch(e))
+    .filter((e) => e.length >= 2);
   const minTexts = opts.minTexts ?? 2;
   const max = opts.max ?? 8;
   const counts = new Map<string, number>();

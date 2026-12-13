@@ -39,9 +39,14 @@ describe('去 AI 味检测', () => {
   it('跨章复读与照抄样本', () => {
     const prev = '雨水顺着屋檐一串串往下掉，砸在青石板上。';
     const t = '天黑了。雨水顺着屋檐一串串往下掉，砸在青石板上。他没动。';
-    const issues = detectAiFlavor(t, { recentTexts: [prev], styleSamples: ['砸在青石板上，溅起的水花打湿了裤脚，像一串串往下掉的珠子'] });
+    const issues = detectAiFlavor(t, {
+      recentTexts: [prev],
+      styleSamples: ['砸在青石板上，溅起的水花打湿了裤脚，像一串串往下掉的珠子'],
+    });
     expect(issues.some((i) => i.category === 'repetition')).toBe(true);
-    expect(detectAiFlavor(t, { styleSamples: [prev] }).some((i) => i.category === 'copy')).toBe(true);
+    expect(detectAiFlavor(t, { styleSamples: [prev] }).some((i) => i.category === 'copy')).toBe(
+      true,
+    );
   });
   it('把问题归到句子', () => {
     const t = '他走了。她深吸一口气。天亮了。';
@@ -57,7 +62,10 @@ describe('重复片段', () => {
     expect(r[0]!.text).toBe('乙丙丁戊己庚辛');
   });
   it('recurringPhrases 排除人名', () => {
-    const texts = ['林舟推开门。冷风灌进来，他缩了缩脖子。', '冷风灌进来，他缩了缩脖子。林舟没说话。'];
+    const texts = [
+      '林舟推开门。冷风灌进来，他缩了缩脖子。',
+      '冷风灌进来，他缩了缩脖子。林舟没说话。',
+    ];
     const p = recurringPhrases(texts, { exclude: ['林舟'] });
     expect(p.length).toBeGreaterThan(0);
     expect(p.every((x) => !x.includes('林舟'))).toBe(true);
@@ -68,8 +76,17 @@ describe('一致性检查', () => {
   it('死人出场、名单外人物、不能揭示、字数', () => {
     const st = memStore();
     const b = seedNovel(st);
-    st.createFact(b.novel.id, { entityId: b.xiaoyu.id, attribute: '状态', value: '已死亡', afterChapterId: b.ch1.id });
-    const scene = st.updateScene(b.s2.id, { mustAvoid: ['船帮'], mustInclude: ['船票'], targetWords: 2000 });
+    st.createFact(b.novel.id, {
+      entityId: b.xiaoyu.id,
+      attribute: '状态',
+      value: '已死亡',
+      afterChapterId: b.ch1.id,
+    });
+    const scene = st.updateScene(b.s2.id, {
+      mustAvoid: ['船帮'],
+      mustInclude: ['船票'],
+      targetWords: 2000,
+    });
     const text = '林舟进了货栈。林小雨站在柜台后面。周老板笑了。门外的老刘探头。船帮的人来了。';
     const issues = checkConsistency({
       text,
@@ -99,7 +116,9 @@ describe('一致性检查', () => {
       entities: st.listEntities(b.novel.id),
       facts: st.listFacts(b.novel.id),
     });
-    expect(issues.filter((i) => i.category === 'dead_character' || i.category === 'off_cast')).toHaveLength(0);
+    expect(
+      issues.filter((i) => i.category === 'dead_character' || i.category === 'off_cast'),
+    ).toHaveLength(0);
   });
   it('未登记的专有名词', () => {
     const st = memStore();
@@ -112,6 +131,8 @@ describe('一致性检查', () => {
       entities: st.listEntities(b.novel.id),
       facts: [],
     });
-    expect(issues.some((i) => i.category === 'unknown_term' && i.quote?.includes('青龙帮'))).toBe(true);
+    expect(issues.some((i) => i.category === 'unknown_term' && i.quote?.includes('青龙帮'))).toBe(
+      true,
+    );
   });
 });

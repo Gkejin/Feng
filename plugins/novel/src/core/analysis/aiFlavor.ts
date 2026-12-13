@@ -32,7 +32,14 @@ function issue(
   suggestion?: string,
 ): Issue {
   counter += 1;
-  const base: Issue = { id: `local-${category}-${span ? span.start : 'all'}-${counter}`, source: 'local', category, severity, message, located: !!span };
+  const base: Issue = {
+    id: `local-${category}-${span ? span.start : 'all'}-${counter}`,
+    source: 'local',
+    category,
+    severity,
+    message,
+    located: !!span,
+  };
   if (span) Object.assign(base, { quote: span.text, start: span.start, end: span.end });
   if (suggestion) base.suggestion = suggestion;
   return base;
@@ -72,7 +79,13 @@ export function detectAiFlavor(text: string, opts: AiFlavorOptions = {}): Issue[
     if (!phrase || allowed(phrase, allow)) continue;
     let i = text.indexOf(phrase);
     while (i !== -1) {
-      out.push(issue('cliche', 'warn', `作品禁用说法：“${phrase}”`, { text: phrase, start: i, end: i + phrase.length }));
+      out.push(
+        issue('cliche', 'warn', `作品禁用说法：“${phrase}”`, {
+          text: phrase,
+          start: i,
+          end: i + phrase.length,
+        }),
+      );
       i = text.indexOf(phrase, i + phrase.length);
     }
   }
@@ -87,7 +100,8 @@ export function detectAiFlavor(text: string, opts: AiFlavorOptions = {}): Issue[
       i = text.indexOf(w, i + w.length);
     }
     if (per1000(spans.length, len) > DENSITY_PER_1000) {
-      for (const s of spans) out.push(issue('density', 'info', `“${w}”用了 ${spans.length} 次，密度偏高`, s));
+      for (const s of spans)
+        out.push(issue('density', 'info', `“${w}”用了 ${spans.length} 次，密度偏高`, s));
     }
   }
 
@@ -95,17 +109,32 @@ export function detectAiFlavor(text: string, opts: AiFlavorOptions = {}): Issue[
   const paras = splitParagraphs(text);
   const last = paras[paras.length - 1];
   if (last) {
-    const m = /(?:这一刻|那一刻|从此|终于明白|他知道|她知道|我知道|明白了|意识到)[^。！？]*(?:命运|未来|一切|人生|成长|意义|开始)/u.exec(last.text);
+    const m =
+      /(?:这一刻|那一刻|从此|终于明白|他知道|她知道|我知道|明白了|意识到)[^。！？]*(?:命运|未来|一切|人生|成长|意义|开始)/u.exec(
+        last.text,
+      );
     if (m) {
       const start = last.start + m.index;
-      out.push(issue('ending', 'warn', '结尾在总结或升华，停在动作、对白或一个具体画面上更好', { text: m[0], start, end: start + m[0].length }));
+      out.push(
+        issue('ending', 'warn', '结尾在总结或升华，停在动作、对白或一个具体画面上更好', {
+          text: m[0],
+          start,
+          end: start + m[0].length,
+        }),
+      );
     }
   }
 
   // 5. 句长单调
   const st = sentenceStats(text);
   if (st.count >= 15 && st.cv < 0.35) {
-    out.push(issue('monotone', 'info', `句子长短太平均（变异系数 ${st.cv.toFixed(2)}），读起来像念稿。可以加几个很短的句子，或把一处动作写成长句。`));
+    out.push(
+      issue(
+        'monotone',
+        'info',
+        `句子长短太平均（变异系数 ${st.cv.toFixed(2)}），读起来像念稿。可以加几个很短的句子，或把一处动作写成长句。`,
+      ),
+    );
   }
 
   // 6. 跨章复读
@@ -144,7 +173,14 @@ function dedupe(list: Issue[]): Issue[] {
       // 新的这条若覆盖了已有的，替换掉。
       for (let i = out.length - 1; i >= 0; i -= 1) {
         const o = out[i]!;
-        if (o.located && it.located && o.category === it.category && it.start! <= o.start! && it.end! >= o.end!) out.splice(i, 1);
+        if (
+          o.located &&
+          it.located &&
+          o.category === it.category &&
+          it.start! <= o.start! &&
+          it.end! >= o.end!
+        )
+          out.splice(i, 1);
       }
       out.push(it);
     }
@@ -153,7 +189,10 @@ function dedupe(list: Issue[]): Issue[] {
 }
 
 /** 句子级定位：把问题映射到所在句，供批量改写使用。 */
-export function sentencesWithIssues(text: string, issues: Issue[]): { start: number; end: number; text: string; problems: string[] }[] {
+export function sentencesWithIssues(
+  text: string,
+  issues: Issue[],
+): { start: number; end: number; text: string; problems: string[] }[] {
   const sents = splitSentences(text);
   const map = new Map<number, { start: number; end: number; text: string; problems: string[] }>();
   for (const it of issues) {

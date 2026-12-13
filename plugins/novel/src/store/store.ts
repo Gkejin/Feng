@@ -59,7 +59,9 @@ export class MemoryFiles implements StoreFiles {
   }
   async list(dir: string): Promise<string[]> {
     const prefix = dir ? `${dir}/` : '';
-    return [...this.data.keys()].filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/')).map((k) => k.slice(prefix.length));
+    return [...this.data.keys()]
+      .filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+      .map((k) => k.slice(prefix.length));
   }
   async read(path: string): Promise<string | null> {
     return this.data.get(path) ?? null;
@@ -174,7 +176,15 @@ class MemTable<T extends Row> {
   }
 }
 
-type ProposalRow = { id: Id; novelId: Id; chapterId: Id; kind: ProposalKind; payload: unknown; status: ProposalStatus; createdAt: string };
+type ProposalRow = {
+  id: Id;
+  novelId: Id;
+  chapterId: Id;
+  kind: ProposalKind;
+  payload: unknown;
+  status: ProposalStatus;
+  createdAt: string;
+};
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/u;
 
@@ -193,7 +203,9 @@ function fileOf(part: string): string | null {
 function newestFirst<T extends { createdAt: string }>(rows: T[]): T[] {
   return rows
     .map((r, i) => ({ r, i }))
-    .sort((a, b) => (a.r.createdAt < b.r.createdAt ? 1 : a.r.createdAt > b.r.createdAt ? -1 : b.i - a.i))
+    .sort((a, b) =>
+      a.r.createdAt < b.r.createdAt ? 1 : a.r.createdAt > b.r.createdAt ? -1 : b.i - a.i,
+    )
     .map((x) => x.r);
 }
 
@@ -230,17 +242,26 @@ export interface StoreOptions {
   onFlushError?: (error: unknown) => void;
 }
 
-export type NewNovel = Partial<Omit<Novel, 'id' | 'createdAt' | 'updatedAt' | 'settings'>> & { settings?: Partial<NovelSettings> };
-export type NewEntity = Pick<Entity, 'kind' | 'name'> & Partial<Omit<Entity, 'id' | 'novelId' | 'createdAt' | 'updatedAt'>>;
+export type NewNovel = Partial<Omit<Novel, 'id' | 'createdAt' | 'updatedAt' | 'settings'>> & {
+  settings?: Partial<NovelSettings>;
+};
+export type NewEntity = Pick<Entity, 'kind' | 'name'> &
+  Partial<Omit<Entity, 'id' | 'novelId' | 'createdAt' | 'updatedAt'>>;
 export type NewRule = Pick<Rule, 'text'> & Partial<Omit<Rule, 'id' | 'novelId'>>;
-export type NewFact = Pick<Fact, 'entityId' | 'attribute' | 'value'> & Partial<Omit<Fact, 'id' | 'novelId' | 'createdAt'>>;
-export type NewThread = Pick<PlotThread, 'title'> & Partial<Omit<PlotThread, 'id' | 'novelId' | 'createdAt' | 'updatedAt'>>;
+export type NewFact = Pick<Fact, 'entityId' | 'attribute' | 'value'> &
+  Partial<Omit<Fact, 'id' | 'novelId' | 'createdAt'>>;
+export type NewThread = Pick<PlotThread, 'title'> &
+  Partial<Omit<PlotThread, 'id' | 'novelId' | 'createdAt' | 'updatedAt'>>;
 export type NewArc = Partial<Omit<Arc, 'id' | 'novelId' | 'idx'>>;
-export type NewChapter = Partial<Omit<Chapter, 'id' | 'novelId' | 'idx' | 'updatedAt' | 'wordCount'>>;
+export type NewChapter = Partial<
+  Omit<Chapter, 'id' | 'novelId' | 'idx' | 'updatedAt' | 'wordCount'>
+>;
 export type NewScene = Partial<Omit<Scene, 'id' | 'novelId' | 'chapterId' | 'idx' | 'updatedAt'>>;
 export type NewProfile = Pick<LlmProfile, 'name' | 'serviceId' | 'model'> &
   Partial<Omit<LlmProfile, 'id' | 'createdAt' | 'updatedAt'>>;
-export type NewProposal = { [K in ProposalKind]: { kind: K; payload: ProposalPayloads[K] } }[ProposalKind];
+export type NewProposal = {
+  [K in ProposalKind]: { kind: K; payload: ProposalPayloads[K] };
+}[ProposalKind];
 
 export class NotFoundError extends Error {
   constructor(what: string, id: string) {
@@ -249,8 +270,18 @@ export class NotFoundError extends Error {
   }
 }
 
-type NovelPartTables = 'novels' | 'entities' | 'rules' | 'arcs' | 'chapters' | 'facts' | 'threads' | 'proposals';
-const NOVEL_TABLES: NovelPartTables[] = ['novels', 'entities', 'rules', 'arcs', 'chapters', 'facts', 'threads', 'proposals'];
+type NovelPartTables =
+  'novels' | 'entities' | 'rules' | 'arcs' | 'chapters' | 'facts' | 'threads' | 'proposals';
+const NOVEL_TABLES: NovelPartTables[] = [
+  'novels',
+  'entities',
+  'rules',
+  'arcs',
+  'chapters',
+  'facts',
+  'threads',
+  'proposals',
+];
 
 interface PartFile {
   v: number;
@@ -317,7 +348,10 @@ export class NovelStore {
   }
 
   /** 从文件装载；文件不存在就是空库。 */
-  static async load(files: StoreFiles, opts: Omit<StoreOptions, 'files'> = {}): Promise<NovelStore> {
+  static async load(
+    files: StoreFiles,
+    opts: Omit<StoreOptions, 'files'> = {},
+  ): Promise<NovelStore> {
     const st = new NovelStore({ ...opts, files });
     await st.loadFrom(files);
     return st;
@@ -333,7 +367,12 @@ export class NovelStore {
       } catch {
         parsed = null;
       }
-      if (!parsed || typeof parsed !== 'object' || typeof (parsed as PartFile).tables !== 'object' || (parsed as PartFile).tables === null) {
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        typeof (parsed as PartFile).tables !== 'object' ||
+        (parsed as PartFile).tables === null
+      ) {
         // 坏文件先原样另存一份，再跳过；其余照常读，不让一个文件拖垮整部稿子。
         const backup = `broken/${path.replace(/\//gu, '_')}.${this.now().replace(/[^0-9]/gu, '')}`;
         try {
@@ -345,7 +384,8 @@ export class NovelStore {
         return null;
       }
       const pf = parsed as PartFile;
-      if (pf.v > DATA_VERSION) throw new Error(`数据文件 ${path} 是更新版本的插件写的，请先升级插件。`);
+      if (pf.v > DATA_VERSION)
+        throw new Error(`数据文件 ${path} 是更新版本的插件写的，请先升级插件。`);
       return pf;
     };
     const rowsOf = <T>(pf: PartFile, name: string): T[] => {
@@ -357,7 +397,8 @@ export class NovelStore {
       for (const r of rowsOf<LlmProfile>(meta, 'profiles')) this.profiles.load(r);
       for (const r of rowsOf<GenerationRecord>(meta, 'generations')) this.generations.load(r);
       const kv = meta.tables['kv'];
-      if (kv && typeof kv === 'object' && !Array.isArray(kv)) this.kv = new Map(Object.entries(kv as Record<string, unknown>));
+      if (kv && typeof kv === 'object' && !Array.isArray(kv))
+        this.kv = new Map(Object.entries(kv as Record<string, unknown>));
     }
     for (const name of await files.list('novels')) {
       if (!name.endsWith('.json')) continue;
@@ -383,7 +424,9 @@ export class NovelStore {
     // 清掉孤儿（例如上次写到一半断电）：作品没了的章节、章没了的场景、场景没了的版本。
     for (const t of NOVEL_TABLES) {
       if (t === 'novels') continue;
-      (this[t] as unknown as MemTable<Row & { novelId: Id }>).deleteWhere((r) => !this.novels.has(r.novelId));
+      (this[t] as unknown as MemTable<Row & { novelId: Id }>).deleteWhere(
+        (r) => !this.novels.has(r.novelId),
+      );
     }
     this.scenes.deleteWhere((s) => !this.chapters.has(s.chapterId));
     this.versions.deleteWhere((v) => !this.scenes.has(v.sceneId));
@@ -424,12 +467,21 @@ export class NovelStore {
       if (!this.novels.has(id)) return null;
       for (const t of NOVEL_TABLES) {
         const table = this[t] as unknown as MemTable<Row>;
-        put(t, [...table.raw()].filter((r) => table.partOf(r) === part));
+        put(
+          t,
+          [...table.raw()].filter((r) => table.partOf(r) === part),
+        );
       }
     } else if (kind === 'chapter') {
-      put('scenes', [...this.scenes.raw()].filter((s) => `chapter:${s.chapterId}` === part));
+      put(
+        'scenes',
+        [...this.scenes.raw()].filter((s) => `chapter:${s.chapterId}` === part),
+      );
     } else if (kind === 'versions') {
-      put('versions', [...this.versions.raw()].filter((v) => `versions:${v.sceneId}` === part));
+      put(
+        'versions',
+        [...this.versions.raw()].filter((v) => `versions:${v.sceneId}` === part),
+      );
     }
     return empty ? null : JSON.stringify({ v: DATA_VERSION, tables } satisfies PartFile);
   }
@@ -551,13 +603,20 @@ export class NovelStore {
   }
 
   listNovels(): Novel[] {
-    return stableSort(this.novels.filter(() => true), (a, b) => byStr(b.updatedAt, a.updatedAt));
+    return stableSort(
+      this.novels.filter(() => true),
+      (a, b) => byStr(b.updatedAt, a.updatedAt),
+    );
   }
 
   updateNovel(id: Id, patch: NewNovel): Novel {
     const cur = this.getNovel(id);
     const { settings, ...rest } = patch;
-    this.novels.update(id, { ...rest, ...(settings ? { settings: { ...cur.settings, ...settings } } : {}), updatedAt: this.now() });
+    this.novels.update(id, {
+      ...rest,
+      ...(settings ? { settings: { ...cur.settings, ...settings } } : {}),
+      updatedAt: this.now(),
+    });
     return this.getNovel(id);
   }
 
@@ -570,10 +629,14 @@ export class NovelStore {
       this.scenes.deleteWhere((s) => s.novelId === id);
       for (const t of NOVEL_TABLES) {
         if (t === 'novels') continue;
-        (this[t] as unknown as MemTable<Row & { novelId: Id }>).deleteWhere((r) => r.novelId === id);
+        (this[t] as unknown as MemTable<Row & { novelId: Id }>).deleteWhere(
+          (r) => r.novelId === id,
+        );
       }
       this.novels.delete(id);
-      for (const g of this.generations.filter((g) => g.novelId === id || (g.sceneId !== null && sceneIds.has(g.sceneId)))) {
+      for (const g of this.generations.filter(
+        (g) => g.novelId === id || (g.sceneId !== null && sceneIds.has(g.sceneId)),
+      )) {
         this.generations.update(g.id, { novelId: null, sceneId: null });
       }
     });
@@ -648,7 +711,13 @@ export class NovelStore {
   createRule(novelId: Id, data: NewRule): Rule {
     this.getNovel(novelId);
     const max = this.listRules(novelId).reduce((m, r) => Math.max(m, r.sortOrder), 0);
-    return this.rules.insert({ id: this.newId(), novelId, text: data.text, hard: data.hard ?? true, sortOrder: data.sortOrder ?? max + 1 });
+    return this.rules.insert({
+      id: this.newId(),
+      novelId,
+      text: data.text,
+      hard: data.hard ?? true,
+      sortOrder: data.sortOrder ?? max + 1,
+    });
   }
 
   listRules(novelId: Id): Rule[] {
@@ -695,7 +764,9 @@ export class NovelStore {
 
   listFacts(novelId: Id, entityId?: Id): Fact[] {
     return stableSort(
-      this.facts.filter((f) => f.novelId === novelId && (entityId === undefined || f.entityId === entityId)),
+      this.facts.filter(
+        (f) => f.novelId === novelId && (entityId === undefined || f.entityId === entityId),
+      ),
       (a, b) => byStr(a.createdAt, b.createdAt),
     );
   }
@@ -752,7 +823,8 @@ export class NovelStore {
     const th = this.getThread(id);
     this.transaction(() => {
       for (const s of this.scenes.filter((x) => x.novelId === th.novelId)) {
-        if (s.threadIds.includes(id)) this.scenes.update(s.id, { threadIds: s.threadIds.filter((x) => x !== id) });
+        if (s.threadIds.includes(id))
+          this.scenes.update(s.id, { threadIds: s.threadIds.filter((x) => x !== id) });
       }
       this.threads.delete(id);
     });
@@ -763,7 +835,14 @@ export class NovelStore {
   createArc(novelId: Id, data: NewArc = {}): Arc {
     this.getNovel(novelId);
     const idx = this.listArcs(novelId).length + 1;
-    return this.arcs.insert({ id: this.newId(), novelId, idx, title: data.title ?? '', goal: data.goal ?? '', summary: data.summary ?? '' });
+    return this.arcs.insert({
+      id: this.newId(),
+      novelId,
+      idx,
+      title: data.title ?? '',
+      goal: data.goal ?? '',
+      summary: data.summary ?? '',
+    });
   }
 
   listArcs(novelId: Id): Arc[] {
@@ -783,7 +862,8 @@ export class NovelStore {
   deleteArc(id: Id): void {
     const a = this.must(this.arcs.get(id), '卷', id);
     this.transaction(() => {
-      for (const c of this.chapters.filter((x) => x.arcId === id)) this.chapters.update(c.id, { arcId: null });
+      for (const c of this.chapters.filter((x) => x.arcId === id))
+        this.chapters.update(c.id, { arcId: null });
       this.arcs.delete(id);
       this.listArcs(a.novelId).forEach((x, i) => this.arcs.update(x.id, { idx: i + 1 }));
     });
@@ -795,7 +875,8 @@ export class NovelStore {
     this.getNovel(novelId);
     return this.transaction(() => {
       const list = this.listChapters(novelId);
-      const idx = position === undefined ? list.length + 1 : Math.min(Math.max(1, position), list.length + 1);
+      const idx =
+        position === undefined ? list.length + 1 : Math.min(Math.max(1, position), list.length + 1);
       for (const c of list) if (c.idx >= idx) this.chapters.update(c.id, { idx: c.idx + 1 });
       const ch = this.chapters.insert({
         id: this.newId(),
@@ -896,7 +977,10 @@ export class NovelStore {
 
   /** 重新统计章字数（各场正文非空白字符数之和）。 */
   refreshChapterWordCount(chapterId: Id): number {
-    const total = this.listScenes(chapterId).reduce((n, s) => n + s.text.replace(/\s/gu, '').length, 0);
+    const total = this.listScenes(chapterId).reduce(
+      (n, s) => n + s.text.replace(/\s/gu, '').length,
+      0,
+    );
     const ch = this.chapters.get(chapterId);
     if (ch && ch.wordCount !== total) this.chapters.update(chapterId, { wordCount: total });
     return total;
@@ -909,7 +993,8 @@ export class NovelStore {
     const novel = this.getNovel(ch.novelId);
     return this.transaction(() => {
       const list = this.listScenes(chapterId);
-      const idx = position === undefined ? list.length + 1 : Math.min(Math.max(1, position), list.length + 1);
+      const idx =
+        position === undefined ? list.length + 1 : Math.min(Math.max(1, position), list.length + 1);
       for (const s of list) if (s.idx >= idx) this.scenes.update(s.id, { idx: s.idx + 1 });
       const scene = this.scenes.insert({
         id: this.newId(),
@@ -970,7 +1055,12 @@ export class NovelStore {
       const dst = toChapterId === s.chapterId ? src : this.listScenes(toChapterId);
       const pos = Math.min(Math.max(1, toIdx), dst.length + 1);
       dst.splice(pos - 1, 0, s);
-      dst.forEach((x, i) => this.scenes.update(x.id, { idx: i + 1, ...(x.id === id ? { chapterId: toChapterId } : {}) }));
+      dst.forEach((x, i) =>
+        this.scenes.update(x.id, {
+          idx: i + 1,
+          ...(x.id === id ? { chapterId: toChapterId } : {}),
+        }),
+      );
       this.refreshChapterWordCount(s.chapterId);
       if (toChapterId !== s.chapterId) this.refreshChapterWordCount(toChapterId);
     });
@@ -993,8 +1083,16 @@ export class NovelStore {
     this.getScene(sceneId);
     const last = this.listVersions(sceneId, 1)[0];
     if (last && last.text === text) return last;
-    const v = this.versions.insert({ id: this.newId(), sceneId, text, origin, createdAt: this.now() });
-    const extra = newestFirst(this.versions.filter((x) => x.sceneId === sceneId)).slice(this.maxVersions);
+    const v = this.versions.insert({
+      id: this.newId(),
+      sceneId,
+      text,
+      origin,
+      createdAt: this.now(),
+    });
+    const extra = newestFirst(this.versions.filter((x) => x.sceneId === sceneId)).slice(
+      this.maxVersions,
+    );
     for (const e of extra) this.versions.delete(e.id);
     return v;
   }
@@ -1032,7 +1130,12 @@ export class NovelStore {
 
   listProposals(novelId: Id, status?: ProposalStatus, chapterId?: Id): Proposal[] {
     return stableSort(
-      this.proposals.filter((p) => p.novelId === novelId && (!status || p.status === status) && (!chapterId || p.chapterId === chapterId)),
+      this.proposals.filter(
+        (p) =>
+          p.novelId === novelId &&
+          (!status || p.status === status) &&
+          (!chapterId || p.chapterId === chapterId),
+      ),
       (a, b) => byStr(a.createdAt, b.createdAt),
     ) as Proposal[];
   }
@@ -1075,7 +1178,10 @@ export class NovelStore {
   }
 
   listProfiles(): LlmProfile[] {
-    return stableSort(this.profiles.filter(() => true), (a, b) => byStr(a.createdAt, b.createdAt));
+    return stableSort(
+      this.profiles.filter(() => true),
+      (a, b) => byStr(a.createdAt, b.createdAt),
+    );
   }
 
   updateProfile(id: Id, patch: Partial<NewProfile>): LlmProfile {
@@ -1104,8 +1210,17 @@ export class NovelStore {
   }
 
   /** 某时刻之后的花费，按币种汇总。 */
-  spendSince(sinceIso: string): { currency: string; cost: number; inputTokens: number; outputTokens: number; calls: number }[] {
-    const by = new Map<string, { currency: string; cost: number; inputTokens: number; outputTokens: number; calls: number }>();
+  spendSince(sinceIso: string): {
+    currency: string;
+    cost: number;
+    inputTokens: number;
+    outputTokens: number;
+    calls: number;
+  }[] {
+    const by = new Map<
+      string,
+      { currency: string; cost: number; inputTokens: number; outputTokens: number; calls: number }
+    >();
     for (const g of this.generations.raw()) {
       if (g.createdAt < sinceIso) continue;
       const c = g.currency ?? '';

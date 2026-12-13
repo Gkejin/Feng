@@ -1345,16 +1345,16 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `HostBridge` | 接口 | 22 | 宿主用到的预加载接口；单测里换成假的。 |
-| `PluginStatus` | 类型 | 47 |  |
-| `SlotEntry` | 类型 | 49 |  |
-| `ActiveEntry` | 类型 | 66 |  |
-| `RegionView` | 接口 | 68 |  |
-| `CommandView` | 接口 | 75 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
-| `RuntimeState` | 接口 | 87 |  |
-| `HostRuntime` | 接口 | 110 |  |
-| `RuntimeOptions` | 接口 | 135 |  |
-| `fetchJson(url)` | 函数 | 209 | 取基座的一个只读地址，按 JSON 读回来。 |
-| `createHostRuntime(options)` | 函数 | 218 |  |
+| `PluginStatus` | 类型 | 48 |  |
+| `SlotEntry` | 类型 | 50 |  |
+| `ActiveEntry` | 类型 | 67 |  |
+| `RegionView` | 接口 | 69 |  |
+| `CommandView` | 接口 | 76 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
+| `RuntimeState` | 接口 | 88 |  |
+| `HostRuntime` | 接口 | 111 |  |
+| `RuntimeOptions` | 接口 | 136 |  |
+| `fetchJson(url)` | 函数 | 212 | 取基座的一个只读地址，按 JSON 读回来。 |
+| `createHostRuntime(options)` | 函数 | 221 |  |
 
 ### `src/layout.ts`
 

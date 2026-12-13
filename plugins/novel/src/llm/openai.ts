@@ -14,7 +14,13 @@ import type { ChatMessage } from '../core/types.ts';
 import { makeEstimator } from '../core/tokens.ts';
 import { readSse } from './sse.ts';
 import { ThinkFilter } from './think.ts';
-import { LlmError, type ChatRequest, type ChatResult, type LlmClient, type Usage } from './types.ts';
+import {
+  LlmError,
+  type ChatRequest,
+  type ChatResult,
+  type LlmClient,
+  type Usage,
+} from './types.ts';
 
 export interface OpenAiClientOptions {
   baseUrl: string;
@@ -75,7 +81,10 @@ export class OpenAiClient implements LlmClient {
 
   async chat(req: ChatRequest): Promise<ChatResult> {
     const fallbacks: ChatResult['fallbacks'] = [];
-    let attempt: Attempt = { json: !!req.json && this.o.jsonMode, streamUsage: !!req.onDelta && this.o.streamUsage };
+    let attempt: Attempt = {
+      json: !!req.json && this.o.jsonMode,
+      streamUsage: !!req.onDelta && this.o.streamUsage,
+    };
     let retries = 0;
     for (;;) {
       try {
@@ -86,7 +95,10 @@ export class OpenAiClient implements LlmClient {
         if (err.kind === 'bad_request') {
           const d = err.detail.toLowerCase();
           // 服务商不认识可选参数：去掉再试一次。
-          if (attempt.streamUsage && (d.includes('stream_options') || d.includes('include_usage'))) {
+          if (
+            attempt.streamUsage &&
+            (d.includes('stream_options') || d.includes('include_usage'))
+          ) {
             attempt = { ...attempt, streamUsage: false };
             fallbacks.push('stream_usage');
             continue;
@@ -160,8 +172,12 @@ export class OpenAiClient implements LlmClient {
       }
       if (!res.ok) {
         const text = redact(await res.text().catch(() => ''), this.o.apiKey);
-        const err = new LlmError(kindOfStatus(res.status), { status: res.status, detail: errorDetail(text) });
-        (err as LlmError & { retryAfter?: string | null }).retryAfter = res.headers.get('retry-after');
+        const err = new LlmError(kindOfStatus(res.status), {
+          status: res.status,
+          detail: errorDetail(text),
+        });
+        (err as LlmError & { retryAfter?: string | null }).retryAfter =
+          res.headers.get('retry-after');
         throw err;
       }
       if (req.onDelta) return await this.readStream(res, req, ctl, arm);
@@ -181,7 +197,12 @@ export class OpenAiClient implements LlmClient {
     }
   }
 
-  private async readStream(res: Response, req: ChatRequest, ctl: AbortController, arm: (ms: number) => void): Promise<Omit<ChatResult, 'fallbacks'>> {
+  private async readStream(
+    res: Response,
+    req: ChatRequest,
+    ctl: AbortController,
+    arm: (ms: number) => void,
+  ): Promise<Omit<ChatResult, 'fallbacks'>> {
     if (!res.body) throw new LlmError('empty');
     const filter = new ThinkFilter();
     let raw = '';
@@ -199,7 +220,11 @@ export class OpenAiClient implements LlmClient {
         } catch {
           continue;
         }
-        if (chunk.error) throw new LlmError('server', { detail: errorDetail(JSON.stringify(chunk.error)), partial: shown });
+        if (chunk.error)
+          throw new LlmError('server', {
+            detail: errorDetail(JSON.stringify(chunk.error)),
+            partial: shown,
+          });
         if (chunk.model) model = chunk.model;
         if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0];
@@ -216,7 +241,11 @@ export class OpenAiClient implements LlmClient {
       }
     } catch (e) {
       const err = toLlmError(ctl.signal.reason ?? e, req.signal);
-      throw new LlmError(err.kind, { status: err.status, detail: err.detail, partial: stripThink(raw) || shown });
+      throw new LlmError(err.kind, {
+        status: err.status,
+        detail: err.detail,
+        partial: stripThink(raw) || shown,
+      });
     }
     const tail = filter.flush();
     if (tail) {
@@ -231,7 +260,12 @@ export class OpenAiClient implements LlmClient {
   private usageOf(u: OpenAiUsage | undefined, messages: ChatMessage[], text: string): Usage {
     if (u && typeof u.prompt_tokens === 'number') {
       const cached = u.prompt_tokens_details?.cached_tokens ?? u.prompt_cache_hit_tokens ?? 0;
-      return { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens ?? 0, cachedTokens: cached, estimated: false };
+      return {
+        inputTokens: u.prompt_tokens,
+        outputTokens: u.completion_tokens ?? 0,
+        cachedTokens: cached,
+        estimated: false,
+      };
     }
     const est = makeEstimator(this.o.tokenRatio);
     return {
@@ -256,7 +290,10 @@ interface OpenAiResponse {
 }
 interface OpenAiChunk {
   model?: string;
-  choices?: { delta?: { content?: string | null; reasoning_content?: string | null }; finish_reason?: string | null }[];
+  choices?: {
+    delta?: { content?: string | null; reasoning_content?: string | null };
+    finish_reason?: string | null;
+  }[];
   usage?: OpenAiUsage;
   error?: unknown;
 }

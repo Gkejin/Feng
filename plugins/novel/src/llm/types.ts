@@ -42,7 +42,17 @@ export interface LlmClient {
 /** 按模型配置和它对应的风模型服务造客户端；测试里换成假模型。 */
 export type LlmFactory = (profile: LlmProfile, service: ModelServiceInfo) => LlmClient;
 
-export type LlmErrorKind = 'auth' | 'rate_limit' | 'server' | 'network' | 'bad_request' | 'not_found' | 'aborted' | 'timeout' | 'empty' | 'config';
+export type LlmErrorKind =
+  | 'auth'
+  | 'rate_limit'
+  | 'server'
+  | 'network'
+  | 'bad_request'
+  | 'not_found'
+  | 'aborted'
+  | 'timeout'
+  | 'empty'
+  | 'config';
 
 const MESSAGES: Record<LlmErrorKind, string> = {
   auth: '密钥无效或没有权限，请到风的设置 → 模型服务里检查。',
@@ -64,7 +74,10 @@ export class LlmError extends Error {
   readonly detail: string;
   /** 流式中途出错时已经收到的正文。 */
   readonly partial: string;
-  constructor(kind: LlmErrorKind, opts: { status?: number; detail?: string; partial?: string } = {}) {
+  constructor(
+    kind: LlmErrorKind,
+    opts: { status?: number; detail?: string; partial?: string } = {},
+  ) {
     super(MESSAGES[kind] + (opts.detail ? `（${opts.detail.slice(0, 200)}）` : ''));
     this.name = 'LlmError';
     this.kind = kind;
@@ -73,6 +86,11 @@ export class LlmError extends Error {
     this.partial = opts.partial ?? '';
   }
   get retryable(): boolean {
-    return this.kind === 'rate_limit' || this.kind === 'server' || this.kind === 'network' || this.kind === 'timeout';
+    return (
+      this.kind === 'rate_limit' ||
+      this.kind === 'server' ||
+      this.kind === 'network' ||
+      this.kind === 'timeout'
+    );
   }
 }

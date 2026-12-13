@@ -15,17 +15,29 @@ import type { ChatMessage, LlmProfile, ModelServiceInfo, ModelServiceType } from
 export type { ModelServiceInfo, ModelServiceType } from '../core/types.ts';
 import { makeEstimator } from '../core/tokens.ts';
 import { OpenAiClient } from './openai.ts';
-import { LlmError, type ChatRequest, type ChatResult, type LlmClient, type LlmErrorKind, type Usage } from './types.ts';
+import {
+  LlmError,
+  type ChatRequest,
+  type ChatResult,
+  type LlmClient,
+  type LlmErrorKind,
+  type Usage,
+} from './types.ts';
 
 export type ModelCallPath = '/chat/completions' | '/messages';
 
-export type HostCallResult = { ok: true; status: number; body: unknown } | { ok: false; reason: string };
+export type HostCallResult =
+  { ok: true; status: number; body: unknown } | { ok: false; reason: string };
 
 export interface ModelGateway {
   /** 现在风里配了哪些模型服务。 */
   services(): Promise<ModelServiceInfo[]>;
   /** 请本体代发一次模型请求。 */
-  hostCall(serviceId: string, path: ModelCallPath, body: Record<string, unknown>): Promise<HostCallResult>;
+  hostCall(
+    serviceId: string,
+    path: ModelCallPath,
+    body: Record<string, unknown>,
+  ): Promise<HostCallResult>;
   /** 免密服务直连用；不给就一律走本体代发。 */
   fetch?: typeof fetch;
 }
@@ -73,7 +85,11 @@ export class HostCallClient implements LlmClient {
           fallbacks.push('json_mode');
           continue;
         }
-        if (attempt < this.o.maxRetries && (err.kind === 'rate_limit' || err.kind === 'server') && !req.signal?.aborted) {
+        if (
+          attempt < this.o.maxRetries &&
+          (err.kind === 'rate_limit' || err.kind === 'server') &&
+          !req.signal?.aborted
+        ) {
           await this.o.sleep(1500 * 2 ** attempt);
           continue;
         }
@@ -82,7 +98,10 @@ export class HostCallClient implements LlmClient {
     }
   }
 
-  private body(req: ChatRequest, json: boolean): { path: ModelCallPath; body: Record<string, unknown> } {
+  private body(
+    req: ChatRequest,
+    json: boolean,
+  ): { path: ModelCallPath; body: Record<string, unknown> } {
     const p = this.o.profile;
     const maxTokens = req.maxTokens ?? p.maxTokens;
     const temperature = req.temperature ?? p.temperature;
@@ -128,25 +147,43 @@ export class HostCallClient implements LlmClient {
     const parsed = parseReply(result.body, this.o.service.type);
     const text = stripThink(parsed.text);
     if (!text) {
-      if (parsed.finishReason === 'length') throw new LlmError('empty', { detail: '输出上限被思考内容用完了，可以在模型设置里调高输出上限' });
+      if (parsed.finishReason === 'length')
+        throw new LlmError('empty', {
+          detail: '输出上限被思考内容用完了，可以在模型设置里调高输出上限',
+        });
       throw new LlmError('empty');
     }
     req.onDelta?.(text);
-    return { text, usage: parsed.usage ?? this.estimate(req.messages, text), finishReason: parsed.finishReason, model: parsed.model || this.o.profile.model };
+    return {
+      text,
+      usage: parsed.usage ?? this.estimate(req.messages, text),
+      finishReason: parsed.finishReason,
+      model: parsed.model || this.o.profile.model,
+    };
   }
 
   private estimate(messages: ChatMessage[], text: string): Usage {
     const est = makeEstimator(this.o.profile.tokenRatio);
-    return { inputTokens: messages.reduce((n, m) => n + est(m.content) + 4, 0), outputTokens: est(text), cachedTokens: 0, estimated: true };
+    return {
+      inputTokens: messages.reduce((n, m) => n + est(m.content) + 4, 0),
+      outputTokens: est(text),
+      cachedTokens: 0,
+      estimated: true,
+    };
   }
 
   private errorOf(reason: string, elapsedMs: number): LlmError {
     const status = /返回了\s*(\d{3})/u.exec(reason)?.[1];
-    if (status) return new LlmError(kindOfStatus(Number(status)), { status: Number(status), detail: reason });
-    if (/密钥/u.test(reason)) return new LlmError('auth', { detail: `${reason}（到风的设置 → 模型服务里处理）` });
-    if (/只许请求|请求内容不对|找不到|没有这个服务|关了/u.test(reason)) return new LlmError('config', { detail: reason });
+    if (status)
+      return new LlmError(kindOfStatus(Number(status)), { status: Number(status), detail: reason });
+    if (/密钥/u.test(reason))
+      return new LlmError('auth', { detail: `${reason}（到风的设置 → 模型服务里处理）` });
+    if (/只许请求|请求内容不对|找不到|没有这个服务|关了/u.test(reason))
+      return new LlmError('config', { detail: reason });
     if (elapsedMs >= HOST_CALL_LIMIT_MS - 2000) {
-      return new LlmError('timeout', { detail: '风代发模型请求单次最多等 30 秒，这次没等到回话。可以在模型设置里调小“每段字数”' });
+      return new LlmError('timeout', {
+        detail: '风代发模型请求单次最多等 30 秒，这次没等到回话。可以在模型设置里调小“每段字数”',
+      });
     }
     if (/超时/u.test(reason)) return new LlmError('timeout', { detail: reason });
     return new LlmError('network', { detail: reason });
@@ -182,7 +219,10 @@ function kindOfStatus(status: number): LlmErrorKind {
 }
 
 /** OpenAI 格式的消息转成 Anthropic 的：system 单独放，相邻同角色合并，第一条必须是 user。 */
-export function toAnthropic(messages: ChatMessage[]): { system: string; messages: { role: 'user' | 'assistant'; content: string }[] } {
+export function toAnthropic(messages: ChatMessage[]): {
+  system: string;
+  messages: { role: 'user' | 'assistant'; content: string }[];
+} {
   const system = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)
@@ -207,13 +247,19 @@ function num(v: unknown): number | null {
 }
 
 /** 从回包里取正文、用量和结束原因。两家格式都认，思考块不当正文。 */
-export function parseReply(body: unknown, type: ModelServiceType): { text: string; usage: Usage | null; finishReason: string | null; model: string } {
+export function parseReply(
+  body: unknown,
+  type: ModelServiceType,
+): { text: string; usage: Usage | null; finishReason: string | null; model: string } {
   if (!isRecord(body)) return { text: '', usage: null, finishReason: null, model: '' };
   const model = typeof body['model'] === 'string' ? body['model'] : '';
   if (type === 'anthropic' || Array.isArray(body['content'])) {
     const blocks = Array.isArray(body['content']) ? body['content'] : [];
     const text = blocks
-      .filter((b): b is Record<string, unknown> => isRecord(b) && b['type'] === 'text' && typeof b['text'] === 'string')
+      .filter(
+        (b): b is Record<string, unknown> =>
+          isRecord(b) && b['type'] === 'text' && typeof b['text'] === 'string',
+      )
       .map((b) => b['text'] as string)
       .join('');
     const u = isRecord(body['usage']) ? body['usage'] : null;
@@ -222,13 +268,21 @@ export function parseReply(body: unknown, type: ModelServiceType): { text: strin
       input === null
         ? null
         : {
-            inputTokens: input + (num(u?.['cache_read_input_tokens']) ?? 0) + (num(u?.['cache_creation_input_tokens']) ?? 0),
+            inputTokens:
+              input +
+              (num(u?.['cache_read_input_tokens']) ?? 0) +
+              (num(u?.['cache_creation_input_tokens']) ?? 0),
             outputTokens: num(u?.['output_tokens']) ?? 0,
             cachedTokens: num(u?.['cache_read_input_tokens']) ?? 0,
             estimated: false,
           };
     const stop = typeof body['stop_reason'] === 'string' ? body['stop_reason'] : null;
-    return { text, usage, finishReason: stop === 'max_tokens' ? 'length' : stop === 'end_turn' ? 'stop' : stop, model };
+    return {
+      text,
+      usage,
+      finishReason: stop === 'max_tokens' ? 'length' : stop === 'end_turn' ? 'stop' : stop,
+      model,
+    };
   }
   const choices = Array.isArray(body['choices']) ? body['choices'] : [];
   const first = isRecord(choices[0]) ? choices[0] : null;
@@ -238,7 +292,13 @@ export function parseReply(body: unknown, type: ModelServiceType): { text: strin
   if (typeof content === 'string') text = content;
   else if (Array.isArray(content)) {
     text = content
-      .filter((c): c is Record<string, unknown> => isRecord(c) && typeof c['text'] === 'string' && c['type'] !== 'thinking' && c['type'] !== 'reasoning')
+      .filter(
+        (c): c is Record<string, unknown> =>
+          isRecord(c) &&
+          typeof c['text'] === 'string' &&
+          c['type'] !== 'thinking' &&
+          c['type'] !== 'reasoning',
+      )
       .map((c) => c['text'] as string)
       .join('');
   }
@@ -254,7 +314,8 @@ export function parseReply(body: unknown, type: ModelServiceType): { text: strin
           cachedTokens: num(details?.['cached_tokens']) ?? num(u?.['prompt_cache_hit_tokens']) ?? 0,
           estimated: false,
         };
-  const finishReason = first && typeof first['finish_reason'] === 'string' ? first['finish_reason'] : null;
+  const finishReason =
+    first && typeof first['finish_reason'] === 'string' ? first['finish_reason'] : null;
   return { text, usage, finishReason, model };
 }
 
@@ -265,7 +326,12 @@ export function parseReply(body: unknown, type: ModelServiceType): { text: strin
  */
 export function defaultLlmFactory(gateway: ModelGateway) {
   return (profile: LlmProfile, service: ModelServiceInfo): LlmClient => {
-    if (service.keyless && service.type === 'openai-compatible' && gateway.fetch && service.baseUrl) {
+    if (
+      service.keyless &&
+      service.type === 'openai-compatible' &&
+      gateway.fetch &&
+      service.baseUrl
+    ) {
       return new OpenAiClient({
         baseUrl: service.baseUrl,
         apiKey: '',

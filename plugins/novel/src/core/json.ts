@@ -97,8 +97,14 @@ export function asRecord(v: unknown): Record<string, unknown> {
 }
 
 export function asStringList(v: unknown): string[] {
-  if (typeof v === 'string') return v.split(/[\n、；;]+/u).map((s) => s.trim()).filter(Boolean);
-  return asArray(v).map((x) => asString(x)).filter(Boolean);
+  if (typeof v === 'string')
+    return v
+      .split(/[\n、；;]+/u)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  return asArray(v)
+    .map((x) => asString(x))
+    .filter(Boolean);
 }
 
 export function asBool(v: unknown): boolean {

@@ -107,7 +107,17 @@ interface Item {
 }
 
 const SYSTEM_SECTIONS: SectionId[] = ['rules', 'style', 'world'];
-const USER_SECTIONS: SectionId[] = ['synopsis', 'history', 'cast', 'entities', 'threads', 'avoid', 'previous', 'scene', 'task'];
+const USER_SECTIONS: SectionId[] = [
+  'synopsis',
+  'history',
+  'cast',
+  'entities',
+  'threads',
+  'avoid',
+  'previous',
+  'scene',
+  'task',
+];
 
 const HEADINGS: Record<SectionId, string> = {
   rules: '',
@@ -146,11 +156,24 @@ function entityMentioned(e: Entity, text: string): boolean {
   return names.some((n) => text.includes(n));
 }
 
-function factLines(facts: Fact[], chapterIdx: number, order: ReadonlyMap<Id, number>, max: number): string[] {
-  return facts.slice(0, max).map((f) => `- ${isSecretAt(f, chapterIdx, order) ? '【读者未知】' : ''}${f.attribute}：${f.value}`);
+function factLines(
+  facts: Fact[],
+  chapterIdx: number,
+  order: ReadonlyMap<Id, number>,
+  max: number,
+): string[] {
+  return facts
+    .slice(0, max)
+    .map(
+      (f) =>
+        `- ${isSecretAt(f, chapterIdx, order) ? '【读者未知】' : ''}${f.attribute}：${f.value}`,
+    );
 }
 
-export function assembleSceneContext(input: SceneContextInput, opts: AssembleOptions = {}): AssembledContext {
+export function assembleSceneContext(
+  input: SceneContextInput,
+  opts: AssembleOptions = {},
+): AssembledContext {
   const budget = opts.budget ?? input.novel.settings.contextBudget ?? 12000;
   const estimate = opts.estimate ?? makeEstimator(1);
   const recentChapters = opts.recentChapters ?? 3;
@@ -169,20 +192,35 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   const chapterById = new Map(input.chapters.map((c) => [c.id, c]));
   const items: Item[] = [];
   let seq = 0;
-  const add = (it: Omit<Item, 'variant' | 'pinned' | 'dropped' | 'order' | 'keepMin'> & { order?: number; keepMin?: boolean }) => {
+  const add = (
+    it: Omit<Item, 'variant' | 'pinned' | 'dropped' | 'order' | 'keepMin'> & {
+      order?: number;
+      keepMin?: boolean;
+    },
+  ) => {
     items.push({ ...it, order: it.order ?? seq, variant: 0, pinned: false, dropped: false });
     seq += 1;
   };
 
   // 1. 写作规则
-  add({ key: 'rules', section: 'rules', label: '写作规则', variants: [writerSystemRules(novel)], required: true, priority: 0, rank: 0 });
+  add({
+    key: 'rules',
+    section: 'rules',
+    label: '写作规则',
+    variants: [writerSystemRules(novel)],
+    required: true,
+    priority: 0,
+    rank: 0,
+  });
 
   // 2. 文风
   add({
     key: 'style:guide',
     section: 'style',
     label: '文风说明',
-    variants: [novel.styleGuide.trim() || '（作者尚未填写文风说明。用简洁、具体、克制的现代汉语写作。）'],
+    variants: [
+      novel.styleGuide.trim() || '（作者尚未填写文风说明。用简洁、具体、克制的现代汉语写作。）',
+    ],
     required: true,
     priority: 0,
     rank: 0,
@@ -230,24 +268,39 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   }
 
   // 4. 全书梗概
-  const arc = chapter.arcId ? input.arcs.find((a) => a.id === chapter.arcId) ?? null : null;
+  const arc = chapter.arcId ? (input.arcs.find((a) => a.id === chapter.arcId) ?? null) : null;
   const synopsis = [
     `书名：${novel.title || '未命名'}`,
     novel.logline.trim() ? `一句话故事：${novel.logline.trim()}` : '',
-    [novel.genre && `类型：${novel.genre}`, novel.tone && `基调：${novel.tone}`].filter(Boolean).join('　'),
+    [novel.genre && `类型：${novel.genre}`, novel.tone && `基调：${novel.tone}`]
+      .filter(Boolean)
+      .join('　'),
     arc ? `当前：第 ${arc.idx} 卷《${arc.title}》${arc.goal ? `，本卷冲突：${arc.goal}` : ''}` : '',
   ]
     .filter(Boolean)
     .join('\n');
-  add({ key: 'synopsis', section: 'synopsis', label: '全书梗概', variants: [synopsis], required: true, priority: 0, rank: 0 });
+  add({
+    key: 'synopsis',
+    section: 'synopsis',
+    label: '全书梗概',
+    variants: [synopsis],
+    required: true,
+    priority: 0,
+    rank: 0,
+  });
 
   // 5. 前情提要
   const before = input.chapters.filter((c) => c.idx < N).sort((a, b) => a.idx - b.idx);
   const recent = before.slice(-recentChapters);
   const recentIds = new Set(recent.map((c) => c.id));
   const currentArcIdx = arc?.idx ?? null;
-  const arcsBefore = currentArcIdx === null ? [] : input.arcs.filter((a) => a.idx < currentArcIdx).sort((a, b) => a.idx - b.idx);
-  const summarizedArcIds = new Set(arcsBefore.filter((a) => (a.summary || a.goal).trim()).map((a) => a.id));
+  const arcsBefore =
+    currentArcIdx === null
+      ? []
+      : input.arcs.filter((a) => a.idx < currentArcIdx).sort((a, b) => a.idx - b.idx);
+  const summarizedArcIds = new Set(
+    arcsBefore.filter((a) => (a.summary || a.goal).trim()).map((a) => a.id),
+  );
   arcsBefore.forEach((a) => {
     const body = (a.summary || a.goal).trim();
     if (!body) return;
@@ -270,7 +323,10 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
         key: `history:chapter:${c.id}`,
         section: 'history',
         label: `第 ${c.idx} 章摘要`,
-        variants: [`第 ${c.idx} 章《${c.title}》：${body}`, `第 ${c.idx} 章《${c.title}》：${firstSentence(body, 120)}`],
+        variants: [
+          `第 ${c.idx} 章《${c.title}》：${body}`,
+          `第 ${c.idx} 章《${c.title}》：${firstSentence(body, 120)}`,
+        ],
         required: false,
         priority: PRIORITY.history,
         rank: N - c.idx,
@@ -289,9 +345,13 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
       });
     }
   }
-  const earlierScenes = input.scenesInChapter.filter((s) => s.idx < scene.idx).sort((a, b) => a.idx - b.idx);
+  const earlierScenes = input.scenesInChapter
+    .filter((s) => s.idx < scene.idx)
+    .sort((a, b) => a.idx - b.idx);
   for (const s of earlierScenes) {
-    const gist = [s.goal && `目标：${s.goal}`, s.outcome && `结果：${s.outcome}`].filter(Boolean).join('；') || firstSentence(s.text, 80);
+    const gist =
+      [s.goal && `目标：${s.goal}`, s.outcome && `结果：${s.outcome}`].filter(Boolean).join('；') ||
+      firstSentence(s.text, 80);
     if (!gist) continue;
     add({
       key: `history:scene:${s.id}`,
@@ -333,7 +393,17 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
 
   // 7. 相关条目
   const castSet = new Set(castIds);
-  const probe = [scene.title, scene.goal, scene.conflict, scene.outcome, scene.timeNote, ...scene.mustInclude, chapter.goal, chapter.beats, input.previousText.slice(-tailChars)].join('\n');
+  const probe = [
+    scene.title,
+    scene.goal,
+    scene.conflict,
+    scene.outcome,
+    scene.timeNote,
+    ...scene.mustInclude,
+    chapter.goal,
+    chapter.beats,
+    input.previousText.slice(-tailChars),
+  ].join('\n');
   const related: Entity[] = [];
   if (scene.locationId && !castSet.has(scene.locationId)) {
     const loc = entityById.get(scene.locationId);
@@ -360,7 +430,7 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   });
 
   // 8. 伏笔
-  const idxOf = (id: Id | null) => (id ? chapterById.get(id)?.idx ?? null : null);
+  const idxOf = (id: Id | null) => (id ? (chapterById.get(id)?.idx ?? null) : null);
   input.threads.forEach((t, i) => {
     if (t.status === 'resolved' || t.status === 'dropped') return;
     const linked = scene.threadIds.includes(t.id);
@@ -391,7 +461,9 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
       key: `thread:${t.id}`,
       section: 'threads',
       label: t.title,
-      variants: [`- ${t.title}（${THREAD_KIND_LABEL[t.kind]}）：${t.description.trim()}【${note}】`],
+      variants: [
+        `- ${t.title}（${THREAD_KIND_LABEL[t.kind]}）：${t.description.trim()}【${note}】`,
+      ],
       required: false,
       priority,
       rank,
@@ -400,13 +472,19 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   });
 
   // 9. 本场避免
-  const avoid = input.avoidPhrases.map((p) => p.trim()).filter(Boolean).slice(0, maxAvoid);
+  const avoid = input.avoidPhrases
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .slice(0, maxAvoid);
   if (avoid.length) {
     add({
       key: 'avoid',
       section: 'avoid',
       label: `避免 ${avoid.length} 条`,
-      variants: ['下面这些说法最近几章已经用过多次，本场换别的写法：\n' + avoid.map((p) => `- ${p}`).join('\n')],
+      variants: [
+        '下面这些说法最近几章已经用过多次，本场换别的写法：\n' +
+          avoid.map((p) => `- ${p}`).join('\n'),
+      ],
       required: false,
       priority: PRIORITY.avoid,
       rank: 0,
@@ -435,14 +513,18 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   }
 
   // 11. 场景卡
-  const nameOf = (id: Id | null) => (id ? entityById.get(id)?.name ?? '' : '');
+  const nameOf = (id: Id | null) => (id ? (entityById.get(id)?.name ?? '') : '');
   const castNames = castIds.map(nameOf).filter(Boolean);
   const targetWords = input.targetWords ?? (scene.targetWords || novel.settings.sceneTargetWords);
   const card = [
     `第 ${chapter.idx} 章《${chapter.title}》${chapter.goal ? `　本章目的：${chapter.goal}` : ''}`,
     chapter.beats.trim() ? `本章节拍：\n${chapter.beats.trim()}` : '',
     `本场：第 ${scene.idx} 场《${scene.title || '未命名'}》`,
-    [nameOf(scene.povId) && `视角人物：${nameOf(scene.povId)}`, nameOf(scene.locationId) && `地点：${nameOf(scene.locationId)}`, scene.timeNote && `时间：${scene.timeNote}`]
+    [
+      nameOf(scene.povId) && `视角人物：${nameOf(scene.povId)}`,
+      nameOf(scene.locationId) && `地点：${nameOf(scene.locationId)}`,
+      scene.timeNote && `时间：${scene.timeNote}`,
+    ]
       .filter(Boolean)
       .join('　'),
     scene.goal && `目标：${scene.goal}`,
@@ -454,14 +536,29 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   ]
     .filter(Boolean)
     .join('\n');
-  add({ key: 'scene', section: 'scene', label: '场景卡', variants: [card], required: true, priority: 0, rank: 0 });
+  add({
+    key: 'scene',
+    section: 'scene',
+    label: '场景卡',
+    variants: [card],
+    required: true,
+    priority: 0,
+    rank: 0,
+  });
 
   // 12. 任务
   add({
     key: 'task',
     section: 'task',
     label: '任务',
-    variants: [taskInstruction({ mode: input.mode, targetWords, outcome: scene.outcome, ...(input.partial ? { partial: true } : {}) })],
+    variants: [
+      taskInstruction({
+        mode: input.mode,
+        targetWords,
+        outcome: scene.outcome,
+        ...(input.partial ? { partial: true } : {}),
+      }),
+    ],
     required: true,
     priority: 0,
     rank: 0,
@@ -484,7 +581,11 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
   let total = measure();
   while (total > budget) {
     const candidates = items.filter(
-      (i) => !i.required && !i.pinned && !i.dropped && !(i.keepMin && i.variant === i.variants.length - 1),
+      (i) =>
+        !i.required &&
+        !i.pinned &&
+        !i.dropped &&
+        !(i.keepMin && i.variant === i.variants.length - 1),
     );
     if (!candidates.length) {
       const big = items
@@ -494,7 +595,9 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
         .slice(0, 3)
         .map((x) => `${x.label}（约 ${x.t}）`)
         .join('、');
-      warnings.push(`必带资料已超出预算 ${budget}，最大的几块是：${big}。可以精简它们，或调大上下文预算。`);
+      warnings.push(
+        `必带资料已超出预算 ${budget}，最大的几块是：${big}。可以精简它们，或调大上下文预算。`,
+      );
       break;
     }
     candidates.sort((a, b) => a.priority - b.priority || b.rank - a.rank);
@@ -525,27 +628,48 @@ export function assembleSceneContext(input: SceneContextInput, opts: AssembleOpt
 }
 
 function renderSection(items: Item[], section: SectionId, mode: 'fresh' | 'continue'): string {
-  const live = items.filter((i) => i.section === section && !i.dropped).sort((a, b) => a.order - b.order);
+  const live = items
+    .filter((i) => i.section === section && !i.dropped)
+    .sort((a, b) => a.order - b.order);
   if (!live.length) return '';
-  const heading = section === 'previous' && mode === 'continue' ? '【上一段原文】（本场已写部分的末尾，从最后一句接着写）' : HEADINGS[section];
+  const heading =
+    section === 'previous' && mode === 'continue'
+      ? '【上一段原文】（本场已写部分的末尾，从最后一句接着写）'
+      : HEADINGS[section];
   let body: string;
   if (section === 'style') {
     const guide = live.filter((i) => i.key === 'style:guide').map((i) => i.variants[i.variant]!);
-    const samples = live.filter((i) => i.key.startsWith('style:sample:')).map((i) => i.variants[i.variant]!);
-    body = [...guide, samples.length ? `${SAMPLE_PREFACE}\n\n${samples.join('\n\n')}` : ''].filter(Boolean).join('\n\n');
+    const samples = live
+      .filter((i) => i.key.startsWith('style:sample:'))
+      .map((i) => i.variants[i.variant]!);
+    body = [...guide, samples.length ? `${SAMPLE_PREFACE}\n\n${samples.join('\n\n')}` : '']
+      .filter(Boolean)
+      .join('\n\n');
   } else if (section === 'history') {
-    const chap = live.filter((i) => !i.key.startsWith('history:scene:')).map((i) => i.variants[i.variant]!);
-    const scenes = live.filter((i) => i.key.startsWith('history:scene:')).map((i) => i.variants[i.variant]!);
-    body = [chap.join('\n'), scenes.length ? `本章已写：\n${scenes.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    const chap = live
+      .filter((i) => !i.key.startsWith('history:scene:'))
+      .map((i) => i.variants[i.variant]!);
+    const scenes = live
+      .filter((i) => i.key.startsWith('history:scene:'))
+      .map((i) => i.variants[i.variant]!);
+    body = [chap.join('\n'), scenes.length ? `本章已写：\n${scenes.join('\n')}` : '']
+      .filter(Boolean)
+      .join('\n\n');
   } else {
-    body = live.map((i) => i.variants[i.variant]!).join(section === 'cast' || section === 'entities' ? '\n\n' : '\n');
+    body = live
+      .map((i) => i.variants[i.variant]!)
+      .join(section === 'cast' || section === 'entities' ? '\n\n' : '\n');
   }
   return heading ? `${heading}\n${body}` : body;
 }
 
 function render(items: Item[], mode: 'fresh' | 'continue'): ChatMessage[] {
-  const system = SYSTEM_SECTIONS.map((s) => renderSection(items, s, mode)).filter(Boolean).join('\n\n');
-  const user = USER_SECTIONS.map((s) => renderSection(items, s, mode)).filter(Boolean).join('\n\n');
+  const system = SYSTEM_SECTIONS.map((s) => renderSection(items, s, mode))
+    .filter(Boolean)
+    .join('\n\n');
+  const user = USER_SECTIONS.map((s) => renderSection(items, s, mode))
+    .filter(Boolean)
+    .join('\n\n');
   return [
     { role: 'system', content: system },
     { role: 'user', content: user },

@@ -33,9 +33,24 @@ describe('NovelStore', () => {
     const st = memStore();
     const b = seedNovel(st);
     const ch3 = st.createChapter(b.novel.id, { title: '三' });
-    const alive = st.createFact(b.novel.id, { entityId: b.xiaoyu.id, attribute: '状态', value: '活着', untilChapterId: b.ch2.id });
-    const dead = st.createFact(b.novel.id, { entityId: b.xiaoyu.id, attribute: '状态', value: '死亡', afterChapterId: b.ch2.id });
-    const firstOnly = st.createFact(b.novel.id, { entityId: b.linzhou.id, attribute: '心情', value: '平静', untilChapterId: b.ch1.id });
+    const alive = st.createFact(b.novel.id, {
+      entityId: b.xiaoyu.id,
+      attribute: '状态',
+      value: '活着',
+      untilChapterId: b.ch2.id,
+    });
+    const dead = st.createFact(b.novel.id, {
+      entityId: b.xiaoyu.id,
+      attribute: '状态',
+      value: '死亡',
+      afterChapterId: b.ch2.id,
+    });
+    const firstOnly = st.createFact(b.novel.id, {
+      entityId: b.linzhou.id,
+      attribute: '心情',
+      value: '平静',
+      untilChapterId: b.ch1.id,
+    });
     const th = st.createThread(b.novel.id, { title: 't', payoffChapterId: b.ch2.id });
     st.deleteChapter(b.ch2.id);
     expect(st.getFact(alive.id).untilChapterId).toBe(b.ch1.id);
@@ -45,7 +60,9 @@ describe('NovelStore', () => {
     // 原第 3 章现在是第 2 章，小雨在这里应当是死亡状态
     const order = chapterOrderOf(st.listChapters(b.novel.id));
     expect(st.getChapter(ch3.id).idx).toBe(2);
-    expect(factsAt(st.listFacts(b.novel.id), 2, order, b.xiaoyu.id).map((f) => f.value)).toEqual(['死亡']);
+    expect(factsAt(st.listFacts(b.novel.id), 2, order, b.xiaoyu.id).map((f) => f.value)).toEqual([
+      '死亡',
+    ]);
     // 删除第 1 章：只在第 1 章前成立的事实被删除
     st.deleteChapter(b.ch1.id);
     expect(() => st.getFact(firstOnly.id)).toThrow();
@@ -112,11 +129,25 @@ describe('NovelStore', () => {
 
   it('用量按币种汇总', () => {
     const st = memStore();
-    const base = { novelId: null, sceneId: null, role: 'writer' as const, profileId: null, model: 'm', cachedTokens: 0, estimated: false, durationMs: 1, status: 'ok' as const, error: null, contextReport: null };
+    const base = {
+      novelId: null,
+      sceneId: null,
+      role: 'writer' as const,
+      profileId: null,
+      model: 'm',
+      cachedTokens: 0,
+      estimated: false,
+      durationMs: 1,
+      status: 'ok' as const,
+      error: null,
+      contextReport: null,
+    };
     st.addGeneration({ ...base, inputTokens: 10, outputTokens: 5, cost: 0.5, currency: 'CNY' });
     st.addGeneration({ ...base, inputTokens: 10, outputTokens: 5, cost: 0.25, currency: 'CNY' });
     const s = st.spendSince('2000-01-01T00:00:00Z');
-    expect(s).toEqual([{ currency: 'CNY', cost: 0.75, inputTokens: 20, outputTokens: 10, calls: 2 }]);
+    expect(s).toEqual([
+      { currency: 'CNY', cost: 0.75, inputTokens: 20, outputTokens: 10, calls: 2 },
+    ]);
   });
 });
 
@@ -162,7 +193,12 @@ describe('NovelStore · 存成文件', () => {
     st.deleteNovel(b.novel.id);
     await st.flush();
     const names = [...files.files.keys()];
-    for (const gone of [`novels/${b.novel.id}.json`, `chapters/${b.ch1.id}.json`, `chapters/${b.ch2.id}.json`]) expect(names).not.toContain(gone);
+    for (const gone of [
+      `novels/${b.novel.id}.json`,
+      `chapters/${b.ch1.id}.json`,
+      `chapters/${b.ch2.id}.json`,
+    ])
+      expect(names).not.toContain(gone);
     expect(names).toContain(`novels/${keep.id}.json`);
   });
 
@@ -176,7 +212,11 @@ describe('NovelStore · 存成文件', () => {
     expect(again.getNovel(b.novel.id).title).toBe('雾港');
     expect(again.listScenes(b.ch2.id)).toHaveLength(1);
     expect(again.loadProblems).toHaveLength(1);
-    expect([...files.files.keys()].some((k) => k.startsWith('broken/') && files.files.get(k) === '{坏了')).toBe(true);
+    expect(
+      [...files.files.keys()].some(
+        (k) => k.startsWith('broken/') && files.files.get(k) === '{坏了',
+      ),
+    ).toBe(true);
     // 坏文件原样留着，不会被当成空章覆盖掉
     expect(files.files.get(`chapters/${b.ch1.id}.json`)).toBe('{坏了');
   });

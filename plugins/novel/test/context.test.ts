@@ -6,9 +6,25 @@ function inputFor(over: Partial<SceneContextInput> = {}): SceneContextInput {
   const st = memStore();
   const b = seedNovel(st);
   st.createFact(b.novel.id, { entityId: b.linzhou.id, attribute: '伤势', value: '左手被缆绳勒伤' });
-  st.createFact(b.novel.id, { entityId: b.laozhou.id, attribute: '秘密', value: '把小雨卖给了船帮', secret: true });
-  st.createFact(b.novel.id, { entityId: b.laozhou.id, attribute: '状态', value: '在货栈', afterChapterId: b.ch2.id });
-  const th = st.createThread(b.novel.id, { title: '半张船票', description: '桌上的半张船票', status: 'open', plantChapterId: b.ch1.id, payoffChapterId: b.ch2.id });
+  st.createFact(b.novel.id, {
+    entityId: b.laozhou.id,
+    attribute: '秘密',
+    value: '把小雨卖给了船帮',
+    secret: true,
+  });
+  st.createFact(b.novel.id, {
+    entityId: b.laozhou.id,
+    attribute: '状态',
+    value: '在货栈',
+    afterChapterId: b.ch2.id,
+  });
+  const th = st.createThread(b.novel.id, {
+    title: '半张船票',
+    description: '桌上的半张船票',
+    status: 'open',
+    plantChapterId: b.ch1.id,
+    payoffChapterId: b.ch2.id,
+  });
   const scene = st.updateScene(b.s2.id, { threadIds: [th.id] });
   const chapter = st.getChapter(b.ch2.id);
   return {
@@ -36,8 +52,12 @@ describe('assembleSceneContext', () => {
     const [sys, user] = messages;
     expect(sys!.content).toContain('写作规则'.slice(0, 0));
     expect(sys!.content).toContain('雾港没有电话');
-    expect(user!.content.indexOf('【场景卡】')).toBeGreaterThan(user!.content.indexOf('【上一段原文】'));
-    expect(user!.content.trim().endsWith(messages[1]!.content.split('【任务】\n')[1]!.trim())).toBe(true);
+    expect(user!.content.indexOf('【场景卡】')).toBeGreaterThan(
+      user!.content.indexOf('【上一段原文】'),
+    );
+    expect(user!.content.trim().endsWith(messages[1]!.content.split('【任务】\n')[1]!.trim())).toBe(
+      true,
+    );
     expect(user!.content).toContain('左手被缆绳勒伤');
     expect(user!.content).toContain('【读者未知】秘密：把小雨卖给了船帮');
     // ch2 之后才成立的状态，写 ch2 时不可见
@@ -87,7 +107,9 @@ describe('assembleSceneContext', () => {
   });
 
   it('续写模式使用剩余字数', () => {
-    const r = assembleSceneContext(inputFor({ mode: 'continue', previousText: '林舟推门进去。', targetWords: 400 }));
+    const r = assembleSceneContext(
+      inputFor({ mode: 'continue', previousText: '林舟推门进去。', targetWords: 400 }),
+    );
     expect(r.messages[1]!.content).toContain('400');
     expect(r.report.items.find((i) => i.key === 'previous')!.label).toBe('本场已写部分末尾');
   });

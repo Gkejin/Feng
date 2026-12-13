@@ -58,7 +58,10 @@ export function splitText(text: string, limit = PART_BYTES): string[] {
 
 /** 收段的缓冲：按 requestId 攒齐，攒齐后交出整段文本。超时没收齐的丢掉。 */
 export class PartBuffer {
-  private readonly pending = new Map<string, { parts: (string | undefined)[]; got: number; at: number }>();
+  private readonly pending = new Map<
+    string,
+    { parts: (string | undefined)[]; got: number; at: number }
+  >();
   private readonly ttlMs: number;
   private readonly now: () => number;
 
@@ -74,7 +77,11 @@ export class PartBuffer {
     if (!Number.isInteger(index) || index < 0 || index >= total) throw new Error('分段序号不对');
     let entry = this.pending.get(requestId);
     if (!entry) {
-      entry = { parts: new Array<string | undefined>(total).fill(undefined), got: 0, at: this.now() };
+      entry = {
+        parts: new Array<string | undefined>(total).fill(undefined),
+        got: 0,
+        at: this.now(),
+      };
       this.pending.set(requestId, entry);
     }
     if (entry.parts.length !== total) throw new Error('分段数前后不一致');

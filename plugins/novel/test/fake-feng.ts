@@ -97,7 +97,10 @@ export function devServiceFromEnv(env: NodeJS.ProcessEnv = process.env): DevServ
     name: '调试用服务',
     type,
     baseUrl: type === 'anthropic' ? baseUrl.replace(/\/v1$/u, '') : baseUrl,
-    models: (env['NOVEL_DEV_MODELS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    models: (env['NOVEL_DEV_MODELS'] ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
     apiKey: env['NOVEL_DEV_API_KEY'] ?? '',
   };
 }
@@ -108,9 +111,23 @@ export function devModelServices(svc: DevService | null) {
     async list() {
       if (!svc) return { services: [], problems: [], keys: {} };
       return {
-        services: [{ id: svc.id, name: svc.name, type: svc.type, baseUrl: svc.baseUrl, models: svc.models, secretRef: svc.apiKey ? 1 : 0, enabled: true }],
+        services: [
+          {
+            id: svc.id,
+            name: svc.name,
+            type: svc.type,
+            baseUrl: svc.baseUrl,
+            models: svc.models,
+            secretRef: svc.apiKey ? 1 : 0,
+            enabled: true,
+          },
+        ],
         problems: [],
-        keys: { [svc.id]: svc.apiKey ? { state: 'set', maskedTail: '' } : { state: 'optional', maskedTail: '' } },
+        keys: {
+          [svc.id]: svc.apiKey
+            ? { state: 'set', maskedTail: '' }
+            : { state: 'optional', maskedTail: '' },
+        },
       };
     },
   };
@@ -122,7 +139,10 @@ export function devAskHost(svc: DevService | null, timeoutMs = 30_000) {
     if (op !== 'modelServicesCall') throw new Error(`调试环境不支持 ${op}`);
     if (!svc || args['serviceId'] !== svc.id) return { ok: false, reason: '设置里没有这项服务' };
     const path = String(args['path']);
-    const url = svc.type === 'anthropic' && path === '/messages' ? `${svc.baseUrl}/v1/messages` : `${svc.baseUrl}${path}`;
+    const url =
+      svc.type === 'anthropic' && path === '/messages'
+        ? `${svc.baseUrl}/v1/messages`
+        : `${svc.baseUrl}${path}`;
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (svc.type === 'anthropic') {
       headers['x-api-key'] = svc.apiKey;
@@ -131,7 +151,13 @@ export function devAskHost(svc: DevService | null, timeoutMs = 30_000) {
       headers['authorization'] = `Bearer ${svc.apiKey}`;
     }
     try {
-      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(args['body']), redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(args['body']),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
       const text = await res.text();
       if (!res.ok) return { ok: false, reason: `服务商返回了 ${res.status}，没取到回话` };
       let body: unknown = text;

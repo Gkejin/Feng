@@ -30,8 +30,16 @@ export function isSecretAt(fact: Fact, chapterIdx: number, order: ChapterOrder):
   return r === undefined || r >= chapterIdx;
 }
 
-export function factsAt(facts: readonly Fact[], chapterIdx: number, order: ChapterOrder, entityId?: Id): Fact[] {
-  return facts.filter((f) => (entityId === undefined || f.entityId === entityId) && factVisibleAt(f, chapterIdx, order));
+export function factsAt(
+  facts: readonly Fact[],
+  chapterIdx: number,
+  order: ChapterOrder,
+  entityId?: Id,
+): Fact[] {
+  return facts.filter(
+    (f) =>
+      (entityId === undefined || f.entityId === entityId) && factVisibleAt(f, chapterIdx, order),
+  );
 }
 
 const STATUS_ATTRS = ['状态', '生死', '存活', '下落', '位置', '所在'];
@@ -44,7 +52,8 @@ export type PresenceState = 'present' | 'dead' | 'absent';
 export function presenceOf(facts: readonly Fact[]): { state: PresenceState; fact: Fact | null } {
   for (const f of facts) {
     if (!STATUS_ATTRS.some((a) => f.attribute.includes(a))) continue;
-    if (DEAD.test(f.value) && !/假死|未死|没死|诈死/u.test(f.value)) return { state: 'dead', fact: f };
+    if (DEAD.test(f.value) && !/假死|未死|没死|诈死/u.test(f.value))
+      return { state: 'dead', fact: f };
   }
   for (const f of facts) {
     if (!STATUS_ATTRS.some((a) => f.attribute.includes(a))) continue;

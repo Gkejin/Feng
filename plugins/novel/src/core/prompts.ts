@@ -38,9 +38,15 @@ export function writerSystemRules(novel: Pick<Novel, 'pov' | 'tense'>): string {
   ].join('\n');
 }
 
-export const SAMPLE_PREFACE = '以下片段只用来体会节奏、句式和质感，不得复用其中的情节、人物、意象和句子：';
+export const SAMPLE_PREFACE =
+  '以下片段只用来体会节奏、句式和质感，不得复用其中的情节、人物、意象和句子：';
 
-export function taskInstruction(opts: { mode: 'fresh' | 'continue'; targetWords: number; outcome: string; partial?: boolean }): string {
+export function taskInstruction(opts: {
+  mode: 'fresh' | 'continue';
+  targetWords: number;
+  outcome: string;
+  partial?: boolean;
+}): string {
   const words = Math.max(200, Math.round(opts.targetWords));
   const stop = opts.outcome.trim()
     ? `在“${opts.outcome.trim()}”达成处收住。`
@@ -53,7 +59,9 @@ export function taskInstruction(opts: { mode: 'fresh' | 'continue'; targetWords:
       ? `从【上一段原文】的最后一句接着往下写这一场。${partial}不要重复已经写过的内容。`
       : `从【上一段原文】的最后一句接着往下写这一场，再写约 ${words} 字（可上下浮动两成）。${stop}不要重复已经写过的内容。`;
   }
-  return opts.partial ? `写这一场正文的开头。${partial}` : `写这一场的正文，约 ${words} 字（可上下浮动两成）。${stop}`;
+  return opts.partial
+    ? `写这一场正文的开头。${partial}`
+    : `写这一场的正文，约 ${words} 字（可上下浮动两成）。${stop}`;
 }
 
 /** 根据目标字数给出输出上限：中文大约每字 1～1.5 token，再留余量。 */
@@ -103,7 +111,9 @@ export function extractionMessages(input: ExtractionInput): ChatMessage[] {
   const entityLines = input.entities.length
     ? input.entities
         .map((e) => {
-          const st = e.state.length ? e.state.map((s) => `${s.attribute}：${s.value}`).join('；') : '（暂无记录）';
+          const st = e.state.length
+            ? e.state.map((s) => `${s.attribute}：${s.value}`).join('；')
+            : '（暂无记录）';
           return `- ${e.name}（${e.kind}）：${st}`;
         })
         .join('\n')
@@ -205,7 +215,11 @@ export interface RewriteItem {
   after: string;
 }
 
-export function rewriteMessages(opts: { styleGuide: string; povVoice: string; items: RewriteItem[] }): ChatMessage[] {
+export function rewriteMessages(opts: {
+  styleGuide: string;
+  povVoice: string;
+  items: RewriteItem[];
+}): ChatMessage[] {
   const system = [
     '你是这部小说的执笔者，现在只做局部修改。',
     '对每一条原文：保持原意、信息量和人物说话方式，只修正列出的问题；长度与原文相近；能自然接上前后文。',
@@ -282,7 +296,9 @@ export function premiseMessages(idea: string, count: number): ChatMessage[] {
 }
 
 export function styleGuideMessages(samples: { title: string; text: string }[]): ChatMessage[] {
-  const body = samples.map((s, i) => `【样本${i + 1}${s.title ? `：${s.title}` : ''}】\n${s.text}`).join('\n\n');
+  const body = samples
+    .map((s, i) => `【样本${i + 1}${s.title ? `：${s.title}` : ''}】\n${s.text}`)
+    .join('\n\n');
   return [
     {
       role: 'system',
@@ -297,7 +313,12 @@ export function styleGuideMessages(samples: { title: string; text: string }[]): 
   ];
 }
 
-export function arcsMessages(novel: Novel, entities: Entity[], rules: string[], count: number): ChatMessage[] {
+export function arcsMessages(
+  novel: Novel,
+  entities: Entity[],
+  rules: string[],
+  count: number,
+): ChatMessage[] {
   return [
     { role: 'system', content: PLANNER_SYSTEM },
     {
@@ -326,13 +347,15 @@ export function chaptersMessages(opts: {
       role: 'user',
       content: [
         bibleBrief(opts.novel, opts.entities, opts.rules),
-        opts.arc ? `\n【本卷】${opts.arc.title}\n冲突与走向：${opts.arc.goal}\n梗概：${opts.arc.summary}` : '',
+        opts.arc
+          ? `\n【本卷】${opts.arc.title}\n冲突与走向：${opts.arc.goal}\n梗概：${opts.arc.summary}`
+          : '',
         '\n【已有章节】',
         opts.previous || '（尚无）',
         '',
         `请接着写 ${opts.count} 章的章纲。每章写：标题、本章目的（这一章结束时故事状态发生了什么变化，一句话）、3～6 个节拍（按顺序发生的事件，每个一句话）。`,
         '每章至少有一个让主角处境变得更难或更复杂的转折；不要让冲突在同一章里出现又解决。',
-        '只返回 JSON：{"chapters":[{"title":"","goal":"","beats":["节拍1","节拍2"]}]}',
+        '只返回 JSON：{"chapters":[{"title":"","goal":"","beats":["节拍 1","节拍 2"]}]}',
       ].join('\n'),
     },
   ];
@@ -383,6 +406,9 @@ export function styleTrialMessages(novel: Novel, brief: string): ChatMessage[] {
         samples ? `\n${SAMPLE_PREFACE}\n${samples}` : '',
       ].join('\n'),
     },
-    { role: 'user', content: `按上面的文风写一段约 300 字的试笔，内容：${brief || '一个人在雨夜等一个不会来的人'}` },
+    {
+      role: 'user',
+      content: `按上面的文风写一段约 300 字的试笔，内容：${brief || '一个人在雨夜等一个不会来的人'}`,
+    },
   ];
 }

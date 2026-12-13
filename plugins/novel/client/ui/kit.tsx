@@ -29,7 +29,14 @@ export function useAction() {
   return { busy, error, setError, run };
 }
 
-type BtnProps = { children: ReactNode; onClick?: () => void; disabled?: boolean; kind?: 'primary' | 'ghost' | 'danger'; title?: string; small?: boolean };
+type BtnProps = {
+  children: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+  kind?: 'primary' | 'ghost' | 'danger';
+  title?: string;
+  small?: boolean;
+};
 
 export function Button({ children, onClick, disabled, kind = 'ghost', title, small }: BtnProps) {
   const base = small ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm';
@@ -40,13 +47,27 @@ export function Button({ children, onClick, disabled, kind = 'ghost', title, sma
         ? 'text-destructive hover:bg-destructive/10'
         : 'hover:bg-muted';
   return (
-    <button type="button" title={title} disabled={disabled} onClick={onClick} className={`${base} ${tone} rounded-md disabled:opacity-40`}>
+    <button
+      type="button"
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+      className={`${base} ${tone} rounded-md disabled:opacity-40`}
+    >
       {children}
     </button>
   );
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Field({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
   return (
     <label className="mb-3 block">
       <span className="mb-1 block text-xs font-medium text-muted-foreground">{label}</span>
@@ -58,7 +79,13 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 const inputCls = 'w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm';
 
-export function TextInput(props: { value: string; onChange: (v: string) => void; placeholder?: string; type?: string; onBlur?: () => void }) {
+export function TextInput(props: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  type?: string;
+  onBlur?: () => void;
+}) {
   return (
     <input
       className={inputCls}
@@ -72,7 +99,13 @@ export function TextInput(props: { value: string; onChange: (v: string) => void;
   );
 }
 
-export function TextArea(props: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; onBlur?: () => void }) {
+export function TextArea(props: {
+  value: string;
+  onChange: (v: string) => void;
+  rows?: number;
+  placeholder?: string;
+  onBlur?: () => void;
+}) {
   return (
     <textarea
       className={inputCls}
@@ -85,9 +118,17 @@ export function TextArea(props: { value: string; onChange: (v: string) => void; 
   );
 }
 
-export function Select<T extends string>(props: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+export function Select<T extends string>(props: {
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
   return (
-    <select className={inputCls} value={props.value} onChange={(e) => props.onChange(e.target.value as T)}>
+    <select
+      className={inputCls}
+      value={props.value}
+      onChange={(e) => props.onChange(e.target.value as T)}
+    >
       {props.options.map((o) => (
         <option key={o.value} value={o.value}>
           {o.label}
@@ -98,10 +139,20 @@ export function Select<T extends string>(props: { value: T; options: { value: T;
 }
 
 export function ErrorLine({ error }: { error: string | null }) {
-  return error ? <p className="my-2 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">{error}</p> : null;
+  return error ? (
+    <p className="my-2 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">{error}</p>
+  ) : null;
 }
 
-export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; tabs: { value: T; label: string }[]; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({
+  value,
+  tabs,
+  onChange,
+}: {
+  value: T;
+  tabs: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
   return (
     <div className="flex gap-1 border-b border-border px-2">
       {tabs.map((t) => (
@@ -118,9 +169,21 @@ export function Tabs<T extends string>({ value, tabs, onChange }: { value: T; ta
   );
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30" role="dialog" aria-label={title}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
+      role="dialog"
+      aria-label={title}
+    >
       <div className="max-h-[85vh] w-[640px] overflow-y-auto rounded-lg bg-popover p-4 text-popover-foreground shadow-xl">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-base font-semibold">{title}</h2>

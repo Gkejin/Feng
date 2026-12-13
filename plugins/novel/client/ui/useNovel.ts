@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Arc, Chapter, Entity, Fact, Id, Novel, PlotThread, Rule, Scene } from '../../src/core/types';
+import type {
+  Arc,
+  Chapter,
+  Entity,
+  Fact,
+  Id,
+  Novel,
+  PlotThread,
+  Rule,
+  Scene,
+} from '../../src/core/types';
 import { useClient } from './kit';
 
 export type SceneSummary = Omit<Scene, 'text'> & { words: number };
@@ -43,5 +53,5 @@ export function scenesOf(data: LoadedNovel, chapterId: Id): SceneSummary[] {
 }
 
 export function entityName(data: LoadedNovel, id: Id | null): string {
-  return id ? data.entities.find((e) => e.id === id)?.name ?? '（已删除）' : '';
+  return id ? (data.entities.find((e) => e.id === id)?.name ?? '（已删除）') : '';
 }

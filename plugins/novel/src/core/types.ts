@@ -193,12 +193,7 @@ export interface SceneVersion {
 // ───────────────────────── 待确认变更 ─────────────────────────
 
 export type ProposalKind =
-  | 'chapter_summary'
-  | 'fact_set'
-  | 'entity_add'
-  | 'thread_add'
-  | 'thread_note'
-  | 'thread_resolve';
+  'chapter_summary' | 'fact_set' | 'entity_add' | 'thread_add' | 'thread_note' | 'thread_resolve';
 
 export interface ProposalPayloads {
   chapter_summary: { summary: string };
@@ -444,4 +439,3 @@ export interface Replacement {
   original: string;
   replacement: string;
 }
-

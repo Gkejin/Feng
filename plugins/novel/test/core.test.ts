@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { calibrateRatio, countWords, makeEstimator, rawTokenEstimate } from '../src/core/tokens.ts';
 import { clip, firstSentence, locate, splitSentences, tailByParagraph } from '../src/core/text.ts';
 import { extractJson, stripThink } from '../src/core/json.ts';
-import { chapterOrderOf, factVisibleAt, factsAt, isSecretAt, presenceOf } from '../src/core/facts.ts';
+import {
+  chapterOrderOf,
+  factVisibleAt,
+  factsAt,
+  isSecretAt,
+  presenceOf,
+} from '../src/core/facts.ts';
 import type { Fact } from '../src/core/types.ts';
 import { ThinkFilter } from '../src/llm/think.ts';
 
@@ -58,7 +64,9 @@ describe('json', () => {
 describe('ThinkFilter', () => {
   it('标签被拆开也能过滤', () => {
     const f = new ThinkFilter();
-    const out = ['前', '<th', 'ink>想', '法</thi', 'nk>后', '面<', '!'].map((c) => f.push(c)).join('') + f.flush();
+    const out =
+      ['前', '<th', 'ink>想', '法</thi', 'nk>后', '面<', '!'].map((c) => f.push(c)).join('') +
+      f.flush();
     expect(out).toBe('前后面<!');
   });
 });

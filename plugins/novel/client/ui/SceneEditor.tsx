@@ -72,14 +72,21 @@ export function SceneEditor(props: {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       dirty.current = false;
-      void client.call('saveSceneText', { sceneId: props.sceneId, text: value }).then(props.onChanged);
+      void client
+        .call('saveSceneText', { sceneId: props.sceneId, text: value })
+        .then(props.onChanged);
     }, 800);
   };
 
   const generate = (mode: 'fresh' | 'continue') =>
     run(async () => {
       if (!scene) return;
-      if (mode === 'fresh' && text.trim() && !window.confirm('重新写会覆盖当前正文（原文会存进版本记录）。继续？')) return;
+      if (
+        mode === 'fresh' &&
+        text.trim() &&
+        !window.confirm('重新写会覆盖当前正文（原文会存进版本记录）。继续？')
+      )
+        return;
       if (saveTimer.current) {
         clearTimeout(saveTimer.current);
         await client.call('saveSceneText', { sceneId: scene.id, text });
@@ -90,11 +97,20 @@ export function SceneEditor(props: {
       if (mode === 'fresh') setText('');
       else setText((t) => t.replace(/\s+$/u, '') + '\n');
       try {
-        const r = await client.call<GenerateResult>('generateScene', { sceneId: scene.id, mode, requestId: id, overrides: props.overrides });
+        const r = await client.call<GenerateResult>('generateScene', {
+          sceneId: scene.id,
+          mode,
+          requestId: id,
+          overrides: props.overrides,
+        });
         setText(r.text);
         props.onIssues(r.issues);
         const cost = r.cost !== null ? `，约 ${r.cost.toFixed(4)} ${r.currency}` : '';
-        setNote(r.status === 'aborted' ? '已停止，写到的部分已保存。' : `写完了：输入 ${r.inputTokens}、输出 ${r.outputTokens} token${cost}。${r.finishReason === 'length' ? '模型达到长度上限被截断，可以点“续写”。' : ''}`);
+        setNote(
+          r.status === 'aborted'
+            ? '已停止，写到的部分已保存。'
+            : `写完了：输入 ${r.inputTokens}、输出 ${r.outputTokens} token${cost}。${r.finishReason === 'length' ? '模型达到长度上限被截断，可以点“续写”。' : ''}`,
+        );
       } finally {
         setRequestId(null);
         const s = await client.call<Scene>('getScene', { id: scene.id });
@@ -111,7 +127,10 @@ export function SceneEditor(props: {
   const askOpenings = () =>
     run(async () => {
       if (!scene) return;
-      const r = await client.call<{ openings: string[] }>('generateOpenings', { sceneId: scene.id, overrides: props.overrides });
+      const r = await client.call<{ openings: string[] }>('generateOpenings', {
+        sceneId: scene.id,
+        overrides: props.overrides,
+      });
       setOpenings(r.openings);
     });
 
@@ -136,7 +155,11 @@ export function SceneEditor(props: {
           value={scene.title}
           placeholder="场景标题"
           onChange={(e) => setScene({ ...scene, title: e.target.value })}
-          onBlur={() => void client.call('updateScene', { id: scene.id, patch: { title: scene.title } }).then(props.onChanged)}
+          onBlur={() =>
+            void client
+              .call('updateScene', { id: scene.id, patch: { title: scene.title } })
+              .then(props.onChanged)
+          }
         />
         <span className="text-xs text-muted-foreground">
           {words} / {scene.targetWords} 字
@@ -147,7 +170,9 @@ export function SceneEditor(props: {
           </Button>
         ) : (
           <>
-            <Button onClick={askOpenings} title="先看三个不同的开头，挑一个再往下写">三个开头</Button>
+            <Button onClick={askOpenings} title="先看三个不同的开头，挑一个再往下写">
+              三个开头
+            </Button>
             <Button onClick={() => generate('continue')} disabled={!text.trim()}>
               续写
             </Button>
@@ -181,7 +206,9 @@ export function SceneEditor(props: {
       />
       {openings ? (
         <Modal title="挑一个开头" onClose={() => setOpenings(null)}>
-          <p className="mb-3 text-xs text-muted-foreground">挑中的开头会写进正文，然后接着往下写。</p>
+          <p className="mb-3 text-xs text-muted-foreground">
+            挑中的开头会写进正文，然后接着往下写。
+          </p>
           {openings.map((o, i) => (
             <div key={i} className="mb-3 rounded border border-border p-3">
               <p className="mb-2 whitespace-pre-wrap font-serif text-sm leading-7">{o}</p>

@@ -70,7 +70,12 @@ export function clip(text: string, maxChars: number): string {
   const t = text.trim();
   if (t.length <= maxChars) return t;
   const cut = t.slice(0, maxChars);
-  const lastStop = Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('！'), cut.lastIndexOf('？'), cut.lastIndexOf('\n'));
+  const lastStop = Math.max(
+    cut.lastIndexOf('。'),
+    cut.lastIndexOf('！'),
+    cut.lastIndexOf('？'),
+    cut.lastIndexOf('\n'),
+  );
   return (lastStop > maxChars * 0.5 ? cut.slice(0, lastStop + 1) : cut) + '……';
 }
 

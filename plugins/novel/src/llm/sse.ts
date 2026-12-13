@@ -1,5 +1,9 @@
 /** 极简 SSE 解析：把字节流切成一条条 data。 */
-export async function* readSse(body: ReadableStream<Uint8Array>, onChunk?: () => void, signal?: AbortSignal): AsyncGenerator<string> {
+export async function* readSse(
+  body: ReadableStream<Uint8Array>,
+  onChunk?: () => void,
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
   const reader = body.getReader();
   // 有的 fetch 实现中止后不会让正在等待的 read() 结束，这里主动取消。
   const onAbort = () => {

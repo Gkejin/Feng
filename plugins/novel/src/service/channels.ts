@@ -20,7 +20,8 @@ const obj = (p: P, k: string): P => {
   const v = p[k];
   return v && typeof v === 'object' ? (v as P) : {};
 };
-const num = (p: P, k: string): number | undefined => (typeof p[k] === 'number' ? (p[k] as number) : undefined);
+const num = (p: P, k: string): number | undefined =>
+  typeof p[k] === 'number' ? (p[k] as number) : undefined;
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- 参数在 store/service 内部再校验，这里只做分发 */
 export const METHODS: Record<string, Handler> = {
@@ -42,7 +43,9 @@ export const METHODS: Record<string, Handler> = {
       threads: st.listThreads(nid),
       arcs: st.listArcs(nid),
       chapters,
-      scenes: st.listScenesOfNovel(nid).map(({ text, ...rest }) => ({ ...rest, words: text.replace(/\s/gu, '').length })),
+      scenes: st
+        .listScenesOfNovel(nid)
+        .map(({ text, ...rest }) => ({ ...rest, words: text.replace(/\s/gu, '').length })),
     };
   },
 
@@ -55,7 +58,8 @@ export const METHODS: Record<string, Handler> = {
   createRule: (_s, st, p) => st.createRule(id(p, 'novelId'), obj(p, 'data') as any),
   updateRule: (_s, st, p) => st.updateRule(id(p), obj(p, 'patch') as any),
   deleteRule: (_s, st, p) => st.deleteRule(id(p)),
-  listFacts: (_s, st, p) => st.listFacts(id(p, 'novelId'), typeof p.entityId === 'string' ? p.entityId : undefined),
+  listFacts: (_s, st, p) =>
+    st.listFacts(id(p, 'novelId'), typeof p.entityId === 'string' ? p.entityId : undefined),
   createFact: (_s, st, p) => st.createFact(id(p, 'novelId'), obj(p, 'data') as any),
   updateFact: (_s, st, p) => st.updateFact(id(p), obj(p, 'patch') as any),
   deleteFact: (_s, st, p) => st.deleteFact(id(p)),
@@ -70,13 +74,15 @@ export const METHODS: Record<string, Handler> = {
   updateArc: (_s, st, p) => st.updateArc(id(p), obj(p, 'patch') as any),
   deleteArc: (_s, st, p) => st.deleteArc(id(p)),
   listChapters: (_s, st, p) => st.listChapters(id(p, 'novelId')),
-  createChapter: (_s, st, p) => st.createChapter(id(p, 'novelId'), obj(p, 'data') as any, num(p, 'position')),
+  createChapter: (_s, st, p) =>
+    st.createChapter(id(p, 'novelId'), obj(p, 'data') as any, num(p, 'position')),
   updateChapter: (_s, st, p) => st.updateChapter(id(p), obj(p, 'patch') as any),
   moveChapter: (_s, st, p) => st.moveChapter(id(p), num(p, 'toIdx') ?? 1),
   deleteChapter: (_s, st, p) => st.deleteChapter(id(p)),
   listScenes: (_s, st, p) => st.listScenes(id(p, 'chapterId')),
   getScene: (_s, st, p) => st.getScene(id(p)),
-  createScene: (_s, st, p) => st.createScene(id(p, 'chapterId'), obj(p, 'data') as any, num(p, 'position')),
+  createScene: (_s, st, p) =>
+    st.createScene(id(p, 'chapterId'), obj(p, 'data') as any, num(p, 'position')),
   updateScene: (_s, st, p) => st.updateScene(id(p), obj(p, 'patch') as any),
   moveScene: (_s, st, p) => st.moveScene(id(p), id(p, 'chapterId'), num(p, 'toIdx') ?? 1),
   deleteScene: (_s, st, p) => st.deleteScene(id(p)),
@@ -86,7 +92,11 @@ export const METHODS: Record<string, Handler> = {
   factsAt: (_s, st, p) => {
     const nid = id(p, 'novelId');
     const chapters = st.listChapters(nid);
-    return factsAt(st.listFacts(nid), num(p, 'chapterIdx') ?? chapters.length + 1, chapterOrderOf(chapters));
+    return factsAt(
+      st.listFacts(nid),
+      num(p, 'chapterIdx') ?? chapters.length + 1,
+      chapterOrderOf(chapters),
+    );
   },
 
   // 执笔与检查
@@ -130,14 +140,16 @@ export const METHODS: Record<string, Handler> = {
 
 export type MethodName = keyof typeof METHODS;
 
-export type CallResponse = { ok: true; result: unknown } | { ok: false; error: { kind: string; message: string } };
+export type CallResponse =
+  { ok: true; result: unknown } | { ok: false; error: { kind: string; message: string } };
 
 export function createDispatcher(svc: NovelService): (payload: unknown) => Promise<CallResponse> {
   return async (payload) => {
     try {
       if (!payload || typeof payload !== 'object') throw new UserError('请求格式不对');
       const { method, params } = payload as { method?: unknown; params?: unknown };
-      if (typeof method !== 'string' || !Object.hasOwn(METHODS, method)) throw new UserError(`不支持的操作：${String(method)}`);
+      if (typeof method !== 'string' || !Object.hasOwn(METHODS, method))
+        throw new UserError(`不支持的操作：${String(method)}`);
       const p = params && typeof params === 'object' ? (params as P) : {};
       const result = await METHODS[method]!(svc, svc.store, p);
       return { ok: true, result: result ?? null };

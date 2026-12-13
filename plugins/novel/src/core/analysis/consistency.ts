@@ -20,10 +20,23 @@ export interface ConsistencyInput {
 }
 
 let n = 0;
-function mk(category: IssueCategory, severity: Severity, message: string, span?: { text: string; start: number }): Issue {
+function mk(
+  category: IssueCategory,
+  severity: Severity,
+  message: string,
+  span?: { text: string; start: number },
+): Issue {
   n += 1;
-  const it: Issue = { id: `local-${category}-${span?.start ?? 'all'}-${n}`, source: 'local', category, severity, message, located: !!span };
-  if (span) Object.assign(it, { quote: span.text, start: span.start, end: span.start + span.text.length });
+  const it: Issue = {
+    id: `local-${category}-${span?.start ?? 'all'}-${n}`,
+    source: 'local',
+    category,
+    severity,
+    message,
+    located: !!span,
+  };
+  if (span)
+    Object.assign(it, { quote: span.text, start: span.start, end: span.start + span.text.length });
   return it;
 }
 
@@ -43,14 +56,53 @@ function firstHit(text: string, names: string[]): { text: string; start: number 
 /** 候选名词开头若是这些字，多半是动词或虚词，去掉。 */
 const LEADING = /[进出回上下到去在从往向的了和与是把被给这那个一全整本该]/u;
 /** 常见的普通词，不当专有名词。 */
-const COMMON_TERMS = new Set(['京城', '县城', '全城', '满城', '古城', '外国', '中国', '祖国', '家族', '政府', '官府', '王府', '小镇', '村子', '山谷', '宫殿', '大楼', '高楼', '阁楼', '茶楼', '酒楼', '小岛', '大堂', '学堂', '祠堂', '教堂', '食堂', '帮派', '门派', '宗派']);
+const COMMON_TERMS = new Set([
+  '京城',
+  '县城',
+  '全城',
+  '满城',
+  '古城',
+  '外国',
+  '中国',
+  '祖国',
+  '家族',
+  '政府',
+  '官府',
+  '王府',
+  '小镇',
+  '村子',
+  '山谷',
+  '宫殿',
+  '大楼',
+  '高楼',
+  '阁楼',
+  '茶楼',
+  '酒楼',
+  '小岛',
+  '大堂',
+  '学堂',
+  '祠堂',
+  '教堂',
+  '食堂',
+  '帮派',
+  '门派',
+  '宗派',
+]);
 
 /** 回忆、梦境、提及：出现这些词的句子不算“人物在场”。 */
-const MENTION_HINT = /(?:想起|想到|记得|回忆|梦见|梦里|梦到|照片|遗像|坟|墓|生前|去世|死了|死去|提起|说起|念叨|牌位|骨灰)/u;
+const MENTION_HINT =
+  /(?:想起|想到|记得|回忆|梦见|梦里|梦到|照片|遗像|坟|墓|生前|去世|死了|死去|提起|说起|念叨|牌位|骨灰)/u;
 
 function sentenceAround(text: string, pos: number): string {
-  const left = Math.max(text.lastIndexOf('。', pos), text.lastIndexOf('\n', pos), text.lastIndexOf('！', pos), text.lastIndexOf('？', pos));
-  const rightCands = ['。', '\n', '！', '？'].map((c) => text.indexOf(c, pos)).filter((i) => i !== -1);
+  const left = Math.max(
+    text.lastIndexOf('。', pos),
+    text.lastIndexOf('\n', pos),
+    text.lastIndexOf('！', pos),
+    text.lastIndexOf('？', pos),
+  );
+  const rightCands = ['。', '\n', '！', '？']
+    .map((c) => text.indexOf(c, pos))
+    .filter((i) => i !== -1);
   const right = rightCands.length ? Math.min(...rightCands) : text.length;
   return text.slice(left + 1, right);
 }
@@ -74,7 +126,9 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
       mk(
         'dead_character',
         state === 'dead' ? 'error' : 'warn',
-        state === 'dead' ? `${e.name}按账本已经死亡（${why}），这里却出场了` : `${e.name}按账本此时不在这里（${why}）`,
+        state === 'dead'
+          ? `${e.name}按账本已经死亡（${why}），这里却出场了`
+          : `${e.name}按账本此时不在这里（${why}）`,
         hit,
       ),
     );
@@ -88,7 +142,14 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
       if (!hit) continue;
       if (MENTION_HINT.test(sentenceAround(text, hit.start))) continue;
       if (out.some((o) => o.category === 'dead_character' && o.start === hit.start)) continue;
-      out.push(mk('off_cast', 'info', `${e.name}不在本场出场名单里。若是有意加入，请把这个人物加进场景卡`, hit));
+      out.push(
+        mk(
+          'off_cast',
+          'info',
+          `${e.name}不在本场出场名单里。若是有意加入，请把这个人物加进场景卡`,
+          hit,
+        ),
+      );
     }
   }
 
@@ -103,7 +164,9 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
   for (const m of text.matchAll(/《([^》]{2,12})》/gu)) add(m[1]!, m.index + 1);
   // 中文没有词边界：在“帮、派、城……”这类后缀前取两个字作候选，去掉开头的虚词和动词，
   // 再看它在本场出现了几次。
-  for (const m of text.matchAll(/\p{Script=Han}{2}(?:派|宗|城|国|帮|族|谷|殿|阁|楼|镇|村|府|堂|寨|岛)/gu)) {
+  for (const m of text.matchAll(
+    /\p{Script=Han}{2}(?:派|宗|城|国|帮|族|谷|殿|阁|楼|镇|村|府|堂|寨|岛)/gu,
+  )) {
     let term = m[0];
     let at = m.index;
     while (term.length > 2 && LEADING.test(term[0]!)) {
@@ -118,7 +181,14 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
     if (knownText.includes(term)) continue;
     const times = text.split(term).length - 1;
     if (times < 2) continue;
-    out.push(mk('unknown_term', 'info', `“${term}”像是新的专有名词，设定集里还没有。需要的话加进设定集，免得后文写法不一`, { text: term, start: at }));
+    out.push(
+      mk(
+        'unknown_term',
+        'info',
+        `“${term}”像是新的专有名词，设定集里还没有。需要的话加进设定集，免得后文写法不一`,
+        { text: term, start: at },
+      ),
+    );
   }
 
   // 4. 字数
@@ -128,7 +198,13 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
     const dev = (words - target) / target;
     const tol = input.wordTolerance ?? 0.3;
     if (Math.abs(dev) > tol) {
-      out.push(mk('word_count', 'info', `本场约 ${words} 字，目标 ${target} 字，${dev > 0 ? '长' : '短'}了 ${Math.round(Math.abs(dev) * 100)}%`));
+      out.push(
+        mk(
+          'word_count',
+          'info',
+          `本场约 ${words} 字，目标 ${target} 字，${dev > 0 ? '长' : '短'}了 ${Math.round(Math.abs(dev) * 100)}%`,
+        ),
+      );
     }
   }
 
@@ -137,14 +213,21 @@ export function checkConsistency(input: ConsistencyInput): Issue[] {
     const key = must.trim();
     if (!key) continue;
     if (!text.includes(key) && !keywordsOf(key).some((k) => text.includes(k))) {
-      out.push(mk('missing_info', 'warn', `场景卡要求出现“${key}”，正文里没找到。如果是换了说法，可以忽略`));
+      out.push(
+        mk(
+          'missing_info',
+          'warn',
+          `场景卡要求出现“${key}”，正文里没找到。如果是换了说法，可以忽略`,
+        ),
+      );
     }
   }
   for (const avoid of scene.mustAvoid) {
     const key = avoid.trim();
     if (!key) continue;
     const i = text.indexOf(key);
-    if (i !== -1) out.push(mk('reveal', 'error', `场景卡规定此时不能揭示“${key}”`, { text: key, start: i }));
+    if (i !== -1)
+      out.push(mk('reveal', 'error', `场景卡规定此时不能揭示“${key}”`, { text: key, start: i }));
   }
 
   return out.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity));

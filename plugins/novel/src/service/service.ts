@@ -44,18 +44,38 @@ import {
   type ThreadKind,
 } from '../core/types.ts';
 import type { Logger } from './logger.ts';
-import type { GenerateResult, NovelEvent, ProfileView, Replacement, ServiceView } from '../core/types.ts';
+import type {
+  GenerateResult,
+  NovelEvent,
+  ProfileView,
+  Replacement,
+  ServiceView,
+} from '../core/types.ts';
 
-export type { GenerateResult, NovelEvent, ProfileView, Replacement, ServiceView } from '../core/types.ts';
+export type {
+  GenerateResult,
+  NovelEvent,
+  ProfileView,
+  Replacement,
+  ServiceView,
+} from '../core/types.ts';
 import { defaultLlmFactory, type ModelGateway } from '../llm/gateway.ts';
 import type { ModelServiceInfo } from '../core/types.ts';
 import { costOf } from '../llm/pricing.ts';
-import { LlmError, type ChatRequest, type ChatResult, type LlmClient, type LlmFactory } from '../llm/types.ts';
+import {
+  LlmError,
+  type ChatRequest,
+  type ChatResult,
+  type LlmClient,
+  type LlmFactory,
+} from '../llm/types.ts';
 import type { NewProfile, NewProposal, NovelStore } from '../store/store.ts';
 
 export class BudgetError extends Error {
   constructor(spent: number, budget: DailyBudget) {
-    super(`今天已花费 ${spent.toFixed(2)} ${budget.currency}，达到每日上限 ${budget.amount} ${budget.currency}。可以在设置里调高上限。`);
+    super(
+      `今天已花费 ${spent.toFixed(2)} ${budget.currency}，达到每日上限 ${budget.amount} ${budget.currency}。可以在设置里调高上限。`,
+    );
     this.name = 'BudgetError';
   }
 }
@@ -81,7 +101,16 @@ export interface ServiceDeps {
   clock?: () => number;
 }
 
-const REVIEW_CATEGORIES: IssueCategory[] = ['contradiction', 'rule', 'timeline', 'character', 'pov', 'reveal', 'pacing', 'other'];
+const REVIEW_CATEGORIES: IssueCategory[] = [
+  'contradiction',
+  'rule',
+  'timeline',
+  'character',
+  'pov',
+  'reveal',
+  'pacing',
+  'other',
+];
 const SEVERITIES: Severity[] = ['error', 'warn', 'info'];
 const ENTITY_KINDS: EntityKind[] = ['character', 'location', 'faction', 'item', 'concept'];
 const THREAD_KINDS: ThreadKind[] = ['foreshadow', 'mystery', 'promise', 'subplot'];
@@ -125,7 +154,8 @@ export class NovelService {
   private problemOf(p: LlmProfile, service: ModelServiceInfo | undefined): string | null {
     if (!service) return `风的模型服务里找不到“${p.serviceId}”，可能被删了。请重新选模型。`;
     if (!service.enabled) return `风的模型服务“${service.name}”已关闭。`;
-    if (service.keyState === 'unconfigured') return `“${service.name}”还没存密钥，到风的设置 → 模型服务里存好再试。`;
+    if (service.keyState === 'unconfigured')
+      return `“${service.name}”还没存密钥，到风的设置 → 模型服务里存好再试。`;
     if (!p.model.trim()) return '还没选模型名。';
     return null;
   }
@@ -133,8 +163,18 @@ export class NovelService {
   private viewOf(p: LlmProfile, services: ModelServiceInfo[]): ProfileView {
     const service = services.find((x) => x.id === p.serviceId);
     const problem = this.problemOf(p, service);
-    const viaHost = !(service?.keyless && service.type === 'openai-compatible' && this.models.fetch);
-    return { ...p, serviceName: service?.name ?? null, available: problem === null, problem, viaHost };
+    const viaHost = !(
+      service?.keyless &&
+      service.type === 'openai-compatible' &&
+      this.models.fetch
+    );
+    return {
+      ...p,
+      serviceName: service?.name ?? null,
+      available: problem === null,
+      problem,
+      viaHost,
+    };
   }
 
   async listProfiles(): Promise<ProfileView[]> {
@@ -143,13 +183,16 @@ export class NovelService {
   }
 
   async createProfile(data: NewProfile): Promise<ProfileView> {
-    if (!data.serviceId?.trim() || !data.model?.trim()) throw new UserError('要选一项风的模型服务和一个模型。');
+    if (!data.serviceId?.trim() || !data.model?.trim())
+      throw new UserError('要选一项风的模型服务和一个模型。');
     const services = await this.models.services();
-    if (!services.some((x) => x.id === data.serviceId)) throw new UserError('风的模型服务里没有这一项，先到风的设置 → 模型服务里添加。');
+    if (!services.some((x) => x.id === data.serviceId))
+      throw new UserError('风的模型服务里没有这一项，先到风的设置 → 模型服务里添加。');
     const p = this.store.createProfile(data);
     // 第一个配置自动承担所有角色。
     const roles = this.getRoles();
-    if (!Object.keys(roles).length) this.setRoles(Object.fromEntries(ROLES.map((r) => [r, p.id])) as RoleAssignment);
+    if (!Object.keys(roles).length)
+      this.setRoles(Object.fromEntries(ROLES.map((r) => [r, p.id])) as RoleAssignment);
     return this.viewOf(p, services);
   }
 
@@ -207,13 +250,18 @@ export class NovelService {
   usageSummary() {
     const today = this.store.spendSince(this.startOfToday());
     const month = this.store.spendSince(new Date(this.clock() - 30 * 86400_000).toISOString());
-    return { today, last30Days: month, budget: this.getBudget(), recent: this.store.listGenerations(30) };
+    return {
+      today,
+      last30Days: month,
+      budget: this.getBudget(),
+      recent: this.store.listGenerations(30),
+    };
   }
 
   private profileFor(role: Role): LlmProfile {
     const roles = this.getRoles();
     const id = roles[role] ?? roles.writer;
-    const p = id ? this.store.profiles.get(id) : this.store.listProfiles()[0] ?? null;
+    const p = id ? this.store.profiles.get(id) : (this.store.listProfiles()[0] ?? null);
     if (!p) throw new UserError('还没有配置模型。请先在设置里从风的模型服务里选一个模型。');
     return p;
   }
@@ -221,7 +269,8 @@ export class NovelService {
   private checkBudget(): void {
     const b = this.getBudget();
     if (!b) return;
-    const spent = this.store.spendSince(this.startOfToday()).find((s) => s.currency === b.currency)?.cost ?? 0;
+    const spent =
+      this.store.spendSince(this.startOfToday()).find((s) => s.currency === b.currency)?.cost ?? 0;
     if (spent >= b.amount) throw new BudgetError(spent, b);
   }
 
@@ -229,7 +278,13 @@ export class NovelService {
   private async call(
     role: Role,
     req: Omit<ChatRequest, 'signal'>,
-    meta: { requestId?: string; novelId?: Id | null; sceneId?: Id | null; report?: ContextReport | null; client?: LlmClient },
+    meta: {
+      requestId?: string;
+      novelId?: Id | null;
+      sceneId?: Id | null;
+      report?: ContextReport | null;
+      client?: LlmClient;
+    },
   ): Promise<ChatResult & { cost: number | null; currency: string | null }> {
     const profile = this.profileFor(role);
     const client = meta.client ?? (await this.clientFor(profile));
@@ -239,7 +294,17 @@ export class NovelService {
     if (this.running.has(requestId)) throw new UserError('这个请求已经在进行中');
     this.running.set(requestId, ctl);
     const started = this.clock();
-    const record = (status: 'ok' | 'aborted' | 'error', usage: { inputTokens: number; outputTokens: number; cachedTokens: number; estimated: boolean }, model: string, error: string | null) => {
+    const record = (
+      status: 'ok' | 'aborted' | 'error',
+      usage: {
+        inputTokens: number;
+        outputTokens: number;
+        cachedTokens: number;
+        estimated: boolean;
+      },
+      model: string,
+      error: string | null,
+    ) => {
       const cost = costOf(usage, profile.pricing);
       this.store.addGeneration({
         novelId: meta.novelId ?? null,
@@ -267,18 +332,34 @@ export class NovelService {
       return { ...res, cost, currency: profile.pricing?.currency ?? null };
     } catch (thrown) {
       // 宿主注入的客户端可能抛普通的 AbortError，统一成 LlmError。
-      const e = thrown instanceof LlmError ? thrown : ctl.signal.aborted ? new LlmError('aborted') : thrown;
+      const e =
+        thrown instanceof LlmError ? thrown : ctl.signal.aborted ? new LlmError('aborted') : thrown;
       const err = e instanceof LlmError ? e : null;
       const partial = err?.partial ?? '';
       const est = {
-        inputTokens: req.messages.reduce((n, m) => n + Math.ceil(rawTokenEstimate(m.content) * profile.tokenRatio) + 4, 0),
+        inputTokens: req.messages.reduce(
+          (n, m) => n + Math.ceil(rawTokenEstimate(m.content) * profile.tokenRatio) + 4,
+          0,
+        ),
         outputTokens: Math.ceil(rawTokenEstimate(partial) * profile.tokenRatio),
         cachedTokens: 0,
         estimated: true,
       };
       // 没发出去的请求（配置错误、鉴权失败）不计输入费用。
-      if (err && (err.kind === 'auth' || err.kind === 'config' || err.kind === 'not_found' || err.kind === 'network')) est.inputTokens = 0;
-      record(err?.kind === 'aborted' ? 'aborted' : 'error', est, profile.model, e instanceof Error ? e.message : String(e));
+      if (
+        err &&
+        (err.kind === 'auth' ||
+          err.kind === 'config' ||
+          err.kind === 'not_found' ||
+          err.kind === 'network')
+      )
+        est.inputTokens = 0;
+      record(
+        err?.kind === 'aborted' ? 'aborted' : 'error',
+        est,
+        profile.model,
+        e instanceof Error ? e.message : String(e),
+      );
       throw e;
     } finally {
       this.running.delete(requestId);
@@ -310,7 +391,9 @@ export class NovelService {
     return n;
   }
 
-  async testProfile(profileId: Id): Promise<{ ok: boolean; latencyMs: number; model?: string; message: string }> {
+  async testProfile(
+    profileId: Id,
+  ): Promise<{ ok: boolean; latencyMs: number; model?: string; message: string }> {
     const profile = this.store.getProfile(profileId);
     const t = this.clock();
     try {
@@ -320,9 +403,18 @@ export class NovelService {
         maxTokens: 32,
         temperature: 0,
       });
-      return { ok: true, latencyMs: this.clock() - t, model: res.model, message: `连接成功，模型回复：${res.text.slice(0, 20)}` };
+      return {
+        ok: true,
+        latencyMs: this.clock() - t,
+        model: res.model,
+        message: `连接成功，模型回复：${res.text.slice(0, 20)}`,
+      };
     } catch (e) {
-      return { ok: false, latencyMs: this.clock() - t, message: e instanceof Error ? e.message : String(e) };
+      return {
+        ok: false,
+        latencyMs: this.clock() - t,
+        message: e instanceof Error ? e.message : String(e),
+      };
     }
   }
 
@@ -348,10 +440,15 @@ export class NovelService {
   /** 新写时接上一场的结尾；续写时接本场已写部分。 */
   private previousTextFor(scene: Scene, mode: 'fresh' | 'continue'): string {
     if (mode === 'continue') return scene.text;
-    const same = this.store.listScenes(scene.chapterId).filter((s) => s.idx < scene.idx && s.text.trim());
+    const same = this.store
+      .listScenes(scene.chapterId)
+      .filter((s) => s.idx < scene.idx && s.text.trim());
     if (same.length) return same[same.length - 1]!.text;
     const ch = this.store.getChapter(scene.chapterId);
-    const prevCh = this.store.listChapters(scene.novelId).filter((c) => c.idx < ch.idx).pop();
+    const prevCh = this.store
+      .listChapters(scene.novelId)
+      .filter((c) => c.idx < ch.idx)
+      .pop();
     if (!prevCh) return '';
     const prevScenes = this.store.listScenes(prevCh.id).filter((s) => s.text.trim());
     return prevScenes[prevScenes.length - 1]?.text ?? '';
@@ -385,15 +482,30 @@ export class NovelService {
       avoidPhrases: recurringPhrases(recent, { exclude: names }),
       mode,
       ...(overrides ? { overrides } : {}),
-      ...(mode === 'continue' ? { targetWords: Math.max(300, target - countWords(scene.text)) } : {}),
-      ...(segment ? { targetWords: segment.targetWords, ...(segment.partial ? { partial: true } : {}) } : {}),
+      ...(mode === 'continue'
+        ? { targetWords: Math.max(300, target - countWords(scene.text)) }
+        : {}),
+      ...(segment
+        ? { targetWords: segment.targetWords, ...(segment.partial ? { partial: true } : {}) }
+        : {}),
     };
     const profile = this.store.listProfiles().length ? this.profileFor('writer') : null;
-    return assembleSceneContext(input, profile ? { estimate: (t) => Math.ceil(rawTokenEstimate(t) * profile.tokenRatio) } : {});
+    return assembleSceneContext(
+      input,
+      profile ? { estimate: (t) => Math.ceil(rawTokenEstimate(t) * profile.tokenRatio) } : {},
+    );
   }
 
-  previewContext(params: { sceneId: Id; mode?: 'fresh' | 'continue'; overrides?: ContextOverrides }) {
-    const { messages, report } = this.buildContext(params.sceneId, params.mode ?? 'fresh', params.overrides);
+  previewContext(params: {
+    sceneId: Id;
+    mode?: 'fresh' | 'continue';
+    overrides?: ContextOverrides;
+  }) {
+    const { messages, report } = this.buildContext(
+      params.sceneId,
+      params.mode ?? 'fresh',
+      params.overrides,
+    );
     return { messages, report };
   }
 
@@ -406,11 +518,17 @@ export class NovelService {
    * 经风本体代发的模型不能流式、单次有时限：目标字数比“每段字数”多出不少时，
    * 分几段写，后一段接着前一段（续写模式），最后一段才收尾。每段写完都存盘并推给界面。
    */
-  async generateScene(params: { sceneId: Id; mode?: 'fresh' | 'continue'; requestId: string; overrides?: ContextOverrides }): Promise<GenerateResult> {
+  async generateScene(params: {
+    sceneId: Id;
+    mode?: 'fresh' | 'continue';
+    requestId: string;
+    overrides?: ContextOverrides;
+  }): Promise<GenerateResult> {
     const mode = params.mode ?? 'fresh';
     const scene = this.store.getScene(params.sceneId);
     const novel = this.store.getNovel(scene.novelId);
-    if (mode === 'continue' && !scene.text.trim()) throw new UserError('这一场还没有正文，不能续写。');
+    if (mode === 'continue' && !scene.text.trim())
+      throw new UserError('这一场还没有正文，不能续写。');
     const target = scene.targetWords || novel.settings.sceneTargetWords;
     const words = mode === 'continue' ? Math.max(300, target - countWords(scene.text)) : target;
     const profile = this.profileFor('writer');
@@ -435,7 +553,12 @@ export class NovelService {
     const save = () => {
       this.store.updateScene(scene.id, { text: base + streamed, status: 'draft' });
       lastSave = this.clock();
-      this.emit({ type: 'saved', requestId: params.requestId, sceneId: scene.id, length: (base + streamed).length });
+      this.emit({
+        type: 'saved',
+        requestId: params.requestId,
+        sceneId: scene.id,
+        length: (base + streamed).length,
+      });
     };
 
     let firstReport: ContextReport | null = null;
@@ -451,11 +574,28 @@ export class NovelService {
         const partMode = i === 0 ? mode : 'continue';
         if (i > 0) {
           this.store.updateScene(scene.id, { text: base.replace(/\s+$/u, ''), status: 'draft' });
-          this.emit({ type: 'segment', requestId: params.requestId, sceneId: scene.id, index: i + 1, total: plan.length });
+          this.emit({
+            type: 'segment',
+            requestId: params.requestId,
+            sceneId: scene.id,
+            index: i + 1,
+            total: plan.length,
+          });
         } else if (plan.length > 1) {
-          this.emit({ type: 'segment', requestId: params.requestId, sceneId: scene.id, index: 1, total: plan.length });
+          this.emit({
+            type: 'segment',
+            requestId: params.requestId,
+            sceneId: scene.id,
+            index: 1,
+            total: plan.length,
+          });
         }
-        const ctx = this.buildContext(scene.id, partMode, params.overrides, plan.length > 1 ? { targetWords: part, partial: !last } : undefined);
+        const ctx = this.buildContext(
+          scene.id,
+          partMode,
+          params.overrides,
+          plan.length > 1 ? { targetWords: part, partial: !last } : undefined,
+        );
         firstReport ??= ctx.report;
         streamed = '';
         const res = await this.call(
@@ -469,7 +609,13 @@ export class NovelService {
               if (this.clock() - lastSave >= this.saveIntervalMs) save();
             },
           },
-          { requestId: params.requestId, novelId: novel.id, sceneId: scene.id, report: ctx.report, client },
+          {
+            requestId: params.requestId,
+            novelId: novel.id,
+            sceneId: scene.id,
+            report: ctx.report,
+            client,
+          },
         );
         if (res.cost !== null) cost = (cost ?? 0) + res.cost;
         currency = res.currency;
@@ -507,22 +653,50 @@ export class NovelService {
       if (e instanceof LlmError && e.kind === 'aborted') {
         this.emit({ type: 'done', requestId: params.requestId });
         const text = this.store.getScene(scene.id).text;
-        return { status: 'aborted', text, issues: [], report: firstReport ?? this.buildContext(scene.id, mode, params.overrides).report, cost, currency, inputTokens, outputTokens, finishReason: null };
+        return {
+          status: 'aborted',
+          text,
+          issues: [],
+          report: firstReport ?? this.buildContext(scene.id, mode, params.overrides).report,
+          cost,
+          currency,
+          inputTokens,
+          outputTokens,
+          finishReason: null,
+        };
       }
-      this.emit({ type: 'error', requestId: params.requestId, message: e instanceof Error ? e.message : String(e) });
+      this.emit({
+        type: 'error',
+        requestId: params.requestId,
+        message: e instanceof Error ? e.message : String(e),
+      });
       throw e;
     }
   }
 
   /** 先要三个不同的开头，作者挑一个再往下写。 */
-  async generateOpenings(params: { sceneId: Id; count?: number; requestId?: string; overrides?: ContextOverrides }): Promise<{ openings: string[] }> {
+  async generateOpenings(params: {
+    sceneId: Id;
+    count?: number;
+    requestId?: string;
+    overrides?: ContextOverrides;
+  }): Promise<{ openings: string[] }> {
     const count = Math.min(Math.max(params.count ?? 3, 2), 5);
     const scene = this.store.getScene(params.sceneId);
     const { messages, report } = this.buildContext(scene.id, 'fresh', params.overrides);
     const last = messages[messages.length - 1]!;
-    const msgs: ChatMessage[] = [...messages.slice(0, -1), { role: 'user', content: `${last.content}\n\n【本次改为】\n${openingsInstruction(count)}` }];
-    const res = await this.call('writer', { messages: msgs, json: true, maxTokens: 400 * count + 300 }, { requestId: params.requestId, novelId: scene.novelId, sceneId: scene.id, report });
-    const openings = asStringList(asRecord(extractJson(res.text)).openings).filter(Boolean).slice(0, count);
+    const msgs: ChatMessage[] = [
+      ...messages.slice(0, -1),
+      { role: 'user', content: `${last.content}\n\n【本次改为】\n${openingsInstruction(count)}` },
+    ];
+    const res = await this.call(
+      'writer',
+      { messages: msgs, json: true, maxTokens: 400 * count + 300 },
+      { requestId: params.requestId, novelId: scene.novelId, sceneId: scene.id, report },
+    );
+    const openings = asStringList(asRecord(extractJson(res.text)).openings)
+      .filter(Boolean)
+      .slice(0, count);
     if (!openings.length) throw new UserError('模型没有按要求给出开头，可以再试一次。');
     return { openings };
   }
@@ -561,7 +735,10 @@ export class NovelService {
       .listScenes(chapter.id)
       .filter((s) => s.id !== scene.id && s.text.trim())
       .map((s) => s.text);
-    const knownText = [...chapters.filter((c) => c.idx < chapter.idx).map((c) => this.chapterText(c.id)), ...sameChapter].join('\n');
+    const knownText = [
+      ...chapters.filter((c) => c.idx < chapter.idx).map((c) => this.chapterText(c.id)),
+      ...sameChapter,
+    ].join('\n');
     return [
       ...detectAiFlavor(text, {
         extraPhrases: novel.settings.extraPhrases,
@@ -596,7 +773,10 @@ export class NovelService {
       .filter((e) => !!e)
       .map((e) => {
         const fs = factsAt(facts, chapter.idx, order, e.id)
-          .map((f) => `${f.attribute}：${f.value}${isSecretAt(f, chapter.idx, order) ? '（读者未知）' : ''}`)
+          .map(
+            (f) =>
+              `${f.attribute}：${f.value}${isSecretAt(f, chapter.idx, order) ? '（读者未知）' : ''}`,
+          )
           .join('；');
         return `- ${e.name}：${e.summary}${fs ? `｜${fs}` : ''}`;
       })
@@ -609,14 +789,21 @@ export class NovelService {
       .map((c) => `第 ${c.idx} 章：${c.summary}`)
       .join('\n');
     const msgs = reviewMessages({
-      hardRules: this.store.listRules(scene.novelId).filter((r) => r.hard).map((r) => r.text),
+      hardRules: this.store
+        .listRules(scene.novelId)
+        .filter((r) => r.hard)
+        .map((r) => r.text),
       castStates,
       sceneCard: card,
       storySoFar: story,
       previousTail: this.previousTextFor(scene, 'fresh').slice(-800),
       draft: scene.text,
     });
-    const res = await this.call('checker', { messages: msgs, json: true, temperature: 0.2, maxTokens: 2000 }, { requestId: params.requestId, novelId: scene.novelId, sceneId: scene.id });
+    const res = await this.call(
+      'checker',
+      { messages: msgs, json: true, temperature: 0.2, maxTokens: 2000 },
+      { requestId: params.requestId, novelId: scene.novelId, sceneId: scene.id },
+    );
     const raw = asArray(asRecord(extractJson(res.text)).issues);
     const issues: Issue[] = raw.map((x, i) => {
       const r = asRecord(x);
@@ -638,11 +825,17 @@ export class NovelService {
       if (sug) it.suggestion = sug;
       return it;
     });
-    return issues.sort((a, b) => Number(b.located) - Number(a.located) || (a.start ?? 0) - (b.start ?? 0));
+    return issues.sort(
+      (a, b) => Number(b.located) - Number(a.located) || (a.start ?? 0) - (b.start ?? 0),
+    );
   }
 
   /** 把有问题的句子批量交给改写员，返回替换建议（不直接改正文）。 */
-  async reviseFlagged(params: { sceneId: Id; issues: Issue[]; requestId?: string }): Promise<Replacement[]> {
+  async reviseFlagged(params: {
+    sceneId: Id;
+    issues: Issue[];
+    requestId?: string;
+  }): Promise<Replacement[]> {
     const scene = this.store.getScene(params.sceneId);
     const novel = this.store.getNovel(scene.novelId);
     const targets = sentencesWithIssues(scene.text, params.issues).slice(0, 30);
@@ -661,7 +854,16 @@ export class NovelService {
     const pov = scene.povId ? this.store.entities.get(scene.povId) : null;
     const res = await this.call(
       'reviser',
-      { messages: rewriteMessages({ styleGuide: novel.styleGuide, povVoice: pov?.voice ?? '', items }), json: true, temperature: 0.7, maxTokens: 3000 },
+      {
+        messages: rewriteMessages({
+          styleGuide: novel.styleGuide,
+          povVoice: pov?.voice ?? '',
+          items,
+        }),
+        json: true,
+        temperature: 0.7,
+        maxTokens: 3000,
+      },
       { requestId: params.requestId, novelId: novel.id, sceneId: scene.id },
     );
     const out: Replacement[] = [];
@@ -677,7 +879,11 @@ export class NovelService {
   }
 
   /** 应用替换。先核对原文没有被改过，再从后往前替换。 */
-  applyReplacements(params: { sceneId: Id; replacements: Replacement[] }): { scene: Scene; applied: number; skipped: number } {
+  applyReplacements(params: { sceneId: Id; replacements: Replacement[] }): {
+    scene: Scene;
+    applied: number;
+    skipped: number;
+  } {
     const scene = this.store.getScene(params.sceneId);
     let text = scene.text;
     let applied = 0;
@@ -714,9 +920,16 @@ export class NovelService {
     const entities = this.store.listEntities(novel.id);
     const facts = this.store.listFacts(novel.id);
     const scenes = this.store.listScenes(chapter.id);
-    const castIds = new Set(scenes.flatMap((s) => [s.povId, s.locationId, ...s.castIds]).filter(Boolean) as Id[]);
-    const involved = entities.filter((e) => castIds.has(e.id) || [e.name, ...e.aliases].some((n) => n.length >= 2 && text.includes(n)));
-    const openThreads = this.store.listThreads(novel.id).filter((t) => t.status === 'open' || t.status === 'planned');
+    const castIds = new Set(
+      scenes.flatMap((s) => [s.povId, s.locationId, ...s.castIds]).filter(Boolean) as Id[],
+    );
+    const involved = entities.filter(
+      (e) =>
+        castIds.has(e.id) || [e.name, ...e.aliases].some((n) => n.length >= 2 && text.includes(n)),
+    );
+    const openThreads = this.store
+      .listThreads(novel.id)
+      .filter((t) => t.status === 'open' || t.status === 'planned');
     const msgs = extractionMessages({
       novelTitle: novel.title,
       chapterIdx: chapter.idx,
@@ -725,11 +938,22 @@ export class NovelService {
       entities: involved.map((e) => ({
         name: e.name,
         kind: KIND_LABEL[e.kind],
-        state: factsAt(facts, chapter.idx, order, e.id).map((f) => ({ attribute: f.attribute, value: f.value })),
+        state: factsAt(facts, chapter.idx, order, e.id).map((f) => ({
+          attribute: f.attribute,
+          value: f.value,
+        })),
       })),
-      openThreads: openThreads.map((t) => ({ id: t.id, title: t.title, description: t.description })),
+      openThreads: openThreads.map((t) => ({
+        id: t.id,
+        title: t.title,
+        description: t.description,
+      })),
     });
-    const res = await this.call('extractor', { messages: msgs, json: true, temperature: 0.2, maxTokens: 4000 }, { requestId: params.requestId, novelId: novel.id });
+    const res = await this.call(
+      'extractor',
+      { messages: msgs, json: true, temperature: 0.2, maxTokens: 4000 },
+      { requestId: params.requestId, novelId: novel.id },
+    );
     const j = asRecord(extractJson(res.text));
 
     const items: NewProposal[] = [];
@@ -743,7 +967,14 @@ export class NovelService {
       if (!name || newNames.has(name) || this.store.findEntityByName(novel.id, name)) continue;
       newNames.add(name);
       const kind = asString(r.kind) as EntityKind;
-      items.push({ kind: 'entity_add', payload: { kind: ENTITY_KINDS.includes(kind) ? kind : 'concept', name, summary: asString(r.summary) } });
+      items.push({
+        kind: 'entity_add',
+        payload: {
+          kind: ENTITY_KINDS.includes(kind) ? kind : 'concept',
+          name,
+          summary: asString(r.summary),
+        },
+      });
     }
 
     for (const x of asArray(j.facts)) {
@@ -755,7 +986,9 @@ export class NovelService {
       const ent = this.store.findEntityByName(novel.id, entityName);
       let replaces = null as null | { id: Id; value: string };
       if (ent) {
-        const cur = factsAt(facts, chapter.idx, order, ent.id).filter((f) => f.attribute === attribute);
+        const cur = factsAt(facts, chapter.idx, order, ent.id).filter(
+          (f) => f.attribute === attribute,
+        );
         if (cur.some((f) => f.value === value)) continue; // 没变化
         const hint = asString(r.replaces).trim();
         const hit = cur.find((f) => hint && f.value === hint) ?? cur[cur.length - 1];
@@ -780,7 +1013,14 @@ export class NovelService {
       const title = asString(r.title).trim();
       if (!title) continue;
       const kind = asString(r.kind) as ThreadKind;
-      items.push({ kind: 'thread_add', payload: { title, description: asString(r.description), kind: THREAD_KINDS.includes(kind) ? kind : 'foreshadow' } });
+      items.push({
+        kind: 'thread_add',
+        payload: {
+          title,
+          description: asString(r.description),
+          kind: THREAD_KINDS.includes(kind) ? kind : 'foreshadow',
+        },
+      });
     }
     const threadById = new Map(openThreads.map((t) => [t.id, t]));
     for (const [key, kind] of [
@@ -810,7 +1050,10 @@ export class NovelService {
     const p = this.store.getProposal(params.id);
     if (p.status !== 'pending') throw new UserError('这条变更已经处理过了。');
     if (params.action === 'reject') return this.store.setProposal(p.id, { status: 'rejected' });
-    const payload = { ...(p.payload as object), ...(params.payload && typeof params.payload === 'object' ? params.payload : {}) };
+    const payload = {
+      ...(p.payload as object),
+      ...(params.payload && typeof params.payload === 'object' ? params.payload : {}),
+    };
     const chapter = this.store.getChapter(p.chapterId);
     return this.store.transaction(() => {
       switch (p.kind) {
@@ -821,7 +1064,9 @@ export class NovelService {
         }
         case 'fact_set': {
           const pl = payload as ProposalPayloads['fact_set'];
-          const ent = pl.entityId ? this.store.entities.get(pl.entityId) : this.store.findEntityByName(p.novelId, pl.entityName);
+          const ent = pl.entityId
+            ? this.store.entities.get(pl.entityId)
+            : this.store.findEntityByName(p.novelId, pl.entityName);
           if (!ent) throw new UserError(`“${pl.entityName}”还不在设定集里，请先确认新条目。`);
           this.store.createFact(p.novelId, {
             entityId: ent.id,
@@ -832,12 +1077,19 @@ export class NovelService {
             source: 'ai',
             note: `第 ${chapter.idx} 章定稿回写`,
           });
-          if (pl.replacesFactId && this.store.facts.get(pl.replacesFactId)) this.store.updateFact(pl.replacesFactId, { untilChapterId: chapter.id });
+          if (pl.replacesFactId && this.store.facts.get(pl.replacesFactId))
+            this.store.updateFact(pl.replacesFactId, { untilChapterId: chapter.id });
           break;
         }
         case 'entity_add': {
           const pl = payload as ProposalPayloads['entity_add'];
-          const e = this.store.findEntityByName(p.novelId, pl.name) ?? this.store.createEntity(p.novelId, { kind: pl.kind, name: pl.name, summary: pl.summary });
+          const e =
+            this.store.findEntityByName(p.novelId, pl.name) ??
+            this.store.createEntity(p.novelId, {
+              kind: pl.kind,
+              name: pl.name,
+              summary: pl.summary,
+            });
           // 同一批里引用这个名字的状态变更，补上条目 ID。
           for (const q of this.store.listProposals(p.novelId, 'pending', p.chapterId)) {
             if (q.kind === 'fact_set' && !q.payload.entityId && q.payload.entityName === pl.name) {
@@ -848,21 +1100,36 @@ export class NovelService {
         }
         case 'thread_add': {
           const pl = payload as ProposalPayloads['thread_add'];
-          this.store.createThread(p.novelId, { title: pl.title, description: pl.description, kind: pl.kind, status: 'open', plantChapterId: chapter.id });
+          this.store.createThread(p.novelId, {
+            title: pl.title,
+            description: pl.description,
+            kind: pl.kind,
+            status: 'open',
+            plantChapterId: chapter.id,
+          });
           break;
         }
         case 'thread_note': {
           const pl = payload as ProposalPayloads['thread_note'];
           const th = this.store.getThread(pl.threadId);
           const line = `第 ${chapter.idx} 章：${pl.note}`;
-          this.store.updateThread(th.id, { notes: th.notes ? `${th.notes}\n${line}` : line, ...(th.status === 'planned' ? { status: 'open' as const, plantChapterId: th.plantChapterId ?? chapter.id } : {}) });
+          this.store.updateThread(th.id, {
+            notes: th.notes ? `${th.notes}\n${line}` : line,
+            ...(th.status === 'planned'
+              ? { status: 'open' as const, plantChapterId: th.plantChapterId ?? chapter.id }
+              : {}),
+          });
           break;
         }
         case 'thread_resolve': {
           const pl = payload as ProposalPayloads['thread_resolve'];
           const th = this.store.getThread(pl.threadId);
           const line = `第 ${chapter.idx} 章回收：${pl.note}`;
-          this.store.updateThread(th.id, { status: 'resolved', resolvedChapterId: chapter.id, notes: th.notes ? `${th.notes}\n${line}` : line });
+          this.store.updateThread(th.id, {
+            status: 'resolved',
+            resolvedChapterId: chapter.id,
+            notes: th.notes ? `${th.notes}\n${line}` : line,
+          });
           break;
         }
       }
@@ -873,29 +1140,62 @@ export class NovelService {
   // ───────────────────────── 策划 ─────────────────────────
 
   async suggestPremises(params: { idea: string; count?: number; requestId?: string }) {
-    const res = await this.call('planner', { messages: premiseMessages(params.idea, params.count ?? 3), json: true, temperature: 0.9, maxTokens: 2000 }, { requestId: params.requestId });
+    const res = await this.call(
+      'planner',
+      {
+        messages: premiseMessages(params.idea, params.count ?? 3),
+        json: true,
+        temperature: 0.9,
+        maxTokens: 2000,
+      },
+      { requestId: params.requestId },
+    );
     return asArray(asRecord(extractJson(res.text)).options).map((x) => {
       const r = asRecord(x);
-      return { logline: asString(r.logline), genre: asString(r.genre), tone: asString(r.tone), hook: asString(r.hook) };
+      return {
+        logline: asString(r.logline),
+        genre: asString(r.genre),
+        tone: asString(r.tone),
+        hook: asString(r.hook),
+      };
     });
   }
 
-  async buildStyleGuide(params: { novelId: Id; requestId?: string }): Promise<{ styleGuide: string }> {
+  async buildStyleGuide(params: {
+    novelId: Id;
+    requestId?: string;
+  }): Promise<{ styleGuide: string }> {
     const novel = this.store.getNovel(params.novelId);
     const samples = novel.styleSamples.filter((s) => s.text.trim());
     if (!samples.length) throw new UserError('请先贴几段喜欢的文字作为文风样本。');
-    const res = await this.call('planner', { messages: styleGuideMessages(samples), json: true, temperature: 0.4, maxTokens: 1500 }, { requestId: params.requestId, novelId: novel.id });
+    const res = await this.call(
+      'planner',
+      { messages: styleGuideMessages(samples), json: true, temperature: 0.4, maxTokens: 1500 },
+      { requestId: params.requestId, novelId: novel.id },
+    );
     const styleGuide = asString(asRecord(extractJson(res.text)).styleGuide).trim();
     if (!styleGuide) throw new UserError('模型没有给出文风说明，可以再试一次。');
     return { styleGuide };
   }
 
-  async styleTrial(params: { novelId: Id; brief?: string; requestId?: string }): Promise<{ text: string; issues: Issue[] }> {
+  async styleTrial(params: {
+    novelId: Id;
+    brief?: string;
+    requestId?: string;
+  }): Promise<{ text: string; issues: Issue[] }> {
     const novel = this.store.getNovel(params.novelId);
-    const res = await this.call('writer', { messages: styleTrialMessages(novel, params.brief ?? ''), maxTokens: 800 }, { requestId: params.requestId, novelId: novel.id });
+    const res = await this.call(
+      'writer',
+      { messages: styleTrialMessages(novel, params.brief ?? ''), maxTokens: 800 },
+      { requestId: params.requestId, novelId: novel.id },
+    );
     return {
       text: res.text,
-      issues: detectAiFlavor(res.text, { extraPhrases: novel.settings.extraPhrases, allowPhrases: novel.settings.allowPhrases, styleSamples: novel.styleSamples.map((s) => s.text) }),
+      issues: detectAiFlavor(res.text, {
+        extraPhrases: novel.settings.extraPhrases,
+        allowPhrases: novel.settings.allowPhrases,
+        styleSamples: novel.styleSamples.map((s) => s.text),
+      }),
     };
   }
 
@@ -907,7 +1207,17 @@ export class NovelService {
     const novel = this.store.getNovel(params.novelId);
     const res = await this.call(
       'planner',
-      { messages: arcsMessages(novel, this.store.listEntities(novel.id), this.ruleTexts(novel.id), params.count ?? 3), json: true, temperature: 0.8, maxTokens: 2500 },
+      {
+        messages: arcsMessages(
+          novel,
+          this.store.listEntities(novel.id),
+          this.ruleTexts(novel.id),
+          params.count ?? 3,
+        ),
+        json: true,
+        temperature: 0.8,
+        maxTokens: 2500,
+      },
       { requestId: params.requestId, novelId: novel.id },
     );
     return asArray(asRecord(extractJson(res.text)).arcs).map((x) => {
@@ -916,9 +1226,16 @@ export class NovelService {
     });
   }
 
-  async suggestChapters(params: { novelId: Id; arcId?: Id | null; count?: number; requestId?: string }) {
+  async suggestChapters(params: {
+    novelId: Id;
+    arcId?: Id | null;
+    count?: number;
+    requestId?: string;
+  }) {
     const novel = this.store.getNovel(params.novelId);
-    const arc = params.arcId ? this.store.listArcs(novel.id).find((a) => a.id === params.arcId) ?? null : null;
+    const arc = params.arcId
+      ? (this.store.listArcs(novel.id).find((a) => a.id === params.arcId) ?? null)
+      : null;
     const previous = this.store
       .listChapters(novel.id)
       .slice(-8)
@@ -927,7 +1244,14 @@ export class NovelService {
     const res = await this.call(
       'planner',
       {
-        messages: chaptersMessages({ novel, entities: this.store.listEntities(novel.id), rules: this.ruleTexts(novel.id), arc, previous, count: params.count ?? 5 }),
+        messages: chaptersMessages({
+          novel,
+          entities: this.store.listEntities(novel.id),
+          rules: this.ruleTexts(novel.id),
+          arc,
+          previous,
+          count: params.count ?? 5,
+        }),
         json: true,
         temperature: 0.8,
         maxTokens: 3000,
@@ -943,19 +1267,29 @@ export class NovelService {
   async suggestScenes(params: { chapterId: Id; requestId?: string }) {
     const chapter = this.store.getChapter(params.chapterId);
     const novel = this.store.getNovel(chapter.novelId);
-    const prev = this.store.listChapters(novel.id).filter((c) => c.idx < chapter.idx).pop();
+    const prev = this.store
+      .listChapters(novel.id)
+      .filter((c) => c.idx < chapter.idx)
+      .pop();
     const entities = this.store.listEntities(novel.id);
     const res = await this.call(
       'planner',
       {
-        messages: scenesMessages({ novel, entities, chapter, previousSummary: prev?.summary ?? '', defaultWords: novel.settings.sceneTargetWords }),
+        messages: scenesMessages({
+          novel,
+          entities,
+          chapter,
+          previousSummary: prev?.summary ?? '',
+          defaultWords: novel.settings.sceneTargetWords,
+        }),
         json: true,
         temperature: 0.7,
         maxTokens: 3000,
       },
       { requestId: params.requestId, novelId: novel.id },
     );
-    const idOf = (name: string) => (name.trim() ? this.store.findEntityByName(novel.id, name)?.id ?? null : null);
+    const idOf = (name: string) =>
+      name.trim() ? (this.store.findEntityByName(novel.id, name)?.id ?? null) : null;
     return asArray(asRecord(extractJson(res.text)).scenes).map((x) => {
       const r = asRecord(x);
       const castNames = asStringList(r.cast);
@@ -973,7 +1307,10 @@ export class NovelService {
         mustAvoid: asStringList(r.mustAvoid),
         castNames,
         castIds: castNames.map(idOf).filter((v): v is Id => !!v),
-        targetWords: Number(r.targetWords) > 0 ? Math.round(Number(r.targetWords)) : novel.settings.sceneTargetWords,
+        targetWords:
+          Number(r.targetWords) > 0
+            ? Math.round(Number(r.targetWords))
+            : novel.settings.sceneTargetWords,
       };
     });
   }
