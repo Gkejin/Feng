@@ -240,14 +240,14 @@
 | `useMemory(bridge)` | 函数 | 112 |  |
 | `refreshHealth()` | 函数 | 141 |  |
 | `refreshSessions()` | 函数 | 146 |  |
-| `dropSuggestion(id)` | 函数 | 152 | 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 |
-| `refreshClients()` | 函数 | 166 |  |
-| `refreshMagpie()` | 函数 | 170 |  |
-| `setRemoteDraft(url, auto)` | 函数 | 193 |  |
-| `remoteRejectReason(url, result)` | 函数 | 204 | 地址被设置拒收时写在地址框下的那句；没被拒回空串。设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。 |
-| `saveRemoteSettings()` | 函数 | 230 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 |
-| `pushRemoteNow()` | 函数 | 246 | 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 |
-| `startMemory(store, bridge)` | 函数 | 294 | 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 |
+| `dropSuggestion(id)` | 函数 | 155 | 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 |
+| `refreshClients()` | 函数 | 170 |  |
+| `refreshMagpie()` | 函数 | 174 |  |
+| `setRemoteDraft(url, auto)` | 函数 | 197 |  |
+| `remoteRejectReason(url, result)` | 函数 | 208 | 地址被设置拒收时写在地址框下的那句；没被拒回空串。设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。 |
+| `saveRemoteSettings()` | 函数 | 234 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 |
+| `pushRemoteNow()` | 函数 | 250 | 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 |
+| `startMemory(store, bridge)` | 函数 | 307 | 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 |
 
 ### `ignored-conclusions.mjs`
 

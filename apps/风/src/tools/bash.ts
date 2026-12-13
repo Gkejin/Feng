@@ -24,6 +24,10 @@ import { OutputAccumulator } from './output-accumulator.ts';
 import { type TypeBoxAgentTool, wrapToolDefinition } from './tool-definition-wrapper.ts';
 import { checkProcessKillCommand, KILL_GUARD_MESSAGE } from './process-kill-guard.ts';
 import { checkSharedWorkspaceGitCommand, SHARED_GIT_GUARD_MESSAGE } from './git-shared-guard.ts';
+import {
+  commandTouchesSecretRuntimeAddress,
+  SECRET_FILE_GUARD_MESSAGE,
+} from './secret-file-guard.ts';
 import { formatSize, SHELL_MAX_BYTES, SHELL_MAX_LINES, type TruncationResult } from './truncate.ts';
 import {
   acquireHeavySlot,
@@ -505,6 +509,14 @@ export function createShellToolDefinition(
       if (checkSharedWorkspaceGitCommand(spawnContext.command).verdict === 'block') {
         return {
           content: [{ type: 'text', text: SHARED_GIT_GUARD_MESSAGE }],
+          details: undefined,
+          isError: true,
+        };
+      }
+      // 地址文件里有令牌，任何命令都不碰：shell 的读法太多，逐种识别不如一律拦。
+      if (commandTouchesSecretRuntimeAddress(spawnContext.command)) {
+        return {
+          content: [{ type: 'text', text: SECRET_FILE_GUARD_MESSAGE }],
           details: undefined,
           isError: true,
         };

@@ -16,10 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, prepareShot, setWindowWidth } from './helpers/appWindow';
 
+import type * as StoreApi from '@feng/store';
+
 // 用真正的 CommonJS require 取存档：Playwright 的 ESM 转换里直接 import @feng/store（包内是 CJS）
 // 会撞上 Node 的「模块还没链接」错误，本机 Node 22/24 都一样。
 const require = createRequire(import.meta.url);
-const { openStore, createTaskCenterStore } = require('@feng/store') as typeof import('@feng/store');
+const { openStore, createTaskCenterStore } = require('@feng/store') as typeof StoreApi;
 
 /**
  * 任务报告、任务日记和单件资料包导出（测试计划那一节）：

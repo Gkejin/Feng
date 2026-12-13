@@ -12,6 +12,7 @@ import { detectSupportedImageMimeTypeFromFile } from '../utils/mime.ts';
 import { truthyOr } from '../utils/text.ts';
 import type { ExtensionContext, ToolDefinition } from './types.ts';
 import { resolveReadPathAsync } from './path-utils.ts';
+import { isSecretRuntimeAddressPath, SECRET_FILE_GUARD_MESSAGE } from './secret-file-guard.ts';
 import { type TypeBoxAgentTool, wrapToolDefinition } from './tool-definition-wrapper.ts';
 import {
   formatSize,
@@ -356,6 +357,8 @@ export function createReadToolDefinition(
           try {
             const absolutePath = await resolveReadPathAsync(path, truthyOr(ctx?.cwd, cwd));
             if (aborted) return;
+            if (isSecretRuntimeAddressPath(absolutePath))
+              throw new Error(SECRET_FILE_GUARD_MESSAGE);
             // Check if file exists and is readable.
             await ops.access(absolutePath);
             if (aborted) return;
