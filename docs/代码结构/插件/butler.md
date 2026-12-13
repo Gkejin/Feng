@@ -52,12 +52,12 @@
 | `ACP_TRAFFIC_DIR` | 常量 | 15 |  |
 | `PLUGINS_DIR` | 常量 | 16 |  |
 | `ALLOWED_SETTING_KEYS` | 常量 | 18 |  |
-| `ALLOWED_PLUGIN_IDS` | 常量 | 35 |  |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 42 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 45 | 停用清单只留非空插件编号，去重，并剔除不能停的基础插件。 |
-| `BUTLER_ALLOWLIST` | 常量 | 117 | 一条 grep 能列全：下面每条都以 ` id: 'BUTLER-...'` 开头。 |
-| `planConfirmation(toolId, params)` | 函数 | 333 | 给写类工具算确认卡；不在清单里的工具、越出清单范围的设置项和目录一律拒绝。 |
-| `BUTLER_ALLOWLIST_SERVICE` | 常量 | 350 |  |
+| `ALLOWED_PLUGIN_IDS` | 常量 | 36 |  |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 43 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 46 | 停用清单只留非空插件编号，去重，并剔除不能停的基础插件。 |
+| `BUTLER_ALLOWLIST` | 常量 | 118 | 一条 grep 能列全：下面每条都以 ` id: 'BUTLER-...'` 开头。 |
+| `planConfirmation(toolId, params)` | 函数 | 334 | 给写类工具算确认卡；不在清单里的工具、越出清单范围的设置项和目录一律拒绝。 |
+| `BUTLER_ALLOWLIST_SERVICE` | 常量 | 351 |  |
 
 ### `client/index.mjs`
 

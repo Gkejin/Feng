@@ -45,7 +45,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `SETTING_GROUPS` | 常量 | 8 | 分组按使用频率排；组名用名词，不带「设置」后缀。 |
-| `SETTINGS_DECLARATIONS` | 常量 | 115 |  |
-| `SETTINGS_INDEX` | 常量 | 124 | 深链只指向设置项 id；界面拿到 `#/settings/<id>` 后自行滚动定位。 |
-| `SETTINGS_DECLARATIONS_VIEW` | 常量 | 135 |  |
-| `default(_ctx, resources)` | 函数 | 140 |  |
+| `SETTINGS_DECLARATIONS` | 常量 | 116 |  |
+| `SETTINGS_INDEX` | 常量 | 125 | 深链只指向设置项 id；界面拿到 `#/settings/<id>` 后自行滚动定位。 |
+| `SETTINGS_DECLARATIONS_VIEW` | 常量 | 136 |  |
+| `default(_ctx, resources)` | 函数 | 141 |  |
