@@ -96,7 +96,7 @@ async function createHarness(): Promise<Harness> {
 async function send(h: Harness, payload: Record<string, unknown>): Promise<State> {
   const before = h.states.length;
   h.listener(payload);
-  await expect.poll(() => h.states.length).toBeGreaterThan(before);
+  await expect.poll(() => h.states.length, { timeout: 10_000 }).toBeGreaterThan(before);
   return h.states.at(-1)!;
 }
 

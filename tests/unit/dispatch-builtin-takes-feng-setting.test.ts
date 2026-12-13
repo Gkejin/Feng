@@ -24,7 +24,7 @@ describe('内置派活接管点名风的开关登记', () => {
       kind: 'boolean',
       defaultValue: false,
       advanced: true,
-      description: '内置派活接管点名风的件，开了就不再交给派满风',
+      description: '内置派活接管点名风，不再交给派满风',
     });
     expect(defaultSettingValues()[KEY]).toBe(false);
   });

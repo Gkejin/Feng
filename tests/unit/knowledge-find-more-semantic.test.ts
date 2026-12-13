@@ -155,6 +155,18 @@ function setup() {
   return { service, dispose, notes, semanticOnly, 红果子, indexFile };
 }
 
+/** 同一份文件的两种写法：Windows 临时目录常是 8.3 短名，扫图和测试各拿一种。 */
+function sameFile(left: string, right: string): boolean {
+  const real = (path: string) => {
+    try {
+      return resolve(realpathSync(path));
+    } catch {
+      return resolve(path);
+    }
+  };
+  return real(left) === real(right);
+}
+
 /**
  * 同一个文件夹的另一种写法：Windows 上盘符换大小写、末尾多一个分隔符，resolve 出来的字符串就不一样，
  * realpath 认的还是同一份目录（端到端里临时目录的 8.3 短名和长名也是这样对不上）。
@@ -458,8 +470,7 @@ describe('再多找仍走按意思找', () => {
 
       let more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
       let 只靠意思 = more.passages.find(
-        (passage) =>
-          resolve(passage.path) === resolve(红果子文件) && passage.text.includes('西红柿喜欢阳光'),
+        (passage) => sameFile(passage.path, 红果子文件) && passage.text.includes('西红柿喜欢阳光'),
       );
       // 云端文件时间戳粒度粗、并发扫图慢：最多等 24 秒，等红果子真进扫图再断言；CI 忙机曾 12 秒没等到。
       for (let attempt = 0; attempt < 240 && 只靠意思 === undefined; attempt += 1) {
@@ -467,8 +478,7 @@ describe('再多找仍走按意思找', () => {
         more = await plugin.service.search(plugin.notes, '猫在窗边', 10);
         只靠意思 = more.passages.find(
           (passage) =>
-            resolve(passage.path) === resolve(红果子文件) &&
-            passage.text.includes('西红柿喜欢阳光'),
+            sameFile(passage.path, 红果子文件) && passage.text.includes('西红柿喜欢阳光'),
         );
       }
       expect(more.semantic.state).toBe('ready');
