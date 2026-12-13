@@ -837,44 +837,45 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `SETTINGS_VERSION` | 常量 | 4 |  |
 | `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 7 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
 | `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 10 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 13 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 16 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 17 |  |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 23 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 34 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 54 |  |
-| `SettingKind` | 类型 | 55 |  |
-| `THEME_MODES` | 常量 | 58 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 59 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 62 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 63 |  |
-| `ThemePackage` | 类型 | 64 |  |
-| `ThemePackageDefinition` | 接口 | 66 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 73 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 91 |  |
-| `SETTING_DEFINITIONS` | 常量 | 112 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 583 |  |
-| `SettingProblem` | 接口 | 588 |  |
-| `SettingsView` | 接口 | 595 |  |
-| `MemberHealthCheckView` | 接口 | 605 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 614 |  |
-| `MemberHealthReportView` | 接口 | 623 |  |
-| `DispatchMemberView` | 接口 | 628 |  |
-| `DispatchConfigView` | 接口 | 643 |  |
-| `DispatchRestPatch` | 接口 | 653 |  |
-| `DispatchMemberPatch` | 接口 | 661 |  |
-| `SettingsChangeEvent` | 接口 | 676 |  |
-| `SettingsPatchResult` | 接口 | 682 |  |
-| `SettingsRestoreResult` | 接口 | 688 |  |
-| `SettingsRestoreTarget` | 类型 | 693 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 699 |  |
-| `isKnownSetting(key)` | 函数 | 735 |  |
-| `definitionOf(key)` | 函数 | 739 |  |
-| `defaultSettingValues()` | 函数 | 743 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 748 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 766 |  |
-| `isSettingsView(value)` | 函数 | 828 |  |
-| `parseSettingsChange(value)` | 函数 | 843 |  |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 17 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 26 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 29 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 30 |  |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 36 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 47 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 67 |  |
+| `SettingKind` | 类型 | 68 |  |
+| `THEME_MODES` | 常量 | 71 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 72 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 75 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 76 |  |
+| `ThemePackage` | 类型 | 77 |  |
+| `ThemePackageDefinition` | 接口 | 79 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 86 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 104 |  |
+| `SETTING_DEFINITIONS` | 常量 | 125 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 596 |  |
+| `SettingProblem` | 接口 | 601 |  |
+| `SettingsView` | 接口 | 608 |  |
+| `MemberHealthCheckView` | 接口 | 618 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 627 |  |
+| `MemberHealthReportView` | 接口 | 636 |  |
+| `DispatchMemberView` | 接口 | 641 |  |
+| `DispatchConfigView` | 接口 | 656 |  |
+| `DispatchRestPatch` | 接口 | 666 |  |
+| `DispatchMemberPatch` | 接口 | 674 |  |
+| `SettingsChangeEvent` | 接口 | 689 |  |
+| `SettingsPatchResult` | 接口 | 695 |  |
+| `SettingsRestoreResult` | 接口 | 701 |  |
+| `SettingsRestoreTarget` | 类型 | 706 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 712 |  |
+| `isKnownSetting(key)` | 函数 | 748 |  |
+| `definitionOf(key)` | 函数 | 752 |  |
+| `defaultSettingValues()` | 函数 | 756 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 761 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 779 |  |
+| `isSettingsView(value)` | 函数 | 841 |  |
+| `parseSettingsChange(value)` | 函数 | 856 |  |
 
 ### `src/slots.ts`
 

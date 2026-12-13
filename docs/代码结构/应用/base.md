@@ -77,6 +77,21 @@
 | `baseDataFolder(argv, env)` | 函数 | 78 | 基座对外认的「数据文件夹」：FENG_DATA_DIR 是用户看到的那层（生产态比 --data-dir 高一层「缓存」），没给就退回 --data-dir。管道名和给客户端的地址文件都按它算，和 MCP、命令行同一口径。 |
 | `resolveProgramRoot(argv, dataRoot)` | 函数 | 88 | 程序文件夹：打包后是 exe 所在文件夹，开发时是仓库根目录，由窗口壳经 --program-root 传下来。外部路径换了盘符要按它所在的盘解析；没传就按壳的布局倒推：基座收到的数据根目录是数据文件夹下的「缓存」，程序文件夹在它上两层。 |
 
+### `src/default-disabled.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DEFAULT_DISABLED_PLUGIN_IDS` | 常量 | 26 | 新装默认关着的插件：工作台四个（记忆管理、资料库、画布、定时任务）、接外部服务的两个（Gemini 网页版、Magpie 换模型）、清理帮手对话、两个开发用（卸载检查、示例面板）。成员插件和基础插件不进这张表。 |
+| `SKIP_DEFAULT_DISABLED_ENV` | 常量 | 39 | 测试专用开关：设成 1 时基座不写默认停用表，端到端起的新数据目录照旧所有插件开着。 |
+| `skipsDefaultDisabled(env)` | 函数 | 41 |  |
+| `hasLocalSettings(view)` | 函数 | 46 | 设置库里有没有用户改过的设置（来源 local）。会话级覆盖不写库，不算。 |
+| `pluginIdOfOrderEntry(entry)` | 函数 | 55 | 左栏顺序里记的是入口编号：插件带来的页写成 page:<插件编号>，换回插件编号去查停用清单。 |
+| `firstPluginOrder(disabledPluginIds)` | 函数 | 60 | 老用户第一次打开新版时写进 sidebar.pluginOrder 的顺序：默认顺序里开着的那些，关着的不写。 |
+| `FirstRunDefaultPlan` | 接口 | 66 |  |
+| `planFirstRunDefaults(view, env)` | 函数 | 77 | 这次启动该写哪些首次默认值，只看设置库的现状和测试开关，不写库。停用表只在真新装时写一次；左栏顺序只在老用户还没排过顺序时补一次。 |
+| `FirstRunDefaultResult` | 接口 | 96 |  |
+| `applyFirstRunDefaults(settings, env)` | 函数 | 104 | 照计划把首次默认值写进设置库；两个键都写进库以后再启动就不再碰。 |
+
 ### `src/feng-model-launch.ts`
 
 | 导出 | 种类 | 行号 | 说明 |

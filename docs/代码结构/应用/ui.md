@@ -638,18 +638,15 @@
 
 ### `src/components/sidebar-order.ts`
 
-左栏底入口分两组（插件中心规格 3.1、3.5）：上面插件组按用户排的顺序（设置键 sidebar.pluginOrder），下面必备组顺序固定、不进插件组。这里只放纯函数：排序、移动，入口长什么样由 App 和 ShellParts 管。
-
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ESSENTIAL_IDS` | 常量 | 7 | 必备组三项的编号，依次是任务中心、插件中心、设置；它们不进插件组，也不写进顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 13 | 顺序里一个都没写时（老用户第一次打开新版）的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布；Gemini 和别的新入口排在这几个后面。 |
-| `isEssentialId(id)` | 函数 | 21 |  |
-| `readPluginOrder(value)` | 函数 | 26 | 设置里读出来的值整理成编号数组：不是数组、不是字符串的项、重复的、必备组的都去掉。 |
-| `sortPluginEntries(entries, order)` | 函数 | 40 | 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、再按出现的先后排在末尾。必备组的入口不进插件组。 |
-| `MoveKind` | 类型 | 57 |  |
-| `movePluginEntry(shown, order, id, kind)` | 函数 | 63 | 在显示着的插件组里挪一项，回新的整份顺序：先按显示的样子排好，再把关着的插件按原来的位置插回去，关过再开还回原处。到顶、到底再挪不动，回 null。 |
-| `moveToIndex(shown, order, id, to)` | 函数 | 77 | 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 |
+| `ESSENTIAL_IDS` | 常量 | 8 | 必备组三项的编号，依次是任务中心、插件中心、设置；它们不进插件组，也不写进顺序。 |
+| `isEssentialId(id)` | 函数 | 16 |  |
+| `readPluginOrder(value)` | 函数 | 21 | 设置里读出来的值整理成编号数组：不是数组、不是字符串的项、重复的、必备组的都去掉。 |
+| `sortPluginEntries(entries, order)` | 函数 | 35 | 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、再按出现的先后排在末尾。必备组的入口不进插件组。 |
+| `MoveKind` | 类型 | 52 |  |
+| `movePluginEntry(shown, order, id, kind)` | 函数 | 58 | 在显示着的插件组里挪一项，回新的整份顺序：先按显示的样子排好，再把关着的插件按原来的位置插回去，关过再开还回原处。到顶、到底再挪不动，回 null。 |
+| `moveToIndex(shown, order, id, to)` | 函数 | 72 | 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 |
 
 ### `src/components/SideFootReorder.tsx`
 
