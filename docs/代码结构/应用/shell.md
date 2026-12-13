@@ -12,6 +12,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `preload.ts`
 
+### `quick-memo-preload.ts`
+
 ### `src/app-info.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -243,6 +245,22 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `FirstRunResult` | 接口 | 106 |  |
 | `runFirstOpen(kind, welcomed, deps)` | 函数 | 161 | 这次打开该说什么就说什么： - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」； - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
+### `src/foreground-window.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ForegroundSource` | 接口 | 12 | 来源提示：窗口标题和程序名，两样都只做展示和本地记录。 |
+| `ForegroundRunner` | 类型 | 18 | 起一次隐藏进程、拿回标准输出；和 child_process.execFile 的回调写法对齐。 |
+| `ForegroundProbeOptions` | 接口 | 24 |  |
+| `FOREGROUND_PROBE_TIMEOUT_MS` | 常量 | 36 | 读前台窗口最多等这么久：PowerShell 首次编译那几行 user32 声明要一两秒，再久就算了。 |
+| `SOURCE_TITLE_MAX` | 常量 | 38 | 标题和程序名各自最多留这么多字，太长的截断，免得一条来源比正文还长。 |
+| `SOURCE_APP_MAX` | 常量 | 39 |  |
+| `foregroundScript(skipHandles)` | 函数 | 52 | 读前台窗口的那段 PowerShell。只调 user32 的只读函数：取前台窗口、往下数窗口、读标题、读所属进程。 skip 里是风自己几扇窗的句柄：前台是它们就接着往下找。 |
+| `encodePowerShell(script)` | 函数 | 91 | PowerShell 的 -EncodedCommand 要 UTF-16LE 再 base64：脚本里的引号、换行都不用再转义。 |
+| `parseForegroundOutput(output, ownProcessNames)` | 函数 | 101 | 把 PowerShell 的输出读成来源；不是那份 JSON、或读到的是风自己，都给 null。 |
+| `probeForegroundWindow(skipHandles, options)` | 函数 | 146 | 读一次前台窗口。skipHandles 是风自己几扇窗的句柄（十进制）。永不抛错：读不到就是 null。 |
+| `handleToDecimal(buffer)` | 函数 | 173 | BrowserWindow.getNativeWindowHandle() 给的是一段按本机字节序存的句柄，读成十进制字符串。 |
+
 ### `src/gemini-extension.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -266,6 +284,12 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `ShortcutWindowHost` | 接口 | 45 | 主进程交给快捷键的窗口能力：取当前窗，没有就现建并等页面加载完。 |
 | `installGlobalShortcut(host, accelerator)` | 函数 | 124 | 启动时按设置里的键注册快捷键；返回是否注册成功。 |
 | `updateQuickAskShortcut(accelerator)` | 函数 | 142 | 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 |
+| `QUICK_MEMO_SHORTCUT_STATUS_CHANNEL` | 常量 | 177 |  |
+| `QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 178 |  |
+| `QuickMemoShortcutHost` | 接口 | 181 | 随手记快捷键要的外壳能力：按下时呼出速记框，状态推给主窗。 |
+| `lastQuickMemoShortcutStatus()` | 函数 | 191 |  |
+| `installQuickMemoShortcut(host, accelerator)` | 函数 | 234 | 按设置注册随手记快捷键；空字符串表示不要这个键，算成功。返回是否占上。 |
+| `updateQuickMemoShortcut(accelerator)` | 函数 | 243 | 设置里改了随手记快捷键：先放掉旧键再占新键；新键被占就退回旧键，状态按新键失败记。 |
 
 ### `src/host-bridge.ts`
 
@@ -605,6 +629,54 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `PreviewIpcOptions` | 接口 | 724 |  |
 | `registerPreviewIpc(controller, options)` | 函数 | 744 |  |
 
+### `src/quick-memo-pages.ts`
+
+随手记速记小窗和桌面悬浮按钮的两张页面。页面由外壳直接给（data: 地址），不经基座：基座还在启动、重连时也能立刻呼出来先打字。 data: 页面是不透明来源，主窗口那套按来源放行的通道它一个也够不着，只能用专属预加载里那几样。颜色只用系统配色关键字（Canvas、CanvasText、Highlight……）并跟随系统明暗，不写死色值、不引字体。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `QUICK_MEMO_PAGE_CSP` | 常量 | 9 | 两张页面的内容安全策略：只放行页面自带的内联脚本和样式，图片只认 data:（缩略图）。 |
+| `captureHtml()` | 函数 | 16 | 速记小窗：输入框、截图缩略图、来源提示、一行状态。 |
+| `floatButtonHtml()` | 函数 | 157 | 桌面边缘的悬浮小按钮：点一下呼出速记框，按住拖动换位置，松手贴回最近的左右边。 |
+| `pageDataUrl(html)` | 函数 | 215 | 页面装成 data: 地址交给 BrowserWindow.loadURL。 |
+
+### `src/quick-memo-window.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `QUICK_MEMO_INVOKE_CHANNEL` | 常量 | 15 | 两张页面共用的专属预加载通道；apps/shell/quick-memo-preload.ts 里照抄同样的名字。 |
+| `QUICK_MEMO_FLOAT_CHANNEL` | 常量 | 16 |  |
+| `QUICK_MEMO_OPEN_CHANNEL` | 常量 | 17 |  |
+| `QUICK_MEMO_SOURCE_CHANNEL` | 常量 | 18 |  |
+| `QUICK_MEMO_PLUGIN_ID` | 常量 | 20 |  |
+| `MEMO_FOLDER` | 常量 | 22 | 随手记的数据都在插件数据目录的这个文件夹里；附件在它下面的「附件」里，条目里记的是相对随手记文件夹的路径。 |
+| `ATTACHMENT_FOLDER` | 常量 | 23 |  |
+| `MAX_IMAGES` | 常量 | 26 | 一条最多带几张图。 |
+| `MAX_IMAGE_BYTES` | 常量 | 28 | 一张图最多多大（PNG 编码后）。 |
+| `MAX_TEXT_LENGTH` | 常量 | 30 | 正文最多多少字，比整页编辑的上限宽一点就行。 |
+| `REPLY_TIMEOUT_MS` | 常量 | 32 | 等插件回执最多等多久。 |
+| `CAPTURE_SIZE` | 常量 | 34 |  |
+| `FLOAT_SIZE` | 常量 | 35 |  |
+| `NOT_ENABLED` | 常量 | 37 |  |
+| `TIMED_OUT` | 常量 | 38 |  |
+| `EMPTY_TEXT` | 常量 | 39 |  |
+| `NO_IMAGE` | 常量 | 40 |  |
+| `TOO_MANY_IMAGES` | 常量 | 41 |  |
+| `IMAGE_TOO_LARGE` | 常量 | 42 |  |
+| `TEXT_TOO_LONG` | 常量 | 43 |  |
+| `Rect` | 接口 | 45 |  |
+| `QuickMemoWindow` | 接口 | 53 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
+| `ClipboardImage` | 接口 | 73 |  |
+| `QuickMemoFs` | 接口 | 79 |  |
+| `QuickMemoHostDeps` | 接口 | 85 |  |
+| `InvokeResult` | 类型 | 111 |  |
+| `QuickMemoHost` | 接口 | 115 |  |
+| `attachmentName(now, random)` | 函数 | 150 | 附件文件名：时间戳加随机段，只有数字、字母和连字符，不带用户给的任何东西。 |
+| `capturePosition(area)` | 函数 | 157 | 速记小窗摆在光标所在屏幕上方偏中，像系统搜索框那样。 |
+| `floatDefaultPosition(area)` | 函数 | 165 | 悬浮按钮第一次出来的位置：主屏右边缘、偏下。 |
+| `snapToEdge(position, area)` | 函数 | 173 | 松手时贴回最近的左右边，上下夹在工作区里。 |
+| `createQuickMemoHost(deps)` | 函数 | 187 |  |
+
 ### `src/recovery.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -764,15 +836,15 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `TrayHideNoticeDeps` | 接口 | 45 |  |
 | `notifyTrayHideOnce(deps)` | 函数 | 55 | 第一次缩到右下角弹一次系统通知，之后看设置里的标记不再弹。 |
 | `TrayHandlers` | 接口 | 62 |  |
-| `buildTrayMenuTemplate(handlers)` | 函数 | 79 | 菜单只留普通用户用得上的：打开主窗口、关闭窗口、退出风（含后台）。「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
-| `ShellQuitTrigger` | 类型 | 94 | 哪个出口退到哪一层。 |
-| `ShellQuitScope` | 类型 | 97 |  |
-| `quitScopeOf(trigger)` | 函数 | 103 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
-| `ShellQuitDeps` | 接口 | 107 |  |
-| `SHELL_QUIT_WATCHDOG_MS` | 常量 | 123 | 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 |
-| `createShellQuitter(deps)` | 函数 | 129 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
-| `setTrayMode(tray, handlers, mode)` | 函数 | 172 | 启动档变了就按新档重建菜单：降到安全档、上次可用档时多出「回到正常启动」，经守护换回正常档后这一项要消失，免得再点一次又把刚换好的基座重启一遍。 |
-| `createTray(handlers)` | 函数 | 178 |  |
+| `buildTrayMenuTemplate(handlers)` | 函数 | 81 | 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、退出风（含后台）。「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
+| `ShellQuitTrigger` | 类型 | 100 | 哪个出口退到哪一层。 |
+| `ShellQuitScope` | 类型 | 103 |  |
+| `quitScopeOf(trigger)` | 函数 | 109 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
+| `ShellQuitDeps` | 接口 | 113 |  |
+| `SHELL_QUIT_WATCHDOG_MS` | 常量 | 129 | 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 |
+| `createShellQuitter(deps)` | 函数 | 135 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
+| `setTrayMode(tray, handlers, mode)` | 函数 | 178 | 启动档变了就按新档重建菜单：降到安全档、上次可用档时多出「回到正常启动」，经守护换回正常档后这一项要消失，免得再点一次又把刚换好的基座重启一遍。 |
+| `createTray(handlers)` | 函数 | 184 |  |
 
 ### `src/ui-protocol.ts`
 

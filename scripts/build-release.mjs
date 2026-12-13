@@ -583,6 +583,9 @@ async function main() {
     runNodeIn(dir, 'check-preload-requires.mjs', [
       join(dir, 'apps', 'shell', 'dist', 'preload.js'),
     ]);
+    runNodeIn(dir, 'check-preload-requires.mjs', [
+      join(dir, 'apps', 'shell', 'dist', 'quick-memo-preload.js'),
+    ]);
 
     step('编启动器、写版本文件');
     const launcher = buildLauncher({ out: join(unpacked, '启动器', '风.exe'), version }).out;

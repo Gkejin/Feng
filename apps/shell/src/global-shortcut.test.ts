@@ -290,3 +290,92 @@ describe('全局快捷键随手问', () => {
     expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true });
   });
 });
+
+describe('全局快捷键随手记', () => {
+  beforeEach(() => {
+    register.mockReset();
+    unregister.mockReset();
+    delete process.env['FENG_E2E_NO_SHORTCUT'];
+    delete process.env['FENG_E2E_SHORTCUT'];
+  });
+
+  it('按设置注册，按下呼出速记框，状态推给主窗', async () => {
+    const {
+      installQuickMemoShortcut,
+      lastQuickMemoShortcutStatus,
+      QUICK_MEMO_SHORTCUT_STATUS_CHANNEL,
+    } = await import('./global-shortcut');
+    register.mockReturnValue(true);
+    const onPress = vi.fn();
+    const window = fakeWindow();
+    expect(installQuickMemoShortcut({ onPress, getWindow: () => window }, 'Alt+Shift+N')).toBe(
+      true,
+    );
+    expect(register).toHaveBeenCalledWith('Alt+Shift+N', expect.any(Function));
+    register.mock.calls[0]![1]();
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(lastQuickMemoShortcutStatus()).toEqual({ accelerator: 'Alt+Shift+N', ok: true });
+    expect(window.webContents.send).toHaveBeenCalledWith(QUICK_MEMO_SHORTCUT_STATUS_CHANNEL, {
+      accelerator: 'Alt+Shift+N',
+      ok: true,
+    });
+  });
+
+  it('同一个键再设一遍不重复注册；清空就放掉键', async () => {
+    const { updateQuickMemoShortcut, lastQuickMemoShortcutStatus } =
+      await import('./global-shortcut');
+    register.mockReturnValue(true);
+    updateQuickMemoShortcut('Alt+Shift+M');
+    register.mockClear();
+    expect(updateQuickMemoShortcut('Alt+Shift+M')).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+    expect(updateQuickMemoShortcut('')).toBe(true);
+    expect(unregister).toHaveBeenCalledWith('Alt+Shift+M');
+    expect(lastQuickMemoShortcutStatus()).toEqual({ accelerator: '', ok: true });
+  });
+
+  it('新键被占就退回旧键，状态按新键失败记；注册抛错也不外溢', async () => {
+    const { updateQuickMemoShortcut, lastQuickMemoShortcutStatus } =
+      await import('./global-shortcut');
+    register.mockReturnValue(true);
+    updateQuickMemoShortcut('Alt+Shift+K');
+    register.mockReset();
+    register.mockImplementation((accelerator) => accelerator === 'Alt+Shift+K');
+    expect(updateQuickMemoShortcut('Alt+Shift+J')).toBe(false);
+    expect(lastQuickMemoShortcutStatus()).toEqual({ accelerator: 'Alt+Shift+J', ok: false });
+    expect(register).toHaveBeenLastCalledWith('Alt+Shift+K', expect.any(Function));
+    register.mockImplementation(() => {
+      throw new Error('坏键');
+    });
+    expect(updateQuickMemoShortcut('坏')).toBe(false);
+  });
+
+  it('和随手问同一个键算被占，不去抢', async () => {
+    const { installGlobalShortcut, updateQuickMemoShortcut, lastQuickMemoShortcutStatus } =
+      await import('./global-shortcut');
+    register.mockReturnValue(true);
+    updateQuickMemoShortcut('');
+    installGlobalShortcut(
+      { getWindow: () => null, ensureWindow: () => Promise.resolve(null) },
+      'Alt+Q',
+    );
+    register.mockClear();
+    expect(updateQuickMemoShortcut('Alt+Q')).toBe(false);
+    expect(register).not.toHaveBeenCalled();
+    expect(lastQuickMemoShortcutStatus()).toEqual({ accelerator: 'Alt+Q', ok: false });
+  });
+
+  it('e2e 闸开着时不注册，状态带 skipped', async () => {
+    const { updateQuickMemoShortcut, lastQuickMemoShortcutStatus } =
+      await import('./global-shortcut');
+    process.env['FENG_E2E_NO_SHORTCUT'] = '1';
+    register.mockClear();
+    expect(updateQuickMemoShortcut('Alt+Shift+N')).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+    expect(lastQuickMemoShortcutStatus()).toEqual({
+      accelerator: 'Alt+Shift+N',
+      ok: true,
+      skipped: true,
+    });
+  });
+});

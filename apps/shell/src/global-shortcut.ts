@@ -169,3 +169,106 @@ export function updateQuickAskShortcut(accelerator: string): boolean {
   pushShortcutStatus(host, accelerator, false);
   return false;
 }
+
+/*
+ * 全局快捷键「随手记」：和随手问各管各的键、各记各的状态，按下只呼出速记小窗，不动主窗口。
+ * 设置里清空就是不要这个键；和随手问撞了按被占处理，免得一个键两头抢。
+ */
+export const QUICK_MEMO_SHORTCUT_STATUS_CHANNEL = 'host:quick-memo-shortcut-status';
+export const QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL = 'host:quick-memo-shortcut-status:get';
+
+/** 随手记快捷键要的外壳能力：按下时呼出速记框，状态推给主窗。 */
+export interface QuickMemoShortcutHost {
+  onPress(): void;
+  getWindow(): ShortcutWindow | null;
+}
+
+let lastMemoStatus: ShortcutStatus | null = null;
+let currentMemoAccelerator: string | null = null;
+let memoQuitHooked = false;
+let memoHost: QuickMemoShortcutHost = { onPress: () => undefined, getWindow: () => null };
+
+export function lastQuickMemoShortcutStatus(): ShortcutStatus | null {
+  return lastMemoStatus;
+}
+
+function pushQuickMemoStatus(accelerator: string, ok: boolean, skipped = false): void {
+  const status: ShortcutStatus = skipped ? { accelerator, ok, skipped: true } : { accelerator, ok };
+  lastMemoStatus = status;
+  const window = memoHost.getWindow();
+  if (window === null || window.isDestroyed() || window.webContents.isDestroyed()) return;
+  window.webContents.send(QUICK_MEMO_SHORTCUT_STATUS_CHANNEL, status);
+}
+
+function registerQuickMemo(accelerator: string): boolean {
+  // 和随手问同一个键：两头只会有一头生效，这里直接算被占，提示用户换一个。
+  if (currentAccelerator !== null && currentAccelerator === accelerator) {
+    console.warn(`随手记快捷键 ${accelerator} 和随手问撞了`);
+    return false;
+  }
+  let registered: boolean;
+  try {
+    registered = globalShortcut.register(accelerator, () => {
+      memoHost.onPress();
+    });
+  } catch (error: unknown) {
+    console.warn(`随手记快捷键 ${accelerator} 注册出错`, error);
+    return false;
+  }
+  if (!registered) console.warn(`随手记快捷键 ${accelerator} 没注册上：可能被别的程序占用`);
+  return registered;
+}
+
+function unregisterQuickMemo(): void {
+  const old = currentMemoAccelerator;
+  currentMemoAccelerator = null;
+  if (old === null) return;
+  try {
+    globalShortcut.unregister(old);
+  } catch (error: unknown) {
+    console.warn(`随手记快捷键 ${old} 注销出错`, error);
+  }
+}
+
+/** 按设置注册随手记快捷键；空字符串表示不要这个键，算成功。返回是否占上。 */
+export function installQuickMemoShortcut(
+  host: QuickMemoShortcutHost,
+  accelerator: string,
+): boolean {
+  memoHost = host;
+  return updateQuickMemoShortcut(accelerator);
+}
+
+/** 设置里改了随手记快捷键：先放掉旧键再占新键；新键被占就退回旧键，状态按新键失败记。 */
+export function updateQuickMemoShortcut(accelerator: string): boolean {
+  const wanted = accelerator.trim();
+  if (shortcutRegistrationSkipped()) {
+    currentMemoAccelerator = null;
+    pushQuickMemoStatus(wanted, true, true);
+    return true;
+  }
+  const old = currentMemoAccelerator;
+  if (old === wanted && wanted !== '') {
+    pushQuickMemoStatus(wanted, true);
+    return true;
+  }
+  unregisterQuickMemo();
+  if (wanted === '') {
+    pushQuickMemoStatus('', true);
+    return true;
+  }
+  if (registerQuickMemo(wanted)) {
+    currentMemoAccelerator = wanted;
+    if (!memoQuitHooked) {
+      memoQuitHooked = true;
+      app.on('will-quit', () => {
+        globalShortcut.unregisterAll();
+      });
+    }
+    pushQuickMemoStatus(wanted, true);
+    return true;
+  }
+  if (old !== null && registerQuickMemo(old)) currentMemoAccelerator = old;
+  pushQuickMemoStatus(wanted, false);
+  return false;
+}

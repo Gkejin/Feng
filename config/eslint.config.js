@@ -65,7 +65,7 @@ export default tseslint.config(
   },
   {
     // 壳的 tsconfig 不收 preload（单跑 tsc 会盖掉 esbuild 产的那份），类型服务找不到它，按它自己那份 tsconfig 查
-    files: ['apps/shell/preload.ts'],
+    files: ['apps/shell/preload.ts', 'apps/shell/quick-memo-preload.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,

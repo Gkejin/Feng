@@ -1,0 +1,286 @@
+/* 随手记整页：上面写一条和筛选，中间清单自己滚，勾选后底部浮一条操作条。颜色、字号、间距全取令牌。 */
+.qm-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) 0;
+  overflow: hidden;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+}
+
+.qm-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.qm-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.qm-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.qm-composer-text,
+.qm-edit-text,
+.qm-dialog-text {
+  width: 100%;
+  resize: vertical;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.qm-composer-row,
+.qm-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.qm-project-input {
+  flex: 1 1 12em;
+  max-width: 20em;
+}
+
+.qm-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.qm-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.qm-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  cursor: pointer;
+}
+
+.qm-tab:hover {
+  background: var(--c-surface-hover);
+}
+
+.qm-tab[aria-pressed='true'] {
+  border-color: var(--c-accent);
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.qm-count {
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.qm-filter-project {
+  max-width: 14em;
+}
+
+.qm-search {
+  flex: 1 1 12em;
+  min-width: 10em;
+}
+
+.qm-hint {
+  margin: 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.qm-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  padding-bottom: var(--space-8);
+}
+
+.qm-select-all {
+  margin-bottom: var(--space-2);
+}
+
+.qm-state {
+  margin: var(--space-6) 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: center;
+}
+
+.qm-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qm-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.qm-row[data-checked='true'] {
+  border-color: var(--c-accent);
+  background: var(--c-surface-selected);
+}
+
+.qm-row-check {
+  padding-top: var(--space-1);
+}
+
+.qm-row-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* 长内容：保留换行、长串照样折行，不撑破列表。 */
+.qm-row-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.qm-more {
+  align-self: flex-start;
+}
+
+.qm-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.qm-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.qm-tag {
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-muted);
+}
+
+.qm-source {
+  max-width: 36em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qm-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.qm-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 64px;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-subtle);
+  object-fit: cover;
+}
+
+.qm-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.qm-bulk {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  left: var(--space-4);
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-lg);
+}
+
+.qm-bulk-count {
+  margin-right: auto;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.qm-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(640px, 100%);
+}
+
+.qm-dialog-note {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.qm-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -74,6 +74,12 @@ export const HOST_FILES = new Map([
   ['task-delivery-file-validator', '安全底线：受控文件「任务交付」来源校验'],
   ['task-handoff-host', '底座：替插件代办任务资料包的 token 仓、写包、读会话'],
   ['global-shortcut', '底座：系统级快捷键只有主进程能注册'],
+  [
+    'quick-memo-window',
+    '底座：随手记速记小窗和悬浮按钮的呼出、截图落盘，记录本身在 plugins/quick-memo',
+  ],
+  ['quick-memo-pages', '底座：随手记速记小窗和悬浮按钮的两张页面'],
+  ['foreground-window', '系统行为：呼出随手记时只读当前前台窗口的标题和程序名'],
   ['gemini-extension', '底座：Chrome 加载的 Gemini 扩展放在用户目录的稳定那份，换版不重装'],
 ]);
 
@@ -87,7 +93,7 @@ export const HOST_UI_DIRS = new Map([
   ['plugin-center', '外壳：管插件开和关的整页'],
   ['plugin-page', '框架：插件页面的容器'],
   ['preview', '底座：预览窗格'],
-  ['quick-ask', '底座：随手问快捷键聚焦对话输入框'],
+  ['quick-ask', '底座：随手问快捷键聚焦对话输入框，随手记快捷键被占时的提示'],
   ['reading', '系统行为：阅读模式的字号行距，用设置开关控制'],
   ['recovery', '底座：安全模式界面'],
   ['settings', '设置外壳：设置导航和各设置分组'],

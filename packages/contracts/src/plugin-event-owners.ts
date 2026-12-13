@@ -23,6 +23,7 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'canvas/state': 'canvas',
   'novel/state': 'novel',
   'novel/event': 'novel',
+  'quick-memo/state': 'quick-memo',
   'knowledge/state': 'knowledge',
 };
 
@@ -68,6 +69,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   // 写小说命令由界面经外壳转给 novel 插件，回执和写作中的片段经基座广播给外壳认领。
   'novel/state': ['novel'],
   'novel/event': ['novel'],
+  // 随手记命令由界面和速记小窗经外壳转给 quick-memo 插件，回执经基座广播给外壳认领。
+  'quick-memo/state': ['quick-memo'],
   // 任务中心 MCP 的资料库命令由外壳转给 knowledge 插件，回执状态经基座广播给外壳认领。
   'knowledge/state': ['knowledge'],
   // 模型服务命令由外壳转给 model-services 插件，回执状态经基座广播给外壳认领。

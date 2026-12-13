@@ -46,6 +46,20 @@ describe('托盘菜单', () => {
     ]);
   });
 
+  it('给了随手记入口就在打开风下面多一项随手记，点了呼出速记框', () => {
+    const onQuickMemo = vi.fn();
+    const menu = buildTrayMenuTemplate({ ...makeHandlers(), onQuickMemo }) as TestMenuItem[];
+    expect(menu.map((item) => item.label ?? item.type)).toEqual([
+      '打开风',
+      '随手记',
+      'separator',
+      '关闭窗口',
+      '退出风（含后台）',
+    ]);
+    menu[1]!.click?.();
+    expect(onQuickMemo).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['last-good', 'safe'] as const)('处在 %s 档时多一项回到正常启动', (mode) => {
     const handlers = { ...makeHandlers(), currentMode: mode };
     const menu = buildTrayMenuTemplate(handlers) as TestMenuItem[];

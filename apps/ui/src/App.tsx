@@ -45,6 +45,7 @@ import { InNoticeStack, NoticeFrame, NoticeStack } from './components/status/Not
 import { requestOpenUsage } from './components/status/UsageCard';
 import { OPEN_FAILED_TEXT, useUndoResultNotice } from './components/status/useUndoResultNotice';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
+import { useQuickMemoShortcut } from './components/quick-ask/useQuickMemoShortcut';
 import { useRecoveryViews } from './components/recovery/recovery-state';
 import {
   applyThemeOverrides,
@@ -136,6 +137,7 @@ export function App() {
   const [driveNoticeSeen, setDriveNoticeSeen] = useState('');
   const userPluginNotice = useNewUserPluginNotice();
   const shortcutNotice = useQuickAskShortcut();
+  const memoShortcutNotice = useQuickMemoShortcut();
   const undoNotice = useUndoResultNotice();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
@@ -759,6 +761,14 @@ export function App() {
           text={shortcutNotice.notice}
           role="status"
           onClose={shortcutNotice.dismiss}
+        />
+      )}
+      {memoShortcutNotice.notice !== '' && (
+        <NoticeBar
+          className="app-shortcut-notice"
+          text={memoShortcutNotice.notice}
+          role="status"
+          onClose={memoShortcutNotice.dismiss}
         />
       )}
       {undoNotice.view !== null && (

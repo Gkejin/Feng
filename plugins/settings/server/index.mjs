@@ -64,6 +64,12 @@ export const SETTING_GROUPS = [
   },
   { id: 'general', group: '通用', aliases: ['其它', '常规', '系统'], description: '其它系统行为' },
   {
+    id: 'quick-memo',
+    group: '随手记',
+    aliases: ['速记', '记一笔', '随手记快捷键'],
+    description: '随手记怎么呼出',
+  },
+  {
     id: 'task-center',
     group: '任务日记',
     aliases: ['任务中心', '今日记录', '任务记录'],
