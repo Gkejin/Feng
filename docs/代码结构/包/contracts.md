@@ -363,92 +363,94 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `NOVEL_COMMAND_EVENT` | 常量 | 551 | 写小说：界面经外壳发命令，回执走 novel/state，写作中的流式片段走 novel/event。 |
 | `NOVEL_STATE_EVENT` | 常量 | 552 |  |
 | `NOVEL_STREAM_EVENT` | 常量 | 553 |  |
-| `KNOWLEDGE_COMMAND_EVENT` | 常量 | 556 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
-| `KNOWLEDGE_STATE_EVENT` | 常量 | 557 |  |
-| `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 560 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |
-| `MODEL_SERVICES_STATE_EVENT` | 常量 | 561 |  |
-| `UI_FRAME_COMMAND_EVENT` | 常量 | 564 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
-| `UI_FRAME_COMMAND_OPS` | 常量 | 566 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
-| `UiFrameCommandOp` | 类型 | 576 |  |
-| `isUiFrameCommandOp(value)` | 函数 | 577 |  |
-| `UI_FRAME_TEMPLATES_EVENT` | 常量 | 580 |  |
-| `UI_FRAME_OVERALL_STATUS_EVENT` | 常量 | 581 |  |
-| `PASS_THROUGH_EVENT_NAMES` | 常量 | 584 | 形状由发出的插件定、基座只核类型和来源就原样转的几类事件。 |
-| `PassThroughEvent` | 接口 | 597 |  |
-| `RenderRunStateEvent` | 接口 | 613 |  |
-| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 619 |  |
-| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 620 |  |
-| `PluginEventCommandName` | 类型 | 622 |  |
-| `Disposable` | 接口 | 656 | 可释放资源：内核登记后按注册逆序释放。 |
-| `ServiceDefinition` | 接口 | 661 | 一个服务的声明：名字唯一，依赖其它服务名。 |
-| `PluginManifest` | 接口 | 667 | `plugins/<id>/package.json` 里 `fengApp` 字段的结构。 |
-| `PluginPanelSpec` | 接口 | 691 |  |
-| `PluginLoadedEvent` | 接口 | 723 |  |
-| `PluginUnloadedEvent` | 接口 | 728 |  |
-| `PluginHmrEvent` | 接口 | 734 |  |
-| `NotifyTestEvent` | 接口 | 741 |  |
-| `MemberActivityEvent` | 接口 | 749 |  |
-| `SessionCleanupStateEvent` | 接口 | 756 |  |
-| `HealthReportEvent` | 接口 | 762 |  |
-| `PluginEvent` | 类型 | 769 |  |
-| `parsePluginManifest(value)` | 函数 | 807 | 插件清单：没界面的插件不写 client、只有界面的插件不写 server，解析时都当空串；下游按空串过滤掉界面入口、跳过起后端。 |
-| `panelDeclarationsOf(manifest)` | 函数 | 875 | 插件清单里的面板换成插槽声明：编号「插件编号-序号」，排在内置面板后面。 |
-| `isServiceDefinition(value)` | 函数 | 888 |  |
-| `parsePluginEvent(value)` | 函数 | 896 |  |
-| `PluginClientEntry` | 接口 | 1019 |  |
-| `PluginCatalogEntry` | 接口 | 1025 |  |
-| `PluginCommand` | 接口 | 1036 |  |
-| `PluginFireEventCommand` | 接口 | 1043 | 测试与后续事件源共用的假事件命令，只放行示例插件的两个事件名。 |
-| `AnyPluginCommand` | 类型 | 1051 |  |
-| `CommandFailure` | 接口 | 1053 |  |
-| `PluginStateMessage` | 接口 | 1068 |  |
-| `MAX_PLUGIN_COMMAND_FIELDS` | 常量 | 1077 | 一条 WS 命令最多认这几个字段：多出来的按非法命令丢弃，不让它占着消息体往上送。 |
-| `parsePluginCommand(value)` | 函数 | 1079 |  |
-| `parsePluginStateMessage(value)` | 函数 | 1153 |  |
-| `parsePluginClientList(value)` | 函数 | 1180 |  |
-| `PluginControl` | 接口 | 1187 |  |
-| `parsePluginControl(value)` | 函数 | 1192 |  |
-| `PluginResourceKind` | 类型 | 1205 | 内核代管的资源种类。 |
-| `PluginResourceCounts` | 接口 | 1208 |  |
-| `PluginEventTarget` | 接口 | 1219 |  |
-| `JobWriteStream` | 接口 | 1224 |  |
-| `JobReadStream` | 接口 | 1230 |  |
-| `JobProcessHandle` | 接口 | 1236 |  |
-| `EXEC_OUTPUT_LIMIT_BYTES` | 常量 | 1247 | 单次 exec.run 的默认输出上限；超出即截断并在文本末尾标明。 |
-| `EXEC_TRUNCATED_MARKER` | 常量 | 1248 |  |
-| `ExecRunOptions` | 接口 | 1250 |  |
-| `ExecRunResult` | 接口 | 1257 |  |
-| `PluginResources` | 接口 | 1266 | 内核下发给插件的资源入口：从这里拿的资源一律由内核逆序收回。 |
-| `AppError` | 类 | 1302 | 全流程只抛这一种错误：带 code 与一句人话文案，界面只显示码和文案。 |
-| `*` | 转出 | 1313 | 从 ./acp.js |
-| `*` | 转出 | 1314 | 从 ./approvals.js |
-| `*` | 转出 | 1315 | 从 ./butler-secrets.js |
-| `*` | 转出 | 1316 | 从 ./settings.js |
-| `*` | 转出 | 1317 | 从 ./slots.js |
-| `*` | 转出 | 1318 | 从 ./bridge.js |
-| `*` | 转出 | 1319 | 从 ./csp.js |
-| `*` | 转出 | 1320 | 从 ./hmr.js |
-| `*` | 转出 | 1321 | 从 ./plugin-host.js |
-| `*` | 转出 | 1322 | 从 ./memory.js |
-| `*` | 转出 | 1323 | 从 ./worktrees.js |
-| `*` | 转出 | 1324 | 从 ./schedules.js |
-| `*` | 转出 | 1325 | 从 ./schedule-plugin.js |
-| `*` | 转出 | 1326 | 从 ./dispatch-rules.js |
-| `*` | 转出 | 1327 | 从 ./task-center.js |
-| `*` | 转出 | 1328 | 从 ./member-feng.js |
-| `*` | 转出 | 1329 | 从 ./member-marvis.js |
-| `*` | 转出 | 1330 | 从 ./host-bridge.js |
-| `*` | 转出 | 1331 | 从 ./feng-prompt.js |
-| `*` | 转出 | 1332 | 从 ./dispatch-quota.js |
-| `*` | 转出 | 1333 | 从 ./dispatch-session.js |
-| `*` | 转出 | 1334 | 从 ./portable.js |
-| `*` | 转出 | 1335 | 从 ./local-address.js |
-| `*` | 转出 | 1336 | 从 ./task-delivery.js |
-| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1338 | 从 ./task-delivery.js |
-| `*` | 转出 | 1345 | 从 ./user-extensions.js |
-| `*` | 转出 | 1346 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1347 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1352 | 从 ./task-mcp-pipe.js |
+| `PROJECTS_COMMAND_EVENT` | 常量 | 555 | 项目工作台：界面经外壳发命令，回执和清单变化都走 projects/state，回执按 requestId 认领。 |
+| `PROJECTS_STATE_EVENT` | 常量 | 556 |  |
+| `KNOWLEDGE_COMMAND_EVENT` | 常量 | 559 | 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 |
+| `KNOWLEDGE_STATE_EVENT` | 常量 | 560 |  |
+| `MODEL_SERVICES_COMMAND_EVENT` | 常量 | 563 | 模型服务命令与回执状态：外壳把除 setKey 外的命令经基座转给 model-services 插件。 |
+| `MODEL_SERVICES_STATE_EVENT` | 常量 | 564 |  |
+| `UI_FRAME_COMMAND_EVENT` | 常量 | 567 | 界面框架：提示词模板库的结果、成员总体状态（需输入、阻塞、运行中、就绪）。 |
+| `UI_FRAME_COMMAND_OPS` | 常量 | 569 | 界面经外壳发给 ui-frame 的命令：提示词模板的增删改查和用一次，再加要一份总体状态。 |
+| `UiFrameCommandOp` | 类型 | 579 |  |
+| `isUiFrameCommandOp(value)` | 函数 | 580 |  |
+| `UI_FRAME_TEMPLATES_EVENT` | 常量 | 583 |  |
+| `UI_FRAME_OVERALL_STATUS_EVENT` | 常量 | 584 |  |
+| `PASS_THROUGH_EVENT_NAMES` | 常量 | 587 | 形状由发出的插件定、基座只核类型和来源就原样转的几类事件。 |
+| `PassThroughEvent` | 接口 | 601 |  |
+| `RenderRunStateEvent` | 接口 | 618 |  |
+| `SESSION_CLEANUP_COMMAND_EVENT` | 常量 | 624 |  |
+| `SESSION_CLEANUP_STATE_EVENT` | 常量 | 625 |  |
+| `PluginEventCommandName` | 类型 | 627 |  |
+| `Disposable` | 接口 | 662 | 可释放资源：内核登记后按注册逆序释放。 |
+| `ServiceDefinition` | 接口 | 667 | 一个服务的声明：名字唯一，依赖其它服务名。 |
+| `PluginManifest` | 接口 | 673 | `plugins/<id>/package.json` 里 `fengApp` 字段的结构。 |
+| `PluginPanelSpec` | 接口 | 697 |  |
+| `PluginLoadedEvent` | 接口 | 729 |  |
+| `PluginUnloadedEvent` | 接口 | 734 |  |
+| `PluginHmrEvent` | 接口 | 740 |  |
+| `NotifyTestEvent` | 接口 | 747 |  |
+| `MemberActivityEvent` | 接口 | 755 |  |
+| `SessionCleanupStateEvent` | 接口 | 762 |  |
+| `HealthReportEvent` | 接口 | 768 |  |
+| `PluginEvent` | 类型 | 775 |  |
+| `parsePluginManifest(value)` | 函数 | 813 | 插件清单：没界面的插件不写 client、只有界面的插件不写 server，解析时都当空串；下游按空串过滤掉界面入口、跳过起后端。 |
+| `panelDeclarationsOf(manifest)` | 函数 | 881 | 插件清单里的面板换成插槽声明：编号「插件编号-序号」，排在内置面板后面。 |
+| `isServiceDefinition(value)` | 函数 | 894 |  |
+| `parsePluginEvent(value)` | 函数 | 902 |  |
+| `PluginClientEntry` | 接口 | 1025 |  |
+| `PluginCatalogEntry` | 接口 | 1031 |  |
+| `PluginCommand` | 接口 | 1042 |  |
+| `PluginFireEventCommand` | 接口 | 1049 | 测试与后续事件源共用的假事件命令，只放行示例插件的两个事件名。 |
+| `AnyPluginCommand` | 类型 | 1057 |  |
+| `CommandFailure` | 接口 | 1059 |  |
+| `PluginStateMessage` | 接口 | 1074 |  |
+| `MAX_PLUGIN_COMMAND_FIELDS` | 常量 | 1083 | 一条 WS 命令最多认这几个字段：多出来的按非法命令丢弃，不让它占着消息体往上送。 |
+| `parsePluginCommand(value)` | 函数 | 1085 |  |
+| `parsePluginStateMessage(value)` | 函数 | 1160 |  |
+| `parsePluginClientList(value)` | 函数 | 1187 |  |
+| `PluginControl` | 接口 | 1194 |  |
+| `parsePluginControl(value)` | 函数 | 1199 |  |
+| `PluginResourceKind` | 类型 | 1212 | 内核代管的资源种类。 |
+| `PluginResourceCounts` | 接口 | 1215 |  |
+| `PluginEventTarget` | 接口 | 1226 |  |
+| `JobWriteStream` | 接口 | 1231 |  |
+| `JobReadStream` | 接口 | 1237 |  |
+| `JobProcessHandle` | 接口 | 1243 |  |
+| `EXEC_OUTPUT_LIMIT_BYTES` | 常量 | 1254 | 单次 exec.run 的默认输出上限；超出即截断并在文本末尾标明。 |
+| `EXEC_TRUNCATED_MARKER` | 常量 | 1255 |  |
+| `ExecRunOptions` | 接口 | 1257 |  |
+| `ExecRunResult` | 接口 | 1264 |  |
+| `PluginResources` | 接口 | 1273 | 内核下发给插件的资源入口：从这里拿的资源一律由内核逆序收回。 |
+| `AppError` | 类 | 1309 | 全流程只抛这一种错误：带 code 与一句人话文案，界面只显示码和文案。 |
+| `*` | 转出 | 1320 | 从 ./acp.js |
+| `*` | 转出 | 1321 | 从 ./approvals.js |
+| `*` | 转出 | 1322 | 从 ./butler-secrets.js |
+| `*` | 转出 | 1323 | 从 ./settings.js |
+| `*` | 转出 | 1324 | 从 ./slots.js |
+| `*` | 转出 | 1325 | 从 ./bridge.js |
+| `*` | 转出 | 1326 | 从 ./csp.js |
+| `*` | 转出 | 1327 | 从 ./hmr.js |
+| `*` | 转出 | 1328 | 从 ./plugin-host.js |
+| `*` | 转出 | 1329 | 从 ./memory.js |
+| `*` | 转出 | 1330 | 从 ./worktrees.js |
+| `*` | 转出 | 1331 | 从 ./schedules.js |
+| `*` | 转出 | 1332 | 从 ./schedule-plugin.js |
+| `*` | 转出 | 1333 | 从 ./dispatch-rules.js |
+| `*` | 转出 | 1334 | 从 ./task-center.js |
+| `*` | 转出 | 1335 | 从 ./member-feng.js |
+| `*` | 转出 | 1336 | 从 ./member-marvis.js |
+| `*` | 转出 | 1337 | 从 ./host-bridge.js |
+| `*` | 转出 | 1338 | 从 ./feng-prompt.js |
+| `*` | 转出 | 1339 | 从 ./dispatch-quota.js |
+| `*` | 转出 | 1340 | 从 ./dispatch-session.js |
+| `*` | 转出 | 1341 | 从 ./portable.js |
+| `*` | 转出 | 1342 | 从 ./local-address.js |
+| `*` | 转出 | 1343 | 从 ./task-delivery.js |
+| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1345 | 从 ./task-delivery.js |
+| `*` | 转出 | 1352 | 从 ./user-extensions.js |
+| `*` | 转出 | 1353 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1354 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1359 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -665,16 +667,16 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `PLUGIN_EVENT_OWNERS` | 常量 | 2 | 主界面插件事件按类型登记归属；base、shell 和 renderer 共用这份来源口径。 |
-| `BASE_PLUGIN_EVENT_OWNERS` | 常量 | 33 | 基座广播事件的唯一注册表：键是监听的事件类型，值是允许的真实来源插件。渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。 |
-| `PLUGIN_TARGET_FIELD` | 常量 | 86 | 发给插件的命令用独立目标字段；pluginId 始终只表示真实发出者。 |
-| `ACP_DRIVER_PLUGIN_ID` | 常量 | 87 |  |
-| `PluginCommandRoute` | 接口 | 89 |  |
-| `PLUGIN_COMMAND_ROUTES` | 常量 | 95 | 命令按「目标 + 允许来源」登记，不沿用单归属的事件表。 |
-| `pluginEventOwner(type)` | 函数 | 102 |  |
-| `isBasePluginEvent(type, pluginId)` | 函数 | 106 |  |
-| `pluginCommandRoute(type)` | 函数 | 113 |  |
-| `isPluginCommandForTarget(type, record, target)` | 函数 | 117 |  |
-| `withPluginSource(payload, pluginId)` | 函数 | 134 | 基座只改来源，不碰调用方写明的目标。 |
+| `BASE_PLUGIN_EVENT_OWNERS` | 常量 | 34 | 基座广播事件的唯一注册表：键是监听的事件类型，值是允许的真实来源插件。渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。 |
+| `PLUGIN_TARGET_FIELD` | 常量 | 89 | 发给插件的命令用独立目标字段；pluginId 始终只表示真实发出者。 |
+| `ACP_DRIVER_PLUGIN_ID` | 常量 | 90 |  |
+| `PluginCommandRoute` | 接口 | 92 |  |
+| `PLUGIN_COMMAND_ROUTES` | 常量 | 98 | 命令按「目标 + 允许来源」登记，不沿用单归属的事件表。 |
+| `pluginEventOwner(type)` | 函数 | 105 |  |
+| `isBasePluginEvent(type, pluginId)` | 函数 | 109 |  |
+| `pluginCommandRoute(type)` | 函数 | 116 |  |
+| `isPluginCommandForTarget(type, record, target)` | 函数 | 120 |  |
+| `withPluginSource(payload, pluginId)` | 函数 | 137 | 基座只改来源，不碰调用方写明的目标。 |
 
 ### `src/plugin-host.ts`
 

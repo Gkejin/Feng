@@ -675,6 +675,22 @@ importers:
 
   plugins/plugin-host: {}
 
+  plugins/projects:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@feng/redact':
+        specifier: workspace:*
+        version: link:../../packages/redact
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+
   plugins/render-run:
     dependencies:
       '@feng/contracts':

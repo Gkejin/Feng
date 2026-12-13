@@ -73,6 +73,7 @@
 | [model-services](插件/model-services.md) | 你自己接入模型服务商、填密钥、给管家和风各挑一个模型，风和成员就用你接的模型跑；不用自己接模型的用户可以把整个插件关掉，风照默认走。 | `service` | `settings:service`、`butler:secret` |
 | [novel](插件/novel.md) | 左栏一个「写小说」入口，打开是一整页写作台：先定设定集和大纲，再按场景卡一场一场写，写完自动查前后矛盾和 AI 腔，定稿后把这一章带来的变化记回设定集。 | `service` | `settings:service` |
 | [plugin-host](插件/plugin-host.md) | 插件宿主进程：基座把每个插件的后端放进单独的进程里跑，进程被杀时插件开的东西跟着消失 | 无 | 无 |
+| [projects](插件/projects.md) | 左栏底部插件组一个「项目」入口，打开是一整页项目清单：登记电脑上任意位置的「开源项目」和「私人项目」，源码留在原处不搬动，风只记位置、分类和规矩；派活、工作副本这些插件按路径查分类，开源项目自动附加公开红线、并回前挡隐私。 | `registry` | 无 |
 | [render-run](插件/render-run.md) | 执行条的数据：把成员的 ACP 事件整理成一步步的执行记录，带还原、编辑重发、按步重跑 | 无 | 无 |
 | [sample-panel](插件/sample-panel.md) | 示例面板是装卸、热加载和壳侧假事件的验收夹具：只做能被观察、能卸干净的最小能力，不接成员、不建库、不写群聊。 | `samplePanel` | 无 |
 | [schedule](插件/schedule.md) | 定时任务：你定好「几点、做什么、派给谁」，到点风就自动把这件事派给那位成员干；电脑关着或睡着了错过的，开机或醒来按你选的规矩补上。 | 无 | `dispatch:service`、`dispatch:schedules-store` |

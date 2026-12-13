@@ -1,0 +1,33 @@
+{
+  "name": "@feng/projects",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "projects",
+    "title": "项目",
+    "summary": "登记电脑上的开源项目和私人项目，按分类附加派活规矩和防泄露检查。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "registry"
+    ],
+    "requires": [],
+    "slots": [],
+    "permissions": [
+      "host:pickFolder",
+      "host:revealPath"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0"
+  }
+}

@@ -188,6 +188,7 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'canvas/state': 'canvas',
   'novel/state': 'novel',
   'novel/event': 'novel',
+  'projects/state': 'projects',
   'knowledge/state': 'knowledge',
 };
 
@@ -497,6 +498,12 @@ contextBridge.exposeInMainWorld('fengApp', {
       throw new Error('写小说命令格式不合法');
     }
     return ipcRenderer.invoke('host:novel-command', payload);
+  },
+  projectsCommand: (payload: Record<string, unknown>): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('项目命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:projects-command', payload);
   },
   /** 粘贴、拖入的图片字节直接交外壳落盘，不经过基座 ws。 */
   canvasPutAsset: (payload: {
