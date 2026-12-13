@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname, join } from 'node:path';
+import { prepareWorktreeRemoval } from './deps-guard.mjs';
 import { normalizePath, resolvePathForRepo } from './paths.mjs';
 
 const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -77,6 +79,28 @@ const LOCK_CONTENTION_PATTERN =
 const LOCK_RETRY_INTERVAL_MS = 15_000;
 const LOCK_RETRY_MAX_MS = 10 * 60 * 1000;
 
+/** 启动对账用：撞锁当场放弃、不等，留给下次启动或用户操作再试。 */
+export const STARTUP_LOCK_RETRY = Object.freeze({ intervalMs: 0, maxMs: 0 });
+
+/**
+ * 一段异步流程里的 git 锁重试口径：只管 fn 里（含它 await 出去的）git 调用，
+ * 同时在跑的用户操作不受影响，仍是默认的 15 秒一次、最多 10 分钟。
+ */
+const lockRetryScope = new AsyncLocalStorage();
+
+function lockRetryNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** 在 fn 里跑的 runGit / runGitWithStatus 按 lockRetry 等锁；单次调用传的选项仍优先。 */
+export function withGitLockRetry(lockRetry, fn) {
+  const scoped = {
+    intervalMs: lockRetryNumber(lockRetry?.intervalMs) ?? LOCK_RETRY_INTERVAL_MS,
+    maxMs: lockRetryNumber(lockRetry?.maxMs) ?? LOCK_RETRY_MAX_MS,
+  };
+  return lockRetryScope.run(scoped, fn);
+}
+
 /** 走基座的 resources.timer（卸载时随插件释放）；没注入就不等，直接重试。 */
 function delay(ms) {
   const timer = gitDeps?.timer;
@@ -100,9 +124,12 @@ export async function runGitWithStatus(args, options = {}) {
   const { exec } = requireGitDeps();
   const fullArgs = [...GIT_PREFIX, ...args];
   const cwd = options.cwd === undefined ? undefined : (await resolvePathForRepo(options.cwd)).path;
-  // 单测可用 lockRetryIntervalMs / lockRetryMaxMs 调小，默认 15 秒一次、累计最多 10 分钟。
-  const retryIntervalMs = options.lockRetryIntervalMs ?? LOCK_RETRY_INTERVAL_MS;
-  const retryMaxMs = options.lockRetryMaxMs ?? LOCK_RETRY_MAX_MS;
+  // 单次调用可传 lockRetryIntervalMs / lockRetryMaxMs；没传看 withGitLockRetry 圈的口径；
+  // 都没有才按默认 15 秒一次、累计最多 10 分钟。
+  const scoped = lockRetryScope.getStore();
+  const retryIntervalMs =
+    options.lockRetryIntervalMs ?? scoped?.intervalMs ?? LOCK_RETRY_INTERVAL_MS;
+  const retryMaxMs = options.lockRetryMaxMs ?? scoped?.maxMs ?? LOCK_RETRY_MAX_MS;
   let waitedMs = 0;
   let result;
   for (;;) {
@@ -159,6 +186,16 @@ export async function listBranches(repoPath) {
     .filter((line) => line !== '');
 }
 
+/** porcelain 里原因带换行等特殊字符时 git 会加 C 风格引号；去掉引号、还原常见转义。 */
+function unquoteGitReason(text) {
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) {
+    return text;
+  }
+  return text
+    .slice(1, -1)
+    .replace(/\\(["\\nt])/g, (_, char) => (char === 'n' ? '\n' : char === 't' ? '\t' : char));
+}
+
 export function parseWorktreeList(output) {
   const blocks = output.split(/\r?\n\r?\n/);
   const result = [];
@@ -168,6 +205,7 @@ export function parseWorktreeList(output) {
     let branch = '';
     let prunable = false;
     let locked = false;
+    let lockReason = '';
     for (const line of block.split(/\r?\n/)) {
       if (line.startsWith('worktree ')) {
         path = line.slice('worktree '.length).trim();
@@ -177,13 +215,14 @@ export function parseWorktreeList(output) {
         branch = line.slice('branch refs/heads/'.length);
       } else if (line.startsWith('prunable ')) {
         prunable = true;
-      } else if (line.startsWith('locked')) {
+      } else if (line === 'locked' || line.startsWith('locked ')) {
         // “locked” 或 “locked <原因>”（如 initializing）：锁着的工作树 git worktree remove 会直接拒。
         locked = true;
+        lockReason = unquoteGitReason(line.slice('locked'.length).trim());
       }
     }
     if (path !== '') {
-      result.push({ path, head, branch, prunable, locked });
+      result.push({ path, head, branch, prunable, locked, lockReason });
     }
   }
   return result;
@@ -203,11 +242,11 @@ export async function addWorktree(options) {
   await resolvePathForRepo(options.worktreePath);
 }
 
-/** 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 */
-export async function linkWorktreeDependencies(options) {
+/** 仓库里登记了 package.json 的各个目录（根目录记成 ''），即各包 node_modules 所在处。 */
+export async function workspaceDirectories(repoPath) {
   const manifests = await runGit(
     ['ls-files', '-z', '--', 'package.json', ':(glob)**/package.json'],
-    { cwd: options.repoPath },
+    { cwd: repoPath },
   );
   const directories = new Set(['']);
   for (const manifest of manifests.split('\0').filter(Boolean)) {
@@ -215,6 +254,12 @@ export async function linkWorktreeDependencies(options) {
     const slash = manifest.lastIndexOf('/');
     directories.add(slash === -1 ? '' : manifest.slice(0, slash));
   }
+  return [...directories];
+}
+
+/** 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 */
+export async function linkWorktreeDependencies(options) {
+  const directories = await workspaceDirectories(options.repoPath);
   const linked = [];
   for (const directory of directories) {
     const source = join(options.repoPath, directory, 'node_modules');
@@ -291,6 +336,31 @@ export async function removeWorktree(options) {
   };
   const worktreePath = (await resolvePathForRepo(options.worktreePath)).path;
 
+  // 删之前先护住主仓依赖：主仓里被改指向副本的依赖链接改回来，再只拆副本里的链接本身；
+  // 主仓还有改不回来的就整份不删，免得删完主仓编译断掉。没给 guardFs 的老调用照旧直接删。
+  let repaired = [];
+  if (options.guardFs !== undefined && options.guardFs !== null) {
+    let directories = [''];
+    try {
+      directories = await workspaceDirectories(options.repoPath);
+    } catch {
+      // 仓库读不出包清单时至少查根目录的 node_modules。
+    }
+    const guard = await prepareWorktreeRemoval({
+      fs: options.guardFs,
+      repoPath: options.repoPath,
+      worktreePath: options.fsPath ?? options.worktreePath,
+      directories,
+    });
+    repaired = guard.repaired;
+    if (guard.blocked) {
+      return {
+        errors: guard.errors.map((message) => ({ step: '保护原项目依赖', message })),
+        repaired,
+      };
+    }
+  }
+
   // 先看 git 自己的登记：锁着的（如 initializing 没跑完）工作树 git worktree remove 直接拒，
   // 没登记的目录（登记被 prune 掉、目录是手工拷来的）报 “is not a working tree”，两种都得换走法。
   const listed = await listWorktreesOrNull(options.repoPath);
@@ -363,7 +433,7 @@ export async function removeWorktree(options) {
     }
   }
 
-  return { errors };
+  return { errors, repaired };
 }
 
 /**

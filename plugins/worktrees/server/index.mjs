@@ -20,9 +20,22 @@ import {
   runGitWithStatus,
   sameGitPath,
   snapshotWorktree,
+  STARTUP_LOCK_RETRY,
   undoMerge,
+  withGitLockRetry,
+  workspaceDirectories,
   worktreeHasConflicts,
 } from '../git.mjs';
+import {
+  findHijackedDependencyLinks,
+  formatRepairNotice,
+  prepareWorktreeRemoval,
+  repairHijackedDependencyLinks,
+} from '../deps-guard.mjs';
+import {
+  formatDeadRegistrationNotice,
+  pruneDeadInitializingWorktrees,
+} from '../dead-registrations.mjs';
 import {
   branchNameFor,
   checkWritePath,
@@ -265,6 +278,14 @@ export function markUndoneWithRetry(store, id, undoneAt = Date.now()) {
   return null;
 }
 
+/** 每次装载的启动对账（后台跑）；按 ctx 记，单测用 whenStartupReconciled 等它跑完。 */
+const startupReconcileByCtx = new WeakMap();
+
+/** 等这次装载的后台启动对账跑完；没装载过或已跑完都立即返回，从不抛错。 */
+export function whenStartupReconciled(ctx) {
+  return startupReconcileByCtx.get(ctx) ?? Promise.resolve();
+}
+
 export default async function apply(ctx, resources) {
   const store = ctx['worktrees:store'];
   if (
@@ -301,19 +322,8 @@ export default async function apply(ctx, resources) {
   if (!hasControlledDeps) {
     throw new Error('工作副本功能缺少所需的运行与文件读写权限，暂时不可用');
   }
-  // 启动对账会给每个源仓库跑 git；锁重试间隔压短，长重试留给后面用户操作。
-  configureGitDeps({
-    exec: {
-      run: (command, args, options) =>
-        exec.run(command, args, {
-          ...options,
-          lockRetryIntervalMs: 0,
-          lockRetryMaxMs: 0,
-        }),
-    },
-    fs: scopedFs,
-    timer: resources?.timer ?? null,
-  });
+  // 锁重试口径不在这里定：启动对账用 withGitLockRetry 圈成撞锁即放弃，用户操作保留默认长重试。
+  configureGitDeps({ exec, fs: scopedFs, timer: resources?.timer ?? null });
   const deps = { exec, fs: scopedFs, timer: resources?.timer ?? null };
   configurePathDeps(deps);
   configureStateDeps({ exists: scopedFs.exists });
@@ -638,6 +648,91 @@ export default async function apply(ctx, resources) {
       normalizedPath,
       reason,
     });
+  };
+
+  /** 护主仓依赖要读原项目（只读）和改副本里的链接：作用域在插件数据目录之外再放行原项目只读。 */
+  const guardFsFor = (repoPath) => {
+    try {
+      return ctx.fs({ readonlyAllow: [repoPath] });
+    } catch {
+      return scopedFs;
+    }
+  };
+
+  const taskCenterService = () => {
+    try {
+      const reflect = ctx['reflect'];
+      const center =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get'](TASK_CENTER_SERVICE)
+          : ctx[TASK_CENTER_SERVICE];
+      return isRecord(center) ? center : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * 主仓依赖链接被改回来了：记审计、在任务上留一条提醒、发一条状态提示（就是这件事的日志）。
+   * 任务中心不在或任务对不上就只发提示，不影响收副本、删副本本身。
+   */
+  const reportDependencyRepair = (row, repaired, failed = []) => {
+    const lines = [formatRepairNotice(repaired), ...failed.map((item) => item.reason)].filter(
+      (text) => text !== '',
+    );
+    if (lines.length === 0) {
+      return;
+    }
+    const text = lines.join('；');
+    audit(row.taskId, `worktree-deps-${row.id}`, 'worktree_deps_repaired', {
+      repaired: repaired.map((item) => item.name),
+      failed: failed.map((item) => item.reason),
+    });
+    const center = taskCenterService();
+    if (center !== null && typeof center['note'] === 'function') {
+      try {
+        center['note'](
+          { role: 'program' },
+          { taskId: centerTaskIdOf(row.taskId), kind: 'worktree_deps_repaired', text },
+          `worktree-deps-${row.id}-${Date.now()}`,
+        );
+      } catch {
+        // 任务中心记不上不挡收尾，提示照发。
+      }
+    }
+    emitState('dependencies', [], null, null, `${row.taskId}：${text}`);
+  };
+
+  /** 收副本（并回）后查一遍主仓依赖：解析进副本的改回主仓同名路径，改不回的报出来，不挡并回。 */
+  const guardMainDependencies = async (row) => {
+    const fs = guardFsFor(row.repoPath);
+    const fsPath = join(resources.dataDir, '工作副本', taskDirectory(row.taskId));
+    try {
+      let directories = [''];
+      try {
+        directories = await workspaceDirectories(row.repoPath);
+      } catch {
+        // 包清单读不出来就只查根目录。
+      }
+      const hijacked = await findHijackedDependencyLinks({
+        fs,
+        repoPath: row.repoPath,
+        worktreePath: fsPath,
+        directories,
+      });
+      if (hijacked.length === 0) {
+        return;
+      }
+      const repair = await repairHijackedDependencyLinks({
+        fs,
+        repoPath: row.repoPath,
+        worktreePath: fsPath,
+        hijacked,
+      });
+      reportDependencyRepair(row, repair.repaired, repair.failed);
+    } catch (error) {
+      emitState('dependencies', [`${row.taskId}：查原项目依赖链接失败：${messageOf(error)}`]);
+    }
   };
 
   /** 读写副本里的文件用运行时白名单，路径已由 checkWritePath 判在副本内。 */
@@ -1120,6 +1215,7 @@ export default async function apply(ctx, resources) {
         worktreePath,
         fsPath: worktreePath,
         branch,
+        guardFs: guardFsFor(resolvedRepoPath),
       });
       throw new Error(`工作副本功能还没准备好（原因：${messageOf(error)}）`, { cause: error });
     }
@@ -1244,6 +1340,7 @@ export default async function apply(ctx, resources) {
   const reconcileWorktreeDirectories = async () => {
     const removed = [];
     const errors = [];
+    const repairNotices = [];
     let notice = '';
     // 基座没给目录列举能力就无从对账，静默跳过，不影响别的功能。
     if (typeof scopedFs.list !== 'function') {
@@ -1300,8 +1397,34 @@ export default async function apply(ctx, resources) {
       if (keep.has(directoryKey(name, caseInsensitive))) {
         continue;
       }
+      const directory = join(rootDir, name);
+      const repoPath = reposOfName.get(name);
       try {
-        await scopedFs.remove(join(rootDir, name));
+        // 删孤儿目录前同样先护主仓依赖、只拆链接本身；主仓有改不回的链接就这次不删。
+        let directories = [''];
+        if (repoPath !== undefined) {
+          try {
+            directories = await workspaceDirectories(repoPath);
+          } catch {
+            // 包清单读不出来就只查根目录。
+          }
+        }
+        const guard = await prepareWorktreeRemoval({
+          fs: repoPath === undefined ? scopedFs : guardFsFor(repoPath),
+          repoPath: repoPath ?? '',
+          worktreePath: directory,
+          directories,
+        });
+        if (guard.repaired.length > 0) {
+          repairNotices.push(`${name}：${formatRepairNotice(guard.repaired)}`);
+        }
+        if (guard.blocked) {
+          for (const message of guard.errors) {
+            errors.push(`${name} 这次不删：${message}`);
+          }
+          continue;
+        }
+        await scopedFs.remove(directory);
         removed.push(name);
       } catch (error) {
         errors.push(`${name} 删不掉：${messageOf(error)}`);
@@ -1359,7 +1482,7 @@ export default async function apply(ctx, resources) {
         errors.push(`${name} 的分支 ${branch} 删不掉：${messageOf(error)}`);
       }
     }
-    return { removed, errors, notice };
+    return { removed, errors, notice, repairNotices };
   };
 
   /**
@@ -1497,10 +1620,12 @@ export default async function apply(ctx, resources) {
           worktreePath: row.worktreePath,
           fsPath: join(resources.dataDir, '工作副本', directory),
           branch: row.branch,
+          guardFs: guardFsFor(row.repoPath),
         });
         if (disposed) {
           return { removed, errors };
         }
+        reportDependencyRepair(row, result.repaired ?? []);
         if (result.errors.length > 0) {
           for (const error of result.errors) {
             const reason = formatErrors([error]);
@@ -1583,7 +1708,9 @@ export default async function apply(ctx, resources) {
           worktreePath: row.worktreePath,
           fsPath: join(resources.dataDir, '工作副本', directory),
           branch: row.branch,
+          guardFs: guardFsFor(row.repoPath),
         });
+        reportDependencyRepair(row, cleanup.repaired ?? []);
         if (cleanup.errors.length > 0) {
           for (const error of cleanup.errors) {
             result.errors.push(`${directory} 旧副本清理失败，下次再试：${formatErrors([error])}`);
@@ -1628,7 +1755,9 @@ export default async function apply(ctx, resources) {
       // 核 scope 会被判越界）；作用域内路径由插件私有数据目录 + 任务名重建。
       fsPath: join(resources.dataDir, '工作副本', taskDirectory(row.taskId)),
       branch: row.branch,
+      guardFs: guardFsFor(row.repoPath),
     });
+    reportDependencyRepair(row, result.repaired ?? []);
     // 真副本没清干净就保留登记：之前删失败也照删记录，界面上“删了”，分支和目录还在。
     if (result.errors.length > 0) {
       emitState(
@@ -1657,7 +1786,9 @@ export default async function apply(ctx, resources) {
       worktreePath: row.worktreePath,
       fsPath: join(resources.dataDir, '工作副本', taskDirectory(row.taskId)),
       branch: row.branch,
+      guardFs: guardFsFor(row.repoPath),
     });
+    reportDependencyRepair(row, result.repaired ?? []);
     if (result.errors.length > 0) {
       emitState(
         'discard',
@@ -1769,6 +1900,8 @@ export default async function apply(ctx, resources) {
     });
     const notice = mergeNotice(diff.files.length, undoDeadline);
     emitState('merge', [], buildMergeInfo(row, targetBranch, preview, diff, notice));
+    // 收副本：并回后顺手查主仓依赖链接有没有被副本里的安装改走，改走的改回来。
+    await guardMainDependencies(row);
   };
 
   const undoRecord = async (payload) => {
@@ -2476,25 +2609,91 @@ export default async function apply(ctx, resources) {
     };
   }, 'worktrees:commands');
 
-  // 启动时先清过了撤销期的 merged 副本：删成功的登记和目录都没了，剩下的登记照旧由对账保留。
-  await expireMergedWorktrees();
-  // 再清任务已通过或作废、分支没有主线之外提交的旧副本；有提交的留着并发提醒。
-  const staleReconcile = await reconcileStaleTaskCopies();
-  // 最后对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
-  const startupReconcile = await reconcileWorktreeDirectories();
-  const notices = [
-    staleReconcile.notice,
-    startupReconcile.notice !== ''
-      ? startupReconcile.notice
-      : startupReconcile.removed.length > 0
-        ? `已清掉 ${startupReconcile.removed.length} 个库里已无登记的工作副本目录`
-        : '',
-  ].filter((text) => text !== '');
-  const startupNotice = notices.join('；');
-  const startupErrors = [...staleReconcile.errors, ...startupReconcile.errors];
-  if (startupNotice !== '' || startupErrors.length > 0) {
-    emitState('reconcile', startupErrors, null, null, startupNotice);
-  }
+  /**
+   * 启动对账清源仓库里 initializing 锁死、目录已不在的旧登记：源仓库取登记表里出现过的那几个。
+   */
+  const reconcileDeadRegistrations = async () => {
+    const rootDir = join(resources.dataDir, '工作副本');
+    let rows;
+    try {
+      rows = store.list();
+    } catch {
+      return { cleaned: [], errors: [] };
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { cleaned: [], errors: [] };
+    }
+    const roots = [rootDir];
+    try {
+      if (await pathExists(rootDir)) {
+        roots.push(await scopedFs.realpath(rootDir));
+      }
+    } catch {
+      // 真实路径解不出来就只按作用域内路径比。
+    }
+    const repoPaths = [...new Set(rows.map((row) => str(row.repoPath)).filter(Boolean))];
+    return pruneDeadInitializingWorktrees({
+      repoPaths,
+      roots,
+      exists: (path) => scopedFs.exists(path),
+    });
+  };
+
+  /**
+   * 启动对账：只在后台跑，不挡插件装载；排在命令队列最前面，用户操作等它跑完再动 git，不抢锁。
+   * 整段用 withGitLockRetry 圈成撞锁即放弃：.git/index.lock 被占时不按默认最长 10 分钟等，
+   * 这次没清掉的下次启动或到期定时器再清。
+   */
+  const runStartupReconcile = async () => {
+    // 先清过了撤销期的 merged 副本：删成功的登记和目录都没了，剩下的登记照旧由对账保留。
+    await expireMergedWorktrees();
+    if (disposed) {
+      return;
+    }
+    // 再清任务已通过或作废、分支没有主线之外提交的旧副本；有提交的留着并发提醒。
+    const staleReconcile = await reconcileStaleTaskCopies();
+    if (disposed) {
+      return;
+    }
+    // 再对账：库里已无登记的副本目录清掉（应用自己产生的临时副本，永久删除）。
+    const startupReconcile = await reconcileWorktreeDirectories();
+    if (disposed) {
+      return;
+    }
+    // 最后清 initializing 锁死的死登记：上面删目录、prune 过之后剩下的才是真锁死的。
+    const deadRegistrations = await reconcileDeadRegistrations();
+    if (disposed) {
+      return;
+    }
+    const notices = [
+      staleReconcile.notice,
+      startupReconcile.notice !== ''
+        ? startupReconcile.notice
+        : startupReconcile.removed.length > 0
+          ? `已清掉 ${startupReconcile.removed.length} 个库里已无登记的工作副本目录`
+          : '',
+      ...(startupReconcile.repairNotices ?? []),
+      formatDeadRegistrationNotice(deadRegistrations.cleaned),
+    ].filter((text) => text !== '');
+    const startupNotice = notices.join('；');
+    const startupErrors = [
+      ...staleReconcile.errors,
+      ...startupReconcile.errors,
+      ...deadRegistrations.errors,
+    ];
+    if (startupNotice !== '' || startupErrors.length > 0) {
+      emitState('reconcile', startupErrors, null, null, startupNotice);
+    }
+  };
+  const startupReconcile = enqueueCommand(() =>
+    withGitLockRetry(STARTUP_LOCK_RETRY, runStartupReconcile),
+  ).catch((error) => {
+    if (disposed || isStoreClosedError(error)) {
+      return;
+    }
+    emitState('reconcile', [`启动对账失败：${messageOf(error)}`]);
+  });
+  startupReconcileByCtx.set(ctx, startupReconcile);
 
   // 每小时查一次过了撤销期的 merged 副本；定时器在插件卸载时一起释放。
   const setExpireTimer =

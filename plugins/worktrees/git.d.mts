@@ -3,6 +3,16 @@ export interface GitWorktree {
   readonly head: string;
   readonly branch: string;
   readonly prunable: boolean;
+  /** 登记带锁（`git worktree lock` 或 add 半路的 initializing）。 */
+  readonly locked: boolean;
+  /** 锁定原因；没锁或没写原因时是空串。 */
+  readonly lockReason: string;
+}
+
+/** 一段流程里 git 撞锁时的等法：每隔 intervalMs 重试一次，累计最多等 maxMs。 */
+export interface GitLockRetry {
+  readonly intervalMs: number;
+  readonly maxMs: number;
 }
 
 export interface MergePreview {
@@ -41,6 +51,13 @@ export function configureGitDeps(deps?: {
   };
 }): void;
 export function formatCommand(args: readonly string[]): string;
+/** 启动对账的锁口径：撞锁当场放弃。 */
+export const STARTUP_LOCK_RETRY: GitLockRetry;
+/** fn 里（含它 await 出去的）git 调用按 lockRetry 等锁；单次调用传的选项仍优先，fn 外不受影响。 */
+export function withGitLockRetry<T>(
+  lockRetry: Partial<GitLockRetry> | null | undefined,
+  fn: () => T,
+): T;
 export function runGitWithStatus(
   args: readonly string[],
   options?: {
@@ -65,6 +82,8 @@ export function addWorktree(options: {
   readonly branch: string;
   readonly baseRef: string;
 }): Promise<void>;
+/** 仓库里登记了 package.json 的目录（根目录记成空串）。 */
+export function workspaceDirectories(repoPath: string): Promise<readonly string[]>;
 export function linkWorktreeDependencies(options: {
   readonly repoPath: string;
   readonly worktreePath: string;
@@ -77,8 +96,14 @@ export function removeWorktree(options: {
   readonly repoPath: string;
   readonly worktreePath: string;
   readonly branch: string;
+  /** 作用域内的副本路径；文件接口按它删。 */
+  readonly fsPath?: string;
+  /** 给了就先护主仓依赖（改回被改走的链接、只拆副本里的链接），主仓有改不回的就不删。 */
+  readonly guardFs?: import('./deps-guard.mjs').DepsGuardFs | null;
 }): Promise<{
   readonly errors: readonly { readonly step: string; readonly message: string }[];
+  /** 删之前改回主仓同名路径的依赖链接。 */
+  readonly repaired?: readonly import('./deps-guard.mjs').RepairedDependencyLink[];
 }>;
 export function previewMerge(
   repoPath: string,
