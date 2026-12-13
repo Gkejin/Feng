@@ -8,11 +8,27 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 另外不许出现本机用户目录（X:/Users/<本机用户名>/ 及其 8.3 短名写法），夹具统一用 C:/Users/me 这类通用名。
 const PRIVATE_PARTS = ['工作库', 'Ai项目', 'Ai-Memory'];
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|md|json|html|css|ya?ml)$/u;
+const IMAGE_FILE = /\.(?:png|jpe?g|webp|gif|bmp|avif|ico)$/iu;
+// 公开仓库只允许白名单目录保存受控产品图标与自动化测试视觉基线，防止意外把聊天或桌面截图提交进公开仓。
+const ALLOWED_IMAGE_PREFIXES = [
+  'apps/shell/assets/',
+  'apps/ui/src/assets/',
+  'tests/e2e/截图/',
+  'tests/e2e/视觉基线/',
+];
 const DRIVE_PATH = /[A-Za-z]:[\\/]+[^\s'"`<>]+/gu;
 // 公开仓库禁止写入维护者带日期的聊天原话摘录与不应公开的个人隐私设定；用 Unicode 写法避免本脚本自扫误报。
 const USER_CHAT_QUOTE_PATTERN =
   /(?:\u7528\u6237\s*20\d{2}-\d{2}-\d{2}|\u7528\u6237\s*\u539f\u8bdd)/u;
 const PRIVATE_PROFILE_PATTERN = /\u6b8b\u969c/u;
+// 公开文档与代码禁止引用 GitHub 评论附件图片链接或本机对话截图缓存路径；拼接写法避免本脚本自扫误报。
+const GITHUB_ATTACHMENT_URL_PATTERN = new RegExp(
+  'https?://(?:user-images\\.github' +
+    'usercontent\\.com/|github\\.com/user-attach' +
+    'ments/assets/)',
+  'iu',
+);
+const LOCAL_UPLOAD_CACHE_PATTERN = new RegExp('\\.user_' + 'uploaded[\\\\/]', 'iu');
 // 任务卡口吻检查器、其单测和机制说明里本身包含待检测的词样，跳过聊天原话一项，私人路径与私人词仍照查。
 const CHAT_QUOTE_EXEMPT_FILES = new Set([
   'plugins/task-board/center/publish.mjs',
@@ -80,7 +96,14 @@ export function loadPrivateWords(env = process.env) {
     .filter((word) => word.length >= 2 && !word.startsWith('#'));
 }
 
-/** 一行里的问题说明：先看私人工作区盘符路径，再看本机用户目录、私人词表、聊天原话摘录与个人隐私设定。 */
+function isAllowedImagePath(relPath) {
+  const normalized = relPath.replace(/\\/g, '/').replace(/^\.\//u, '');
+  return ALLOWED_IMAGE_PREFIXES.some(
+    (prefix) => normalized.startsWith(prefix) || normalized.includes(`/${prefix}`),
+  );
+}
+
+/** 一行里的问题说明：先看私人工作区盘符路径，再看本机用户目录、私人词表、聊天原话摘录、个人隐私设定与敏感截图外链。 */
 function lineProblem(line, userPattern, privateWords, allowChatQuote = false) {
   for (const match of line.matchAll(DRIVE_PATH)) {
     if (isPrivateDrivePath(match[0])) return '出现私人工作区路径';
@@ -98,6 +121,9 @@ function lineProblem(line, userPattern, privateWords, allowChatQuote = false) {
   if (PRIVATE_PROFILE_PATTERN.test(line)) {
     return '出现不应写入公开仓库的个人隐私设定';
   }
+  if (GITHUB_ATTACHMENT_URL_PATTERN.test(line) || LOCAL_UPLOAD_CACHE_PATTERN.test(line)) {
+    return '出现未受控的评论附件图片链接或本机对话截图路径（严禁往公开仓库贴入对话或网页截图）';
+  }
   return undefined;
 }
 
@@ -114,7 +140,7 @@ function walk(dir, found) {
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) walk(target, found);
-    } else if (SOURCE_FILE.test(entry.name)) {
+    } else if (SOURCE_FILE.test(entry.name) || IMAGE_FILE.test(entry.name)) {
       found.push(target);
     }
   }
@@ -134,6 +160,14 @@ export function privatePathProblems(
   const userPattern = localUserPattern(username);
   for (const file of walk(repoRoot, [])) {
     const rel = relative(repoRoot, file).split(sep).join('/');
+    if (IMAGE_FILE.test(rel)) {
+      if (!isAllowedImagePath(rel)) {
+        problems.push(
+          `${rel}:1: 非白名单目录禁止放入图片文件（防止误传聊天或桌面截图；如确为脱敏软件图标或测试基线，请经确认后放入受控目录）`,
+        );
+      }
+      continue;
+    }
     const allowChatQuote = CHAT_QUOTE_EXEMPT_FILES.has(rel);
     const lines = readFileSync(file, 'utf8').split(/\r?\n/u);
     lines.forEach((line, index) => {
@@ -157,8 +191,17 @@ export function privatePathProblemsInFiles(
   for (const file of files) {
     const parts = file.split(/[\\/]+/u);
     if (parts.some((part) => SKIP_DIRS.has(part))) continue;
-    if (!SOURCE_FILE.test(parts[parts.length - 1])) continue;
+    const base = parts[parts.length - 1];
     const normalized = file.replace(/\\/g, '/');
+    if (IMAGE_FILE.test(base)) {
+      if (!isAllowedImagePath(normalized)) {
+        problems.push(
+          `${normalized}:1: 非白名单目录禁止放入图片文件（防止误传聊天或桌面截图；如确为脱敏软件图标或测试基线，请经确认后放入受控目录）`,
+        );
+      }
+      continue;
+    }
+    if (!SOURCE_FILE.test(base)) continue;
     const allowChatQuote = [...CHAT_QUOTE_EXEMPT_FILES].some(
       (exempt) => normalized === exempt || normalized.endsWith(`/${exempt}`),
     );

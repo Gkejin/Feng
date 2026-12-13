@@ -105,5 +105,6 @@ export default {
     'node scripts/check-private-paths.mjs --files',
     'node scripts/scan-secrets.mjs --files',
   ],
+  '*.{png,jpg,jpeg,webp,gif,bmp,avif,ico}': ['node scripts/check-private-paths.mjs --files'],
   [SOURCE_GLOB]: copyAndStaticTests,
 };

@@ -181,3 +181,41 @@ describe('公开仓库禁止聊天原话与个人隐私设定', () => {
     expect(run.stderr).toContain('other.md:1: 出现用户聊天原话摘录');
   });
 });
+
+describe('公开仓库禁止非白名单图片与截图外链', () => {
+  it('白名单目录产品图标与测试基线放行，文档和根目录随手放的图片被拦截', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-image-gate-'));
+    made.push(repo);
+    write(join(repo, 'apps', 'shell', 'assets', 'icons', 'ok.png'), 'png');
+    write(join(repo, 'tests', 'e2e', '截图', 'M1', 'ok.png'), 'png');
+    write(join(repo, 'docs', '调研', 'leaked.png'), 'png');
+    write(join(repo, 'desktop.jpg'), 'jpg');
+
+    const problems = privatePathProblems(repo, '', []);
+    expect(problems).toHaveLength(2);
+    expect(
+      problems.some((line) => line.startsWith('desktop.jpg:1: 非白名单目录禁止放入图片')),
+    ).toBe(true);
+    expect(
+      problems.some((line) => line.startsWith('docs/调研/leaked.png:1: 非白名单目录禁止放入图片')),
+    ).toBe(true);
+
+    const badCli = runCli(['--files', 'docs/调研/leaked.png'], repo);
+    expect(badCli.status).toBe(1);
+    const okCli = runCli(['--files', 'apps/shell/assets/icons/ok.png'], repo);
+    expect(okCli.status).toBe(0);
+  });
+
+  it('文档里夹带 GitHub 附件图片链接或对话截图缓存路径被拦截', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'feng-image-url-'));
+    made.push(repo);
+    const ghAttachment = ['![shot](https://github.com/user-', 'attachments/assets/12345)'].join('');
+    const localShot = ['参考 .user_', 'uploaded/media_001.png'].join('');
+    write(join(repo, 'docs', '方案', 'sample.md'), `${ghAttachment}\n${localShot}\n`);
+
+    const problems = privatePathProblems(repo, '', []);
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toMatch(/^docs\/方案\/sample\.md:1: 出现未受控的评论附件图片链接/);
+    expect(problems[1]).toMatch(/^docs\/方案\/sample\.md:2: 出现未受控的评论附件图片链接/);
+  });
+});
