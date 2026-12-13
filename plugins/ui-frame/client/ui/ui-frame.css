@@ -1,0 +1,144 @@
+/* 界面框架的进程内界面：底部状态栏的总体状态、设置页的提示词模板。 */
+
+/* 状态栏一段：圆点 + 一句话，和连接状态同一字号。 */
+.overall-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.overall-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--c-fg-subtle);
+}
+
+.overall-dot.is-warn {
+  background: var(--c-warning);
+}
+
+.overall-dot.is-danger {
+  background: var(--c-danger);
+}
+
+.overall-dot.is-info {
+  background: var(--c-info);
+}
+
+/* 设置页的提示词模板：说明和「加一条」一行，下面是模板列表。 */
+.templates-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.templates-intro,
+.templates-empty,
+.templates-notice {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.templates-empty,
+.templates-notice {
+  margin-top: var(--space-3);
+}
+
+.templates-list {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.templates-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: var(--space-2) 0;
+}
+
+.templates-row + .templates-row {
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.templates-row.is-editing {
+  display: block;
+}
+
+.templates-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.templates-name {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.templates-preview {
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.templates-count {
+  flex: none;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.templates-actions,
+.templates-confirm {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.templates-confirm {
+  font-size: var(--text-sm);
+}
+
+.templates-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.templates-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.templates-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.templates-error {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-danger-fg);
+}

@@ -1,0 +1,46 @@
+{
+  "name": "@feng/plugin-canvas",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "canvas",
+    "title": "画布",
+    "summary": "一块能放文字和图片的白板，能裁剪、导出成图。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "settings:service"
+    ],
+    "optional": [
+      "butler:secret",
+      "model-services:service",
+      "gemini-bridge:service"
+    ],
+    "slots": [],
+    "permissions": [
+      "host:canvasFolder",
+      "host:canvasImport",
+      "host:canvasExportFolder"
+    ],
+    "dispatchCommands": [
+      "canvasEdit"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@xyflow/react": "12.9.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

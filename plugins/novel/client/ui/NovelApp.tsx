@@ -1,0 +1,257 @@
+/** 插件根组件：作品选择 + 三栏（大纲/设定 · 正文 · 场景卡与检查）。 */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ContextOverrides, Id, Issue, Novel } from '../../src/core/types';
+import { createNovelClient, type NovelClient, type NovelTransport } from './client';
+import {
+  Button,
+  ClientContext,
+  ErrorLine,
+  Field,
+  Modal,
+  TextArea,
+  TextInput,
+  useAction,
+  useClient,
+} from './kit';
+import { NovelSetup } from './NovelSetup';
+import { RightPanel, type RightTab } from './RightPanel';
+import { SceneEditor, type EditorHandle } from './SceneEditor';
+import { SettingsDialog } from './SettingsDialog';
+import { Sidebar } from './Sidebar';
+import { useNovel } from './useNovel';
+
+export interface NovelAppProps {
+  /** 直接给客户端，或者给宿主（风的 useHost()），二选一。 */
+  client?: NovelClient | undefined;
+  transport?: NovelTransport | undefined;
+  /** 打开时直接进入的作品。 */
+  initialNovelId?: Id | undefined;
+}
+
+export function NovelApp(props: NovelAppProps) {
+  const client = useMemo(() => {
+    if (props.client) return props.client;
+    if (props.transport) return createNovelClient(props.transport);
+    throw new Error('NovelApp 需要 client 或 transport');
+  }, [props.client, props.transport]);
+  return (
+    <ClientContext.Provider value={client}>
+      <Shell initialNovelId={props.initialNovelId ?? null} />
+    </ClientContext.Provider>
+  );
+}
+
+const NO_OVERRIDES: ContextOverrides = { pinned: [], excluded: [] };
+
+function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
+  const client = useClient();
+  const [novelId, setNovelId] = useState<Id | null>(initialNovelId);
+  const [novels, setNovels] = useState<Novel[] | null>(null);
+  const [settings, setSettings] = useState(false);
+  const { run, error } = useAction();
+  const loadList = useCallback(
+    () => run(async () => setNovels(await client.call<Novel[]>('listNovels'))),
+    [run, client],
+  );
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-sm">
+        <span className="font-semibold">写小说</span>
+        {novelId ? (
+          <Button
+            small
+            onClick={() => {
+              setNovelId(null);
+              void loadList();
+            }}
+          >
+            作品列表
+          </Button>
+        ) : null}
+        <span className="flex-1" />
+        <Button small onClick={() => setSettings(true)}>
+          模型与用量
+        </Button>
+      </header>
+      <ErrorLine error={error} />
+      {novelId ? (
+        <Workspace
+          key={novelId}
+          novelId={novelId}
+          onLeave={() => {
+            setNovelId(null);
+            void loadList();
+          }}
+        />
+      ) : (
+        <NovelList novels={novels ?? []} onOpen={setNovelId} onCreated={(id) => setNovelId(id)} />
+      )}
+      {settings ? <SettingsDialog onClose={() => setSettings(false)} /> : null}
+    </div>
+  );
+}
+
+function NovelList({
+  novels,
+  onOpen,
+  onCreated,
+}: {
+  novels: Novel[];
+  onOpen: (id: Id) => void;
+  onCreated: (id: Id) => void;
+}) {
+  const client = useClient();
+  const { run, error, busy } = useAction();
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState('');
+  const [logline, setLogline] = useState('');
+  return (
+    <div className="mx-auto w-full max-w-2xl p-6">
+      <ErrorLine error={error} />
+      <div className="mb-4 flex items-center">
+        <h1 className="flex-1 text-lg font-semibold">我的作品</h1>
+        <Button kind="primary" onClick={() => setCreating(true)}>
+          新建作品
+        </Button>
+      </div>
+      {novels.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          还没有作品。新建一部，先在“模型与用量”里接上你的 API。
+        </p>
+      ) : (
+        novels.map((n) => (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => onOpen(n.id)}
+            className="mb-2 block w-full rounded border border-border p-3 text-left hover:bg-muted"
+          >
+            <div className="font-medium">{n.title}</div>
+            <div className="text-xs text-muted-foreground">
+              {n.logline || '（还没写一句话故事）'}
+            </div>
+          </button>
+        ))
+      )}
+      {creating ? (
+        <Modal title="新建作品" onClose={() => setCreating(false)}>
+          <ErrorLine error={error} />
+          <Field label="书名">
+            <TextInput value={title} onChange={setTitle} />
+          </Field>
+          <Field label="一句话故事（可以以后再写）">
+            <TextArea rows={2} value={logline} onChange={setLogline} />
+          </Field>
+          <Button
+            kind="primary"
+            disabled={busy || !title.trim()}
+            onClick={() =>
+              void run(async () => {
+                const n = await client.call<Novel>('createNovel', {
+                  data: { title: title.trim(), logline },
+                });
+                onCreated(n.id);
+              })
+            }
+          >
+            创建
+          </Button>
+        </Modal>
+      ) : null}
+    </div>
+  );
+}
+
+function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
+  const { data, error, reload } = useNovel(novelId);
+  const [sceneId, setSceneId] = useState<Id | null>(null);
+  const [tab, setTab] = useState<RightTab>('card');
+  const [overrides, setOverrides] = useState<ContextOverrides>(NO_OVERRIDES);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [textRev, setTextRev] = useState(0);
+  const [setup, setSetup] = useState(false);
+  const [editor, setEditor] = useState<EditorHandle | null>(null);
+
+  // 场景被删了就清掉选择。
+  useEffect(() => {
+    if (data && sceneId && !data.scenes.some((s) => s.id === sceneId)) setSceneId(null);
+  }, [data, sceneId]);
+
+  if (!data) return <div className="p-4 text-sm text-muted-foreground">{error ?? '打开中…'}</div>;
+  const select = (id: Id) => {
+    setSceneId(id);
+    setIssues([]);
+    setOverrides(NO_OVERRIDES);
+  };
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex w-72 shrink-0 flex-col border-r border-border">
+        <button
+          type="button"
+          className="border-b border-border px-3 py-2 text-left text-sm font-medium hover:bg-muted"
+          onClick={() => setSetup(true)}
+          title="书名、一句话故事、文风"
+        >
+          《{data.novel.title}》
+          <span className="ml-1 text-xs font-normal text-muted-foreground">设定</span>
+        </button>
+        <div className="min-h-0 flex-1">
+          <Sidebar data={data} sceneId={sceneId} onSelectScene={select} reload={reload} />
+        </div>
+      </div>
+      <main className="min-w-0 flex-1">
+        {sceneId ? (
+          <SceneEditor
+            key={`${sceneId}:${textRev}`}
+            sceneId={sceneId}
+            overrides={overrides}
+            onIssues={(i) => {
+              setIssues(i);
+              if (i.length) setTab('checks');
+            }}
+            onChanged={() => void reload()}
+            registerHandle={setEditor}
+          />
+        ) : (
+          <div className="p-6 text-sm text-muted-foreground">
+            <p className="mb-2">从左边选一个场景开始。推荐的顺序：</p>
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>在“设定”里写一句话故事，贴两段文风样本。</li>
+              <li>在“设定集”里建主要人物、地点和硬规则。</li>
+              <li>在“大纲”里建章，把每章拆成场景，填好场景卡。</li>
+              <li>写一场，看检查结果，改；一章写完，点“定稿”回写人物状态和伏笔。</li>
+            </ol>
+          </div>
+        )}
+      </main>
+      <RightPanel
+        data={data}
+        sceneId={sceneId}
+        tab={tab}
+        onTab={setTab}
+        overrides={overrides}
+        onOverrides={setOverrides}
+        issues={issues}
+        onIssues={setIssues}
+        editor={editor}
+        reload={reload}
+        onSceneTextChanged={() => {
+          setTextRev((r) => r + 1);
+          void reload();
+        }}
+      />
+      {setup ? (
+        <NovelSetup
+          novel={data.novel}
+          onClose={() => setSetup(false)}
+          onSaved={() => void reload()}
+          onDeleted={onLeave}
+        />
+      ) : null}
+    </div>
+  );
+}

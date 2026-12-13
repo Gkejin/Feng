@@ -1,0 +1,27 @@
+{
+  "name": "@feng/plugin-ui-frame",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "ui-frame",
+    "title": "基础界面",
+    "summary": "底栏成员状态、各处插件小窗和输入「/」挑模板都靠它。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "slots"
+    ],
+    "requires": [],
+    "slots": [
+      "sidebar.panel",
+      "settings.section",
+      "chat.card"
+    ],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

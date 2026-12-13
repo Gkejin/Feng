@@ -1,0 +1,258 @@
+/*
+ * Gemini 网页版：左栏点进来的整页，内容最宽 720、在整页里水平居中；不画外框，颜色只用令牌。
+ * 分四区（状态卡、使用设置、安装扩展、隐私和账号风险），区与区隔 space-8，区里各项隔 space-2 到 space-3；
+ * 全页不用最小一档字号，只有配置框里的等宽字保留，路径要一行放下。
+ * 规格：记忆仓库 项目/风/调研/界面参考/Gemini网页版/Gemini网页版.md 第 3 节。
+ */
+.gb-page {
+  box-sizing: border-box;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+
+.gb-lead {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 状态卡：圆点 + 两行（现象加粗、原因和怎么办）+ 需要时的按钮；地方不够时按钮整个换到两行字下面。 */
+.gb-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+}
+
+.gb-status-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.gb-status-title {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.gb-status-detail {
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-status-error {
+  flex-basis: 100%;
+}
+
+.gb-dot {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-top: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--c-fg-muted);
+}
+
+.gb-status[data-tone='ok'] .gb-dot {
+  background: var(--c-success-fg);
+}
+
+.gb-status[data-tone='warn'] .gb-dot {
+  background: var(--c-warning-fg);
+}
+
+/* 一区：小标题 + 内容。 */
+.gb-section {
+  margin-top: var(--space-8);
+}
+
+.gb-section-title {
+  margin: 0 0 var(--space-2);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-medium);
+}
+
+.gb-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-6);
+  /* 全局重置把列表序号去掉了，这里是要人照着一步步做的步骤，序号要露出来。 */
+  list-style: decimal;
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-steps li > span {
+  margin-right: var(--space-3);
+}
+
+/* 按钮宽度跟着字走，字不折行（design-manual 场景/01「按钮里的字不折行」）。 */
+.gb-btn {
+  flex: none;
+  white-space: nowrap;
+  min-height: var(--space-8);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.gb-btn:hover {
+  background: var(--c-surface-hover);
+}
+
+.gb-btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 还没读到配置时复制按钮不能点：字变浅、悬停不变底色。 */
+.gb-btn:disabled {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.gb-btn:disabled:hover {
+  background: var(--c-surface);
+}
+
+/* 两个折叠（重新安装扩展的步骤、给别的 AI 客户端接上）收着时只露一行标题，前面带展开箭头。 */
+.gb-fold {
+  margin-top: var(--space-3);
+  color: var(--c-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-fold summary {
+  cursor: pointer;
+}
+
+.gb-fold summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.gb-fold-lead,
+.gb-config-label,
+.gb-config-hint {
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-fold-lead {
+  margin: var(--space-2) 0 0;
+}
+
+/* 配置框：标签和复制按钮一行，下面一块等宽字。 */
+.gb-config {
+  min-width: 0;
+  margin-top: var(--space-2);
+}
+
+.gb-config-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/*
+ * 单行不折、横向能滚：路径要完整才能选中复制，不截断。
+ * contain: inline-size 让长路径不把设置页撑宽，宽度只跟着这一栏走。
+ */
+.gb-config-text {
+  contain: inline-size;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  background: var(--c-code-bg);
+  color: var(--c-fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: pre;
+  /* 点一下就整段选中，免得手动拖选漏掉一截路径。 */
+  user-select: all;
+}
+
+.gb-config-text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.gb-config-hint {
+  margin: var(--space-1) 0 0;
+}
+
+.gb-error {
+  margin: var(--space-2) 0 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 隐私和账号风险：两段，读得清的字号，不再是一整段小灰字。 */
+.gb-note,
+.gb-risk {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-risk {
+  margin-top: var(--space-2);
+}
+
+/* 「用完删掉 Gemini 里的会话」：名字、开关一行，说明在下；存不上的红字沿用 .gb-error。 */
+.gb-keep {
+  margin: 0;
+}
+
+.gb-keep-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}
+
+.gb-keep-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gb-keep-hint,
+.gb-keep-desc {
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.gb-keep-desc {
+  margin: var(--space-1) 0 0;
+}

@@ -1,0 +1,16 @@
+{
+  "extends": "../../config/tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@host": ["../../apps/ui/src/host/index.ts"],
+      "react": ["../../apps/ui/node_modules/@types/react"],
+      "react/*": ["../../apps/ui/node_modules/@types/react/*"]
+    }
+  },
+  "include": [
+    "client/**/*.ts",
+    "client/**/*.tsx",
+    "server/**/*.d.mts",
+    "../../apps/ui/src/vite-env.d.ts"
+  ]
+}

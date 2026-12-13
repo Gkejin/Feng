@@ -1,0 +1,5 @@
+.error-next-hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}

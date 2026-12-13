@@ -1,0 +1,19 @@
+{
+  "模型": {
+    "服务": "magpie",
+    "接口": "anthropic-messages",
+    "地址": "http://127.0.0.1:3425",
+    "模型名": "group/group",
+    "密钥": "local",
+    "上下文窗口": 200000,
+    "单次最多输出": 384000
+  },
+  "工具": {
+    "read": true,
+    "write": true,
+    "edit": true,
+    "bash": true,
+    "ls": false,
+    "powershell": false
+  }
+}

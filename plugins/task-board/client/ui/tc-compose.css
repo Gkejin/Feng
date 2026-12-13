@@ -1,0 +1,97 @@
+/* 新任务：在任务中心顶上就地展开的表单，标签在上、框在下，字段间 12px；不开弹窗，免得和详情弹窗叠层。 */
+.tc-compose {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--space-1) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+}
+
+.tc-compose-hint,
+.tc-compose-keys {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 提示是要读的话用小号正文；快捷键那行是图注，留最小档。 */
+.tc-compose-hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.tc-compose-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.tc-compose-field input,
+.tc-compose-field textarea {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+}
+
+.tc-compose-field textarea {
+  resize: vertical;
+}
+
+.tc-compose-field input:focus-visible,
+.tc-compose-field textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+  border-color: var(--c-accent);
+}
+
+.tc-compose-field input[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.tc-compose .tc-note {
+  margin: 0;
+}
+
+.tc-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 发出：实心强调色，请求中按钮宽度不变，只换成忙碌态。 */
+.tc-compose-send {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-accent);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-on-solid);
+}
+
+.tc-compose-send:hover {
+  background: var(--c-accent-hover);
+}
+
+.tc-compose-send[aria-busy='true'] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.tc-compose-keys {
+  margin-left: auto;
+}

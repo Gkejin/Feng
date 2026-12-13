@@ -1,0 +1,26 @@
+/* 成员正文里能点的本机路径：样子跟正文链接一样（信息色、下划线），是按钮不是链接，单击和右键照路径菜单。 */
+.md .md-path {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-info);
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* 行内代码里的路径保留代码的底色和等宽字，只加链接色。 */
+.md .md-path code {
+  color: inherit;
+}
+
+/* 相对路径点不开：不画下划线、不换颜色，只是悬停有说明。 */
+.md span.md-path {
+  color: inherit;
+  text-decoration: none;
+  cursor: help;
+}

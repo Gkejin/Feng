@@ -1,0 +1,23 @@
+{
+  "name": "@feng/member-claude",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录体检命令和输出解析，删会话时清自己的对话记录",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "cross-spawn": "7.0.6"
+  },
+  "fengApp": {
+    "id": "member-claude",
+    "title": "Claude Code 成员",
+    "summary": "把 Claude Code 当成员干活，接它的提问和批准，删对话时清旧记录。",
+    "category": "成员",
+    "server": "server/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

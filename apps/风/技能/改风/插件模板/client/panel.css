@@ -1,0 +1,20 @@
+/* 面板的样式：颜色、字号都用风发来的主题变量，跟着用户选的主题和明暗变。 */
+body {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--c-surface, #f6f4ef);
+  color: var(--c-fg, #1f1f1f);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-size: var(--text-base, 14px);
+  line-height: var(--leading-base, 1.6);
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: var(--text-lg, 16px);
+}
+
+p {
+  margin: 0;
+  color: var(--c-fg-muted, #555555);
+}

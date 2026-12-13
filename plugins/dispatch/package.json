@@ -1,0 +1,33 @@
+{
+  "name": "@feng/dispatch",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "dispatch",
+    "title": "派活",
+    "summary": "主助手接了活替你分给成员、盯进度，卡住了重派。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "member-registry:registry",
+      "settings:service",
+      "worktrees:store"
+    ],
+    "optional": [
+      "gemini-bridge:service"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
+    "@feng/store": "workspace:*",
+    "ws": "8.23.0"
+  }
+}

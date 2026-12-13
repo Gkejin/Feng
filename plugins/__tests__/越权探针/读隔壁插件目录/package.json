@@ -1,0 +1,17 @@
+{
+  "name": "@feng/plugin-probe-read-neighbor",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "read-neighbor",
+    "title": "越权探针：读隔壁插件目录",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

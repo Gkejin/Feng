@@ -1,0 +1,408 @@
+/*
+ * 整窗骨架（纸面编辑稿）：顶栏 40、三栏 232 / 自适应 / 272、栏间 1px 分隔、底下一行状态。
+ * 宽档中栏通到窗口上下边：顶栏和状态栏只落在左右栏上，中间那段透明、不占高（见文末「宽档」一节）。
+ * 1024–1280 右栏收成抽屉，窗口右缘留一条 28 宽的入口；
+ * 更窄时只留中栏，左右栏收成标题栏入口、以浮层展开（规格 3.2）。
+ */
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+}
+
+/* 系统标题栏已去掉：顶栏就是拖动区，右侧留出 Windows 画的三个窗口按钮的宽度。 */
+.titlebar {
+  flex: none;
+  height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  padding-right: var(--titlebar-end-space);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  user-select: none;
+  app-region: drag;
+}
+
+.titlebar button,
+.titlebar a,
+.titlebar input,
+.titlebar select,
+.titlebar [role='button'] {
+  app-region: no-drag;
+}
+
+.titlebar-name {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.04em;
+  color: var(--c-fg);
+}
+
+/* 顶栏右侧几段状态：只有要你管的才出现，段与段之间的「·」由样式加，空着的段不留多余的点。 */
+.titlebar-status {
+  margin: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.titlebar-status > * + *::before {
+  content: '·';
+  margin-right: var(--space-2);
+  color: var(--c-fg-muted);
+}
+
+.titlebar-status b {
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-accent-fg);
+}
+
+.main {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 0;
+  padding: 0 0 var(--space-2);
+}
+
+.app[data-layout='wide'] .main {
+  grid-template-columns: 232px minmax(0, 1fr) 272px;
+}
+
+.app[data-layout='medium'] .main {
+  grid-template-columns: 232px minmax(0, 1fr);
+  /* 28 入口条 + 中栏右让位 12 = 40 */
+  padding-right: var(--space-10);
+}
+
+.app[data-layout='narrow'] .main {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.col-left,
+.col-center,
+.col-right {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.statusbar {
+  flex: none;
+  min-height: var(--statusbar-height);
+  height: auto;
+  padding-top: 0;
+  padding-bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-6);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+}
+
+/* 中档：右栏是盖在内容上的抽屉，收起时不可见、也进不了 Tab 顺序。
+   抽屉和遮罩都停在状态栏上沿：状态栏上的用量、暂停派活开着抽屉也看得见、点得到。 */
+.app[data-layout='medium'] .col-right {
+  position: fixed;
+  top: var(--titlebar-height);
+  right: 0;
+  bottom: var(--statusbar-height);
+  z-index: var(--z-drawer);
+  width: 320px;
+  padding: var(--space-3);
+  background: var(--c-surface);
+  border-left: 1px solid var(--c-line);
+  box-shadow: var(--shadow-lg);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform var(--duration-2) var(--ease-exit),
+    visibility 0s linear var(--duration-2);
+}
+
+.app[data-layout='medium'][data-drawer='open'] .col-right {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--duration-2) var(--ease-enter);
+}
+
+.drawer-overlay {
+  display: none;
+}
+
+.app[data-layout='medium'][data-drawer='open'] .drawer-overlay {
+  display: block;
+  position: fixed;
+  inset: var(--titlebar-height) 0 var(--statusbar-height);
+  /* 暗层垫在抽屉下面 */
+  z-index: calc(var(--z-drawer) - 1);
+  background: var(--c-overlay-drawer);
+}
+
+/* 抽屉入口：窗口右缘一条竖条，写「任务中心」，有待批准时带件数。 */
+.rail {
+  display: none;
+}
+
+.app[data-layout='medium'] .rail {
+  position: fixed;
+  top: 52px;
+  right: 0;
+  bottom: 40px;
+  width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  transition: background-color var(--duration-1) var(--ease-enter);
+}
+
+.app[data-layout='medium'] .rail:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.rail-icon {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+
+.rail-icon .i {
+  width: 20px;
+  height: 20px;
+}
+
+.rail-text {
+  writing-mode: vertical-rl;
+  letter-spacing: 0.2em;
+}
+
+.rail-count {
+  min-width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 窄档：标题栏两个入口（图标 + 件数），左右栏以浮层展开，中栏始终占满内容列（规格 3.2）。 */
+.tb-entry {
+  app-region: no-drag;
+  height: 24px;
+  min-width: 24px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--c-fg-muted);
+  transition:
+    background-color var(--duration-1) var(--ease-enter),
+    color var(--duration-1) var(--ease-enter);
+}
+
+.tb-entry:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.tb-entry .i {
+  width: 20px;
+  height: 20px;
+}
+
+.tb-entry-count {
+  min-width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--c-accent);
+  color: var(--c-fg-on-solid);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 窄档：左右栏都是浮层；和中档抽屉一样停在状态栏上沿，不把状态栏盖住。 */
+.app[data-layout='narrow'] .col-left,
+.app[data-layout='narrow'] .col-right {
+  position: fixed;
+  top: var(--titlebar-height);
+  bottom: var(--statusbar-height);
+  z-index: var(--z-drawer);
+  width: 320px;
+  max-width: calc(100vw - 40px);
+  padding: var(--space-3);
+  background: var(--c-surface);
+  box-shadow: var(--shadow-lg);
+  visibility: hidden;
+  transition:
+    transform var(--duration-2) var(--ease-exit),
+    visibility 0s linear var(--duration-2);
+}
+
+.app[data-layout='narrow'] .col-left {
+  left: 0;
+  border-right: 1px solid var(--c-line);
+  transform: translateX(-100%);
+}
+
+.app[data-layout='narrow'] .col-right {
+  right: 0;
+  border-left: 1px solid var(--c-line);
+  transform: translateX(100%);
+}
+
+.app[data-layout='narrow'][data-tab='left'] .col-left,
+.app[data-layout='narrow'][data-tab='right'] .col-right {
+  transform: translateX(0);
+  visibility: visible;
+  transition: transform var(--duration-2) var(--ease-enter);
+}
+
+.app[data-layout='narrow'][data-tab='left'] .drawer-overlay,
+.app[data-layout='narrow'][data-tab='right'] .drawer-overlay {
+  display: block;
+  position: fixed;
+  inset: var(--titlebar-height) 0 var(--statusbar-height);
+  /* 暗层垫在抽屉下面 */
+  z-index: calc(var(--z-drawer) - 1);
+  background: var(--c-overlay-drawer);
+}
+
+/*
+ * 宽档：中栏通到窗口上下边，不再被顶栏、状态栏各截一整行。
+ * 顶栏和状态栏改成浮在窗口上下边的透明层：「风」落在左栏顶，通知和窗口按钮落在右栏顶，
+ * 「已改 N 项」落在左栏底，用量和暂停落在右栏底；左右栏自己让出这两段高度。
+ * 透明层不接指针事件，只有里面的控件接；拖动照旧由顶栏的 app-region 管，
+ * 中栏里伸进顶栏高度的按钮、输入框一律 no-drag（Electron 按文档顺序用 no-drag 挖掉前面的 drag）。
+ */
+.app[data-layout='wide'] {
+  position: relative;
+}
+
+.app[data-layout='wide'] > .titlebar,
+.app[data-layout='wide'] > .statusbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-base) + 1);
+  pointer-events: none;
+}
+
+.app[data-layout='wide'] > .titlebar {
+  top: 0;
+}
+
+.app[data-layout='wide'] > .statusbar {
+  bottom: 0;
+}
+
+.app[data-layout='wide'] > .titlebar > *,
+.app[data-layout='wide'] > .statusbar > * {
+  pointer-events: auto;
+}
+
+/* 顶栏下面紧跟的横幅（恢复、存储告警这类）照旧从顶栏下开始，不被窗口按钮压住。 */
+.app[data-layout='wide'] > .titlebar + :not(.main) {
+  margin-top: var(--titlebar-height);
+}
+
+.app[data-layout='wide'] .main {
+  padding: 0;
+}
+
+.app[data-layout='wide'] .col-left,
+.app[data-layout='wide'] .col-right {
+  padding-top: var(--titlebar-height);
+  padding-bottom: var(--statusbar-height);
+}
+
+.app[data-layout='wide'] .col-center :is(button, a, input, select, textarea, [role='button']) {
+  app-region: no-drag;
+}
+
+/* 宽档的顶栏、状态栏是透明叠层：整页（设置、记忆、插件页）从窗口顶铺起，把两条一起盖住，
+   不让中栏的标题和输入框从缝里露出来；顶栏的字和拖动区、整页留出的状态栏照旧压在整页上面。
+   让位用同色边框不用内边距：内边距在滚动区里，内容滚上去会从顶栏那条带里露出来，吸顶页头也钉不到
+   顶栏下沿（2026-12-04 设置页空带和遮挡）；边框在滚动区外，内容只在两条之间滚。 */
+.app[data-layout='wide'] :is(.plugin-page, .memory-page, .settings-page) {
+  top: 0;
+  bottom: 0;
+  border-top: var(--titlebar-height) solid var(--c-canvas);
+  /* 底边让到提示条那一摞上沿再往上 8：提示条压在整页之上，底部按钮和最后一行不被它盖住；没有提示条只让状态栏 */
+  border-bottom: max(var(--statusbar-height), var(--notice-stack-reach)) solid var(--c-canvas);
+}
+
+/* 中档、窄档的整页：插件页、记忆页底边本来就在状态栏上沿，设置页铺到窗口底。
+   有提示条时一样让到提示条上沿再往上 8，没有提示条不让（t2075）。 */
+.app:not([data-layout='wide']) :is(.plugin-page, .memory-page) {
+  border-bottom: max(0px, calc(var(--notice-stack-reach) - var(--statusbar-height))) solid
+    var(--c-canvas);
+}
+
+.app:not([data-layout='wide']) .settings-page {
+  border-bottom: var(--notice-stack-reach) solid var(--c-canvas);
+}
+
+/* 提示条来去时底边跟着让，不一下跳过去 */
+.app :is(.plugin-page, .memory-page, .settings-page) {
+  transition: border-bottom-width var(--duration-2) var(--ease-move);
+}
+
+.app[data-layout='wide'] > .titlebar,
+.app[data-layout='wide']:has(.plugin-page, .memory-page, .settings-page) > .statusbar {
+  /* 顶栏、状态栏压在各种整页和拖动影子之上 */
+  z-index: calc(var(--z-sticky) + 4);
+}
+
+/* 窄档中栏贴着窗口左右边，两条竖线就是多余的边框。 */
+.app[data-layout='narrow'] .sheet {
+  border-inline: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app[data-layout='medium'] .col-right,
+  .app[data-layout='medium'][data-drawer='open'] .col-right,
+  .app[data-layout='narrow'] .col-left,
+  .app[data-layout='narrow'] .col-right,
+  .app[data-layout='narrow'][data-tab='left'] .col-left,
+  .app[data-layout='narrow'][data-tab='right'] .col-right {
+    transition: none;
+  }
+}

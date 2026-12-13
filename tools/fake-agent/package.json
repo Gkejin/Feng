@@ -1,0 +1,10 @@
+{
+  "name": "@feng/fake-agent",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "fake-agent": "index.mjs"
+  }
+}

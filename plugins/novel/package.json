@@ -1,0 +1,36 @@
+{
+  "name": "@feng/plugin-novel",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "novel",
+    "title": "写小说",
+    "summary": "写长篇小说：先定设定和大纲，再一场一场写，自动查前后矛盾和 AI 腔。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [
+      "settings:service"
+    ],
+    "optional": [
+      "model-services:service"
+    ],
+    "slots": [],
+    "permissions": [
+      "host:modelServicesCall"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0"
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "servers": [
+    {
+      "name": "magpie-web-search",
+      "说明": "联网搜索（经 Magpie）",
+      "url": "http://127.0.0.1:3425/mcp/magpie/web-search",
+      "enabled": false
+    },
+    {
+      "name": "magpie-vision",
+      "说明": "看图片里有什么（经 Magpie）",
+      "url": "http://127.0.0.1:3425/mcp/magpie/vision",
+      "enabled": false
+    },
+    {
+      "name": "magpie-image",
+      "说明": "生成图片和视频（经 Magpie）",
+      "url": "http://127.0.0.1:3425/mcp/magpie/image",
+      "enabled": false
+    },
+    {
+      "name": "magpie-hub",
+      "说明": "Magpie 资源库里的全部工具（要先在 Magpie 里打开 MCP 路由）",
+      "url": "http://127.0.0.1:3425/mcp/magpie/hub",
+      "enabled": false
+    },
+    {
+      "name": "deepwiki",
+      "说明": "查开源项目的源码和文档",
+      "url": "https://mcp.deepwiki.com/mcp",
+      "enabled": false
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+// 覆盖：全部
+import { expect, test } from '@playwright/test';
+
+type ShotWindow = Window & {
+  fengApp: { groupsCommand(payload: Record<string, unknown>): Promise<unknown> };
+};
+import { SHOT_WIDTHS, THEMES } from './helpers/appWindow';
+import {
+  captureShot,
+  createShotGroup,
+  launchShotApp,
+  prepareShotFrame,
+  sendShotMessage,
+  SHOT_MEMBERS,
+  SHOT_SESSIONS,
+  shotOutputDir,
+  startShotSession,
+} from './helpers/shotFixture';
+
+for (const scenario of [
+  { name: '没在回话', busy: false },
+  { name: '正在回话', busy: true },
+] as const) {
+  test(`截图：S29c 成员恢复提示（${scenario.name}）· 浅深两色 · 1280 与 1024`, async () => {
+    test.setTimeout(300_000);
+    const shotDir = await shotOutputDir('成员暂停');
+    const { electronApp, page } = await launchShotApp();
+    try {
+      await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+      const groupId = `g-pause-shot-${scenario.name}`;
+      await createShotGroup(page, groupId);
+      // 新建的群不会自动切过去；成员和对话只渲染当前群，先切到它再点对话行。
+      await page.evaluate(async (id) => {
+        await (window as unknown as ShotWindow).fengApp.groupsCommand({
+          op: 'switchGroup',
+          groupId: id,
+        });
+      }, groupId);
+      const [mainMember] = SHOT_MEMBERS;
+      const memberA = page.locator(`[data-member-id="${mainMember.id}"]`);
+      const pauseBtn = memberA.getByRole('button', { name: `暂停 ${mainMember.label} 这一轮` });
+      const resumeBtn = memberA.getByRole('button', { name: `继续 ${mainMember.label}` });
+      const noticeTextByTheme: Record<string, string> = {};
+
+      for (const theme of THEMES) {
+        for (const width of SHOT_WIDTHS) {
+          const sessionId = `s-pause-${scenario.name}-${theme}-${width}`;
+          await startShotSession(page, groupId, sessionId);
+          const sessionRow = page
+            .locator('.session-item')
+            .filter({ hasText: SHOT_SESSIONS[0].title })
+            .last();
+          await expect(sessionRow).toBeVisible();
+          await sessionRow.click();
+          if (scenario.busy) {
+            // 发一句真用的话后不等回复，暂停时这一轮还在回话。
+            await sendShotMessage(page, sessionId, false);
+            await expect(memberA).toContainText('在回话');
+          } else {
+            // 没发过话，成员空闲，暂停时没有正在回的那一轮。
+            await expect(memberA).toContainText('空闲');
+          }
+          await prepareShotFrame({ electronApp, page, theme, width });
+
+          await memberA.hover();
+          await expect(pauseBtn).toBeVisible();
+          await pauseBtn.click();
+          await expect(memberA).toContainText('暂停中');
+          await memberA.hover();
+          await resumeBtn.click();
+
+          const notice = page.locator('.member-resume-notice').filter({ hasText: '已恢复，停了' });
+          await expect(notice).toBeVisible();
+          const text = await notice.locator('.app-notice-text').innerText();
+          expect(text).toContain('停了不到 1 分钟');
+          expect(text.includes('暂停时那一轮没回完')).toBe(scenario.busy);
+          noticeTextByTheme[theme] = text;
+          // 截图夹具用的是展示名成员，派活失败警示会盖住恢复提示：先关掉它再取景。
+          const pauseNotice = page.locator('.dispatch-pause-notice');
+          if (await pauseNotice.isVisible()) {
+            await pauseNotice.getByRole('button', { name: '关上' }).click();
+          }
+          await captureShot({
+            page,
+            dir: shotDir,
+            subject: `成员恢复提示-${scenario.name}`,
+            theme,
+            width,
+          });
+          await notice.getByRole('button', { name: '关上' }).click();
+        }
+      }
+      expect(noticeTextByTheme['dark']).toBe(noticeTextByTheme['light']);
+    } finally {
+      await electronApp.close();
+    }
+  });
+}

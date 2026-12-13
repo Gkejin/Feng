@@ -1,0 +1,22 @@
+{
+  "name": "@feng/member-codex",
+  "version": "0.0.0",
+  "license": "MIT",
+  "description": "Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令，解析命令输出，删会话时清自己的对话记录",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  },
+  "fengApp": {
+    "id": "member-codex",
+    "title": "Codex 命令行成员",
+    "summary": "把 Codex 命令行（codex）当成员干活，删对话时顺手清掉旧记录。",
+    "category": "成员",
+    "server": "server/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

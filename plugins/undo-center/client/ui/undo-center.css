@@ -1,0 +1,341 @@
+.undo-center {
+  display: grid;
+  gap: var(--space-3);
+  /* 按自己的宽度排：撤回中心在对话框里，窗口窄了对话框跟着窄，见文末「窄」一节。 */
+  container-type: inline-size;
+}
+
+.undo-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.undo-toolbar p,
+.undo-empty {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.undo-center h3 {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-label);
+}
+
+.undo-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.undo-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.undo-list li > div {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.undo-list span {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+}
+
+.undo-list p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.undo-error {
+  margin: 0;
+  color: var(--c-danger-fg);
+}
+
+.undo-notice {
+  margin: 0;
+  color: var(--c-fg-muted);
+}
+
+.worktree-undo-list li {
+  align-items: flex-start;
+}
+
+.undo-item-body {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.undo-item-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.undo-item-body .undo-preview {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+}
+
+/* 看完整差异：就地展开在这一条下面的按行对比。最高 360px（约窗口高的四成）自己滚；等宽字、保留换行，长行横着滚、不折行。
+   删的行红底前写「−」、加的行绿底前写「+」，跟设置「和默认比」同一套颜色。
+   列表项的样式（.undo-list li、.undo-list span）会套到这里的行上，这里都用两级类名压过去。 */
+.undo-item-body .undo-diff-toggle {
+  justify-self: start;
+}
+
+.undo-item-body .undo-diff {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.undo-diff .undo-diff-note {
+  padding: var(--space-1) var(--space-3);
+  color: var(--c-fg-muted);
+  font-family: var(--font-sans);
+}
+
+.undo-diff .undo-diff-lines {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+}
+
+.undo-diff .undo-diff-line {
+  display: grid;
+  grid-template-columns: var(--space-6) max-content;
+  align-items: baseline;
+  justify-content: start;
+  gap: 0;
+  min-height: calc(var(--text-sm) * var(--leading-sm));
+  padding: 0 var(--space-3) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--c-fg-muted);
+  white-space: pre;
+  transition: none;
+}
+
+.undo-diff .undo-diff-line.is-added {
+  background: var(--c-success-soft);
+  color: var(--c-fg);
+}
+
+.undo-diff .undo-diff-line.is-removed {
+  background: var(--c-danger-soft);
+  color: var(--c-fg);
+}
+
+.undo-diff .undo-diff-line span {
+  color: inherit;
+  font-size: var(--text-sm);
+}
+
+.undo-diff .undo-diff-line .undo-diff-mark {
+  color: var(--c-fg-subtle);
+  text-align: center;
+}
+
+.undo-diff .undo-diff-line.is-added .undo-diff-mark {
+  color: var(--c-success-fg);
+}
+
+.undo-diff .undo-diff-line.is-removed .undo-diff-mark {
+  color: var(--c-danger-fg);
+}
+
+.undo-diff .undo-diff-fold {
+  display: block;
+  padding: 0 0 0 var(--space-6);
+  border: 0;
+  border-radius: 0;
+  background: var(--c-surface-sunken);
+  font-family: var(--font-sans);
+}
+
+.undo-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+}
+
+.undo-risk {
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+}
+
+.undo-muted {
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+}
+
+/* 撤回发出后在等批准：跟可撤回的红字区分开，用警示色、加粗一档。 */
+.undo-awaiting {
+  color: var(--c-warning-fg);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.undo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.undo-filters label {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+}
+
+.undo-filters select,
+.undo-filters input {
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font: inherit;
+}
+
+.worktree-checkpoint-list li {
+  align-items: flex-start;
+}
+
+.undo-checkpoint-preview {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.undo-checkpoint-preview h4,
+.undo-checkpoint-preview p {
+  margin: 0;
+}
+
+.undo-preview-files {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 12rem;
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.undo-checkpoint-preview .ctl {
+  justify-self: start;
+}
+
+/* 恢复点按任务分组：组头照右栏组头那套，左写任务、右写条数，下面一条细线。 */
+.worktree-checkpoint-groups {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.checkpoint-group-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--c-line);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+/* 预览就地展开在这一条下面：按钮留在右上，不跟着展开区往中间挪。 */
+.worktree-checkpoint-list li {
+  align-items: flex-start;
+}
+
+/* 「这件开始前」：跟任务中心的小标签同一套字样。列表项的 span 样式会套过来，用两级类名压过去。 */
+.undo-item-body .checkpoint-first {
+  margin-right: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-accent-fg);
+}
+
+/* 就地展开的预览里，文件清单是普通列表，不套列表项的卡片样子。 */
+.undo-checkpoint-preview .undo-preview-files li {
+  display: list-item;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* 右栏点过来定位到的那一条闪一下：跟设置搜索命中同一套底色和左边竖线，淡出 */
+.worktree-undo-list li {
+  transition: background-color 0.5s var(--ease-exit);
+}
+
+.worktree-undo-list li.is-flash {
+  background-color: var(--c-info-soft);
+  box-shadow: inset 3px 0 0 var(--c-info);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .worktree-undo-list li {
+    transition: none;
+  }
+}
+
+/* 窄：撤回中心不到 760 宽（窗口 800 上下）时，每条的按钮换到正文下方、靠左排，
+   正文不再被挤成一条细缝；筛选栏一项一行、框拉满，和状态栏「更多」收起用同一条线。 */
+@container (max-width: 760px) {
+  .undo-list li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .undo-actions {
+    flex-wrap: wrap;
+  }
+
+  .undo-filters {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .undo-filters select,
+  .undo-filters input {
+    width: 100%;
+  }
+}

@@ -1,0 +1,80 @@
+/* 「关于与更新」：沿用关于区块的一行一项，更新那一行右边多一个动作。 */
+.settings-update {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+}
+
+.settings-update-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-update-text {
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+.settings-update-text[data-tone='error'] {
+  color: var(--c-danger);
+}
+
+.settings-update-muted {
+  color: var(--c-fg-muted);
+}
+
+.settings-update-notes {
+  max-width: 48ch;
+  color: var(--c-fg-muted);
+  white-space: pre-wrap;
+}
+
+.settings-releases {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-releases li {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* 状态栏上的更新提示：和状态栏里别的按钮一样轻，靠颜色认出来。 */
+.statusbar-update {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.statusbar-update[data-tone='ready'] {
+  color: var(--c-accent);
+}
+
+.statusbar-update[data-tone='warning'] {
+  color: var(--c-danger);
+}
+
+.statusbar-update:hover {
+  background: var(--c-surface-hover);
+}
+
+.statusbar-update:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

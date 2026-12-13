@@ -1,0 +1,23 @@
+{
+  "name": "@feng/plugin-settings",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "settings",
+    "title": "设置",
+    "summary": "成员、记忆、通知、安全都在这里调。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "declarations"
+    ],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

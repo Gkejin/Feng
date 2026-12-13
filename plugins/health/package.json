@@ -1,0 +1,31 @@
+{
+  "name": "@feng/plugin-health",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "health",
+    "title": "体检",
+    "summary": "一键查各成员装没装、登没登录、能不能用，告诉你怎么修。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "report"
+    ],
+    "requires": [],
+    "optional": [
+      "settings:service",
+      "dispatch:service",
+      "model-services:service"
+    ],
+    "slots": [],
+    "permissions": [],
+    "readonlyPaths": [
+      "%LOCALAPPDATA%",
+      "%PROGRAMFILES%/Tencent/Marvis/Application",
+      "%PROGRAMFILES(X86)%/Tencent/Marvis/Application"
+    ]
+  }
+}

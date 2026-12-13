@@ -1,0 +1,218 @@
+/* 主题包三：墨黑。近黑底、亮灰字、利落的小圆角与更紧的间距。 */
+:root[data-theme-package='ink'][data-theme='light'] {
+  color-scheme: light;
+
+  --c-canvas: #ededeb;
+  --c-surface: #f8f8f6;
+  --c-surface-raised: #ffffff;
+  --c-preview-paper: #ffffff;
+  --c-surface-secondary: #e3e3e0;
+  --c-surface-sunken: #dededb;
+  --c-code-bg: #e9e9e6;
+  --c-surface-hover: #ddddda;
+  --c-surface-selected: #d4d4d0;
+
+  --c-line-subtle: #d0d0cc;
+  --c-line: #b5b5b0;
+  --c-border: #747470;
+
+  --c-fg: #161616;
+  --c-fg-muted: #494949;
+  --c-fg-subtle: #5b5b58;
+  --c-fg-disabled: #9b9b96;
+  --c-fg-on-solid: #ffffff;
+
+  --c-accent: #262626;
+  --c-accent-hover: #000000;
+  --c-accent-fg: #262626;
+  --c-accent-soft: #e0e0dc;
+
+  --c-danger: #8b2828;
+  --c-danger-hover: #6f1f1f;
+  --c-danger-fg: #8b2828;
+  --c-danger-soft: #efdddd;
+
+  --c-success: #28613f;
+  --c-success-fg: #28613f;
+  --c-success-soft: #dce9e0;
+
+  --c-warning: #74521a;
+  --c-warning-fg: #74521a;
+  --c-warning-soft: #ece3d2;
+
+  --c-info: #345d78;
+  --c-info-soft: #dde7ed;
+  --c-switch-off-track: var(--c-border);
+  --disabled-opacity: 0.5;
+
+  --c-focus-ring: #345d78;
+
+  --c-member-1: #6b551f;
+  --c-member-2: #356b86;
+  --c-member-3: #396348;
+  --c-member-4: #66621e;
+  --c-member-5: #57579a;
+  --c-member-6: #934c2b;
+  --c-member-7: #7c4e6a;
+  --c-member-8: #666660;
+
+  --c-overlay: rgba(22, 22, 22, 0.4);
+  --c-overlay-drawer: rgba(0, 0, 0, 0.48);
+
+  --font-serif: var(--font-sans);
+
+  --text-caption: 0.75rem;
+  --leading-caption: 1.5;
+  --text-label: 0.75rem;
+  --leading-label: 1.5;
+  --text-sm: 0.8125rem;
+  --leading-sm: 1.538;
+  --text-base: 0.875rem;
+  --leading-base: 1.571;
+  --text-lg: 0.9375rem;
+  --leading-lg: 1.6;
+  --text-xl: 1.0625rem;
+  --leading-xl: 1.647;
+  --text-2xl: 1.125rem;
+  --leading-2xl: 1.556;
+  --text-3xl: 1.25rem;
+  --leading-3xl: 1.6;
+  --text-4xl: 1.5rem;
+  --leading-4xl: 1.667;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.5rem;
+  --space-4: 0.75rem;
+  --space-6: 1rem;
+  --space-8: 1.5rem;
+  --space-10: 2rem;
+  --space-12: 2.5rem;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  --shadow-sm: none;
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.08), 0 6px 20px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.1), 0 12px 32px rgba(0, 0, 0, 0.12);
+  --shadow-overlay: 0 4px 8px rgba(0, 0, 0, 0.12), 0 24px 64px rgba(0, 0, 0, 0.16);
+}
+
+:root[data-theme-package='ink'][data-theme='dark'] {
+  color-scheme: dark;
+
+  --c-canvas: #0a0a0a;
+  --c-surface: #121212;
+  --c-surface-raised: #1a1a1a;
+  --c-preview-paper: #ffffff;
+  --c-surface-secondary: #202020;
+  --c-surface-sunken: #070707;
+  --c-code-bg: #181818;
+  --c-surface-hover: #262626;
+  --c-surface-selected: #2e2e2e;
+
+  --c-line-subtle: #2c2c2c;
+  --c-line: #474747;
+  --c-border: #8a8a86;
+
+  --c-fg: #f2f2ef;
+  --c-fg-muted: #c6c6c0;
+  --c-fg-subtle: #b2b2ac;
+  --c-fg-disabled: #71716c;
+  --c-fg-on-solid: #0a0a0a;
+
+  --c-accent: #e6e6e1;
+  --c-accent-hover: #ffffff;
+  --c-accent-fg: #eeeeea;
+  --c-accent-soft: #2b2b28;
+
+  --c-danger: #ef9488;
+  --c-danger-hover: #ffaaa0;
+  --c-danger-fg: #ffaaa0;
+  --c-danger-soft: #382321;
+
+  --c-success: #8cc7a0;
+  --c-success-fg: #a4d7b4;
+  --c-success-soft: #1d3023;
+
+  --c-warning: #d7bd7c;
+  --c-warning-fg: #e7cd8e;
+  --c-warning-soft: #332d1e;
+
+  --c-info: #9cbccf;
+  --c-info-soft: #1d2c34;
+  --c-switch-off-track: var(--c-border);
+  --disabled-opacity: 0.5;
+
+  --c-focus-ring: #bad4e3;
+
+  --c-member-1: #d5c083;
+  --c-member-2: #8fb8ce;
+  --c-member-3: #93c6a4;
+  --c-member-4: #d1ca82;
+  --c-member-5: #b4b3e5;
+  --c-member-6: #dca17f;
+  --c-member-7: #c69caf;
+  --c-member-8: #bdbdb7;
+
+  --c-overlay: rgba(0, 0, 0, 0.64);
+  --c-overlay-drawer: rgba(0, 0, 0, 0.56);
+
+  --font-serif: var(--font-sans);
+
+  --text-caption: 0.75rem;
+  --leading-caption: 1.5;
+  --text-label: 0.75rem;
+  --leading-label: 1.5;
+  --text-sm: 0.8125rem;
+  --leading-sm: 1.538;
+  --text-base: 0.875rem;
+  --leading-base: 1.571;
+  --text-lg: 0.9375rem;
+  --leading-lg: 1.6;
+  --text-xl: 1.0625rem;
+  --leading-xl: 1.647;
+  --text-2xl: 1.125rem;
+  --leading-2xl: 1.556;
+  --text-3xl: 1.25rem;
+  --leading-3xl: 1.6;
+  --text-4xl: 1.5rem;
+  --leading-4xl: 1.667;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.5rem;
+  --space-4: 0.75rem;
+  --space-6: 1rem;
+  --space-8: 1.5rem;
+  --space-10: 2rem;
+  --space-12: 2.5rem;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-md:
+    0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-lg:
+    0 2px 4px rgba(0, 0, 0, 0.54), 0 16px 40px rgba(0, 0, 0, 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-overlay:
+    0 4px 8px rgba(0, 0, 0, 0.58), 0 24px 64px rgba(0, 0, 0, 0.6),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}

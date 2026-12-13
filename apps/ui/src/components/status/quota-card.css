@@ -1,0 +1,191 @@
+/* 「用量」浮层最上面的「订阅额度」（参考包「额度卡片」）：内容多了这一节自己滚，不把下面的「对话占用」挤没。 */
+.quota-section {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: min(280px, 45vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-line) transparent;
+  margin-bottom: var(--space-3);
+}
+
+.quota-card {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.quota-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-medium);
+}
+
+.quota-seal {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  color: var(--c-surface);
+  font-size: var(--text-caption);
+  line-height: var(--leading-none);
+}
+
+.quota-card-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.quota-out-tag,
+.quota-current {
+  flex: 0 0 auto;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-normal);
+}
+
+.quota-out-tag {
+  margin-left: auto;
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.quota-current {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
+}
+
+.quota-account + .quota-account {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--c-line-subtle);
+}
+
+.quota-account-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-account-name > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.quota-switched {
+  margin: 0;
+  color: var(--c-warning-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* 两档三列：档名 / 剩余 / 重置；剩余列等宽数字右对齐，细条横跨整行压在底下。 */
+.quota-window {
+  display: grid;
+  grid-template-columns: 3.5em 6.5em 1fr;
+  column-gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.quota-window-label {
+  color: var(--c-fg-muted);
+}
+
+.quota-remaining {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quota-reset {
+  color: var(--c-fg-muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quota-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  margin-top: var(--space-0-5);
+  border-radius: var(--radius-2);
+  background: var(--c-line-subtle);
+  overflow: hidden;
+}
+
+.quota-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--c-accent);
+}
+
+.quota-window[data-level='low'] .quota-remaining {
+  color: var(--c-warning-fg);
+}
+
+.quota-window[data-level='low'] .quota-bar > span {
+  background: var(--c-warning-fg);
+}
+
+.quota-window[data-level='out'] {
+  background: var(--c-danger-soft);
+}
+
+.quota-window[data-level='out'] .quota-remaining {
+  color: var(--c-danger-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.quota-window[data-level='unknown'] .quota-remaining {
+  color: var(--c-fg-subtle);
+}
+
+.quota-source {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.quota-more {
+  margin-top: var(--space-1);
+}
+
+/* 「用量」按钮：有号额度用完时字后面一颗危险色圆点。 */
+.usage-trigger-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--c-danger);
+  vertical-align: middle;
+}
+
+.usage-section-head {
+  margin-top: var(--space-1);
+}

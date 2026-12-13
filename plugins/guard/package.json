@@ -1,0 +1,21 @@
+{
+  "name": "@feng/guard",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "guard",
+    "title": "危险动作拦截",
+    "summary": "成员要做危险的事先拦下，等你批准才放行。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "settings:service"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {}
+}

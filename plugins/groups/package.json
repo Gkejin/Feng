@@ -1,0 +1,25 @@
+{
+  "name": "@feng/groups",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "groups",
+    "title": "帮手小组",
+    "summary": "建帮手小组、@成员发话、分新对话、搜历史、导出聊天记录。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "groups:store"
+    ],
+    "slots": [],
+    "permissions": [
+      "host:saveFile"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
+}

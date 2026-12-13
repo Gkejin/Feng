@@ -1,0 +1,17 @@
+{
+  "name": "@feng/plugin-probe-shared-db",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "shared-db",
+    "title": "越权探针：开共用数据库",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [],
+    "slots": [],
+    "permissions": []
+  }
+}

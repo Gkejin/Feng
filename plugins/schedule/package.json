@@ -1,0 +1,41 @@
+{
+  "name": "@feng/plugin-schedule",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "schedule",
+    "title": "定时任务",
+    "summary": "定好时间，到点自动把活派给指定成员。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "dispatch:service",
+      "dispatch:schedules-store"
+    ],
+    "dispatchCommands": [
+      "schedule-list",
+      "schedule-add",
+      "schedule-remove",
+      "schedule-pause",
+      "schedule-resume",
+      "schedule-set-catchup"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "croner": "11.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0"
+  }
+}

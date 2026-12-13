@@ -1,0 +1,43 @@
+{
+  "name": "@feng/task-board",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "task-board",
+    "title": "任务中心",
+    "summary": "右栏发任务、看进度、验收，还能导出汇总和日记。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "center"
+    ],
+    "requires": [
+      "task-center:store",
+      "settings:service"
+    ],
+    "optional": [
+      "knowledge:service",
+      "dispatch:service"
+    ],
+    "slots": [],
+    "permissions": [
+      "host:taskHandoffFolder",
+      "host:taskHandoffWrite",
+      "host:taskHandoffSession",
+      "host:taskDeliveryFile"
+    ],
+    "dispatchCommands": [
+      "resolveDecision",
+      "pause",
+      "resume",
+      "stopTask",
+      "state"
+    ]
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*"
+  }
+}

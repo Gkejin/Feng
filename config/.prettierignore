@@ -1,0 +1,15 @@
+node_modules/
+**/dist/
+build/
+pnpm-lock.yaml
+vendor/
+plugins/gemini-bridge/extension/
+**/extension/src/bootstrap.js
+*.md
+.cache/
+.vitest/
+coverage/
+test-results/
+发布/
+**/Magpie插件/**
+运行数据/

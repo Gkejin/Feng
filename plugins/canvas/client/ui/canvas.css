@@ -1,0 +1,650 @@
+/* 画布整页：左边清单最宽 232、整页窄时按整页宽的四分之一缩、最窄 180，右边画布铺满；固定 232 不收缩时窄窗口把左栏挤出可视区，左边被切一截。
+   React Flow 的颜色变量全换成令牌，深浅主题跟着走。 */
+.cv-page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: clamp(180px, 25%, 232px) minmax(0, 1fr);
+  overflow: hidden;
+}
+
+/* 还没有画布：左栏空着一整条像没加载出来，收起，空状态在整页居中。 */
+.cv-page.is-bare {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cv-page.is-bare > .cv-list {
+  display: none;
+}
+
+.cv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-4) var(--space-3) var(--space-3);
+  border-right: 1px solid var(--c-line-subtle);
+  background: var(--c-surface);
+  overflow: hidden auto;
+}
+
+.cv-new {
+  justify-content: flex-start;
+}
+
+/* 行间只留一道缝：2px 不在间距令牌的档位里，取最小的一档 --space-1。 */
+.cv-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cv-list-item {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.cv-list-item:hover {
+  background: var(--c-surface-hover);
+}
+
+.cv-list-item[aria-current='page'] {
+  background: var(--c-surface-selected);
+  font-weight: var(--font-weight-semibold);
+}
+
+.cv-list-item:focus-visible,
+.cv-input:focus-visible,
+.cv-node-text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cv-new-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cv-input {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+}
+
+.cv-input[aria-invalid='true'] {
+  border-color: var(--c-danger);
+}
+
+.cv-new-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.cv-error {
+  min-width: 0;
+  color: var(--c-danger-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.cv-error p {
+  margin: 0;
+}
+
+/* 后台原文和路径收在这里，长路径在任意处折行，左栏不出横向滚动条。 */
+.cv-error-detail {
+  margin-top: var(--space-1);
+  color: var(--c-fg-muted);
+}
+
+.cv-error-detail code {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-caption);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* 导入图片时清单上方那句「导完再换画布」：一行小字，不抢眼 */
+.cv-hint {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.cv-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cv-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+}
+
+.cv-empty p {
+  margin: 0;
+}
+
+.cv-flow {
+  position: absolute;
+  inset: 0;
+  --xy-background-color: var(--c-canvas);
+  --xy-background-pattern-dots-color-default: var(--c-line);
+  --xy-edge-stroke-default: var(--c-fg-subtle);
+  --xy-edge-stroke-selected-default: var(--c-accent);
+  --xy-connectionline-stroke-default: var(--c-accent);
+  --xy-minimap-background-color-default: var(--c-surface);
+  --xy-minimap-mask-background-color-default: color-mix(in oklab, var(--c-canvas) 60%, transparent);
+  --xy-minimap-node-background-color-default: var(--c-surface-selected);
+  --xy-controls-button-background-color-default: var(--c-surface-raised);
+  --xy-controls-button-background-color-hover-default: var(--c-surface-hover);
+  --xy-controls-button-color-default: var(--c-fg);
+  --xy-controls-button-border-color-default: var(--c-line-subtle);
+  --xy-controls-box-shadow-default: var(--shadow-sm);
+  --xy-attribution-background-color-default: transparent;
+  --xy-selection-background-color-default: color-mix(in oklab, var(--c-accent) 8%, transparent);
+  --xy-selection-border-default: 1px solid var(--c-accent);
+  --xy-handle-background-color-default: var(--c-surface-raised);
+  --xy-handle-border-color-default: var(--c-fg-subtle);
+  --xy-resize-background-color-default: var(--c-accent);
+}
+
+.cv-flow .react-flow__minimap,
+.cv-flow .react-flow__controls {
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.cv-flow .react-flow__attribution {
+  color: var(--c-fg-subtle);
+}
+
+.cv-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-toolbar .btn {
+  /* 36px：Excalidraw 工具条按钮 38px、M3 常用触达下限 40dp 之间取能塞进一行的值。 */
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border-color: transparent;
+  background: transparent;
+}
+
+.cv-toolbar .btn:hover {
+  background: var(--c-surface-hover);
+}
+
+.cv-save {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.cv-save[data-state='failed'] {
+  background: var(--c-danger-soft);
+  color: var(--c-danger-fg);
+}
+
+/* 空画布：正中一句现状加两个入口，不用让人回头找左上角；直接放在画布上，不套卡片外框和阴影。 */
+/* 拖图片进来时只描一圈虚线框，顶上一条提示，底下的内容照样看得见，好对准空位松手；
+   不拦鼠标，落点照常算到画布上。不是图片时框和提示换成警示色。 */
+.cv-drop-hint {
+  position: absolute;
+  inset: var(--space-3);
+  z-index: calc(var(--z-base) + 1);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: var(--space-3);
+  border: 2px dashed var(--c-accent);
+  border-radius: var(--radius-md);
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  pointer-events: none;
+}
+
+.cv-drop-hint-text {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-drop-hint[data-kind='file'],
+.cv-drop-hint[data-kind='web'] {
+  border-color: var(--c-warning-fg);
+}
+
+.cv-drop-hint[data-kind='file'] .cv-drop-hint-text,
+.cv-drop-hint[data-kind='web'] .cv-drop-hint-text {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+/* 放图途中：画布正中一块提示，告诉人已经在放了，别再拖一遍。 */
+.cv-drop-hint[data-kind='busy'] {
+  align-items: center;
+  padding-top: 0;
+  border: 0;
+}
+
+/* 放图结果那行提示右边的 ×：点了就收起。 */
+.cv-toolbar-note-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: var(--space-2);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.cv-toolbar-note-close:hover {
+  background: var(--c-surface);
+}
+
+.cv-toolbar-note-close:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cv-empty-card {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 320px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+}
+
+.cv-empty-title {
+  color: var(--c-fg);
+  font-size: var(--text-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--leading-lg);
+}
+
+.cv-empty-note {
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.cv-empty-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+/* 文字块：顶上一条把手，下面整块编辑框；选中只换描边颜色，不加粗不位移。 */
+.cv-node {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-node[data-selected='true'] {
+  border-color: var(--c-accent);
+  /* 选中靠三层同时说：描边换色、底子淡染、外面一圈柔光。只换描边在密排的块里看不出。 */
+  background: color-mix(in oklab, var(--c-accent) 6%, var(--c-surface-raised));
+  box-shadow:
+    var(--shadow-sm),
+    0 0 0 3px color-mix(in oklab, var(--c-accent) 16%, transparent);
+}
+
+.cv-node-head {
+  flex: 0 0 auto;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  cursor: grab;
+  user-select: none;
+}
+
+.cv-node-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  /* 上沿贴着节点标题要直、下沿跟卡片圆角：四角分开写，值都用令牌。 */
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+  background: transparent;
+  color: var(--c-fg);
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  resize: none;
+  cursor: text;
+}
+
+/* 实际 10px 好点中；平时缩到六成不挡内容，指上去放回原大。只动 transform（规范第五章）。 */
+.cv-flow .cv-port {
+  width: 10px;
+  height: 10px;
+  transform: scale(0.6);
+  transition: transform var(--duration-1) var(--ease-move);
+}
+
+.cv-flow .cv-port:hover,
+.cv-flow .cv-port:focus-visible {
+  transform: scale(1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-flow .cv-port {
+    transition: none;
+  }
+}
+
+/* 12px：react-image-crop 的把手 12px、触屏 24px，这里按鼠标场景取小；太小抓不住，保持直角。 */
+.cv-flow .cv-resize-handle {
+  width: 12px;
+  height: 12px;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cv-flow .react-flow__viewport {
+    transition: none;
+  }
+}
+
+/* 图片块：框里只露裁剪框那一块；原图按比例放大、错位摆，框外被 overflow 遮掉。 */
+.cv-image .cv-image-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
+  overflow: hidden;
+}
+
+.cv-image-img {
+  position: absolute;
+  max-width: none;
+  user-select: none;
+}
+
+.cv-image-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-3);
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: center;
+}
+
+.cv-image-note[role='alert'] {
+  color: var(--c-danger-fg);
+}
+
+.cv-node-tools {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-node-tools .btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border-color: transparent;
+  background: transparent;
+}
+
+.cv-node-tools .btn:hover:not(:disabled) {
+  background: var(--c-surface-hover);
+}
+
+.cv-node-tools .btn:disabled {
+  color: var(--c-fg-disabled);
+}
+
+/* 裁剪对话框：原图最高占 60% 视口，舞台贴着图的大小，框外压暗。 */
+.cv-crop-area {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
+}
+
+.cv-crop-tip {
+  margin-top: var(--space-2);
+  color: var(--c-fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  text-align: center;
+}
+
+.cv-crop-stage {
+  position: relative;
+  line-height: 0;
+  /* 压暗的阴影只铺在图上；四个角放在框里面，不会被裁掉。 */
+  overflow: hidden;
+  touch-action: none;
+}
+
+.cv-crop-img {
+  display: block;
+  max-width: 100%;
+  /* 对话框贴在视口上：用容器查询单位，没设查询容器时按小视口算，仍是原来那六成高。 */
+  max-height: 60cqh;
+  user-select: none;
+}
+
+.cv-crop-box {
+  position: absolute;
+  border: 1px solid var(--c-fg-on-solid);
+  box-shadow: 0 0 0 9999px var(--c-overlay);
+  cursor: move;
+}
+
+.cv-crop-box:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.cv-crop-corner {
+  position: absolute;
+  /* 16px：小于这个鼠标难抓中（画布参考包「普通人挑」别学第 3 条） */
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--c-fg-on-solid);
+  background: var(--c-accent);
+}
+
+.cv-crop-corner[data-corner='nw'] {
+  top: -1px;
+  left: -1px;
+  cursor: nwse-resize;
+}
+
+.cv-crop-corner[data-corner='ne'] {
+  top: -1px;
+  right: -1px;
+  cursor: nesw-resize;
+}
+
+.cv-crop-corner[data-corner='sw'] {
+  bottom: -1px;
+  left: -1px;
+  cursor: nesw-resize;
+}
+
+.cv-crop-corner[data-corner='se'] {
+  right: -1px;
+  bottom: -1px;
+  cursor: nwse-resize;
+}
+
+.cv-crop-actions {
+  margin-top: var(--space-4);
+}
+
+.cv-crop-spacer {
+  flex: 1 1 auto;
+}
+
+.cv-toolbar-note {
+  max-width: 360px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.cv-toolbar-note[data-tone='warn'] {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.cv-toolbar-sep {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1) 0;
+  background: var(--c-line-subtle);
+}
+
+/* 导出台：选项一组一行，倍率用分段按钮。 */
+.cv-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* 轨道里留一道缝：2px 不在间距令牌的档位里，取最小的一档 --space-1。 */
+.cv-segment {
+  display: inline-flex;
+  padding: var(--space-1);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+}
+
+.cv-segment-item {
+  min-width: 48px;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.cv-segment-item[aria-checked='true'] {
+  background: var(--c-surface-raised);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+  box-shadow: var(--shadow-sm);
+}
+
+.cv-segment-item:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 导出结果行：路径能点（单击打开那个文件夹），后面两个按钮换行也挨着放。 */
+.cv-exported {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.cv-exported-path {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-info);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cv-exported-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+}

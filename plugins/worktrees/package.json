@@ -1,0 +1,24 @@
+{
+  "name": "@feng/worktrees",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "fengApp": {
+    "id": "worktrees",
+    "title": "工作副本",
+    "summary": "改代码的活在独立副本里做，做完能看改动、并回或撤回。",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [],
+    "requires": [
+      "worktrees:store"
+    ],
+    "optional": [
+      "task-board:center"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {}
+}

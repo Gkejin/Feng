@@ -1,0 +1,21 @@
+{
+  "extends": "./config/tsconfig.base.json",
+  "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": ".cache/tsbuildinfo/root.tsbuildinfo",
+    // 测试会顺着 import 把 apps/知识库 的源码一起编进来，那边按 .ts 后缀写相对 import。
+    "allowImportingTsExtensions": true,
+    // 插件界面代码用 @host 指外壳给的宿主接口，和 plugins/tsconfig.json 里同一套映射。
+    "paths": { "@host": ["./apps/ui/src/host/index.ts"] }
+  },
+  "include": [
+    "config/*.config.ts",
+    "tests/**/*.ts",
+    "apps/ui/src/**/*.d.ts",
+    "apps/shell/**/*.test.ts",
+    "apps/base/**/*.test.ts",
+    "packages/contracts/**/*.test.ts",
+    "packages/store/**/*.test.ts"
+  ],
+  "exclude": ["node_modules", "**/dist/**"]
+}

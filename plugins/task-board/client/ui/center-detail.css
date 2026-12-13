@@ -1,0 +1,282 @@
+/* 点开一件：先一句现在怎样了，再动作，再目标；步骤、文件、改动收在「详细要求和改动」里。 */
+.tc-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-1) var(--space-3) var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
+}
+
+.tc-lead {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+/* 交回摘要往往很长：照原样换行，太长在框里滚，不把整栏撑长。 */
+.tc-summary {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.tc-goal {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tc-goal span {
+  margin-right: var(--space-2);
+  color: var(--c-fg-subtle);
+}
+
+.tc-steps {
+  margin: 0;
+  padding-left: var(--space-4);
+  color: var(--c-fg);
+}
+
+.tc-extra summary {
+  min-height: 24px;
+  cursor: pointer;
+  color: var(--c-fg-muted);
+}
+
+.tc-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.tc-facts dt {
+  color: var(--c-fg-subtle);
+}
+
+.tc-facts dd {
+  margin: 0;
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+.tc-facts ol {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.tc-files {
+  display: block;
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.tc-delivery {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.tc-delivery h5 {
+  margin: var(--space-1) 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+/* 方案并行稿：右栏里每份收短、各自滚动；要并排比就点「并排看」开宽弹窗。 */
+.tc-drafts-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.tc-drafts-head h5 {
+  margin: 0;
+}
+
+.tc-drafts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+}
+
+.tc-draft {
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.tc-draft h6 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.tc-draft p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+/* 并排看：一栏一份，宽弹窗里放得下三栏；几栏一起跟着弹窗滚，读到同一处好对照。 */
+.tc-compare-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.tc-compare-column {
+  padding: var(--space-3);
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.tc-compare-column h6 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.tc-compare-column p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.tc-delivery-files {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.tc-delivery-files li {
+  margin: var(--space-1) 0;
+}
+
+.tc-delivery-files code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.tc-diff summary {
+  cursor: pointer;
+}
+
+.tc-diff pre {
+  margin: var(--space-1) 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tc-events {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--c-fg-subtle);
+}
+
+.tc-events time {
+  font-variant-numeric: tabular-nums;
+  color: var(--c-fg-muted);
+}
+
+.tc-handoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+}
+
+/* 看门狗预警条：提醒色细描边加浅底，深浅两色同一组令牌；处置按钮沿用 .tc-action。 */
+.tc-watch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-warning);
+  border-radius: var(--radius-md);
+  background: var(--c-warning-soft);
+}
+
+.tc-watch .tc-actions {
+  margin-top: var(--space-1);
+}
+
+.tc-watch .tc-note {
+  margin: 0;
+}
+
+/* 「只重问这一次」什么时候点：按钮行下一行小字，和条里那句判断同色。 */
+.tc-watch-retry-hint {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* 四个处置按钮排一行时按钮里的字不折行。 */
+.tc-watch .tc-action {
+  white-space: nowrap;
+}
+
+.tc-watch-head {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--c-fg);
+  overflow-wrap: anywhere;
+}
+
+.tc-watch-hint {
+  margin: 0;
+}
+
+.tc-watch-more summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.tc-watch-command,
+.tc-watch-tail {
+  display: block;
+  margin: var(--space-1) 0 0;
+  font-family: var(--font-mono);
+  color: var(--c-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tc-watch-tail {
+  max-height: 160px;
+  overflow: auto;
+}

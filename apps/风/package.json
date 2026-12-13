@@ -1,0 +1,27 @@
+{
+  "name": "@feng/feng",
+  "version": "0.1.0",
+  "private": true,
+  "description": "风：应用内置的辅助蜂群智能体，从 pi 1.5.2 改出，系统提示词照「系统提示词.json」拼，工具按设置开关",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-schema": "1.5.2",
+    "@feng/agent-core": "workspace:*",
+    "@feng/contracts": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "cross-spawn": "7.0.6",
+    "diff": "8.0.4",
+    "quickjs-emscripten": "0.32.0",
+    "typebox": "1.3.27",
+    "typescript": "catalog:"
+  },
+  "devDependencies": {
+    "@types/cross-spawn": "6.0.6",
+    "@types/node": "catalog:"
+  }
+}
