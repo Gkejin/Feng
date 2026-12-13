@@ -30,6 +30,7 @@ export const ALLOWED_SETTING_KEYS = Object.freeze([
   'memory.shareAcrossGroups',
   'memory.loadRules',
   'memory.rulesPath',
+  'dispatch.builtinTakesFengPins',
 ]);
 
 export const ALLOWED_PLUGIN_IDS = Object.freeze([

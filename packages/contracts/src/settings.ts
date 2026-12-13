@@ -129,6 +129,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description: 'Marvis 自动确认（含你自己的对话）',
   },
   {
+    key: 'dispatch.builtinTakesFengPins',
+    advanced: true,
+    group: '通用',
+    kind: 'boolean',
+    defaultValue: false,
+    aliases: ['内置派活接管点名风', '内置派活接管点名给风的活', '不再交给派满风'],
+    description: '内置派活接管点名风的件，开了就不再交给派满风',
+  },
+  {
     key: 'update.mode',
     group: '通用',
     kind: 'enum',

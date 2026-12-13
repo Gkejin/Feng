@@ -88,6 +88,7 @@ const HIDDEN_KEYS = new Set([
   'sidebar.pluginOrder',
   'plugins.userApproved',
   'theme.custom',
+  'dispatch.builtinTakesFengPins',
 ]);
 
 function visibleDefinitions(group) {
