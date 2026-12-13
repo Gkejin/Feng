@@ -289,6 +289,8 @@ export default async function apply(ctx, resources) {
   // registered 只记「已直接登记进注册表」或「名单插件装好后补发过一次」。开机时名单插件可能比本插件晚装好，
   // 这时先发的那条登记没人接；不能因为发过一次就记成已登记，否则名单插件装好后不再补发，建群勾不到 Marvis。
   let registered = false;
+  /** 直接登记进注册表时交回的撤销函数：插件关掉时调，把 Marvis 撤出派活名单。 */
+  let unregisterMarvis = null;
   const emitRegistration = () => {
     emit(MEMBER_REGISTRY_COMMAND_EVENT, {
       type: MEMBER_REGISTRY_COMMAND_EVENT,
@@ -305,7 +307,7 @@ export default async function apply(ctx, resources) {
       // 基座没有注入注册表时走消息注册，下面统一处理 undefined。
     }
     if (registry !== undefined && registry !== null) {
-      registerMarvisMember(registry);
+      unregisterMarvis = registerMarvisMember(registry);
       registered = true;
       return;
     }
@@ -323,6 +325,13 @@ export default async function apply(ctx, resources) {
 
   return () => {
     if (onlineTimer !== null) globalThis.clearInterval(onlineTimer);
+    // 插件关掉时把 Marvis 撤出派活名单，再开时 register() 重新登记。
+    try {
+      unregisterMarvis?.();
+    } catch {
+      // 注册表已先卸载时撤不了也不挡别的清理。
+    }
+    unregisterMarvis = null;
     for (const stop of stops) {
       try {
         stop();

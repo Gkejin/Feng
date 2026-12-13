@@ -43,7 +43,14 @@ export interface RegisteredMember {
 }
 
 export interface Registry {
-  register(id: string, definition: MemberDefinition): void;
+  /** 交回只撤这一次登记的函数：名单里还是这一份才删，撤成了返回 true。 */
+  register(id: string, definition: MemberDefinition): () => boolean;
+  /** 按编号撤下自定义成员；内置成员一律不撤，返回 false。 */
+  unregister(id: string): boolean;
+  /** 成员插件关掉时调：撤出名单、定义先停着，返回这次真撤下的编号。 */
+  withdraw(ids: string | readonly string[]): string[];
+  /** 成员插件再开时调：放回 withdraw 停着的定义，返回这次放回的编号。 */
+  reinstate(ids: string | readonly string[]): string[];
   /** 名单每变一次调一次 listener；返回的函数取消订阅。 */
   onChange(listener: () => void): () => void;
   get(id: string): (MemberDefinition & { readonly id: string }) | null;
@@ -55,6 +62,9 @@ export interface Registry {
   resolveLaunchWithOverrides(id: string, overrides?: Record<string, unknown>): LaunchOverrideResult;
 }
 
+/** 内置成员编号：外部经消息登记、撤销都不许动它们。 */
+export const BUILTIN_MEMBER_IDS: readonly string[];
+export function isBuiltinMemberId(id: unknown): boolean;
 export function fakeMemberLaunch(): MemberLaunch;
 /** 插件入口经基座受控接口查到本机 claude 路径后注入；空值按未注入处理。 */
 export function configureClaudeExecutable(value: unknown): void;

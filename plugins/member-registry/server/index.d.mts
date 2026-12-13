@@ -25,6 +25,9 @@ export interface RegistrationVerdict {
 /** 校验经消息登记的自定义成员：内置 id、command/args 类型不对都退回并写清原因。 */
 export function validateRegistration(memberId: unknown, definition: unknown): RegistrationVerdict;
 
+/** 校验经消息撤销的成员：编号非空、不是内置成员才放行。 */
+export function validateUnregistration(memberId: unknown): RegistrationVerdict;
+
 export default function apply(
   ctx: MemberRegistryPluginContext,
   resources: MemberRegistryPluginResources,

@@ -2045,6 +2045,7 @@ describe('命令行挂任务中心', () => {
       signalSource?: SignalSource;
       exit?: (code: number) => void;
       shutdownTimeoutMs?: number;
+      killDetachedChildren?: () => void;
       timeoutMs?: number;
       mode?: string;
       ptcRuntime?: PtcRuntime;
@@ -2079,6 +2080,9 @@ describe('命令行挂任务中心', () => {
         ...(options.shutdownTimeoutMs === undefined
           ? {}
           : { shutdownTimeoutMs: options.shutdownTimeoutMs }),
+        ...(options.killDetachedChildren === undefined
+          ? {}
+          : { killDetachedChildren: options.killDetachedChildren }),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...(options.mode === undefined ? {} : { mode: options.mode }),
         ...(options.ptcRuntime === undefined ? {} : { ptcRuntime: options.ptcRuntime }),
@@ -4053,6 +4057,85 @@ describe('命令行挂任务中心', () => {
     gated.release(replyOf('状态：没做完'));
     await running;
     expect(actionsOf(calls)).toEqual(['startBySelf', 'requeue']);
+  });
+
+  it('收到关停信号时先结束后台子进程树再退出，主流程收尾再兜底收一次', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const order: string[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => order.push(`exit:${code}`),
+        killDetachedChildren: () => order.push('kill'),
+      },
+    );
+    await waitFor(() => taskCalls(bridge.calls).length === 1);
+    signals.emit('SIGINT');
+    await waitFor(() => order.some((item) => item.startsWith('exit:')));
+
+    // 关停路径：退出之前已经收过后台子进程。
+    expect(order).toEqual(['kill', 'exit:130']);
+
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    // 主流程 finally 也走一次：两条退出路径都收。
+    expect(order).toEqual(['kill', 'exit:130', 'kill']);
+  });
+
+  it('没收到信号、正常跑完时，主流程收尾结束后台子进程树一次', async () => {
+    let kills = 0;
+    const code = await runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: () => streamOf(replyOf('状态：做完，改好了')),
+        taskBridge: fakeTaskBridge(),
+        signalSource: fakeSignalSource().source,
+        exit: () => undefined,
+        killDetachedChildren: () => {
+          kills += 1;
+        },
+      },
+    );
+
+    expect(code).toBe(0);
+    expect(kills).toBe(1);
+  });
+
+  it('结束后台子进程出错时只记一行，不挡关停和收尾', async () => {
+    const bridge = fakeTaskBridge();
+    const signals = fakeSignalSource();
+    const exitCodes: number[] = [];
+    const lines: string[] = [];
+    const gated = gatedStream();
+    const running = runWithTask(
+      { taskId: 't12' },
+      {
+        streamFn: gated.streamFn,
+        taskBridge: bridge,
+        signalSource: signals.source,
+        exit: (code) => exitCodes.push(code),
+        log: (line) => lines.push(line),
+        killDetachedChildren: () => {
+          throw new Error('taskkill 起不来');
+        },
+      },
+    );
+    await waitFor(() => taskCalls(bridge.calls).length === 1);
+    signals.emit('SIGTERM');
+    await waitFor(() => exitCodes.length === 1);
+
+    expect(exitCodes).toEqual([143]);
+    expect(actionsOf(bridge.calls)).toEqual(['startBySelf', 'requeue']);
+    gated.release(replyOf('状态：没做完'));
+    await running;
+    const cleanupLines = lines.filter((line) => line.includes('"kill_detached_children"'));
+    expect(cleanupLines).toHaveLength(2);
+    expect(cleanupLines[0]).toContain('taskkill 起不来');
   });
 
   /** 手动心跳计时器：tick 一下就是过了 30 秒。 */

@@ -16,6 +16,9 @@
     "server": "server/index.mjs",
     "provides": [],
     "requires": [],
+    "optional": [
+      "member-registry:registry"
+    ],
     "slots": [],
     "permissions": []
   }

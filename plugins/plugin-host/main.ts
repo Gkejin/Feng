@@ -974,7 +974,12 @@ async function main(): Promise<void> {
           if (apply === null) {
             throw new Error(`插件 ${pluginId} 的入口没有导出可执行的 apply`);
           }
-          await apply(ctx, resources);
+          // 插件 apply 末尾常 return () => {...} 做总清理：接住它压进 effects 队尾，
+          // prepare-dispose 倒序执行时它先于 ctx.effect 登记的清理跑；返回非函数照旧不管。
+          const cleanup = await apply(ctx, resources);
+          if (typeof cleanup === 'function') {
+            effects.push(cleanup as () => void | Promise<void>);
+          }
           started = true;
           reply(requestId, pluginId, { pluginId, ok: true });
           return;

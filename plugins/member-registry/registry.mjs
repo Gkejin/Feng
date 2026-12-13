@@ -28,6 +28,25 @@ export function fakeMemberLaunch() {
   return { command: process.execPath, args: [FAKE_AGENT] };
 }
 
+/**
+ * 内置成员：默认登记表或各自成员插件登记的那几位。外部经消息登记、撤销都不许动它们；
+ * 只有拿着 register 交回的那份撤销函数、或成员插件经 withdraw/reinstate 才能撤下或放回。
+ */
+export const BUILTIN_MEMBER_IDS = Object.freeze([
+  'claude',
+  'codex',
+  'antigravity',
+  'antigravity-claude',
+  'fake',
+  'fake-member',
+  'feng',
+  'marvis',
+]);
+
+export function isBuiltinMemberId(id) {
+  return typeof id === 'string' && BUILTIN_MEMBER_IDS.includes(id);
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -46,8 +65,24 @@ function overrideRequests(overrides) {
 
 export function createRegistry() {
   const members = new Map();
+  /**
+   * 成员插件关着时撤下的成员：定义先停在这里，不进名单、取不到启动参数；
+   * 关着期间别处再登记同一个编号（比如派活热重载又登记风），也只更新停着的这份，插件再开才放回名单。
+   */
+  const withdrawn = new Map();
   /** 名单变了要通知的人：别的插件直接调服务登记（派活登记风）时，成员注册表插件靠它把新名单报出去。 */
   const watchers = new Set();
+
+  function notify() {
+    for (const watcher of [...watchers]) {
+      watcher();
+    }
+  }
+
+  function idsOf(ids) {
+    const list = Array.isArray(ids) ? ids : [ids];
+    return list.filter((id) => typeof id === 'string' && id !== '');
+  }
 
   function baseResolveLaunch(id) {
     const member = members.get(id);
@@ -143,11 +178,80 @@ export function createRegistry() {
   }
 
   return {
+    /**
+     * 登记一位成员，交回只撤这一次登记的函数：撤的时候名单里还是这一份才删，
+     * 后来别人用同一个编号重新登记过的，不会被旧的撤销函数误删；撤过一次再调什么也不做。
+     */
     register(id, definition) {
-      members.set(id, { ...definition, id });
-      for (const watcher of [...watchers]) {
-        watcher();
+      const entry = { ...definition, id };
+      if (withdrawn.has(id)) {
+        withdrawn.set(id, entry);
+      } else {
+        members.set(id, entry);
+        notify();
       }
+      let done = false;
+      return () => {
+        if (done) return false;
+        done = true;
+        if (members.get(id) === entry) {
+          members.delete(id);
+          notify();
+          return true;
+        }
+        if (withdrawn.get(id) === entry) {
+          // 撤下期间停着的就是这一份：一起删掉，插件再开时也不放回这份旧定义。
+          withdrawn.delete(id);
+          return true;
+        }
+        return false;
+      };
+    },
+    /**
+     * 按编号撤下自定义成员（经消息登记的那类）。内置成员一律不撤、返回 false：
+     * 它们只能由登记它的那份撤销函数、或它自己的成员插件经 withdraw 撤下。
+     */
+    unregister(id) {
+      if (isBuiltinMemberId(id) || !members.has(id)) {
+        return false;
+      }
+      members.delete(id);
+      notify();
+      return true;
+    },
+    /**
+     * 成员插件关掉时调：把这些成员撤出名单，定义先停着，插件再开时 reinstate 放回。
+     * 返回这次真撤下的编号；本来就不在名单里的跳过，但仍记成撤下，关着期间别人登记也不进名单。
+     */
+    withdraw(ids) {
+      const removed = [];
+      for (const id of idsOf(ids)) {
+        const member = members.get(id);
+        if (member !== undefined) {
+          members.delete(id);
+          withdrawn.set(id, member);
+          removed.push(id);
+        } else if (!withdrawn.has(id)) {
+          withdrawn.set(id, null);
+        }
+      }
+      if (removed.length > 0) notify();
+      return removed;
+    },
+    /** 成员插件再开时调：把 withdraw 停着的定义放回名单，返回这次放回的编号。 */
+    reinstate(ids) {
+      const restored = [];
+      for (const id of idsOf(ids)) {
+        if (!withdrawn.has(id)) continue;
+        const member = withdrawn.get(id);
+        withdrawn.delete(id);
+        if (member !== null && member !== undefined && !members.has(id)) {
+          members.set(id, member);
+          restored.push(id);
+        }
+      }
+      if (restored.length > 0) notify();
+      return restored;
     },
     /** 名单每变一次调一次 listener；返回的函数取消订阅。 */
     onChange(listener) {

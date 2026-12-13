@@ -17,12 +17,36 @@ import { readMcpServers, setMcpServerEnabled } from '../mcp.mjs';
 import { readState, resetSection, restorePrevious, writeSection } from '../system-prompt.mjs';
 
 export const PLUGIN_ID = 'member-feng';
+/** 本插件认的成员编号：风的启动配置由派活登记，这里只管关掉时撤下、再开时放回。 */
+export const MEMBER_IDS = ['feng'];
 export const COMMAND_EVENT = 'member-feng/command';
 export const STATE_EVENT = 'member-feng/state';
 
 /** 风的根目录：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 */
 export function fengHome() {
   return process.env.FENG_HOME ?? fileURLToPath(new URL('../../../apps/风/', import.meta.url));
+}
+
+/** 成员注册表服务名：清单里记成可选依赖，注册表没装时本插件照常起，只是不撤不放。 */
+const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+
+/** 取成员注册表：没装、没起来或不认 withdraw/reinstate 的老注册表都给 null。 */
+function memberRegistryOf(ctx) {
+  try {
+    const reflect = ctx?.reflect;
+    const registry =
+      typeof reflect?.get === 'function'
+        ? reflect.get(MEMBER_REGISTRY_SERVICE, false)
+        : ctx?.[MEMBER_REGISTRY_SERVICE];
+    return registry !== null &&
+      typeof registry === 'object' &&
+      typeof registry.withdraw === 'function' &&
+      typeof registry.reinstate === 'function'
+      ? registry
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function isRecord(value) {
@@ -186,6 +210,9 @@ function memoryHome(ctx) {
 }
 
 export default async function apply(ctx, resources) {
+  // 再开时把关掉时撤下的风放回派活名单；第一次装时名单里本来就有，放回什么也不做。
+  const registry = memberRegistryOf(ctx);
+  registry?.reinstate(MEMBER_IDS);
   const home = fengHome();
   const service = createMemberFengService({
     home,
@@ -276,5 +303,7 @@ export default async function apply(ctx, resources) {
     stopSessionDeleted?.();
     stopCommand?.();
     stopProvide?.dispose?.();
+    // 插件关掉时把风撤出派活名单，免得还往关掉的成员派活。
+    (registry ?? memberRegistryOf(ctx))?.withdraw(MEMBER_IDS);
   };
 }

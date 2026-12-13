@@ -25,11 +25,11 @@ Antigravity 成员：会话彻底删掉后清掉它为用户目录里这个会�
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:42`）
+- `plugin/log`（`server/index.mjs:67`）
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`server/index.mjs:89`）
+- `groups/session-deleted`（`server/index.mjs:114`）
 
 ## 文件
 
@@ -50,4 +50,4 @@ Antigravity 成员：会话彻底删掉后清掉它为用户目录里这个会�
 | `PLUGIN_ID` | 常量 | 15 |  |
 | `MEMBER_IDS` | 常量 | 17 | 本插件认的成员编号：谷歌那池和 Claude 那池都是同一个命令行。 |
 | `sessionDirOf(dataDir, sessionId)` | 函数 | 22 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
-| `default(ctx, resources)` | 函数 | 33 |  |
+| `default(ctx, resources)` | 函数 | 55 |  |

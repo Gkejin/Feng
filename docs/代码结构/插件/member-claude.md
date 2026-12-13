@@ -25,11 +25,11 @@ Claude 成员：风自己的 ACP 端拉起原样不改的官方 claude，登录�
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:42`）
+- `plugin/log`（`server/index.mjs:67`）
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`server/index.mjs:69`）
+- `groups/session-deleted`（`server/index.mjs:94`）
 
 ## 文件
 
@@ -107,4 +107,4 @@ global process, URL
 | `PLUGIN_ID` | 常量 | 15 |  |
 | `MEMBER_IDS` | 常量 | 17 | 本插件认的成员编号。 |
 | `sessionDirOf(dataDir, sessionId)` | 函数 | 22 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
-| `default(ctx, resources)` | 函数 | 33 |  |
+| `default(ctx, resources)` | 函数 | 55 |  |
