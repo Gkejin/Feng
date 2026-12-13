@@ -25,14 +25,14 @@
 
 发出的事件（`ctx.emit`）：
 
-- `member-registry/command`（`server/index.mjs:343`）：比体检先装好的注册表已经报过一次名单，这里再要一份；注册表后装好时会自己报。
-- `health/report`（`server/index.mjs:348`）
-- `HEALTH_PROGRESS_EVENT`（`server/index.mjs:356`）
+- `member-registry/command`（`server/index.mjs:356`）：比体检先装好的注册表已经报过一次名单，这里再要一份；注册表后装好时会自己报。
+- `health/report`（`server/index.mjs:361`）
+- `HEALTH_PROGRESS_EVENT`（`server/index.mjs:369`）
 
 订阅的事件（`ctx.on`）：
 
-- `member-registry/state`（`server/index.mjs:339`）
-- `health/command`（`server/index.mjs:403`）
+- `member-registry/state`（`server/index.mjs:352`）
+- `health/command`（`server/index.mjs:426`）
 
 ## 文件
 
@@ -93,12 +93,31 @@
 | `createMarvisFinder(dependencies)` | 函数 | 316 | 找 Marvis.exe：只看 `Application\<版本号>\Marvis.exe`，按版本号从大到小取第一个存在的。只看文件，不跑 tasklist、不连 9222 端口，也不碰 Marvis 本体。 |
 | `createHealthDependencies(overrides)` | 函数 | 357 | 组装体检用的整套真机依赖。插件入口传 fs/exe 时走基座受控接口；单测仍可只传 executor/readEnvironment/isFile/findMarvis 等假件，不跑真实命令。 |
 
+### `reports.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `REPORT_FILE_PREFIX` | 常量 | 12 |  |
+| `REPORT_FILE_SUFFIX` | 常量 | 13 |  |
+| `KEEP_REPORT_COUNT` | 常量 | 15 | 磁盘上最多留几份；超出的按时间删最旧的。 |
+| `DEFAULT_RECENT_REPORT_LIMIT` | 常量 | 17 | 服务读法默认取几份。 |
+| `REDACTED` | 常量 | 19 | 脱敏后留下的占位话术。 |
+| `reportFileName(checkedAt, duplicate)` | 函数 | 34 | 文件名里的时刻，本地时间；同一毫秒跑两次时用 duplicate 加序号，不覆盖上一份。 |
+| `reportTimeOf(name)` | 函数 | 58 | 从报告文件名取回时刻；不是报告文件名返回 null。 |
+| `formatTimeText(checkedAt)` | 函数 | 74 | 给人看的时刻：2026-12-12 23:23:03。 |
+| `redactText(value)` | 函数 | 112 | 一句话里的令牌、密钥、邮箱换成占位话术；其余原样保留。 |
+| `redactValue(value)` | 函数 | 122 | 递归脱敏：报告里的每个字符串都过一遍，结构原样保留。 |
+| `reportDocument(report)` | 函数 | 165 | 落盘的那份内容：各项结论和修法、出问题的行单列一份，方便直接翻文件。 |
+| `saveHealthReport({…})` | 函数 | 267 | 写一份报告：文件名带时刻，写完只留最近 keep 份。没有插件数据目录或受控文件口时如实返回 saved:false，不假装写过；写盘失败也不抛，交给调用方照常交报告。 |
+| `summarizeSavedReport(document, file)` | 函数 | 317 | 一份报告的摘要：给设置页「上次体检：几点、几项有问题」用，也带出出问题的行。 |
+| `readRecentReports({…})` | 函数 | 345 | 取最近几次报告，按时间倒序；没有插件数据目录、文件坏了都跳过，不让读法炸。 |
+
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `prewarmCommands(members)` | 函数 | 77 | 预热要探的命令：这次体检要查的成员（成员名册里的）在体检表里的命令，外加 Git。 Git 不是成员、表里没有，单独补上；成员命令按名册取，名册里没有的成员（Qoder、CodeBuddy、DSH 已从名册拿掉）照旧不找，名册里加新成员不会再漏。 |
-| `failedPluginRows(status)` | 函数 | 83 | 纯函数：只认 status.failures 里的编号、原因、时间，坏数据不会让体检炸。 |
-| `pluginStatusRows(status)` | 函数 | 97 | 没装上的插件排在最前面；失败时间进原文，修法只给一般性提示。 |
-| `prewarmInstallDirectories(fs, env, members)` | 函数 | 114 | 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 |
-| `default(ctx, resources)` | 函数 | 337 |  |
+| `prewarmCommands(members)` | 函数 | 79 | 预热要探的命令：这次体检要查的成员（成员名册里的）在体检表里的命令，外加 Git。 Git 不是成员、表里没有，单独补上；成员命令按名册取，名册里没有的成员（Qoder、CodeBuddy、DSH 已从名册拿掉）照旧不找，名册里加新成员不会再漏。 |
+| `failedPluginRows(status)` | 函数 | 85 | 纯函数：只认 status.failures 里的编号、原因、时间，坏数据不会让体检炸。 |
+| `pluginStatusRows(status)` | 函数 | 99 | 没装上的插件排在最前面；失败时间进原文，修法只给一般性提示。 |
+| `prewarmInstallDirectories(fs, env, members)` | 函数 | 116 | 预热安装目录列表和 PATH 候选文件，让同步的 PATH 解析、Marvis 版本比较保持原行为。 |
+| `default(ctx, resources)` | 函数 | 339 |  |
