@@ -599,11 +599,11 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `installPreviewIsolation()` | 函数 | 120 |  |
 | `ByteRangeResult` | 类型 | 149 |  |
 | `parseByteRange(header, size)` | 函数 | 155 | Chromium 的 PDF 查看器按 Range 分段取字节；不回 206 它就只给一张白板。 |
-| `isAllowedPreviewNavigation(raw)` | 函数 | 216 |  |
-| `attachPreviewProtocol()` | 函数 | 267 |  |
-| `createPreviewController(options)` | 函数 | 335 |  |
-| `PreviewIpcOptions` | 接口 | 750 |  |
-| `registerPreviewIpc(controller, options)` | 函数 | 770 |  |
+| `isAllowedPreviewNavigation(raw)` | 函数 | 203 |  |
+| `attachPreviewProtocol()` | 函数 | 249 |  |
+| `createPreviewController(options)` | 函数 | 317 |  |
+| `PreviewIpcOptions` | 接口 | 724 |  |
+| `registerPreviewIpc(controller, options)` | 函数 | 744 |  |
 
 ### `src/recovery.ts`
 

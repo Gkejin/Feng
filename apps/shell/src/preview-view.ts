@@ -189,25 +189,12 @@ export function parseByteRange(header: string, size: number): ByteRangeResult {
 
 /** 当前这一份预览的路径：协议只给它与同目录静态资源读盘。 */
 let activePreviewPath = '';
-/**
- * 换源那一刻核好的当前文件真实路径（realpath 之后）：读盘许可的一部分，和 activePreviewPath 同生同灭。
- * PDF 藏起再放回、按段读那一阵会并发来一串 Range 请求，原来每个请求都把当前文件重新 realpath 一遍，
- * 机器一忙其中一次没拿到（返回 null）就被当成越界回 403；当前文件本身直接用这条核好的路径，
- * 同目录资源也只再核目标一条。隐藏、放回都不碰它，只在换源、失败和销毁时跟着许可一起清。
- */
-let activeRealSource: { readonly path: string; readonly real: string } | null = null;
 /** 当前本机应用的 origin：页面内只准在同 origin 里跳，不准跑去别的端口或外网。 */
 let activeAppOrigin = '';
 /** 服务器重定向去外站：只拦并出失败页，不替用户点外链开浏览器。 */
 let redirectingOutside = false;
 /** 当前控制器用来把被 webRequest 拦下的主框架导航打成失败页。 */
 let reportBlockedNavigation: ((url: string) => void) | null = null;
-/** 收回读盘许可：路径和核好的真实路径一起清。 */
-function revokePreviewGrant(): void {
-  activePreviewPath = '';
-  activeRealSource = null;
-}
-
 /** 每次加载一个序号；异步结果回来时序号不是最新那次就丢掉，旧加载不许改当前状态。 */
 let loadSeq = 0;
 /** 本次加载已经推过失败就不再推第二次，避免一次 302 连闪几屏。 */
@@ -247,13 +234,8 @@ async function allowedResource(source: string, target: string): Promise<string |
   }
   const sourceDir = dirname(source);
   const sourceAtRoot = dirname(sourceDir) === sourceDir;
-  const cached = activeRealSource?.path === source ? activeRealSource.real : null;
-  // 读的就是当前文件本身（PDF 按段读全是这一种）：用换源时核好的真实路径，不再逐个请求 realpath。
-  if (cached !== null && previewUrlForFile(source) === previewUrlForFile(target)) {
-    return cached;
-  }
   const [realSource, realTarget] = await Promise.all([
-    cached ?? realpath(source).catch(() => null),
+    realpath(source).catch(() => null),
     realpath(target).catch(() => null),
   ]);
   // 判定通过后把 realpath 之后的真实路径交回，stat 与读流都用同一条，两次调用之间换不了实体。
@@ -380,7 +362,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       return state;
     }
     failedLoadSeq = seq;
-    revokePreviewGrant();
+    activePreviewPath = '';
     // 拦外站失败不清应用 origin：本机预览还在这份应用上，同源请求不能跟着失效。
     if (!redirectingOutside) {
       activeAppOrigin = '';
@@ -539,20 +521,12 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
     if (!(await fileExists(target))) {
       return failWith('missing', target);
     }
-    // 许可里的真实路径换源这一刻就核好：之后的按段读不再逐个请求重核当前文件。
-    // 一时没核到也不拦这次打开，协议照旧逐个请求再核。
-    const realSource = await realpath(target).catch(() => null);
-    if (seq !== loadSeq) {
-      // 核路径的工夫里已经换了别的源：这次不再改许可和状态。
-      return state;
-    }
     const created = ensureView();
     // 换源复位缩放：PDF 的倍数不能串到后面的网页、图片或另一份 PDF。
     if (state.source?.path !== target) {
       created.webContents.setZoomFactor(1);
     }
     activePreviewPath = target;
-    activeRealSource = realSource === null ? null : { path: target, real: realSource };
     activeAppOrigin = '';
     redirectingOutside = false;
     const url = previewUrlForFile(target);
@@ -607,7 +581,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       if (state.source?.path !== local) {
         created.webContents.setZoomFactor(1);
       }
-      revokePreviewGrant();
+      activePreviewPath = '';
       activeAppOrigin = new URL(local).origin;
       redirectingOutside = false;
       publish(loadingPreview(source, local));
@@ -737,7 +711,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
     },
 
     dispose() {
-      revokePreviewGrant();
+      activePreviewPath = '';
       activeAppOrigin = '';
       redirectingOutside = false;
       reportBlockedNavigation = null;
