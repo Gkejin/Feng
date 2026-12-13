@@ -462,7 +462,7 @@ describe('直写桥的 save 带行版本：别处先改过就不拿旧内容盖'
           undefined,
           expected,
         ),
-      ).toEqual({ ok: true });
+      ).toMatchObject({ ok: true });
 
       // 拿旧内容、旧版本再写一次：直写桥做了行版本条件写，回冲突而不是把别处的改动盖掉。
       const stale = createTaskCenterStore(store).save(

@@ -73,6 +73,7 @@ export {
 export {
   sweep,
   nextWatchDeadline,
+  watchActive,
   setPaused,
   isFinishedTask,
   viewCenter,

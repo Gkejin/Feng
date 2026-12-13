@@ -37,6 +37,18 @@ export declare function buildReportStats(
   now?: number,
 ): TaskReportStats;
 
+/** 统计按库版本缓存：同一版本只算一次，版本变了或给不出版本（-1）就重算。 */
+export interface TaskReportStatsCache {
+  get(
+    center: { readonly tasks?: readonly Record<string, unknown>[] },
+    revision: number,
+    now?: number,
+  ): TaskReportStats;
+  clear(): void;
+}
+
+export declare function createReportStatsCache(): TaskReportStatsCache;
+
 export declare function buildDailyDiary(
   center: { readonly tasks?: readonly Record<string, unknown>[] },
   date?: Date,

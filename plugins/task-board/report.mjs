@@ -108,6 +108,28 @@ export function buildReportStats(center, now = Date.now()) {
   };
 }
 
+/**
+ * 统计按库版本缓存：同一版本只算一次，版本一变或给不出版本（-1）就重算。
+ * 心跳连发、看门狗空转时库没变，就不再每次把全部件过一遍。
+ */
+export function createReportStatsCache() {
+  let cachedRevision = -1;
+  let cached = null;
+  return {
+    get(center, revision, now = Date.now()) {
+      const known = Number.isInteger(revision) && revision >= 0;
+      if (cached !== null && known && revision === cachedRevision) return cached;
+      cached = buildReportStats(center, now);
+      cachedRevision = known ? revision : -1;
+      return cached;
+    },
+    clear() {
+      cached = null;
+      cachedRevision = -1;
+    },
+  };
+}
+
 export function buildTaskReports(center, now = Date.now()) {
   const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
   const stats = buildReportStats(center, now);

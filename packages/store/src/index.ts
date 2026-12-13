@@ -49,6 +49,7 @@ export {
   TASK_CENTER_STORE_SERVICE,
   type TaskCenterEventRecord,
   type TaskCenterLoaded,
+  type TaskCenterProbeStamp,
   type TaskCenterStore,
 } from './task-center';
 export {

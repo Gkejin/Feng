@@ -1,9 +1,8 @@
 /** 排队卡在哪、依赖做完没有、验收后接哪件：这些判定和解锁的判据都在这，从 center.mjs 拆出来的。 */
 
-import { STATUS, STATUS_LABELS } from './constants.mjs';
+import { HOLDING, STATUS, STATUS_LABELS } from './constants.mjs';
 import { normalizeScopePath, scopesOverlap } from './scope.mjs';
 import { childrenOf, leafIn, str } from './core.mjs';
-import { HOLDING } from './publish.mjs';
 import { NEEDS_USER_PREFIX, NEEDS_USER_TYPE } from '../center.mjs';
 
 /** 改动算并完了：并回去了，或者明说了不再自动并（交给人手工处理）。 */
@@ -15,13 +14,44 @@ function mergeSettled(task) {
 /**
  * 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。
  * 排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。
+ * viewIndex 是 viewCenter 一次建好的索引：下级查表、结论按件记下，同一次视图里一件只算一次；
+ * 别处单件调用不传，照旧现扫全表。
  */
-export function settled(center, task) {
+export function settled(center, task, viewIndex = null) {
   if (task === undefined || task.status !== STATUS.accepted) return false;
   if (!mergeSettled(task)) return false;
-  return childrenOf(center, task.id).every(
-    (child) => child.status === STATUS.cancelled || settled(center, child),
+  const memo = viewIndex?.settled;
+  if (memo !== undefined && memo.has(task.id)) return memo.get(task.id);
+  // 先占位记 false：坏数据里上下级成环时不会无限递归（环上的件本来也算不上做完）。
+  memo?.set(task.id, false);
+  const children =
+    viewIndex === null ? childrenOf(center, task.id) : (viewIndex.children.get(task.id) ?? []);
+  const result = children.every(
+    (child) => child.status === STATUS.cancelled || settled(center, child, viewIndex),
   );
+  memo?.set(task.id, result);
+  return result;
+}
+
+/**
+ * 排队件被什么挡着：作废了的依赖、没做完的依赖、占着同一批文件的那件活。
+ * 跟成员无关，blockedDetail 和 blockedReasonOf 共用：带了视图索引就按件记下，同一次视图里一件只算一次，
+ * 占写范围的那件只在进行中、待验收的活跃件里找，不再整表扫。
+ */
+function blockersOf(center, task, viewIndex) {
+  const memo = viewIndex?.blocking;
+  const cached = memo?.get(task.id);
+  if (cached !== undefined) return cached;
+  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id), viewIndex));
+  const holding =
+    viewIndex === null
+      ? [...center.tasks.values()].filter((other) => HOLDING.has(other.status))
+      : viewIndex.holdingTasks;
+  const clash = holding.find((other) => other.id !== task.id && scopesOverlap(task, other));
+  const facts = { voided, waiting, clash };
+  memo?.set(task.id, facts);
+  return facts;
 }
 
 /**
@@ -30,7 +60,7 @@ export function settled(center, task) {
  * 但前面的依赖确实没做完（或作废了）就是没做完，自接也得等。
  */
 export function unmetDependencies(center, task) {
-  return task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
+  return task.dependsOn.filter((id) => !settled(center, center.tasks.get(id), null));
 }
 
 /**
@@ -48,13 +78,9 @@ export function blockedDetail(center, task, memberId = '', viewIndex = null) {
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
     return { kind: 'pinned', refs: [] };
   }
-  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  const { voided, waiting, clash } = blockersOf(center, task, viewIndex);
   if (voided.length > 0) return { kind: 'voidedDependency', refs: refsOf(center, voided) };
-  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
   if (waiting.length > 0) return { kind: 'dependency', refs: refsOf(center, waiting) };
-  const clash = [...center.tasks.values()].find(
-    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
-  );
   if (clash !== undefined) return { kind: 'scope', refs: [{ id: clash.id, title: clash.title }] };
   return { kind: '', refs: [] };
 }
@@ -92,15 +118,11 @@ export function blockedReasonOf(center, task, memberId, viewIndex, manual) {
   if (task.pinnedMember !== '' && memberId !== '' && task.pinnedMember !== memberId) {
     return `点名给 ${task.pinnedMember}`;
   }
-  const voided = task.dependsOn.filter((id) => center.tasks.get(id)?.status === STATUS.cancelled);
+  const { voided, waiting, clash } = blockersOf(center, task, viewIndex);
   if (voided.length > 0) {
     return `前面的 ${voided.join('、')} 取消了，等主助手改掉这条依赖或一起取消`;
   }
-  const waiting = task.dependsOn.filter((id) => !settled(center, center.tasks.get(id)));
   if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
-  const clash = [...center.tasks.values()].find(
-    (other) => other.id !== task.id && HOLDING.has(other.status) && scopesOverlap(task, other),
-  );
   if (clash !== undefined) return `文件被「${clash.title}」占着`;
   // 依赖、写范围、点名都查过没有原因，暂停开着才说「待恢复安排」。
   return center.paused ? '待恢复安排' : '';

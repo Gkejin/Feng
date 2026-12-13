@@ -18,7 +18,7 @@ import {
 import { createCenterService } from '../center-service.mjs';
 import { isFinishedTask, nextWatchDeadline } from '../center.mjs';
 import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
-import { buildReportStats, buildTaskReports, buildDailyDiary } from '../report.mjs';
+import { createReportStatsCache, buildTaskReports, buildDailyDiary } from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
 import {
   DISPATCH_SERVICE,
@@ -113,6 +113,14 @@ function finishedTasksOf(view) {
   return tasks
     .filter((task) => isFinishedTask(task))
     .sort((a, b) => finishedAtOf(b) - finishedAtOf(a) || num(b?.['order']) - num(a?.['order']));
+}
+
+/** 已结束的件有几件：只数不排，状态广播和 lookup 回执用，几千件时也不拷不排。 */
+function countFinished(view) {
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+  let total = 0;
+  for (const task of tasks) if (isFinishedTask(task)) total += 1;
+  return total;
 }
 
 /** 列整张板时一件只带这几样：摘要档够用，回包大小不随件数涨。 */
@@ -300,8 +308,7 @@ export default async function apply(ctx, resources) {
   /** 刚发出去的 report 回执：全文只在这一次广播里带，广播完换成不带全文的回执。 */
   const reportReceiptsToSlim = new Set();
   /** 统计按库版本缓存：库没变、没有别的动作时不再每次重算 members/byType。 */
-  let statsRevision = -1;
-  let cachedStats = null;
+  const reportStats = createReportStatsCache();
   /** 只有一条命令超过 500 毫秒才写一行分段计时：高频心跳平时不写，免得日志撑大。 */
   const SLOW_COMMAND_MS = 500;
   let commandStartedAt = 0;
@@ -407,30 +414,37 @@ export default async function apply(ctx, resources) {
    * 没活就一个定时器都不留。60 秒扫描和 10 秒重读两个常驻 setInterval 都砍了，空闲时零轮询。
    */
   let watchTimer = null;
+  /** 眼下挂着的定时器是按哪个到期时刻挂的：到期时刻没变就不拆了重挂。 */
+  let armedDeadline = null;
   let lastWatchFireAt = 0;
 
   function disarmWatch() {
     watchTimer?.dispose?.();
     watchTimer = null;
+    armedDeadline = null;
   }
 
   /** 按「最近该判的时刻」重挂一个定时器；没有要等的活就把定时器清掉。 */
   function armWatch(view) {
-    disarmWatch();
     const now = Date.now();
     const deadline = nextWatchDeadline(view ?? center.view(), now);
+    // 心跳连发时到期时刻多半没变：定时器还挂着就原样留着，不每条心跳拆一次重挂一次。
+    if (deadline !== null && watchTimer !== null && deadline === armedDeadline) return;
+    disarmWatch();
     if (deadline === null) return;
     const late = deadline - now;
     const delay = late > 0 ? late : now - lastWatchFireAt < WATCH_FLOOR_MS ? WATCH_FLOOR_MS : 0;
     watchTimer =
       resources?.timer?.setTimeout?.(() => {
         watchTimer = null;
+        armedDeadline = null;
         lastWatchFireAt = Date.now();
         // 外部直写（派活、命令行）不经过这里：到点先重读库，再接住它们写进来的领取和改动。
         center.reload();
         center.sweep();
         emitState();
       }, delay) ?? null;
+    if (watchTimer !== null) armedDeadline = deadline;
   }
 
   /** 中心这一截只发未结束的件和最近 20 条事件：已结束的件改按页取，整份载荷从 800KB 降到几十 KB。 */
@@ -441,10 +455,7 @@ export default async function apply(ctx, resources) {
     const viewMs = performance.now() - startedAt;
     const statsStartedAt = performance.now();
     // 统计按库版本缓存：心跳连发时库没变就不重算；running 件的时长按分钟显示，差一分钟内不碍事。
-    if (cachedStats === null || statsRevision !== revision) {
-      cachedStats = buildReportStats(view);
-      statsRevision = revision;
-    }
+    const cachedStats = reportStats.get(view, revision);
     const statsMs = performance.now() - statsStartedAt;
     const statePayload = {
       type: TASK_BOARD_STATE_EVENT,
@@ -453,7 +464,7 @@ export default async function apply(ctx, resources) {
         ...viewState(state),
         members: membersOf(ctx),
         center: {
-          ...buildCenterState(view, { finishedTotal: finishedTasksOf(view).length }),
+          ...buildCenterState(view, { finishedTotal: countFinished(view) }),
           lastResult,
           ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
@@ -755,7 +766,7 @@ export default async function apply(ctx, resources) {
         ...(wanted === null
           ? listedPageOf(all, input)
           : { total: wanted.length, tasks: all.filter((task) => wanted.includes(task.id)) }),
-        finishedTotal: finishedTasksOf(view).length,
+        finishedTotal: countFinished(view),
       };
       rememberReceipt(lastResult);
       return;

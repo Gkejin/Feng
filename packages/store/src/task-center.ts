@@ -38,7 +38,18 @@ export interface TaskCenterSaveExpected {
  * meta 那一行冲突时，conflicts 里放 {@link TASK_CENTER_META_CONFLICT}。
  */
 export type TaskCenterSaveResult =
-  { readonly ok: true } | { readonly ok: false; readonly conflicts: readonly string[] };
+  | { readonly ok: true; readonly stamp?: TaskCenterProbeStamp }
+  | { readonly ok: false; readonly conflicts: readonly string[] };
+
+/**
+ * 库的轻量戳：meta 那一行的 rev（没存过算 0）、任务行数、各任务行 rev 之和。
+ * 一条 SQL 取齐，不读 data 大字段；三样全一样就认为库自上次读过之后没人动过。
+ */
+export interface TaskCenterProbeStamp {
+  readonly metaRev: number;
+  readonly count: number;
+  readonly revSum: number;
+}
 
 /** load 出来的东西，另带每行读出来时的 rev，save 用它做条件写。 */
 export interface TaskCenterLoadedWithRevs extends TaskCenterLoaded {
@@ -64,6 +75,8 @@ export interface TaskCenterAppliedStore extends TaskCenterStore {
   isApplied(requestId: string): boolean;
   /** 事务里原子取一个只增不减的编号：两个连接交替取不重号，两个进程同时发布不撞号。 */
   allocateSeq(): number;
+  /** 轻量戳：一条 SQL 取 meta 的 rev、任务行数和 rev 之和，查询前拿它判库变没变。 */
+  probeStamp(): TaskCenterProbeStamp;
 }
 
 interface TaskRow {
@@ -146,6 +159,24 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
     'INSERT OR IGNORE INTO task_center_applied (request_id, applied_at) VALUES (?, ?)',
   );
   const selectApplied = db.prepare('SELECT 1 AS hit FROM task_center_applied WHERE request_id = ?');
+  // 轻量戳：只读 rev 列和行数，不碰 data；读不读得出来的行都算，和别处直改库一个口径。
+  const selectStamp = db.prepare(`
+    SELECT
+      COALESCE((SELECT rev FROM task_center_meta WHERE slot = 1), 0) AS meta_rev,
+      COUNT(*) AS task_count,
+      COALESCE(SUM(rev), 0) AS rev_sum
+    FROM task_center_tasks
+  `);
+  const stampNow = (): TaskCenterProbeStamp => {
+    const row = selectStamp.get() as
+      | { meta_rev: number | bigint; task_count: number | bigint; rev_sum: number | bigint }
+      | undefined;
+    return {
+      metaRev: Number(row?.meta_rev ?? 0),
+      count: Number(row?.task_count ?? 0),
+      revSum: Number(row?.rev_sum ?? 0),
+    };
+  };
   const transaction = <T>(run: () => T): T => {
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -272,8 +303,10 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
         for (const item of events) {
           insertEvent.run(item.taskId, item.at, item.actor, item.kind, item.text);
         }
+        // 提交前在同一事务里取戳：就是这一批写完后的库，别的进程插不进这两步之间。
+        const stamp = stampNow();
         db.exec('COMMIT');
-        return { ok: true };
+        return { ok: true, stamp };
       } catch (error) {
         try {
           db.exec('ROLLBACK');
@@ -305,6 +338,9 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
         const row = readSeq.get() as { value: number } | undefined;
         return row?.value ?? 0;
       });
+    },
+    probeStamp() {
+      return stampNow();
     },
     recentEvents(limit, taskId) {
       const rows = (taskId === undefined

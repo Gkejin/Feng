@@ -335,6 +335,15 @@ export function sweep(center, now) {
 }
 
 /**
+ * 看门狗要盯的活跃件：进行中、待验收、改动没并回去（合并卡住）的。
+ * 其余的（排队、已结束、卡住等人改）到点也没事可判，算下一次唤醒时刻时直接跳过。
+ */
+export function watchActive(task) {
+  if (task?.status === STATUS.claimed || task?.status === STATUS.submitted) return true;
+  return task?.status === STATUS.accepted && task.merge?.status === 'blocked';
+}
+
+/**
  * 下一次该唤醒看门狗的时刻：没有要等的活返回 null，有就取最早的那个到期时刻。
  * 和 sweep 判的是同一套点，到点唤醒就一定有事可做，空闲时一个定时器都不留：
  * 真动静 5 分钟没续、正在做的那一步超时、租约到期、待验收该催、改动该再并。
@@ -346,13 +355,15 @@ export function nextWatchDeadline(center, now) {
     if (!Number.isFinite(at)) return;
     if (earliest === null || at < earliest) earliest = at;
   };
+  // 不拷整份：Map 直接按值走，数组原样走；已结束、排队的件一进来就跳过，只判活跃件。
   const tasks =
     center?.tasks instanceof Map
-      ? [...center.tasks.values()]
+      ? center.tasks.values()
       : Array.isArray(center?.tasks)
         ? center.tasks
         : [];
   for (const task of tasks) {
+    if (!watchActive(task)) continue;
     if (task.status === STATUS.claimed) {
       const claim = task.claim;
       // 进行中却没有领取记录（老存档/坏数据）：下次唤醒当场回收。
