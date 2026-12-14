@@ -3,7 +3,6 @@ import fs, {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -12,6 +11,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { removeTempDirSync } from './helpers/remove-temp-dir';
 
 const requireCjs = createRequire(import.meta.url);
 interface CleanupCfg {
@@ -112,7 +112,7 @@ function deps(): Record<string, unknown> {
   return { readMarvis: () => ({ ok: true, convs: [] }) };
 }
 afterEach(() => {
-  while (roots.length) rmSync(roots.pop()!, { recursive: true, force: true });
+  while (roots.length) removeTempDirSync(roots.pop()!);
 });
 
 describe('清理辅助蜂群会话：计划里带清单的绝对路径', () => {
