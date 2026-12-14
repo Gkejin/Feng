@@ -8,7 +8,9 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 /** 界面往群服务发命令只有两个口子：宿主桥 window.fengApp.groupsCommand，和群插件自己那份 host.backend.command。 */
 const SENT_SOURCES: readonly { readonly dir: string; readonly regex: RegExp }[] = [
   { dir: 'apps/ui/src', regex: /\.groupsCommand\(\{([\s\S]*?)\}\)/g },
-  { dir: 'plugins/groups/client', regex: /\bcommand\(\{([\s\S]*?)\}\)/g },
+  // 群插件前端只跟自己的后端说话，文件里写到的每个 op 都算：manageGroup 这种先收参数再
+  // command({ ...payload }) 转发的，只扫 command({ … }) 会漏掉（2026-12-14 删小组在真应用里被白名单拦下）。
+  { dir: 'plugins/groups/client', regex: /^([\s\S]*)$/g },
 ];
 
 function readText(path: string): string {
@@ -80,7 +82,18 @@ describe('界面发的群命令都在外壳白名单里', () => {
   it('扫描没落空：群插件的命令和界面直接调用的命令都扫到了', () => {
     const allowed = new Set(shellAllowedOps());
     const sent = sentOps();
-    for (const op of ['trashSession', 'untrashSession', 'purgeSession', 'emptyTrash']) {
+    for (const op of [
+      'trashSession',
+      'untrashSession',
+      'purgeSession',
+      'emptyTrash',
+      'trashSessions',
+      'trashGroupSessions',
+      'untrashSessions',
+      'deleteGroup',
+      'updateGroup',
+      'removeMember',
+    ]) {
       expect(sent.has(op), `界面里没扫到 ${op}，正则可能失效了`).toBe(true);
       expect(allowed.has(op), `白名单里没有 ${op}`).toBe(true);
     }

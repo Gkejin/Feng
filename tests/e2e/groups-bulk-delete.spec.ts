@@ -20,7 +20,7 @@ async function groups(page: Page, op: string, payload: Record<string, unknown> =
   );
 }
 
-test('左栏批量删除：勾选删除、整批撤销、全部删除、按小组清空最近删除', async () => {
+test('左栏批量删除：勾选删除、整批撤销、全部删除、按小组清空最近删除、删整个小组', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -63,6 +63,13 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await list.getByRole('button', { name: '清空最近删除' }).click();
     await expect(list.getByRole('button', { name: /最近删除/u })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^删除测试组/u })).toBeVisible();
+
+    // 删整个小组：走小组设置里的「删除小组」，命令要过外壳白名单（2026-12-14 真应用里被拦过）。
+    await page.getByRole('button', { name: '小组设置' }).first().click();
+    const settings = page.getByRole('dialog', { name: /小组设置/u });
+    await settings.getByRole('button', { name: '删除小组' }).click();
+    await settings.getByRole('button', { name: '确定删除' }).click();
+    await expect(page.getByRole('button', { name: /^删除测试组/u })).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

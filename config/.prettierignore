@@ -14,4 +14,4 @@ test-results/
 **/Magpie插件/**
 运行数据/
 # 测过账本由 scripts/e2e-ledger.mjs 用 JSON.stringify 生成，别手改也别交给格式化
-docs/测试状态/账本.json
+**/测试状态/账本.json
