@@ -107,9 +107,14 @@
 /* 进行中：一个成员一张卡，按宽度排成几列。 */
 .tc-page .tc-lanes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: var(--space-3);
   margin-top: var(--space-3);
+}
+
+/* 卡里点开了一件看详情：这张卡占满一整行，详情和预警条的按钮不被挤成两行（宽屏左列分成三格时一格才 340）。 */
+.tc-page .tc-lane:has(.tc-detail) {
+  grid-column: 1 / -1;
 }
 
 .tc-page .tc-lane {
