@@ -261,32 +261,60 @@ export function KnowledgeCenter({
     // 只在打开和换页签时读；applyDirectory、failNotice 都是不变的。
   }, [tab, applyDirectory, failNotice]);
 
+  // 正在读的那一份：同一个文件夹又要读（自动读和选完文件夹当场读撞上）就跟着它，不叠请求。
+  // quiet 是自动读：做完不报「刷新好了」；有人亲手要读的跟进来，就照常报。
+  const scanningRef = useRef<{ dir: string; quiet: boolean; done: Promise<void> } | null>(null);
+
   const scanNotes = useCallback(
-    async (dir: string = directory): Promise<void> => {
+    async (dir: string = directory, quiet = false): Promise<void> => {
       if (dir === '') return;
+      const running = scanningRef.current;
+      if (running !== null && sameFolder(running.dir, dir)) {
+        if (!quiet) running.quiet = false;
+        return running.done;
+      }
       setLoading(true);
       setNotice('');
-      try {
-        const result = (await knowledgeCommand({ op: 'graph', directory: dir })) as {
-          nodes: NoteNode[];
-          links: NoteLink[];
-        };
-        if (!sameFolder(dir, directoryRef.current)) return;
-        setNodes(result.nodes);
-        setLinks(result.links);
-        setNotesScanned(true);
-        // 篇数和连接数上面那行已经写着，这里只说做完了。
-        setNotice('资料刷新好了');
-      } catch (error: unknown) {
-        if (!sameFolder(dir, directoryRef.current)) return;
-        failNotice(knowledgeFailure('没能刷新资料', error, FOLDER_HINT));
-      } finally {
-        // 换了文件夹时 applyDirectory 已经放开按钮，晚回的这份不再动它（新文件夹可能正在刷）。
-        if (sameFolder(dir, directoryRef.current)) setLoading(false);
-      }
+      const current = { dir, quiet, done: Promise.resolve() };
+      const run = async (): Promise<void> => {
+        try {
+          const result = (await knowledgeCommand({ op: 'graph', directory: dir })) as {
+            nodes: NoteNode[];
+            links: NoteLink[];
+          };
+          if (!sameFolder(dir, directoryRef.current)) return;
+          setNodes(result.nodes);
+          setLinks(result.links);
+          setNotesScanned(true);
+          // 篇数和连接数上面那行已经写着，这里只说做完了。
+          if (!current.quiet) setNotice('资料刷新好了');
+        } catch (error: unknown) {
+          if (!sameFolder(dir, directoryRef.current)) return;
+          failNotice(knowledgeFailure('没能读进资料', error, FOLDER_HINT));
+        } finally {
+          if (scanningRef.current === current) scanningRef.current = null;
+          // 换了文件夹时 applyDirectory 已经放开按钮，晚回的这份不再动它（新文件夹可能正在刷）。
+          if (sameFolder(dir, directoryRef.current)) setLoading(false);
+        }
+      };
+      // 先登记再开跑：run 万一同步就结束，finally 也认得出是自己。
+      scanningRef.current = current;
+      current.done = run();
+      return current.done;
     },
     [directory, setNotice, failNotice],
   );
+
+  // 资料文件夹早就设好：打开资料库、换页签回来时还没读过这个文件夹，就自动读一次，不让人自己点「刷新资料」。
+  // 同一页签里同一个文件夹只自动试一次，读失败不来回重试；换个页签回来再试。
+  const autoScanRef = useRef<{ dir: string; tab: KnowledgeTab } | null>(null);
+  useEffect(() => {
+    if (directory === '' || notesScanned) return;
+    const last = autoScanRef.current;
+    if (last !== null && last.tab === tab && sameFolder(last.dir, directory)) return;
+    autoScanRef.current = { dir: directory, tab };
+    void scanNotes(directory, true);
+  }, [directory, notesScanned, tab, scanNotes]);
 
   // 用系统窗口选文件夹，选好就记下来并当场读进来，不用再点一次「刷新资料」。
   const pickDirectory = async (): Promise<void> => {
@@ -421,7 +449,9 @@ export function KnowledgeCenter({
     directory === ''
       ? '先在上面选一个放资料的文件夹'
       : !notesScanned
-        ? '点「刷新资料」把这个文件夹读进来'
+        ? loading
+          ? '正在读这个文件夹里的资料…'
+          : '点「刷新资料」把这个文件夹读进来'
         : nodes.length === 0
           ? '这个文件夹里还没有 Markdown 笔记（.md 文件）。放进去后点「刷新资料」，或点上面的「换一个文件夹」'
           : `没找到含「${query.trim()}」的资料，换个词，或清空搜索框看全部`;
@@ -508,7 +538,7 @@ export function KnowledgeCenter({
               disabled={loading || directory === ''}
               onClick={() => void scanNotes()}
             >
-              {loading ? '正在刷新…' : '刷新资料'}
+              {loading ? '正在读资料…' : '刷新资料'}
             </button>
           </div>
           <p className="knowledge-hint">
