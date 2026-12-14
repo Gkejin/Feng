@@ -807,10 +807,10 @@
     },
     "tests/e2e/groups-bulk-delete.spec.ts": {
       "result": "过",
-      "ownFingerprint": "3a97d8a73f043209",
-      "coreFingerprint": "934f6d7375542752",
-      "at": "2026-12-14T09:52:19.429Z",
-      "commit": "8d7e92f7db61"
+      "ownFingerprint": "f0b130f49e2bb4f7",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "at": "2026-12-14T10:37:19.492Z",
+      "commit": "d161e66b72cc"
     }
   },
   "manual": {
@@ -940,6 +940,89 @@
       "证据": "task_accept 6 次回包（3210d24）",
       "at": "2026-12-12T09:52:55.896Z",
       "commit": "3210d245ea80"
+    },
+    "M-勾选删除撤销": {
+      "说明": "真应用里管家小组勾选 2 个对话删除，再点提示条撤销",
+      "覆盖": [
+        "plugins/groups"
+      ],
+      "fingerprint": "c26ebb17fdf578da",
+      "ownFingerprint": "c4237e7b2d221874",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "数据库 trashed 先 2 后 0",
+      "at": "2026-12-14T10:31:03.878Z",
+      "commit": "d161e66b72cc"
+    },
+    "M-全部删除": {
+      "说明": "真应用里管家小组 443 个对话点全部删除并确认",
+      "覆盖": [
+        "plugins/groups",
+        "packages/store/src/groups.ts"
+      ],
+      "fingerprint": "511a3f992da5dd0d",
+      "ownFingerprint": "6ccbe651134bf3b1",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "443 条 deleted_at 都有值；旧版十几秒，整批事务后 7ms",
+      "at": "2026-12-14T10:31:04.448Z",
+      "commit": "d161e66b72cc"
+    },
+    "M-清空最近删除": {
+      "说明": "真应用里清空管家小组的最近删除",
+      "覆盖": [
+        "plugins/groups",
+        "packages/store/src/groups.ts"
+      ],
+      "fingerprint": "511a3f992da5dd0d",
+      "ownFingerprint": "6ccbe651134bf3b1",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "管家组剩 0 个对话，约 9 秒",
+      "at": "2026-12-14T10:31:04.997Z",
+      "commit": "d161e66b72cc"
+    },
+    "M-小组改名移出": {
+      "说明": "真应用小组设置里把「删除测试组」改名、移出成员风",
+      "覆盖": [
+        "plugins/groups",
+        "apps/shell/main.ts"
+      ],
+      "fingerprint": "de06a895b19cd970",
+      "ownFingerprint": "dc75637f94e94582",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "groups 表 name=删除测试组改名、members=[]",
+      "at": "2026-12-14T10:36:25.178Z",
+      "commit": "d161e66b72cc"
+    },
+    "M-删小组": {
+      "说明": "真应用小组设置点删除小组并确定",
+      "覆盖": [
+        "plugins/groups",
+        "apps/shell/main.ts"
+      ],
+      "fingerprint": "de06a895b19cd970",
+      "ownFingerprint": "dc75637f94e94582",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "groups 表只剩管家和试试风改自己，该组对话 0 条，界面切回管家",
+      "at": "2026-12-14T10:36:25.711Z",
+      "commit": "d161e66b72cc"
+    },
+    "M-最大化F11": {
+      "说明": "新版启动后窗口直接最大化（上次记的是非最大化），F11 进全屏、再按退出",
+      "覆盖": [
+        "apps/shell/main.ts",
+        "apps/shell/src/window-placement.ts"
+      ],
+      "fingerprint": "7e5e0dd97b6af0ba",
+      "ownFingerprint": "b59035077a799601",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "IsZoomed=True；全屏时任务栏和标题按钮消失，退出后恢复",
+      "at": "2026-12-14T10:36:26.246Z",
+      "commit": "d161e66b72cc"
     }
   }
 }

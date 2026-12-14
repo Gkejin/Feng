@@ -17,7 +17,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 防睡眠唤醒锁、关窗托盘常驻与后台异常重启自动重连 | 设置页「通用」一节、系统托盘 | `wake.spec.ts`、`wake-lock.spec.ts`、`smoke.spec.ts` | 无 |
 | 开机自启开关：配置风随 Windows 开机自动启动 | 设置页「关于与更新」一节开机自启行 | 无 | 无 |
 | 窗口安全：app:// 只给首页、静态资源和插件客户端，页面内跳转与新窗口被拦，没有 CSP 违规；基座和插件端口只听本机 | 主窗口（自动生效） | `security-app-protocol.spec.ts`、`security-navigation.spec.ts`、`loopback-listen.spec.ts` | 无 |
-| 窗口打开即最大化，F11 进出全屏 | 启动风、键盘 F11 | 无 | 无 |
+| 窗口打开即最大化，F11 进出全屏 | 启动风、键盘 F11 | 无 | M-最大化F11 |
 
 ## 计划开发
 
