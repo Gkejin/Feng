@@ -490,6 +490,8 @@ export function createRunCommands(shared) {
       taskId,
       sessionId,
       memberId: plannedMemberId,
+      // 任务标题跟着走：派活在小组里开的那段对话按它起名，不再一律叫「新对话」。
+      title: str(record['title']),
       duty: record['duty'],
       logFile: record['logFile'],
       pidFile: record['pidFile'],

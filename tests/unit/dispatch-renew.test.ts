@@ -141,12 +141,13 @@ describe('等批准/叫停/租约到期只报上级不改状态', () => {
         tasks: [],
       },
     });
-    // 看得见的结果：推给上级的通知里写明会话和工作副本保留原样，而不是强杀或放回重派。
+    // 看得见的结果：推给上级的通知里写明会话和工作副本都原样留着，而不是强杀或放回重派。
     expect(
       harness
         .notices()
         .some(
-          (item) => item.kind === 'watch_alert' && item.message.includes('会话和工作副本保留原样'),
+          (item) =>
+            item.kind === 'watch_alert' && item.message.includes('会话和工作副本都原样留着'),
         ),
     ).toBe(true);
   });

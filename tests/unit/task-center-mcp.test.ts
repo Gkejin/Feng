@@ -1190,12 +1190,12 @@ describe('task_wait 等交回', () => {
       taskId,
       kind: 'lease_expired',
       reason: 'lease_expired',
-      detail: 'feng 30 分钟没动静，请上级定夺',
+      detail: '成员 30 分钟没动静，请上级定夺',
       stuckReason: 'lease_expired',
     });
     expect(value.lastProgressAt).toBe(new Date(progressAt).toISOString());
     expect(String(value.text)).toContain('预警：任务 t-wait-lost');
-    expect(String(value.text)).toContain('feng 30 分钟没动静');
+    expect(String(value.text)).toContain('成员 30 分钟没动静');
     expect(reply.result?.isError).toBe(false);
   });
 

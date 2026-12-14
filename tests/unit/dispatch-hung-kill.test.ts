@@ -219,7 +219,8 @@ describe('看门狗预警只报上级，不擅杀进程树', () => {
       expect(harness.notices.map((item) => item.kind)).toContain('watch_alert');
       expect(
         harness.notices.some(
-          (item) => item.kind === 'watch_alert' && item.message.includes('会话和工作副本保留原样'),
+          (item) =>
+            item.kind === 'watch_alert' && item.message.includes('会话和工作副本都原样留着'),
         ),
       ).toBe(true);
       harness.close();

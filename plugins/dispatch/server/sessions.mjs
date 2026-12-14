@@ -18,6 +18,7 @@ import {
   upsertSessionRegistry,
 } from '../state.mjs';
 import { isRecord, str } from './util.mjs';
+import { watchAlertNotice } from './watch-alert-text.mjs';
 
 /**
  * 建会话登记这块：登记表、进程判活、对账、失联收口都在里面。
@@ -272,18 +273,35 @@ export function createSessions(shared) {
       const task = tasks.find((row) => isRecord(row) && row['id'] === taskId);
       const title = str(task?.['title'], taskId);
       const detail = str(item['text']);
-      const text = `「${title}」${kind === 'hung' ? '疑似卡死' : '看门狗预警'}${detail === '' ? '' : `：${detail}`}，已报上级定夺，会话和工作副本保留原样`;
+      // 领取记录上的结构化预警和这条事件对得上（同一句原文）才拿它的种类和时长；对不上就只按事件种类说。
+      const claimAlert = isRecord(task?.['claim']) ? task['claim']['watchAlert'] : undefined;
+      const alert =
+        isRecord(claimAlert) && (kind === 'hung' || str(claimAlert['detail']) === detail)
+          ? claimAlert
+          : null;
+      const notice = watchAlertNotice({
+        title,
+        kind: kind === 'hung' ? 'hung' : str(alert?.['kind']),
+        alert,
+        at: Number(item['at']),
+        raw: detail,
+      });
+      // 已自动处理好的（还在自动重问次数内这类）：任务事件里已经记着，不弹提示条、不推群聊。
+      if (notice.quiet) continue;
+      const text = notice.text;
       // hung 先写进任务中心的看门狗预警（上级据此能下 watch_decision）；watch_alert 本身已经是预警，不再重复写。
       if (kind === 'hung' && shared.centerOf() !== null) {
         const center = shared.centerOf();
         if (typeof center['watchAlert'] === 'function') {
-          writingWatchAlertDetail.set(taskId, text);
+          // 写进预警的是原文（供后台排查），给人看的两行话只走通知。
+          const hungDetail = detail === '' ? '好一阵没报平安，疑似卡死' : detail;
+          writingWatchAlertDetail.set(taskId, hungDetail);
           try {
             const raised = center['watchAlert'](shared.DISPATCHER_ACTOR, {
               taskId,
               kind: 'hung',
               reason: 'hung',
-              detail: text,
+              detail: hungDetail,
             });
             // 把这次补写生成的 watch_alert 记进已处理表：下一帧状态回放时不再当成新预警再推一遍。
             const created = Array.isArray(raised?.events) ? raised.events : [];

@@ -569,6 +569,24 @@ export function createPlanStart(shared) {
     );
   }
 
+  /**
+   * 派活起的会话在小组里落成一段对话：起会话前先按任务标题把这段对话开好，左栏一眼分得清是哪件活。
+   * 群聊里点名派的（带 conversationId）回话落回发话的那段，不另开；已经有的对话由群服务原样留着。
+   */
+  function openRequesterConversation(config) {
+    if (str(config?.conversationId) !== '') return;
+    const sessionId = str(config?.sessionId);
+    const taskTitle = str(config?.title);
+    if (sessionId === '' || taskTitle === '') return;
+    shared.ctx.emit(shared.GROUPS_COMMAND_EVENT, {
+      op: 'openDispatchSession',
+      sessionId,
+      taskTitle,
+      ...(str(config?.groupId) === '' ? {} : { groupId: str(config.groupId) }),
+      at: Date.now(),
+    });
+  }
+
   async function startAndPrompt(config, prompt) {
     if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     // 发卡前核一遍挂中心的那件：字段不齐不发卡，也不塞一张范围为空的卡给成员。
@@ -615,6 +633,7 @@ export function createPlanStart(shared) {
     }
     // 发话前给在工作副本里干活的成员打检查点：标签记第几轮；打不上不挡活。
     shared.worktrees.checkpointBeforePrompt(config);
+    openRequesterConversation(config);
     shared.emitAcp('start', {
       sessionId: config.sessionId,
       // 派活刚起的会话，会话号是派活的编号，不是成员的旧会话：直接新建，别先 load/resume 卡住。

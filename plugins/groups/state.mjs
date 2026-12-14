@@ -215,13 +215,29 @@ export function createDefaultGroup(state, members) {
 }
 
 /** 切群只是改当前指针，两个群的数据互不影响，来回切不重开服务。 */
+/**
+ * 换当前群，当前对话跟着换：那个群里有对话就取最近更新的一条（归档的、进了「最近删除」的不算），
+ * 空群就清空（currentSessionId 为空串），不让页头、消息流和输入框停在上一个群的对话上。
+ */
 export function switchGroup(state, groupId) {
   const group = state.groups.find((item) => item.id === groupId);
   if (group === undefined) {
     return null;
   }
   state.activeGroupId = group.id;
+  state.currentSessionId = latestSessionIn(state, group.id);
   return group;
+}
+
+/** 群里最近更新、还看得见的那条对话；一条没有回空串。 */
+export function latestSessionIn(state, groupId) {
+  let latest = null;
+  for (const session of state.sessions) {
+    if (session.groupId !== groupId || session.archived === true) continue;
+    if (typeof session.deletedAt === 'number') continue;
+    if (latest === null || session.updatedAt >= latest.updatedAt) latest = session;
+  }
+  return latest?.id ?? '';
 }
 
 export function activeGroup(state) {
@@ -352,6 +368,44 @@ export function createSession(state, input) {
   return session;
 }
 
+/** 派活起的对话名最多这么多字：超出截断加省略号，全名另存 fullTitle 供悬停看。 */
+export const DISPATCH_TITLE_MAX = 30;
+
+/** 派活对话名：按字形数截到 DISPATCH_TITLE_MAX 个字，超了补「…」；只取任务标题首行。 */
+export function dispatchSessionTitle(taskTitle) {
+  const line = str(taskTitle).split(/\r?\n/)[0].trim();
+  const parts = [...TITLE_SEGMENTER.segment(line)].map((part) => part.segment);
+  return parts.length > DISPATCH_TITLE_MAX
+    ? `${parts.slice(0, DISPATCH_TITLE_MAX).join('')}…`
+    : line;
+}
+
+/**
+ * 派活新开的对话按任务标题起名：会话已经在（界面建的、之前开过的、老历史）一律原样不动，
+ * 只有还没建过才新建一条，标题记成应用自产，成员回话和用户首句都不会再把它改回去。
+ * 任务标题为空时不建，交回 sessionFor 照老规矩建占位会话。
+ */
+export function openDispatchSession(state, input) {
+  const record = isRecord(input) ? input : {};
+  const id = str(record['sessionId']);
+  if (id === '') return null;
+  const existing = state.sessions.find((item) => item.id === id);
+  if (existing !== undefined) return existing;
+  const fullTitle = str(record['taskTitle']).split(/\r?\n/)[0].trim();
+  const title = dispatchSessionTitle(fullTitle);
+  if (title === '') return null;
+  const groupId = str(record['groupId']);
+  const known = groupId !== '' && state.groups.some((group) => group.id === groupId);
+  const session = createSession(state, {
+    id,
+    groupId: known ? groupId : state.activeGroupId,
+    appTitle: title,
+    createdAt: number(record['at'], Date.now()),
+  });
+  if (fullTitle !== title) session.fullTitle = fullTitle;
+  return session;
+}
+
 export function renameSession(state, sessionId, title) {
   const session = state.sessions.find((item) => item.id === sessionId);
   if (session === undefined) {
@@ -364,6 +418,8 @@ export function renameSession(state, sessionId, title) {
   // S24：改名也按界面规范的 40 字上限截断，光靠前端 maxLength 挡不住直接发命令。
   session.title = next.slice(0, 40);
   session.titleSource = 'renamed';
+  // 人自己改了名：派活留的任务全名不再对得上，悬停改看新名字。
+  delete session.fullTitle;
   session.updatedAt = Date.now();
   return session;
 }
