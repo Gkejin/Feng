@@ -1,7 +1,7 @@
 ---
 标题: Marvis 成员与自动确认
 分类: 成员
-关键词: [Marvis, 调试端口, 9222, CDP, 七操作驱动, 自动确认, 多方案卡, 审批卡, 小标, 重启恢复]
+关键词: [Marvis, 调试端口, 9222, 端口被占, CDP, 七操作驱动, 自动确认, 多方案卡, 审批卡, 小标, 重启恢复]
 代码位置:
   - plugins/member-marvis/index.mjs
   - plugins/member-marvis/server/index.mjs
@@ -16,7 +16,7 @@
   - tests/unit/member-marvis-reply.test.ts
   - tests/unit/member-marvis-start-fail.test.ts
   - tests/unit/dispatch-task-center-marvis.test.ts
-最后核对: 2026-12-07 e8185a6
+最后核对: 2026-12-13 b6a5cb4
 ---
 
 # Marvis 成员与自动确认
@@ -141,6 +141,10 @@ stateDiagram-v2
 | 正常                | 取带「状态：」的交回、发 member/update 与 completed、转审批或关会话       | 成员栏收到交回，审批用完即清                   | `index.mjs:763-786`                                      |
 | 没启动或连不上      | 发 aborted attention，派活记失败并把任务放回队里，closeOut 收口          | 「Marvis 起不来（没启动或连不上）」             | `index.mjs:569-603`、`:789-795`                         |
 | 端口没通但用户开着  | 不碰用户进程、不重复拉起，提示先退出再用风打开，并发通知                 | 退出 Marvis 再点「用风打开 Marvis」的提示       | `connection.mjs:88-90`；`index.mjs:33-36`、`:594-602` |
+| 9222 被别的程序占着 | `probeMarvisPort` 看 `/json/version` 的 Browser 和 `/json/list` 的页面，都不像 Marvis 就算被占：不拉起、不等端口，直接报 `marvis_port_occupied` | 「调试端口 9222 被别的程序占着」加先关掉占着它的程序的提示 | `connection.mjs:76`；`driver.mjs:405`；`index.mjs:46-50` |
+| 拉起后端口一直不通  | 等端口时第一次没通就发一条「正在等 Marvis 调试端口 9222 打开（最多等 N 秒）」，等满 waitAttempts×waitMs 才报 `marvis_port_down` | 先看到在等，等满后看到端口一直没通 | `driver.mjs:376-405`；`index.mjs:806` |
+| 卡在 Marvis 里被处理了 | 下一轮列待确认卡时卡不见了，就把风这边对应的审批卡撤回，理由「已在 Marvis 中处理」；正在决定中的卡不撤 | 审批队列里那张卡变成已撤回 | `index.mjs:580`、`:676`、`:1327` |
+| 同一张卡重复进队    | Marvis 侧按卡号跳过已在队里的卡；审批侧同号卡还在待批就原样返回、不记审计不提醒，已撤回或过期的同号卡重新打开 | 不会出现两张一样的卡、两条一样的提醒 | `index.mjs:982`；`approvals/state.mjs:151-162`；`approvals/server/index.mjs:174` |
 | 连接失败达上限      | `autoHalted`、清定时器、发 marvis_problem 通知，恢复连接后重新派活再启 | 一条自动确认已停止的说明                       | `index.mjs:391-404`、`:420-435`                         |
 | 单卡点不上          | 记 unresolved，同一卡到重试上限后跳过，连接级失败另按连接上限算          | 该卡下一轮再点，不必人工干预                   | `index.mjs:456-460`、`:486-495`                         |
 | 多方案卡            | 一张都不点，转带选项的审批卡并发 attention，请本人到 Marvis 界面挑       | 「Marvis 有张卡要挑方案」加编号选项            | `index.mjs:437-445`、`:605-627`；`driver.mjs:701-720`  |
@@ -159,7 +163,7 @@ stateDiagram-v2
 
 ## 怎么验
 
-- 单测：`npx vitest run --config config/vitest.config.ts tests/unit/member-marvis-auto-confirm.test.ts tests/unit/marvis-auto-confirm-ondemand.test.ts tests/unit/member-marvis-process-detect.test.ts tests/unit/member-marvis-start-fail.test.ts tests/unit/member-marvis-reply.test.ts tests/unit/member-marvis-prompt-error.test.ts tests/unit/m12-marvis.test.ts tests/unit/dispatch-task-center-marvis.test.ts --coverage=false`
+- 单测：`npx vitest run --config config/vitest.config.ts tests/unit/member-marvis-auto-confirm.test.ts tests/unit/marvis-auto-confirm-ondemand.test.ts tests/unit/member-marvis-process-detect.test.ts tests/unit/member-marvis-start-fail.test.ts tests/unit/member-marvis-reply.test.ts tests/unit/member-marvis-prompt-error.test.ts tests/unit/m12-marvis.test.ts tests/unit/dispatch-task-center-marvis.test.ts tests/unit/marvis-launch-port-fail.test.ts tests/unit/marvis-approval-sync.test.ts --coverage=false`
 - 端到端：`npx playwright test --config config/playwright.config.ts tests/e2e/marvis.spec.ts`（用 `FENG_E2E_FAKE_MEMBERS=1` 走假驱动，`server/index.mjs:191-197`）
 - 手查：派一件给 Marvis 的活，确认窗口顶出现小标、确认卡被自动点掉、审批队列对应卡被撤回；活结束或小标消失后停止轮询；造一张两方案卡，确认一张都不点、发「要挑方案」通知且审批卡带全部选项。
 

@@ -170,6 +170,11 @@ export default async function apply(ctx) {
           });
         } else {
           const result = enqueueCard(session, card);
+          // 同一编号的卡已经在待批：不重复记审计、不重复提醒，状态照常发一份。
+          if (result.duplicate === true) {
+            emitState(session);
+            return;
+          }
           emitAudit(ctx, {
             taskId: result.card.taskId,
             approvalId: result.card.approvalId,

@@ -84,7 +84,14 @@ export function buildCard(input: unknown): ApprovalCardState;
 export function enqueueCard(
   state: ApprovalState,
   input: unknown,
-): { card: ApprovalCardState; merged: boolean };
+): {
+  card: ApprovalCardState;
+  merged: boolean;
+  /** 同一编号的卡还在待批：原样返回，服务端不重复记审计、不重复提醒。 */
+  duplicate?: boolean;
+  /** 同一编号的卡之前撤回或失效、又入队：重新打开成待批。 */
+  reopened?: boolean;
+};
 export function isAutoApprovable(input: unknown): boolean;
 export function autoApprove(state: ApprovalState, input: unknown): ApprovalCardState;
 export const DECIDED_BY_USER: string;

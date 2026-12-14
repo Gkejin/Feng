@@ -1,6 +1,7 @@
 /* global process */
 /** M12 Marvis 插件核心：只经七操作驱动接口工作，不访问端口、不查进程、不直接碰 Marvis 界面。 */
 import { join } from 'node:path';
+import { MARVIS_PORT_DOWN_CODE, MARVIS_PORT_OCCUPIED_CODE } from './connection.mjs';
 import { createMarvisSessionStore, deleteMarvisSessions } from './sessions.mjs';
 
 export const MARVIS_MEMBER_ID = 'marvis';
@@ -31,6 +32,9 @@ export const MARVIS_DRIVER_OPERATIONS = Object.freeze([
 export const MARVIS_LIMIT_MESSAGE =
   'Marvis已经有 2 个对话在跑，等其中一个结束再派，或者到设置里调高上限。';
 
+/** 本人直接在 Marvis 里点掉了卡：风这边撤回审批卡时写的原因。 */
+export const MARVIS_HANDLED_IN_APP_REASON = '已在 Marvis 中处理';
+
 /** 这一轮起不来时给派活发的那帧 attention 的标题：写明没启动或连不上，派活据此当场记失败、把任务放回队里。 */
 const MARVIS_START_FAILED_TITLE = 'Marvis 起不来（没启动或连不上）';
 
@@ -38,6 +42,17 @@ const MARVIS_START_FAILED_TITLE = 'Marvis 起不来（没启动或连不上）';
 const MARVIS_PORT_NOT_READY = /调试端口 9222 一直没有通|Marvis 打开了，但风一直连不上它/;
 const MARVIS_REOPEN_HINT =
   'Marvis 多半已经开着但没带调试端口：先彻底退出 Marvis（右下角图标右键退出），再点「用风打开 Marvis」';
+/** 9222 有应答但不是 Marvis：退出 Marvis 没用，得先关掉占着端口的那个程序。 */
+const MARVIS_OCCUPIED_HINT =
+  '9222 端口被别的程序占着：先关掉占着它的程序（常见是带调试端口开的其他浏览器或调试工具），再点「用风打开 Marvis」';
+
+/** 起不来的原因：被占、一直不通、别的。优先看错误上的原因码，老驱动没带码时再认文案。 */
+function startFailureCause(error, detail) {
+  const code = isRecord(error) ? str(error['code']) : '';
+  if (code === MARVIS_PORT_OCCUPIED_CODE) return 'occupied';
+  if (code === MARVIS_PORT_DOWN_CODE || MARVIS_PORT_NOT_READY.test(detail)) return 'down';
+  return 'other';
+}
 
 const DRIVER_METHODS = MARVIS_DRIVER_OPERATIONS;
 
@@ -558,6 +573,43 @@ export function createMarvisService(options = {}) {
     }
   }
 
+  /**
+   * 已入队的审批卡在 Marvis 的待确认列表里没了：多半是本人直接在 Marvis 里点掉了。
+   * 把风这边的审批卡一并撤回、注明已在 Marvis 中处理，免得待批准里留一张点了也没用的卡。
+   * 正在定的那张不动：点卡那一轮会自己收尾。
+   */
+  function withdrawVanishedApprovals(sessionId, cards) {
+    const list = Array.isArray(cards) ? cards.filter(isRecord) : [];
+    // 编号照 buildApprovalCard 的取法（cardId，没有就 eid），再加上 fingerprint，三样对上一样就算还在。
+    const listedIds = new Set(
+      list.flatMap((card) => [
+        str(card['cardId'], str(card['eid'], 'ask-1')),
+        str(card['cardId'], str(card['fingerprint'])),
+      ]),
+    );
+    const listedPrints = new Set(list.map((card) => str(card['fingerprint'])).filter(Boolean));
+    let withdrawn = 0;
+    for (const [approvalId, pending] of [...approvals]) {
+      if (pending.sessionId !== sessionId || decidingApprovals.has(approvalId)) continue;
+      const fingerprint = str(pending.card?.['fingerprint']);
+      if (listedIds.has(pending.cardId) || (fingerprint !== '' && listedPrints.has(fingerprint))) {
+        continue;
+      }
+      approvals.delete(approvalId);
+      // 卡真没了：要本人选的那条通知记号一并清掉，同一张卡以后再冒出来还能叫一次。
+      humanNotified.delete(sessionId + '|' + pending.cardId);
+      emit(APPROVAL_COMMAND_EVENT, {
+        op: 'withdraw',
+        sessionId,
+        approvalId,
+        reason: MARVIS_HANDLED_IN_APP_REASON,
+        actor: 'member-marvis',
+      });
+      withdrawn += 1;
+    }
+    return withdrawn;
+  }
+
   function runAutoConfirm() {
     if (autoRunning !== null) {
       return autoRunning;
@@ -621,6 +673,8 @@ export function createMarvisService(options = {}) {
             continue;
           }
           connectFailures = 0;
+          // 风这边还挂着、Marvis 里已经没了的审批卡：本人在 Marvis 里处理过了，撤回。
+          withdrawVanishedApprovals(session.id, cards);
           // 要本人选的卡、碰红线的卡先挑出来：一张都不点，只通知一次；剩下的才照旧自动确认。
           const { human, pending } = splitHumanCards(cards);
           const seen = new Set();
@@ -744,9 +798,21 @@ export function createMarvisService(options = {}) {
     if (connected) {
       return { action: 'reuse', launched: false };
     }
-    const result = await driver.connect();
+    const result = await driver.connect({ onWaiting: emitPortWaiting });
     connected = true;
     return result;
+  }
+
+  /** 驱动开始等调试端口：发一条中间提示，让人知道在等、不是卡死。 */
+  function emitPortWaiting(notice) {
+    const message = str(isRecord(notice) ? notice['message'] : '', '正在等 Marvis 调试端口');
+    emit(DISPATCH_NOTICE_EVENT, {
+      type: DISPATCH_NOTICE_EVENT,
+      pluginId: 'member-marvis',
+      kind: 'marvis_opened',
+      message,
+      at: Date.now(),
+    });
   }
 
   function emitState(sessionId, status, session, reason) {
@@ -794,12 +860,15 @@ export function createMarvisService(options = {}) {
     const sessionId = str(payload?.sessionId);
     if (sessionId === '') return;
     const detail = error instanceof Error ? error.message : String(error ?? '');
-    // 端口没通时原样报错只会让人干等；补一句怎么退干净再重开。
-    const needReopen = MARVIS_PORT_NOT_READY.test(detail);
-    const body = needReopen
-      ? `${detail}
-${MARVIS_REOPEN_HINT}`
-      : detail;
+    // 端口没通时原样报错只会让人干等；按原因补一句怎么办：被别的程序占着要先关它，一直不通要退干净再重开。
+    const cause = startFailureCause(error, detail);
+    const hint =
+      cause === 'occupied' ? MARVIS_OCCUPIED_HINT : cause === 'down' ? MARVIS_REOPEN_HINT : '';
+    const body =
+      hint === ''
+        ? detail
+        : `${detail}
+${hint}`;
     emit(MEMBER_ATTENTION_EVENT, {
       type: MEMBER_ATTENTION_EVENT,
       pluginId: 'member-marvis',
@@ -811,12 +880,12 @@ ${MARVIS_REOPEN_HINT}`
       body: body === '' ? '没拿到原因' : body,
       taskComplete: false,
     });
-    if (needReopen) {
+    if (hint !== '') {
       emit(DISPATCH_NOTICE_EVENT, {
         type: DISPATCH_NOTICE_EVENT,
         pluginId: 'member-marvis',
         kind: 'marvis_problem',
-        message: MARVIS_REOPEN_HINT,
+        message: hint,
         at: Date.now(),
       });
     }
@@ -907,16 +976,26 @@ ${MARVIS_REOPEN_HINT}`
     return session;
   }
 
+  /**
+   * 卡片转成审批卡入队。同一编号的卡已经在队里就不再发 enqueue：
+   * 不重复记审计、不重复提醒，仍把已有的那张算进返回值，免得会话被误判成没卡可等而收口。
+   */
   async function enqueueCards(session, cards) {
     const result = [];
     for (const card of cards) {
       const built = buildApprovalCard({ sessionId: session.id, taskId: session.taskId, card });
+      const queued = approvals.get(built.approvalId);
+      if (queued !== undefined) {
+        result.push(queued.built ?? built);
+        continue;
+      }
       approvals.set(built.approvalId, {
         approvalId: built.approvalId,
         sessionId: session.id,
         conversationId: session.conversationId,
         card,
         cardId: built.cardId,
+        built,
       });
       emit(APPROVAL_COMMAND_EVENT, {
         op: 'enqueue',
@@ -1245,6 +1324,8 @@ ${MARVIS_REOPEN_HINT}`
 
   async function confirmCardsIn(conversationId) {
     const cards = await driver.listPendingCards(conversationId, { keepActive: true });
+    // 你自己开的对话也一样：Marvis 里已经点掉的卡，风这边的审批卡跟着撤回。
+    withdrawVanishedApprovals(conversationId, cards);
     const { human, pending } = splitHumanCards(cards);
     if (human.length > 0) {
       // 这是你自己开的对话，不在 sessions 里：用对话编号当会话编号通知你。
@@ -1373,7 +1454,7 @@ ${MARVIS_REOPEN_HINT}`
     let message;
     try {
       if (typeof driver.openWindow !== 'function') throw new Error('这个 Marvis 驱动不能打开窗口');
-      const result = await driver.openWindow();
+      const result = await driver.openWindow({ onWaiting: emitPortWaiting });
       const action = str(result?.action);
       message = OPEN_MESSAGES[action] ?? 'Marvis 打开了';
       if (action === 'user-opened') kind = 'marvis_problem';
@@ -1385,6 +1466,8 @@ ${MARVIS_REOPEN_HINT}`
     } catch (error) {
       kind = 'marvis_problem';
       message = `没打开 Marvis：${error instanceof Error ? error.message : String(error)}`;
+      // 被别的程序占着：补一句先关掉占着 9222 的程序，退出 Marvis 没用。
+      if (startFailureCause(error, message) === 'occupied') message += `\n${MARVIS_OCCUPIED_HINT}`;
     }
     emit(DISPATCH_NOTICE_EVENT, {
       type: DISPATCH_NOTICE_EVENT,
@@ -1437,6 +1520,7 @@ ${MARVIS_REOPEN_HINT}`
     handleAcpCommand,
     handleApprovalDecision,
     ensureConnected,
+    enqueueCards,
     runAutoConfirm,
     watchOnce,
     openMarvis,

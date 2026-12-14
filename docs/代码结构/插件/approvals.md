@@ -34,7 +34,7 @@
 订阅的事件（`ctx.on`）：
 
 - `approvals/command`（`server/index.mjs:97`）
-- `member/update`（`server/index.mjs:397`）
+- `member/update`（`server/index.mjs:402`）
 
 ## 文件
 
@@ -182,23 +182,23 @@
 | `validateCard(input)` | 函数 | 60 | 五样缺一不可：任一必填字段缺失就抛 AppError 风格的错误，不允许出半成品卡。 |
 | `buildCard(input)` | 函数 | 77 |  |
 | `enqueueCard(state, input)` | 函数 | 148 | 同类动作合并：同一任务、同一来源、同一类别且都待批时只保留一张卡。 merge: false 的卡不合并：成员每次权限请求都在等一个答复，合并就会让后一个请求永远等不到，也会让人看不到第二条命令就批了它。 |
-| `isAutoApprovable(input)` | 函数 | 181 | 只读且可撤销、范围清楚的动作先做后告知，不占队列。 |
-| `DECIDED_BY_USER` | 常量 | 189 | 卡上写谁定的：用户点的记「你」，管家代批记「管家」，只读自动放行记「自动放行」；撤回、失效不写。 |
-| `DECIDED_BY_BUTLER` | 常量 | 190 |  |
-| `DECIDED_BY_AUTO` | 常量 | 191 |  |
-| `autoApprove(state, input)` | 函数 | 199 |  |
-| `approveCard(state, approvalId, reason, approver)` | 函数 | 213 |  |
-| `rejectCard(state, approvalId, reason, approver)` | 函数 | 232 |  |
-| `withdrawCard(state, approvalId, reason)` | 函数 | 266 | 成员不再等这张卡（本轮结束、停止或会话关闭）：记「已撤回」。 |
-| `markReadOnlyExited(state)` | 函数 | 271 | 退出全部只读：待批签条原样留着，只补一句状态说明，不批准、不清空。 |
-| `expireCard(state, approvalId, reason)` | 函数 | 283 | 提这张卡的成员进程退出了：记「已失效」。审批不设超时，只有这种时候卡会自己失效。 |
-| `EDIT_OPTIONS` | 常量 | 288 | 第三个动作：固定选项改路径/改参数/缩小文件，不给空输入框。待批、已批准未执行、自动放行的卡能改，改完回到待批重新批准；已执行、已拒绝、已失效、已撤回的卡不能再改。 |
-| `editCard(state, approvalId, patch)` | 函数 | 292 |  |
-| `checkBeforeExecute(state, approvalId, request)` | 函数 | 317 | 执行前重算哈希：不一致就把卡打回待批，并把原因记在 decisions 里，让审计能用同一个 approval_id 串起「原批准」和「实际请求」两条。 |
-| `enqueuePlan(state, input)` | 函数 | 357 | 计划模式：计划卡先批准，批准前任何写操作都只记 held，不发执行决策。 |
-| `holdPlanWrite(state, planId, write)` | 函数 | 373 |  |
-| `approvePlan(state, planId)` | 函数 | 385 |  |
-| `revisePlan(state, planId, reason)` | 函数 | 397 | 「接着改」：计划不放行写操作，把理由作为决定回给成员，让他重新规划。 |
-| `setInterrupt(state, kind, value)` | 函数 | 410 | 打扰节流：人正在输入或读 diff 时把通知延后到停顿。 |
-| `notify(state, input)` | 函数 | 419 |  |
-| `viewState(state, sessionId)` | 函数 | 434 |  |
+| `isAutoApprovable(input)` | 函数 | 195 | 只读且可撤销、范围清楚的动作先做后告知，不占队列。 |
+| `DECIDED_BY_USER` | 常量 | 203 | 卡上写谁定的：用户点的记「你」，管家代批记「管家」，只读自动放行记「自动放行」；撤回、失效不写。 |
+| `DECIDED_BY_BUTLER` | 常量 | 204 |  |
+| `DECIDED_BY_AUTO` | 常量 | 205 |  |
+| `autoApprove(state, input)` | 函数 | 213 |  |
+| `approveCard(state, approvalId, reason, approver)` | 函数 | 227 |  |
+| `rejectCard(state, approvalId, reason, approver)` | 函数 | 246 |  |
+| `withdrawCard(state, approvalId, reason)` | 函数 | 280 | 成员不再等这张卡（本轮结束、停止或会话关闭）：记「已撤回」。 |
+| `markReadOnlyExited(state)` | 函数 | 285 | 退出全部只读：待批签条原样留着，只补一句状态说明，不批准、不清空。 |
+| `expireCard(state, approvalId, reason)` | 函数 | 297 | 提这张卡的成员进程退出了：记「已失效」。审批不设超时，只有这种时候卡会自己失效。 |
+| `EDIT_OPTIONS` | 常量 | 302 | 第三个动作：固定选项改路径/改参数/缩小文件，不给空输入框。待批、已批准未执行、自动放行的卡能改，改完回到待批重新批准；已执行、已拒绝、已失效、已撤回的卡不能再改。 |
+| `editCard(state, approvalId, patch)` | 函数 | 306 |  |
+| `checkBeforeExecute(state, approvalId, request)` | 函数 | 331 | 执行前重算哈希：不一致就把卡打回待批，并把原因记在 decisions 里，让审计能用同一个 approval_id 串起「原批准」和「实际请求」两条。 |
+| `enqueuePlan(state, input)` | 函数 | 371 | 计划模式：计划卡先批准，批准前任何写操作都只记 held，不发执行决策。 |
+| `holdPlanWrite(state, planId, write)` | 函数 | 387 |  |
+| `approvePlan(state, planId)` | 函数 | 399 |  |
+| `revisePlan(state, planId, reason)` | 函数 | 411 | 「接着改」：计划不放行写操作，把理由作为决定回给成员，让他重新规划。 |
+| `setInterrupt(state, kind, value)` | 函数 | 424 | 打扰节流：人正在输入或读 diff 时把通知延后到停顿。 |
+| `notify(state, input)` | 函数 | 433 |  |
+| `viewState(state, sessionId)` | 函数 | 448 |  |

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createBridge } from './bridge.mjs';
 import {
   NOT_CONNECTED_ERROR,
+  RELOAD_DEFERRED_TYPE,
   loadOrCreateToken,
   loadRunningBuild,
   pluginSettingsPath,
@@ -113,18 +114,32 @@ async function makeBridge(extra = {}) {
     token,
     writePairing: true,
     session: '',
-    timing: { connectWaitMs: 400, idleCloseMs: 80, closeReplyMs: 500, reloadSettleMs: 100 },
+    timing: {
+      connectWaitMs: 400,
+      idleCloseMs: 80,
+      closeReplyMs: 500,
+      reloadSettleMs: 100,
+      reloadRetryMs: 100,
+    },
     ...extra,
   });
   openBridges.push(bridge);
-  // 写配对的连接器启动时把扩展代码同步过来、清单版本按代码指纹改过；不写配对的不同步，没有清单。
+  // 写配对的连接器启动时把扩展代码同步过来、清单版本按代码指纹改过、写代码版本文件（版本加指纹）；
+  // 不写配对的不同步，都没有。expected 是握手该报的代码版本，manifestVersion 是清单里的版本号。
+  let manifestVersion;
+  try {
+    manifestVersion = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8')).version;
+  } catch {
+    manifestVersion = '';
+  }
   let expected;
   try {
-    expected = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8')).version;
+    const text = readFileSync(join(extensionDir, 'src', 'build.js'), 'utf8');
+    expected = /FENG_BUILD = '([^']*)'/.exec(text)?.[1] ?? '';
   } catch {
     expected = '';
   }
-  return { root, saveDir, extensionDir, logDir, token, port, bridge, expected };
+  return { root, saveDir, extensionDir, logDir, token, port, bridge, expected, manifestVersion };
 }
 
 /** 假扩展连上来；frames 收着连接器发来的每一帧。 */
@@ -377,13 +392,112 @@ describe('Gemini 连接器：扩展换新代码', () => {
     expect(again.frames.some((f) => f.type === 'reload')).toBe(false);
   });
 
-  it('不报代码版本的老扩展：它也不认重载，不发，照常派题', async () => {
+  it('不报代码版本的老扩展：它也不认重载，不发，照常派题；状态里提示重启一次 Chrome', async () => {
     const ctx = await makeBridge({ browser: fakeBrowser() });
     const ext = await connectExtension(ctx, { version: '1.0.0' });
     ctx.bridge.ask('问一句');
     await frameOf(ext, (f) => f.type === 'ask');
     expect(ext.frames.some((f) => f.type === 'reload')).toBe(false);
     expect(loadRunningBuild(ctx.saveDir)).toBe('');
+    expect(ctx.bridge.status(true).notice).toContain('重启');
+    // 老三件的 status 不多带东西。
+    expect(ctx.bridge.status()).not.toHaveProperty('notice');
+  });
+
+  it('代码版本未知（报了空串）且 Chrome 开着：让扩展重载；扩展不认、连接一直不断，到点写提示、照常派题', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const ext = await connectExtension(ctx, { version: ctx.manifestVersion, build: '' });
+    expect(await frameOf(ext, (f) => f.type === 'reload')).toEqual({
+      type: 'reload',
+      version: ctx.expected,
+    });
+    ctx.bridge.ask('问一句');
+    // 重载落定前先不派题。
+    await sleep(40);
+    expect(ext.frames.some((f) => f.type === 'ask')).toBe(false);
+    await frameOf(ext, (f) => f.type === 'ask');
+    expect(ctx.bridge.status(true).notice).toContain('重启');
+  });
+
+  it('真重载了（连接断开、新代码连回来）：不写提示，记下新代码已生效', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const old = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(old, (f) => f.type === 'reload');
+    old.ws.terminate();
+    const fresh = await connectExtension(ctx, {
+      version: ctx.manifestVersion,
+      build: ctx.expected,
+    });
+    await frameOf(fresh, (f) => f.type === 'hello-ok');
+    await sleep(200);
+    expect(ctx.bridge.status(true)).not.toHaveProperty('notice');
+    expect(loadRunningBuild(ctx.saveDir)).toBe(ctx.expected);
+  });
+
+  it('让它重载过一次、连回来还是旧代码：不再发，写提示重启一次 Chrome', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const first = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(first, (f) => f.type === 'reload');
+    first.ws.terminate();
+    const again = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(again, (f) => f.type === 'hello-ok');
+    await until(() => ctx.bridge.status(true).notice !== undefined);
+    expect(again.frames.some((f) => f.type === 'reload')).toBe(false);
+  });
+
+  it('扩展手上有题回 reload-deferred：先照常派题、不写提示，最后一件收完再补发 reload', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const ext = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(ext, (f) => f.type === 'reload');
+    ext.send({ type: RELOAD_DEFERRED_TYPE, version: ctx.expected, busy: 1 });
+    // 往后放了就不用等重载落定：题当场派出去。
+    ctx.bridge.ask('问一句');
+    await frameOf(ext, (f) => f.type === 'ask');
+    await sleep(250);
+    expect(ext.frames.filter((f) => f.type === 'reload')).toHaveLength(1);
+    expect(ctx.bridge.status(true)).not.toHaveProperty('notice');
+
+    ext.send({ type: 'answer', id: '1', text: '答', links: [] });
+    await until(() => ext.frames.filter((f) => f.type === 'reload').length === 2);
+    expect(ext.frames.filter((f) => f.type === 'reload')[1]).toEqual({
+      type: 'reload',
+      version: ctx.expected,
+    });
+  });
+
+  it('连接器这头没题、扩展还在收尾也回 reload-deferred：隔一会儿再补发', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const ext = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(ext, (f) => f.type === 'reload');
+    ext.send({ type: RELOAD_DEFERRED_TYPE, version: ctx.expected, busy: 1 });
+    await until(() => ext.frames.filter((f) => f.type === 'reload').length === 2);
+  });
+
+  it('清单版本号一样、代码指纹不同（清单丢了版本号重数撞上旧号）：照样认成旧代码、让它重载', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    expect(ctx.expected.startsWith(ctx.manifestVersion + '+')).toBe(true);
+    const ext = await connectExtension(ctx, {
+      version: ctx.manifestVersion,
+      build: ctx.manifestVersion + '+000000000000',
+    });
+    expect(await frameOf(ext, (f) => f.type === 'reload')).toEqual({
+      type: 'reload',
+      version: ctx.expected,
+    });
+    expect(loadRunningBuild(ctx.saveDir)).toBe('');
+  });
+
+  it('刚带着换新代码页后台开的 Chrome：扩展连上还是旧代码时不另发 reload，那一页重载不成到点写提示', async () => {
+    const browser = fakeBrowser();
+    const ctx = await makeBridge({ browser });
+    ctx.bridge.ask('问一句');
+    await until(() => browser.calls.ensureOpen.length === 1);
+    expect(browser.calls.ensureOpen[0]).toEqual({ startUrl: RELOAD_PAGE });
+    await sleep(20);
+    const ext = await connectExtension(ctx, { version: ctx.manifestVersion, build: '0.0.0.1' });
+    await frameOf(ext, (f) => f.type === 'ask');
+    expect(ext.frames.some((f) => f.type === 'reload')).toBe(false);
+    expect(ctx.bridge.status(true).notice).toContain('重启');
   });
 });
 

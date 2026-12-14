@@ -15,7 +15,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  RELOAD_DEFERRED_TYPE,
   SOURCE_EXTENSION_DIR,
+  buildStamp,
   extensionFingerprint,
   extensionIdOf,
   loadKeepChats,
@@ -28,6 +30,7 @@ import {
   saveRecordedPort,
   saveRunningBuild,
   syncExtension,
+  writeBuildFile,
 } from './config.mjs';
 
 const EXTENSION_ID = 'dkfjckffdmlmjhciddfibbopjpnllnmd';
@@ -141,24 +144,62 @@ describe('Gemini 扩展：版本号跟着代码走', () => {
     const source = makeSource(root);
     const target = join(root, 'target');
     const first = syncExtension(source, target);
+    const fp1 = extensionFingerprint(source);
     expect(first.version).toBe('1.0.0.1');
+    expect(first.build).toBe('1.0.0.1+' + fp1);
     const manifest = JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8'));
     expect(manifest.version).toBe('1.0.0.1');
-    expect(manifest.version_name).toBe('1.0.0 (' + extensionFingerprint(source) + ')');
+    expect(manifest.version_name).toBe('1.0.0 (' + fp1 + ')');
+    // 代码版本文件带上指纹：握手按版本加指纹比。
     expect(readFileSync(join(target, 'src', 'build.js'), 'utf8')).toBe(
-      "self.FENG_BUILD = '1.0.0.1';\n",
+      "self.FENG_BUILD = '1.0.0.1+" + fp1 + "';\n",
     );
     expect(existsSync(join(target, 'src', 'content.test.js'))).toBe(false);
     expect(existsSync(join(target, 'src', 'bootstrap.js'))).toBe(false);
 
     // 代码没变：什么都不改。
-    expect(syncExtension(source, target)).toEqual({ dir: target, copied: 0, version: '1.0.0.1' });
+    expect(syncExtension(source, target)).toEqual({
+      dir: target,
+      copied: 0,
+      version: '1.0.0.1',
+      build: '1.0.0.1+' + fp1,
+    });
 
     writeFileSync(join(source, 'src', 'service-worker.js'), 'console.log(3);');
+    const fp2 = extensionFingerprint(source);
     expect(syncExtension(source, target).version).toBe('1.0.0.2');
     expect(readFileSync(join(target, 'src', 'build.js'), 'utf8')).toBe(
-      "self.FENG_BUILD = '1.0.0.2';\n",
+      "self.FENG_BUILD = '1.0.0.2+" + fp2 + "';\n",
     );
+  });
+
+  it('稳定目录的清单丢了、版本号从头重数撞上旧号：代码版本带着指纹，和旧代码照样对不上', () => {
+    const root = temp();
+    const source = makeSource(root, 'console.log("旧");');
+    const target = join(root, 'target');
+    const old = syncExtension(source, target);
+    expect(old.version).toBe('1.0.0.1');
+
+    // 代码改了，清单却被删了：计数从 1 重数，版本号和旧代码一样。
+    writeFileSync(join(source, 'src', 'service-worker.js'), 'console.log("新");');
+    rmSync(join(target, 'manifest.json'));
+    const next = syncExtension(source, target);
+    expect(next.version).toBe(old.version);
+    expect(next.build).not.toBe(old.build);
+    expect(next.build).toBe(buildStamp('1.0.0.1', extensionFingerprint(source)));
+    expect(readFileSync(join(target, 'src', 'build.js'), 'utf8')).toContain(next.build);
+  });
+
+  it('代码版本记号：版本加号连指纹，没指纹就只有版本；写进版本文件只留数字、点、小写十六进制和加号', () => {
+    expect(buildStamp('1.0.0.3', 'abc123def456')).toBe('1.0.0.3+abc123def456');
+    expect(buildStamp('1.0.0.3', '')).toBe('1.0.0.3');
+    const root = temp();
+    writeBuildFile(root, "1.0.0.3+abc123def456';evil()//");
+    expect(readFileSync(join(root, 'src', 'build.js'), 'utf8')).toBe(
+      "self.FENG_BUILD = '1.0.0.3+abc123def456e';\n",
+    );
+    // 扩展回「手上有题、往后放」的帧类型：两头同一个值。
+    expect(RELOAD_DEFERRED_TYPE).toBe('reload-deferred');
   });
 });
 

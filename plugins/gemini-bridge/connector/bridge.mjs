@@ -13,6 +13,7 @@ import {
   DEFAULT_SITE,
   NOT_CONNECTED_ERROR,
   REJECT_CLOSE_CODE,
+  RELOAD_DEFERRED_TYPE,
   SOURCE_EXTENSION_DIR,
   dataFolderFromEnv,
   findDataFolder,
@@ -52,6 +53,11 @@ const BROWSER_IDLE_CLOSE_MS = 15 * 1000;
 const BROWSER_CLOSE_REPLY_MS = 10 * 1000;
 // 连上来的扩展版本比稳定目录里的旧：让它重载用上新代码；它不认重载（老版本）就等这么久照常派题。
 const RELOAD_SETTLE_MS = 8 * 1000;
+// 扩展回 reload-deferred、连接器这头却已经没题了（扩展还在删会话收尾）：隔这么久再补发一次 reload。
+const RELOAD_RETRY_MS = 10 * 1000;
+// 让扩展换新代码它没换上（不认 reload 的老扩展，或重载后还是旧代码）：状态里带这句，提示重启一次 Chrome。
+const STALE_EXTENSION_NOTICE =
+  'Chrome 里的 Gemini 扩展还在跑旧代码、没能自己换新：重启一次 Chrome（全部窗口关掉再打开）就生效';
 const LAUNCHING_STEP = '正在后台打开 Chrome';
 const CLOSING_STEP = '等上一轮的 Chrome 关完再重新打开';
 const BROWSER_NO_EXTENSION_ERROR =
@@ -145,21 +151,24 @@ export async function createBridge(options) {
     idleCloseMs: positiveMs(timingOption?.idleCloseMs, BROWSER_IDLE_CLOSE_MS),
     closeReplyMs: positiveMs(timingOption?.closeReplyMs, BROWSER_CLOSE_REPLY_MS),
     reloadSettleMs: positiveMs(timingOption?.reloadSettleMs, RELOAD_SETTLE_MS),
+    reloadRetryMs: positiveMs(timingOption?.reloadRetryMs, RELOAD_RETRY_MS),
   };
   // 口令和配对落 stateDir；回答落 saveDir。没显式给 stateDir 时跟 saveDir 走（单测、单独调试）。
   const stateDir =
     typeof stateDirOption === 'string' && stateDirOption !== '' ? stateDirOption : saveDir;
-  // 只有占住默认端口的连接器写配对：换端口的临时连接器一写，它退出后扩展就指着没人听的端口
-  // （12-04 那次引导文件被临时连接器改成 18766 就是这么来的）。
+  // 写不写配对由门面定（client.mjs 的 takeLocal）：占住扩展会指过来的那个端口的连接器才写——
+  // 默认端口，或 .连接器/端口 记下的端口；默认端口被别的程序占着、往后换到空端口占住的，也写并记下新端口。
+  // 显式给了别的端口（--port / PORT）临时起的连接器不写：它一写，退出后扩展就指着没人听的端口
+  // （12-04 那次引导文件被临时连接器改成 18766 就是这么来的）。没经门面直接建桥时才按是不是默认端口兜底。
   const writePairing =
     typeof writePairingOption === 'boolean' ? writePairingOption : port === DEFAULT_PORT;
   if (!writePairing) {
     process.stderr.write(
-      'Gemini 连接器：非默认端口 ' +
+      'Gemini 连接器：端口 ' +
         port +
-        '，不刷新扩展目录和 bootstrap.js（配对仍由默认端口 ' +
+        ' 不是扩展指向的端口，不刷新扩展目录和 bootstrap.js（配对由扩展指向的那个端口上的连接器维护：默认 ' +
         DEFAULT_PORT +
-        ' 的连接器维护）。\n',
+        '，被占时是 .连接器/端口 里记下的端口）。\n',
     );
   }
   // 每题流水落 风数据目录/缓存/日志/gemini-<日期>.log：按天一份、一题一个编号。
@@ -215,12 +224,19 @@ export async function createBridge(options) {
   let closeRequestId = '';
   let closeSeq = 0;
   let closedPromise = null;
-  // 稳定目录里扩展清单的版本；连上来的扩展报的版本对不上，就是 Chrome 还在用旧代码。
-  let expectedVersion = '';
+  // 稳定目录里扩展的代码版本（清单版本加代码指纹，config.mjs 的 buildStamp）；
+  // 连上来的扩展报的对不上（或压根没报），就是 Chrome 还在用旧代码。
+  let expectedBuild = '';
+  // 已经为哪个版本让扩展换过新（发过 reload，或后台开浏览器时带了换新代码页）：每个版本只要一次。
   let reloadAsked = '';
   let reloadTimer;
-  // 连着的扩展跑的是不是旧后台代码（握手报的 build 和稳定目录对不上）。
-  let runningStale = false;
+  // 扩展回了 reload-deferred（手上有题）：等题收完补发。
+  let reloadDeferred = false;
+  let reloadRetryTimer;
+  // 这次后台开浏览器带了换新代码页当起始页：扩展连上来还是旧代码时，那一页自己会重载，不另发 reload。
+  let launchedWithReload = false;
+  // 给状态的提示：扩展没换上新代码时提示重启一次 Chrome。
+  let notice = '';
 
   const ready = new Promise((resolveReady) => {
     server.once('error', (error) => resolveReady(error));
@@ -260,7 +276,7 @@ export async function createBridge(options) {
     if (writePairing) {
       // 先把扩展代码刷到稳定目录，再写配对文件：两者都在换版碰不到的地方。
       const synced = syncExtension(SOURCE_EXTENSION_DIR, extensionDir);
-      expectedVersion = typeof synced.version === 'string' ? synced.version : '';
+      expectedBuild = typeof synced.build === 'string' ? synced.build : '';
       writeBootstrap(extensionDir, port, token);
     }
   } catch (error) {
@@ -349,8 +365,72 @@ export async function createBridge(options) {
       trace(job, '失败', '原因=' + (job.error !== '' ? job.error : '扩展没给原因'));
     }
     wakeWaiters(job);
+    // 扩展先前说手上有题、重载往后放：最后一件收完就补发，补发后先不派新题（pump 等重载落定）。
+    resendDeferredReload();
     pump();
     scheduleIdleClose();
+  }
+
+  /** 扩展手上还有没收完的题（在跑的、等审方案的）：这时让它重载会把题丢掉。 */
+  function hasBusyJobs() {
+    return (
+      runningJobs.size > 0 ||
+      jobs.some((item) => item.status === 'running' || item.status === 'awaiting_plan')
+    );
+  }
+
+  function clearReloadTimer() {
+    if (reloadTimer !== undefined) {
+      globalThis.clearTimeout(reloadTimer);
+      reloadTimer = undefined;
+    }
+  }
+
+  function clearReloadRetry() {
+    if (reloadRetryTimer !== undefined) {
+      globalThis.clearTimeout(reloadRetryTimer);
+      reloadRetryTimer = undefined;
+    }
+  }
+
+  /** 扩展没换上新代码：状态里带上提示，流水和日志各记一次。 */
+  function markStale() {
+    if (notice === STALE_EXTENSION_NOTICE) return;
+    notice = STALE_EXTENSION_NOTICE;
+    traceOpen('扩展换新代码', '没换上，需重启一次 Chrome');
+    process.stderr.write('Gemini 连接器：' + STALE_EXTENSION_NOTICE + '。\n');
+  }
+
+  /**
+   * 等重载落定：真重载了连接会断（drop 里清掉这个计时器）；到点连接还是这一条、扩展也没说往后放，
+   * 就是不认 reload 的老扩展（或换新代码页没能重载），写提示。先不派题，到点照常派。
+   */
+  function awaitReload(ws) {
+    clearReloadTimer();
+    reloadTimer = globalThis.setTimeout(() => {
+      reloadTimer = undefined;
+      if (disposed) return;
+      if (current === ws && !reloadDeferred) markStale();
+      pump();
+    }, timing.reloadSettleMs);
+  }
+
+  /** 让扩展重载换新代码：扩展自开换新代码页（reload.html）去重载。 */
+  function requestReload(ws) {
+    reloadAsked = expectedBuild;
+    reloadDeferred = false;
+    clearReloadRetry();
+    traceOpen('扩展换新代码', '让扩展重载');
+    send(ws, { type: 'reload', version: expectedBuild });
+    awaitReload(ws);
+  }
+
+  /** 先前被往后放的重载：连着、没在关浏览器、手上没题了才补发；补发了回 true。 */
+  function resendDeferredReload() {
+    if (!reloadDeferred || disposed || closing || !connected || current === null) return false;
+    if (hasBusyJobs()) return false;
+    requestReload(current);
+    return true;
   }
 
   function hasActiveJobs() {
@@ -393,14 +473,14 @@ export async function createBridge(options) {
     // 上回握手时 Chrome 还在跑旧后台代码（或从没确认过新代码生效）：这次开浏览器先打开换新代码页，
     // 让扩展重载、按磁盘上的新代码重新注册；已确认生效就正常开。
     let startUrl = '';
-    if (expectedVersion !== '' && writePairing) {
+    if (expectedBuild !== '' && writePairing) {
       let confirmed;
       try {
         confirmed = loadRunningBuild(stateDir);
       } catch {
         confirmed = '';
       }
-      if (confirmed !== expectedVersion) startUrl = reloadPageUrl(extensionDir);
+      if (confirmed !== expectedBuild) startUrl = reloadPageUrl(extensionDir);
     }
     Promise.resolve()
       .then(() => browser.ensureOpen({ startUrl }))
@@ -417,9 +497,10 @@ export async function createBridge(options) {
           }
           if (outcome?.launched === true) {
             launchedThisTime = true;
+            launchedWithReload = startUrl !== '';
             traceOpen(
               '开浏览器',
-              '已在后台打开' + (startUrl !== '' ? '，先换扩展新代码 版本=' + expectedVersion : ''),
+              '已在后台打开' + (startUrl !== '' ? '，先换扩展新代码 版本=' + expectedBuild : ''),
             );
           } else {
             traceOpen('开浏览器', '已有 Chrome 在跑，不另开，等扩展连上');
@@ -670,6 +751,8 @@ export async function createBridge(options) {
     const out = { connected: connected && current !== null, problem, version };
     // 老客户端的 status 帧仍是三件；本机探针带上标记才多报连接器版本。
     if (withConnectorVersion === true) out.connectorVersion = CONNECTOR_VERSION;
+    // 扩展没换上新代码：给本机探针带一句提示（需重启一次 Chrome）；没有就不带，老三件不受影响。
+    if (withConnectorVersion === true && notice !== '') out.notice = notice;
     return out;
   }
 
@@ -684,42 +767,76 @@ export async function createBridge(options) {
           clearConnectTimer();
           if (typeof payload['version'] === 'string') version = payload['version'];
           send(ws, { type: 'hello-ok' });
-          // 后台脚本报的代码版本（src/build.js）：和稳定目录里的一样就记下「新代码已生效」；
-          // 对不上说明 Chrome 还在跑旧代码（清单版本会跟着磁盘变，后台脚本不会，所以只认这个）。
+          // 后台脚本报的代码版本（src/build.js，版本加代码指纹）：和稳定目录里的一样就记下「新代码已生效」；
+          // 对不上（或压根没报）说明 Chrome 还在跑旧代码（清单版本会跟着磁盘变，后台脚本不会，所以只认这个）。
           {
-            // 不带 build 的是还不会报版本的老后台脚本：它也不认「重载」，只能等下次后台开浏览器时用换新代码页换。
+            // 压根不带 build 的是还不会报版本的老后台脚本：它也不认 reload，发了也白发，
+            // 直接写提示（重启一次 Chrome 才换得上），题照常派。带了 build 却是空串（版本文件没载上）
+            // 或对不上的，都让它重载。
             const hasBuild = typeof payload['build'] === 'string';
             const build = hasBuild ? payload['build'] : '';
-            if (expectedVersion !== '' && build === expectedVersion) {
+            const stale = expectedBuild !== '' && build !== expectedBuild;
+            const startedWithReload = launchedWithReload;
+            launchedWithReload = false;
+            traceOpen(
+              '扩展连上',
+              '代码版本=' +
+                (build === '' ? '未知' : build) +
+                (expectedBuild !== '' ? ' 应为=' + expectedBuild : ''),
+            );
+            if (expectedBuild !== '' && !stale) {
               try {
                 saveRunningBuild(stateDir, build);
               } catch {
                 /* 记不下来下次开浏览器多换一次新，不碍事 */
               }
+              notice = '';
+              reloadDeferred = false;
+              clearReloadRetry();
             }
-            runningStale = hasBuild && expectedVersion !== '' && build !== expectedVersion;
-            traceOpen(
-              '扩展连上',
-              '代码版本=' +
-                (build === '' ? '未知' : build) +
-                (expectedVersion !== '' ? ' 应为=' + expectedVersion : ''),
-            );
-          }
-          // 旧代码：没题在跑就让它重载换新；每个版本只要一次，太老的扩展不认这条也不会来回重载。
-          if (runningStale && reloadAsked !== expectedVersion && runningJobs.size === 0) {
-            traceOpen('扩展换新代码', '让扩展重载');
-            reloadAsked = expectedVersion;
-            send(ws, { type: 'reload', version: expectedVersion });
-            reloadTimer = globalThis.setTimeout(() => {
-              reloadTimer = undefined;
-              pump();
-            }, timing.reloadSettleMs);
-            break;
+            if (stale && !hasBuild) {
+              markStale();
+            } else if (stale && reloadAsked !== expectedBuild) {
+              if (startedWithReload) {
+                // 刚带着换新代码页后台开的 Chrome：那一页自己会重载，不另发；到点还是这条连接就写提示。
+                reloadAsked = expectedBuild;
+                traceOpen('扩展换新代码', '等换新代码页重载');
+                awaitReload(ws);
+                break;
+              }
+              if (!hasBusyJobs()) {
+                // Chrome 已经开着、手上没题：让扩展自开换新代码页重载。不认 reload 的老扩展到点写提示。
+                requestReload(ws);
+                break;
+              }
+              // 手上还有上一条连接留下没收完的题：等收完（finish 里）再发。
+              reloadDeferred = true;
+            } else if (stale && !reloadDeferred) {
+              // 这个版本已经让它换过一次新、连上来还是旧代码：要么不认 reload，要么重载没换上，只能重启 Chrome。
+              markStale();
+            }
           }
           pump();
           // 连上时手上没题（比如上一个连接器起的 Chrome 留着没关）：照样到点就关。
           scheduleIdleClose();
           break;
+        case RELOAD_DEFERRED_TYPE: {
+          // 扩展手上有题，重载往后放：先照常派题，等题收完（finish 里）补发；连接器这头已经没题、
+          // 扩展还在收尾（删会话）的，隔一会儿再补发。
+          if (ws !== current || reloadAsked !== expectedBuild || expectedBuild === '') break;
+          clearReloadTimer();
+          reloadDeferred = true;
+          traceOpen('扩展换新代码', '扩展手上有题，等收完再重载');
+          pump();
+          if (!hasBusyJobs()) {
+            clearReloadRetry();
+            reloadRetryTimer = globalThis.setTimeout(() => {
+              reloadRetryTimer = undefined;
+              resendDeferredReload();
+            }, timing.reloadRetryMs);
+          }
+          break;
+        }
         case 'close-browser-result': {
           if (String(payload['id'] ?? '') !== closeRequestId || !closing) break;
           clearCloseTimer();
@@ -849,9 +966,12 @@ export async function createBridge(options) {
       current = null;
       connected = false;
       cancelIdleClose();
-      if (reloadTimer !== undefined) {
-        globalThis.clearTimeout(reloadTimer);
-        reloadTimer = undefined;
+      clearReloadTimer();
+      clearReloadRetry();
+      // 往后放的重载还没真做：下次连上照新握手重来一遍（再发一次 reload），别当成已经换过。
+      if (reloadDeferred) {
+        reloadDeferred = false;
+        reloadAsked = '';
       }
       const wasClosing = closing;
       closing = false;
@@ -1029,10 +1149,8 @@ export async function createBridge(options) {
     clearConnectTimer();
     cancelIdleClose();
     clearCloseTimer();
-    if (reloadTimer !== undefined) {
-      globalThis.clearTimeout(reloadTimer);
-      reloadTimer = undefined;
-    }
+    clearReloadTimer();
+    clearReloadRetry();
     for (const job of jobs) {
       if (job.timer !== undefined) {
         globalThis.clearTimeout(job.timer);

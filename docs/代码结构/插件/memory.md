@@ -25,11 +25,11 @@
 
 发出的事件（`ctx.emit`）：
 
-- `memory/state`（`server/index.mjs:1344`）
+- `memory/state`（`server/index.mjs:1414`）
 
 订阅的事件（`ctx.on`）：
 
-- `memory/command`（`server/index.mjs:1817`）
+- `memory/command`（`server/index.mjs:1887`）
 
 ## 文件
 
@@ -289,7 +289,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 1037 |  |
+| `default(ctx, resources)` | 函数 | 1080 |  |
 
 ### `session-review.mjs`
 

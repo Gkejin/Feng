@@ -1,5 +1,5 @@
 export interface MarvisDriver {
-  connect(): Promise<unknown>;
+  connect(options?: { onWaiting?: (notice: { message: string }) => void }): Promise<unknown>;
   createConversation(text: string): Promise<{ sessionId?: string }>;
   listConversations(): Promise<ReadonlyArray<Record<string, unknown>>>;
   getReply(sessionId: string): Promise<string>;

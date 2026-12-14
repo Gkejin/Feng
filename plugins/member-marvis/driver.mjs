@@ -8,7 +8,18 @@
 import { readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MARVIS_CDP_URL, MARVIS_SILENT_ARGS, resolveMarvisConnection } from './connection.mjs';
+import {
+  MARVIS_CDP_URL,
+  MARVIS_PORT_DOWN_CODE,
+  MARVIS_PORT_OCCUPIED_CODE,
+  MARVIS_PORT_OCCUPIED_MESSAGE,
+  MARVIS_PORT_STATE,
+  MARVIS_SILENT_ARGS,
+  marvisPortError,
+  marvisPortWaitNotice,
+  probeMarvisPort,
+  resolveMarvisConnection,
+} from './connection.mjs';
 
 function isRecordLike(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -295,6 +306,8 @@ export function createMarvisDriver(options = {}) {
   const launcher = options.launcher;
   const hasProcess = options.hasProcess ?? (() => Promise.resolve(false));
   const isProcessAlive = options.isProcessAlive;
+  // 等端口开始时的中间提示：调用方每次传的 onWaiting 优先，其次驱动级的 onPortWait。
+  const onPortWait = typeof options.onPortWait === 'function' ? options.onPortWait : null;
   // 拉起后端口没开时记下进程号：下次先看它还在不在，在就只等端口、不拉第二个，也绝不强杀。
   let launchedPid = null;
   let launchedEver = false;
@@ -350,23 +363,50 @@ export function createMarvisDriver(options = {}) {
     throw new Error('当前 Node 没有内置 fetch / WebSocket，不能驱动 Marvis 调试端口');
   }
 
+  /** 探一次调试端口：marvis / occupied / down 三种，探测本身只读。 */
+  async function cdpState() {
+    return (await probeMarvisPort(fetchImpl, MARVIS_CDP_URL)).state;
+  }
+
   async function cdpUp() {
+    return (await cdpState()) === MARVIS_PORT_STATE.marvis;
+  }
+
+  /** 发一条「正在等端口」的中间提示；提示回调出错不影响等端口本身。 */
+  function noticeWaiting(onWaiting) {
+    const notify = typeof onWaiting === 'function' ? onWaiting : onPortWait;
+    if (notify === null) return;
+    const totalMs = Math.max(0, waitAttempts * waitMs);
     try {
-      const response = await fetchImpl(`${MARVIS_CDP_URL}/json/version`);
-      return response.ok === true;
+      notify({ message: marvisPortWaitNotice(totalMs), totalMs, attempts: waitAttempts });
     } catch {
-      return false;
+      // 提示没发出去也照常等。
     }
   }
 
-  async function waitForPort() {
+  /**
+   * 有界地等端口：最多 waitAttempts 次、每次隔 waitMs，不加端口配置项。
+   * 第一次没通就发一条中间提示；回最后看到的端口状态（marvis / occupied / down）。
+   */
+  async function waitForPort(onWaiting) {
+    let last = MARVIS_PORT_STATE.down;
     for (let i = 0; i < waitAttempts; i += 1) {
-      if (await cdpUp()) {
-        return true;
+      last = await cdpState();
+      if (last === MARVIS_PORT_STATE.marvis) {
+        return last;
       }
+      if (i === 0) noticeWaiting(onWaiting);
       await sleep(waitMs);
     }
-    return false;
+    return last;
+  }
+
+  /** 等完还没连上：被别的程序占着和一直不通分开报，各带原因码。 */
+  function portWaitError(state) {
+    if (state === MARVIS_PORT_STATE.occupied) {
+      return marvisPortError(MARVIS_PORT_OCCUPIED_CODE, MARVIS_PORT_OCCUPIED_MESSAGE);
+    }
+    return marvisPortError(MARVIS_PORT_DOWN_CODE, launchedPortFailMessage);
   }
 
   function pidFromLaunchResult(result) {
@@ -396,17 +436,19 @@ export function createMarvisDriver(options = {}) {
     return (await hasProcess()) === true;
   }
 
-  async function connect() {
+  async function connect(connectOptions = {}) {
     if (page !== null && page.closed !== true) {
       return { action: 'reuse', launched: false };
     }
     page?.close();
     page = null;
+    const portState = await cdpState();
     const result = await resolveMarvisConnection({
-      portUp: await cdpUp(),
-      hasProcess: await hasProcess(),
+      portState,
+      // 端口通或被别的程序占着都不用再查进程。
+      hasProcess: portState === MARVIS_PORT_STATE.down ? await hasProcess() : false,
       launch: launcher,
-      waitForPort,
+      waitForPort: () => waitForPort(connectOptions?.onWaiting),
       args: MARVIS_SILENT_ARGS,
     });
     page = await CdpPage.open(fetchImpl, WebSocketImpl);
@@ -982,12 +1024,17 @@ ${verify}
    * 你点「用风打开 Marvis」时：带调试端口把窗口打开（不加 --silent，要看得见）。
    * 已经是风打开的就直说；你自己直接打开的风连不上，也不替你关，只说清楚怎么办。
    */
-  async function openWindow() {
-    if (await cdpUp()) return { action: 'already' };
+  async function openWindow(openOptions = {}) {
+    const onWaiting = openOptions?.onWaiting;
+    const first = await cdpState();
+    if (first === MARVIS_PORT_STATE.marvis) return { action: 'already' };
+    // 9222 被别的程序占着：再拉一个 Marvis 也占不到端口，当场说清，不拉起、不干等。
+    if (first === MARVIS_PORT_STATE.occupied) throw portWaitError(first);
     // 上次是风拉起的、进程还在：只等端口，绝不拉第二个，也不强杀。
     if (launchedEver) {
       if (await launchedStillOpen()) {
-        if (!(await waitForPort())) throw new Error(launchedPortFailMessage);
+        const state = await waitForPort(onWaiting);
+        if (state !== MARVIS_PORT_STATE.marvis) throw portWaitError(state);
         return { action: 'opened' };
       }
       launchedEver = false;
@@ -998,7 +1045,8 @@ ${verify}
     const launched = await launcher([MARVIS_SILENT_ARGS[0]]);
     launchedEver = true;
     launchedPid = pidFromLaunchResult(launched);
-    if (!(await waitForPort())) throw new Error(launchedPortFailMessage);
+    const state = await waitForPort(onWaiting);
+    if (state !== MARVIS_PORT_STATE.marvis) throw portWaitError(state);
     return { action: 'opened' };
   }
 
