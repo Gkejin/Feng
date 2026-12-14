@@ -46,6 +46,7 @@ export default defineConfig({
       'plugins/gemini-bridge/extension/src/ai-mode-content.test.js',
       'plugins/gemini-bridge/extension/src/service-worker.test.js',
       'plugins/gemini-bridge/extension/src/page-scripts.test.js',
+      'plugins/gemini-bridge/extension/src/attach.test.js',
       'tests/unit/**/*.test.ts',
     ],
     // 全局收尾：跑完对比 %TEMP% 下 pa- 目录，多出来的判失败（tests/unit/global-setup.ts）。

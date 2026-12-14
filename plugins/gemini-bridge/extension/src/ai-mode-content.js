@@ -519,10 +519,38 @@ function pageProblemReason(text, inAnswer) {
     return out;
   }
 
+  /** 节点流水：只报到了哪一步，不报提问和回答正文（和 content.js 的 trace 同一种消息）。 */
+  function trace(id, phase, detail) {
+    post({ type: 'trace', id: id, phase: phase, detail: detail || '' });
+  }
+
+  /**
+   * 交附件：交给 attach.js（manifest 里排在本脚本前面装进页面）。它没装上就判这件失败，不干等。
+   * content.js 里有同名同做法的一份：两个脚本各自单独装进页面、互相看不见。
+   */
+  function uploadAttachments(id, job, editor, alive) {
+    const attach = globalThis.FengAttach;
+    if (!attach || typeof attach.upload !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        reason:
+          'attach-unsupported：页面里没装上附件模块（重启一次 Chrome 换上新扩展再交），这件没在跑',
+      });
+    }
+    return attach.upload({
+      id: id,
+      files: job.files,
+      uploadTimeoutMs: job.uploadTimeoutMs,
+      editor: editor,
+      trace: trace,
+      alive: alive,
+    });
+  }
+
   async function handleAsk(job) {
     const id = job.id;
     const prompt = typeof job.prompt === 'string' ? job.prompt : '';
-    const deadline = Date.now() + NORMAL_TIMEOUT_MS;
+    let deadline = Date.now() + NORMAL_TIMEOUT_MS;
     problemAt = 0;
     problemLast = '';
 
@@ -554,6 +582,20 @@ function pageProblemReason(text, inAnswer) {
     if (!editor) {
       fail(id, 'no-page:no-editor');
       return;
+    }
+
+    // 带附件：先交附件、等传完，再填提示词发出去。等附件的时间不算进写回答的时限。
+    // 发送按钮基线要在交完附件之后取：附件卡片带的按钮不能当成「填词后冒出来的发送键」去点。
+    if (Array.isArray(job.files) && job.files.length > 0) {
+      progress(id, '上传附件');
+      const startedAt = Date.now();
+      const up = await uploadAttachments(id, job, editor, onAiModePage);
+      if (!up.ok) {
+        fail(id, up.reason);
+        return;
+      }
+      deadline += Date.now() - startedAt;
+      editor = findEditor() || editor;
     }
 
     progress(id, '填入提示词');

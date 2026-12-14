@@ -29,11 +29,22 @@ import {
   writeBootstrap,
 } from './config.mjs';
 import { createBrowserController } from './browser.mjs';
+import {
+  FILES_FEATURE,
+  checkFiles,
+  fileFrames,
+  fileMeta,
+  readAttachment,
+  uploadAllowanceMs,
+} from './attachments.mjs';
 
 const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
 const DEEP_TIMEOUT_MS = 60 * 60 * 1000;
 const WAITING_STEP = '等 Chrome 里的扩展连上';
 const DISCONNECT_ERROR = '扩展断开了';
+// 扩展握手没报认附件：这种老扩展收到附件题会只发提示词、把附件丢掉，不派给它。
+const OLD_EXTENSION_FILES_ERROR =
+  'Chrome 里的 Gemini 扩展是旧版、不认附件：重启一次 Chrome（全部窗口关掉再打开）让扩展换上新代码再交';
 const CLOSE_ERROR = '连接器已关闭';
 const RATE_LIMIT_ERROR = 'Gemini 提示限流，已改成一次只跑一件';
 const RATE_LIMIT_ERROR_SEARCH = '谷歌搜索提示限流，已改成一次只跑一件';
@@ -194,6 +205,8 @@ export async function createBridge(options) {
   let current = null;
   let connected = false;
   let version = '';
+  // 连上来的扩展握手时报的能力（如 files）：没报 files 的扩展不派附件题。
+  let features = new Set();
   // 最近一次交题暴露的问题：'' / 'not-logged-in' / 'page-error'；status 原样报给本机代问。
   let problem = '';
   let seq = 0;
@@ -327,10 +340,17 @@ export async function createBridge(options) {
     while (runningJobs.size < maxTabs) {
       const job = jobs.find((item) => item.status === 'queued');
       if (job === undefined) return;
+      // 带附件的题先把文件读进来：老扩展不认附件、文件交题后被删被改，都当场判失败，不派半截题。
+      const attached = readJobFiles(job);
+      if (attached.error !== '') {
+        runningJobs.set(job.id, job);
+        finish(job, 'failed', { error: attached.error });
+        continue;
+      }
       job.status = 'running';
       job.step = '';
       runningJobs.set(job.id, job);
-      const limit = job.deepResearch ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS;
+      const limit = (job.deepResearch ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS) + job.uploadTimeoutMs;
       job.timer = globalThis.setTimeout(() => {
         if (job.status === 'running') finish(job, 'failed', { error: 'timeout' });
       }, limit);
@@ -341,10 +361,59 @@ export async function createBridge(options) {
         deepResearch: job.deepResearch,
         site: job.site,
         deleteChat: job.deleteChat,
+        ...(job.files.length > 0
+          ? { files: job.files.map(fileMeta), uploadTimeoutMs: job.uploadTimeoutMs }
+          : {}),
       });
+      // 附件内容紧跟 ask 按段发：同一条连接保序，扩展收齐了才把题交给页面。
+      for (const frames of attached.frames) {
+        for (const frame of frames) {
+          if (current !== null && current.readyState === current.OPEN) current.send(frame);
+        }
+      }
       // 开页：这一题从这儿起在 Chrome 里有了自己的标签页。
-      trace(job, '开页', 'site=' + job.site + ' 深度研究=' + (job.deepResearch ? '是' : '否'));
+      trace(
+        job,
+        '开页',
+        'site=' +
+          job.site +
+          ' 深度研究=' +
+          (job.deepResearch ? '是' : '否') +
+          (job.files.length > 0
+            ? ' 附件=' + job.files.length + ' 个 共 ' + attached.bytes + ' 字节'
+            : ''),
+      );
     }
+  }
+
+  /**
+   * 派题前读附件：回 { error, frames, bytes }。不认附件的老扩展、读不出来的文件都回 error（中文原因）。
+   * 没附件回空 frames。分段帧在这里一次切好，每帧不超过单条消息上限（attachments.mjs）。
+   */
+  function readJobFiles(job) {
+    if (job.files.length === 0) return { error: '', frames: [], bytes: 0 };
+    if (!features.has(FILES_FEATURE))
+      return { error: OLD_EXTENSION_FILES_ERROR, frames: [], bytes: 0 };
+    const frames = [];
+    let bytes = 0;
+    try {
+      job.files.forEach((file, index) => {
+        const data = readAttachment(file);
+        if (data.length !== file.size) {
+          // 大小变了：段数和交题时报给扩展的对不上，按变了之后的算。
+          file.size = data.length;
+        }
+        bytes += data.length;
+        frames.push(fileFrames(job.id, index, data));
+      });
+    } catch (error) {
+      return {
+        error: error instanceof Error ? error.message : String(error),
+        frames: [],
+        bytes: 0,
+      };
+    }
+    return { error: '', frames, bytes };
   }
 
   function finish(job, status, fields) {
@@ -615,7 +684,7 @@ export async function createBridge(options) {
     for (const wake of waiters) wake();
   }
 
-  function ask(prompt, deepResearch = false, site = DEFAULT_SITE) {
+  function ask(prompt, deepResearch = false, site = DEFAULT_SITE, files = undefined) {
     if (typeof prompt !== 'string' || prompt.trim() === '') {
       return { status: 'failed', error: 'prompt 不能为空' };
     }
@@ -623,6 +692,9 @@ export async function createBridge(options) {
     if (!isSite(wantSite)) {
       return { status: 'failed', error: 'site 只能是 gemini 或 search' };
     }
+    // 附件交题时就查：超出个数、大小、类型，路径不对，当场报错，不排队。
+    const checked = checkFiles(files, wantSite);
+    if (!checked.ok) return { status: 'failed', error: checked.error };
     const linked = connected && current !== null;
     // 没开自动开浏览器时照旧当场报没连上；开了就先排上，后台开 Chrome 等扩展连上再派。
     if (!linked && browser === null) {
@@ -636,6 +708,11 @@ export async function createBridge(options) {
       site: wantSite,
       // 用完删会话：插件设置每题现读，设置页一改下一题就照新的来；谷歌搜索 AI 模式没有会话可删。
       deleteChat: wantSite === 'gemini' && !loadKeepChats(stateDir),
+      files: checked.files,
+      uploadTimeoutMs:
+        checked.files.length > 0
+          ? uploadAllowanceMs(checked.files.reduce((sum, file) => sum + file.size, 0))
+          : 0,
       status: 'queued',
       step: '',
       answer: '',
@@ -753,6 +830,8 @@ export async function createBridge(options) {
     if (withConnectorVersion === true) out.connectorVersion = CONNECTOR_VERSION;
     // 扩展没换上新代码：给本机探针带一句提示（需重启一次 Chrome）；没有就不带，老三件不受影响。
     if (withConnectorVersion === true && notice !== '') out.notice = notice;
+    // 本机探针带上这个连接器认的能力：代问方交附件题前先看对端认不认 files，老连接器会把附件丢掉。
+    if (withConnectorVersion === true) out.features = [FILES_FEATURE];
     return out;
   }
 
@@ -766,6 +845,11 @@ export async function createBridge(options) {
           connected = true;
           clearConnectTimer();
           if (typeof payload['version'] === 'string') version = payload['version'];
+          features = new Set(
+            Array.isArray(payload['features'])
+              ? payload['features'].filter((item) => typeof item === 'string')
+              : [],
+          );
           send(ws, { type: 'hello-ok' });
           // 后台脚本报的代码版本（src/build.js，版本加代码指纹）：和稳定目录里的一样就记下「新代码已生效」；
           // 对不上（或压根没报）说明 Chrome 还在跑旧代码（清单版本会跟着磁盘变，后台脚本不会，所以只认这个）。
@@ -928,6 +1012,7 @@ export async function createBridge(options) {
               links,
               deepResearch: job.deepResearch,
               site: job.site,
+              attachments: job.files.map((item) => item.name),
             });
           } catch (error) {
             finish(job, 'failed', {
@@ -1015,8 +1100,8 @@ export async function createBridge(options) {
       if (payload['op'] === 'ask') {
         const first = params[0];
         out = isRecord(first)
-          ? ask(first['prompt'], first['deepResearch'] === true, first['site'])
-          : ask(first, params[1] === true, params[2]);
+          ? ask(first['prompt'], first['deepResearch'] === true, first['site'], first['files'])
+          : ask(first, params[1] === true, params[2], params[3]);
       } else if (payload['op'] === 'result') {
         const first = params[0];
         out = result(isRecord(first) ? first['id'] : first);

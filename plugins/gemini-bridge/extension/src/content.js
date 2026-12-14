@@ -1274,6 +1274,29 @@ function pageProblemReason(text, inAnswer) {
     }
   }
 
+  /**
+   * 交附件：交给 attach.js（manifest 里排在本脚本前面装进页面）。它没装上就判这件失败，不干等。
+   * ai-mode-content.js 里有同名同做法的一份：两个脚本各自单独装进页面、互相看不见。
+   */
+  function uploadAttachments(id, job, editor, alive) {
+    const attach = globalThis.FengAttach;
+    if (!attach || typeof attach.upload !== 'function') {
+      return Promise.resolve({
+        ok: false,
+        reason:
+          'attach-unsupported：页面里没装上附件模块（重启一次 Chrome 换上新扩展再交），这件没在跑',
+      });
+    }
+    return attach.upload({
+      id: id,
+      files: job.files,
+      uploadTimeoutMs: job.uploadTimeoutMs,
+      editor: editor,
+      trace: trace,
+      alive: alive,
+    });
+  }
+
   async function handleAsk(job, state) {
     const id = job.id;
     const prompt = typeof job.prompt === 'string' ? job.prompt : '';
@@ -1323,6 +1346,20 @@ function pageProblemReason(text, inAnswer) {
         }
       }
       // 菜单交互可能重建输入框，填词前重新取一次。
+      editor = findEditor() || editor;
+    }
+
+    // 带附件：先交附件、等传完，再填提示词发出去。等附件的时间不算进写回答的时限。
+    if (Array.isArray(job.files) && job.files.length > 0) {
+      progress(id, '上传附件');
+      const startedAt = Date.now();
+      const up = await uploadAttachments(id, job, editor, onGeminiPage);
+      if (!up.ok) {
+        fail(id, up.reason);
+        return;
+      }
+      deadline += Date.now() - startedAt;
+      // 交附件时页面可能重建输入框，填词前重新取一次。
       editor = findEditor() || editor;
     }
 

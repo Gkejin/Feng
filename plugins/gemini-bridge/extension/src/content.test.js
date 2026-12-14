@@ -290,6 +290,8 @@ function loadContent(opts = {}) {
     KeyboardEvent: Ev,
     InputEvent: Ev,
   };
+  // attach：替 attach.js 挂上的附件模块（manifest 里它先于 content.js 装进页面）。
+  if (opts.attach !== undefined) context.FengAttach = opts.attach;
   runInNewContext(CODE, context);
   if (!listener) throw new Error('content.js 没注册 onMessage');
 
@@ -1160,5 +1162,63 @@ describe('Gemini 助手 content.js：网页报错和页面不动了要当场判�
     const aiMode = readFileSync(new URL('./ai-mode-content.js', import.meta.url), 'utf8');
     expect(block(CODE).length).toBeGreaterThan(100);
     expect(block(aiMode)).toBe(block(CODE));
+  });
+});
+
+describe('Gemini 助手 content.js：带附件的题', () => {
+  const FILES = [{ name: 'a.png', mime: 'image/png', size: 8, chunks: 1 }];
+
+  it('先交附件、传完再填词点发送；附件模块拿到清单、上传时限和输入框', async () => {
+    const calls = [];
+    const attach = {
+      upload: async (opts) => {
+        calls.push({ opts, sentYet: h.posted.some((m) => m.step === '点发送') });
+        return { ok: true };
+      },
+    };
+    // 时钟走慢一点：交附件多看两次表，默认每看一次走 30 秒会把写回答的时限吃掉。
+    const h = loadContent({ attach, autoStepMs: 1000 });
+    h.send.onClick = () => h.addResponse('图里是一只猫');
+
+    h.fire({ type: 'ask', id: 'f1', prompt: '图里是什么', files: FILES, uploadTimeoutMs: 90000 });
+    await until(() => h.posted.some((m) => m.type === 'answer' || m.type === 'error'));
+
+    expect(h.posted.filter((m) => m.type === 'error')).toEqual([]);
+    expect(h.posted.find((m) => m.type === 'answer').text).toBe('图里是一只猫');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].sentYet).toBe(false);
+    expect(calls[0].opts).toMatchObject({ id: 'f1', files: FILES, uploadTimeoutMs: 90000 });
+    expect(calls[0].opts.editor).toBe(h.editor);
+    const steps = h.posted.filter((m) => m.type === 'progress').map((m) => m.step);
+    expect(steps.indexOf('上传附件')).toBeLessThan(steps.indexOf('填入提示词'));
+  });
+
+  it('附件没传上去：照附件模块给的原因判失败，不发提示词', async () => {
+    const attach = {
+      upload: async () => ({
+        ok: false,
+        reason: 'attach-failed：页面提示附件上传失败（上传失败）',
+      }),
+    };
+    const h = loadContent({ attach });
+    let clicked = false;
+    h.send.onClick = () => {
+      clicked = true;
+    };
+
+    h.fire({ type: 'ask', id: 'f2', prompt: '图里是什么', files: FILES });
+    await until(() => h.posted.some((m) => m.type === 'error'));
+
+    expect(h.posted.find((m) => m.type === 'error').reason).toBe(
+      'attach-failed：页面提示附件上传失败（上传失败）',
+    );
+    expect(clicked).toBe(false);
+  });
+
+  it('页面里没装上附件模块：判 attach-unsupported，不干等', async () => {
+    const h = loadContent();
+    h.fire({ type: 'ask', id: 'f3', prompt: '图里是什么', files: FILES });
+    await until(() => h.posted.some((m) => m.type === 'error'));
+    expect(h.posted.find((m) => m.type === 'error').reason).toMatch(/^attach-unsupported：/);
   });
 });

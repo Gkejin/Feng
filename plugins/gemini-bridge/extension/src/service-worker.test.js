@@ -571,3 +571,118 @@ describe('Gemini service worker：用完关浏览器', () => {
     expect(h.ownTabsInStorage()).toEqual([]);
   });
 });
+
+describe('Gemini service worker：附件', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  // 'aGVsbG8=' 是 hello（5 字节），'IHdvcmxk' 是 " world"（6 字节）。
+  const FILES = [{ name: 'a.txt', mime: 'text/plain', size: 11, chunks: 2 }];
+
+  it('握手报认附件：连接器只给报了这个能力的扩展派带附件的题', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    expect(h.toBridge().find((m) => m.type === 'hello').features).toEqual(['files']);
+  });
+
+  it('附件分段收齐才把题交给页面，页面拿到清单和上传时限，只认这件自己的页来要分段', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({
+      type: 'ask',
+      id: 'f-1',
+      prompt: '看附件',
+      files: FILES,
+      uploadTimeoutMs: 90000,
+    });
+    h.fromBridge({ type: 'ask-file', id: 'f-1', file: 0, seq: 1, data: 'IHdvcmxk' });
+    await settle(1000);
+    // 还差一段：页开了，题先不交。
+    expect(h.created).toHaveLength(1);
+    expect(h.delivered).toEqual([]);
+
+    h.fromBridge({ type: 'ask-file', id: 'f-1', file: 0, seq: 0, data: 'aGVsbG8=' });
+    await settle(500);
+    const sent = h.delivered.find((d) => d.msg.id === 'f-1');
+    expect(sent.msg.files).toEqual(FILES);
+    expect(sent.msg.uploadTimeoutMs).toBe(90000);
+
+    const own = h.fromSender(
+      { type: 'ask-file-chunk', id: 'f-1', file: 0, seq: 0 },
+      { tab: { id: 42 } },
+    );
+    expect(own.replies).toEqual([{ ok: true, data: 'aGVsbG8=' }]);
+    const other = h.fromSender(
+      { type: 'ask-file-chunk', id: 'f-1', file: 0, seq: 1 },
+      { tab: { id: 99 } },
+    );
+    expect(other.replies).toEqual([{ ok: false }]);
+    const missing = h.fromSender(
+      { type: 'ask-file-chunk', id: 'f-1', file: 0, seq: 5 },
+      { tab: { id: 42 } },
+    );
+    expect(missing.replies).toEqual([{ ok: false }]);
+  });
+
+  it('附件一分钟没传齐：判失败写明原因、关掉开的页，不交给页面', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({
+      type: 'ask',
+      id: 'f-2',
+      prompt: '看附件',
+      files: FILES,
+      uploadTimeoutMs: 90000,
+    });
+    h.fromBridge({ type: 'ask-file', id: 'f-2', file: 0, seq: 0, data: 'aGVsbG8=' });
+    await settle(59_000);
+    expect(h.toBridge().some((m) => m.type === 'error')).toBe(false);
+    await settle(1_500);
+    expect(h.toBridge().find((m) => m.type === 'error')).toEqual({
+      type: 'error',
+      id: 'f-2',
+      reason: 'attach-failed：附件 60 秒内没从连接器传完，这件没在跑',
+    });
+    expect(h.removedTabs).toEqual([42]);
+    expect(h.delivered).toEqual([]);
+  });
+
+  it('拼回来大小对不上：当场判失败', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'f-3', prompt: '看附件', files: FILES });
+    h.fromBridge({ type: 'ask-file', id: 'f-3', file: 0, seq: 0, data: 'aGVsbG8=' });
+    h.fromBridge({ type: 'ask-file', id: 'f-3', file: 0, seq: 1, data: 'aGVsbG8=' });
+    expect(h.toBridge().find((m) => m.type === 'error').reason).toContain('大小对不上');
+  });
+
+  it('超过单条上限的帧不认：这一段算没收到', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({
+      type: 'ask',
+      id: 'f-4',
+      prompt: '看附件',
+      files: [{ name: 'b.bin', mime: 'application/octet-stream', size: 3, chunks: 1 }],
+    });
+    h.fromBridge({ type: 'ask-file', id: 'f-4', file: 0, seq: 0, data: 'A'.repeat(1024 * 1024) });
+    await settle(1000);
+    expect(h.delivered).toEqual([]);
+    await settle(60_000);
+    expect(h.toBridge().find((m) => m.type === 'error').reason).toContain('没从连接器传完');
+  });
+
+  it('附件清单看不懂：当场判失败，不开页', async () => {
+    const h = await ready({ build: '1.0.0.9' });
+    h.fromBridge({ type: 'ask', id: 'f-5', prompt: '看附件', files: [{ name: '', size: 1 }] });
+    expect(h.toBridge().find((m) => m.type === 'error')).toEqual({
+      type: 'error',
+      id: 'f-5',
+      reason: 'attach-failed：附件清单看不懂，这件没在跑',
+    });
+    expect(h.created).toEqual([]);
+  });
+
+  it('后台的常量和连接器的同一个值', async () => {
+    const shared = await import('../../connector/attachments.mjs');
+    expect(CODE).toContain("const ASK_FILE_TYPE = '" + shared.ASK_FILE_TYPE + "';");
+    expect(CODE).toContain("const FILES_FEATURE = '" + shared.FILES_FEATURE + "';");
+    expect(shared.FRAME_MAX_BYTES).toBe(1024 * 1024);
+    expect(CODE).toContain('const FRAME_MAX_BYTES = 1024 * 1024;');
+  });
+});

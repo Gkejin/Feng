@@ -31,6 +31,16 @@
   const RELOAD_PAGE = 'src/reload.html?from=worker';
   // 手上有题时不重载，回给连接器的帧类型；和 connector/config.mjs 的 RELOAD_DEFERRED_TYPE 同一个值。
   const RELOAD_DEFERRED_TYPE = 'reload-deferred';
+  // 附件：连接器先发带 files 的 ask，再把每个文件按段发 ask-file；收齐了才把题交给页面。
+  // 下面三个值和 connector/attachments.mjs 的 ASK_FILE_TYPE、FILES_FEATURE、FRAME_MAX_BYTES 同一个值。
+  const ASK_FILE_TYPE = 'ask-file';
+  const FILES_FEATURE = 'files';
+  // 单条消息上限：连接器每段都切在这以内，超了的帧不认（连接器配错了），这件按没收齐报失败。
+  const FRAME_MAX_BYTES = 1024 * 1024;
+  // 附件从连接器传过来最多等这么久：本机回环，100 MB 也就几秒，等不齐多半是连接器那头出了岔子。
+  const FILE_TRANSFER_TIMEOUT_MS = 60000;
+  // 页面向后台要附件分段的消息类型（content.js、ai-mode-content.js 经 attach.js 发）。
+  const FILE_CHUNK_REQUEST = 'ask-file-chunk';
 
   // 引导文件由插件每次启动重写：self.FENG_BRIDGE = { url, token }。
   try {
@@ -320,6 +330,8 @@
       extensionId: chrome.runtime.id,
       version: version,
       build: BUILD,
+      // 认附件：连接器只给报了这个能力的扩展派带附件的题。
+      features: [FILES_FEATURE],
     });
   }
 
@@ -348,7 +360,96 @@
   }
 
   function finishAsk(id) {
+    const ask = asks.get(String(id));
+    if (ask && ask.fileTimer) {
+      clearTimeout(ask.fileTimer);
+      ask.fileTimer = null;
+    }
+    // 附件内容随题一起丢掉，不在后台攒着。
     asks.delete(String(id));
+  }
+
+  /** base64 串解出来有几个字节：不真解，按长度和结尾的 = 算。 */
+  function base64Bytes(text) {
+    const len = text.length;
+    if (len === 0) return 0;
+    let padding = 0;
+    if (text.charAt(len - 1) === '=') padding += 1;
+    if (text.charAt(len - 2) === '=') padding += 1;
+    return Math.floor((len * 3) / 4) - padding;
+  }
+
+  /** 连接器 ask 帧里的附件清单：名字、类型、大小、段数，都合格才收；不合格回 null。 */
+  function readFileList(list) {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') return null;
+      const size = Number(item.size);
+      const chunks = Number(item.chunks);
+      if (typeof item.name !== 'string' || item.name === '') return null;
+      if (!isFinite(size) || size <= 0 || !isFinite(chunks) || chunks < 1 || chunks % 1 !== 0) {
+        return null;
+      }
+      out.push({
+        name: item.name,
+        mime: typeof item.mime === 'string' ? item.mime : 'application/octet-stream',
+        size: size,
+        chunks: chunks,
+        parts: new Array(chunks),
+        got: 0,
+      });
+    }
+    return out;
+  }
+
+  /** 附件都收齐了没有：每个文件每段都在、拼起来大小对得上。大小不对回出错的文件名。 */
+  function filesState(ask) {
+    for (const file of ask.files) {
+      if (file.got < file.chunks) return { done: false, bad: '' };
+    }
+    for (const file of ask.files) {
+      let bytes = 0;
+      for (const part of file.parts) bytes += base64Bytes(part);
+      if (bytes !== file.size) return { done: false, bad: file.name };
+    }
+    return { done: true, bad: '' };
+  }
+
+  /** 收一段附件：编号、文件序号、段序号都对得上才收；收齐了就放行投递。 */
+  function takeFileChunk(msg) {
+    const ask = asks.get(String(msg.id));
+    if (!ask || !ask.files || ask.filesReady) return;
+    const file = ask.files[Number(msg.file)];
+    const seq = Number(msg.seq);
+    if (!file || !isFinite(seq) || seq < 0 || seq >= file.chunks || typeof msg.data !== 'string') {
+      return;
+    }
+    if (file.parts[seq] === undefined) file.got += 1;
+    file.parts[seq] = msg.data;
+    const state = filesState(ask);
+    if (state.bad !== '') {
+      failAsk(
+        ask.id,
+        'attach-failed：附件「' + state.bad + '」从连接器传过来大小对不上，这件没在跑',
+      );
+      return;
+    }
+    if (!state.done) return;
+    ask.filesReady = true;
+    if (ask.fileTimer) {
+      clearTimeout(ask.fileTimer);
+      ask.fileTimer = null;
+    }
+    postTrace(ask.id, '附件收齐', '个数=' + ask.files.length);
+  }
+
+  /** 报错并关掉这件开的页：附件没收齐这类在页面接手前就失败的，别把空页留着。 */
+  function failAsk(id, reason) {
+    const ask = asks.get(String(id));
+    const tabId = ask ? ask.tabId : null;
+    postError(id, reason);
+    if (tabId !== null && tabId !== undefined) closeTab(tabId, id);
   }
 
   function postError(id, reason) {
@@ -386,6 +487,13 @@
       site: job.site,
       deleteChat: job.deleteChat === true,
     };
+    // 附件只交清单（名字、类型、大小、段数），内容由页面按段来要，免得一条消息太大。
+    if (job.files && job.files.length > 0) {
+      payload.files = job.files.map(function (file) {
+        return { name: file.name, mime: file.mime, size: file.size, chunks: file.chunks };
+      });
+      payload.uploadTimeoutMs = job.uploadTimeoutMs;
+    }
     let called = false;
     const once = function (ok) {
       if (called) return;
@@ -414,6 +522,13 @@
     (function attempt() {
       const cur = asks.get(String(job.id));
       if (!cur || cur.tabId !== tabId) return;
+      // 附件还没从连接器收齐：先等着，收不齐由附件计时器报失败，不按页面没就绪算；
+      // 等附件的这段不占页面就绪的时限。
+      if (cur.files && cur.files.length > 0 && !cur.filesReady) {
+        deadline += 200;
+        setTimeout(attempt, 200);
+        return;
+      }
       // 页面还在加载时 sendMessage 会丢，先查标签页状态，complete 了才投递。
       // chrome.tabs.get 是异步回调：状态判断只能写在回调里，在回调外面读 tab
       // 和 lastError 拿到的永远是空值，会让每次投递都判成没加载完。
@@ -487,6 +602,19 @@
         }
       });
       return true;
+    }
+    // 页面来要附件的一段：只给这件自己开的那个标签页，别的页（哪怕是 Gemini）一律不给。
+    if (msg.type === FILE_CHUNK_REQUEST) {
+      const owner = asks.get(String(msg.id));
+      const fromTab = sender && sender.tab ? sender.tab.id : undefined;
+      const file = owner && owner.filesReady ? owner.files[Number(msg.file)] : undefined;
+      const part = file ? file.parts[Number(msg.seq)] : undefined;
+      if (!owner || fromTab !== owner.tabId || typeof part !== 'string') {
+        sendResponse({ ok: false });
+        return;
+      }
+      sendResponse({ ok: true, data: part });
+      return;
     }
     if (
       msg.type !== 'progress' &&
@@ -636,7 +764,21 @@
       return;
     }
 
+    if (msg.type === ASK_FILE_TYPE) {
+      takeFileChunk(msg);
+      return;
+    }
+
     if (msg.type === 'ask') {
+      const files = readFileList(msg.files);
+      if (files === null) {
+        send({
+          type: 'error',
+          id: String(msg.id),
+          reason: 'attach-failed：附件清单看不懂，这件没在跑',
+        });
+        return;
+      }
       const job = {
         id: String(msg.id),
         prompt: typeof msg.prompt === 'string' ? msg.prompt : '',
@@ -647,8 +789,27 @@
         tabId: null,
         cleaning: false,
         cleanupTimer: null,
+        files: files,
+        filesReady: files.length === 0,
+        fileTimer: null,
+        uploadTimeoutMs:
+          typeof msg.uploadTimeoutMs === 'number' && msg.uploadTimeoutMs > 0
+            ? msg.uploadTimeoutMs
+            : 0,
       };
       asks.set(job.id, job);
+      if (!job.filesReady) {
+        job.fileTimer = setTimeout(function () {
+          job.fileTimer = null;
+          if (asks.get(job.id) !== job || job.filesReady) return;
+          failAsk(
+            job.id,
+            'attach-failed：附件 ' +
+              Math.round(FILE_TRANSFER_TIMEOUT_MS / 1000) +
+              ' 秒内没从连接器传完，这件没在跑',
+          );
+        }, FILE_TRANSFER_TIMEOUT_MS);
+      }
       dispatchAsk(job);
       return;
     }
@@ -855,6 +1016,8 @@
     };
 
     socket.onmessage = function (event) {
+      // 超过单条上限的帧不认：连接器每段都切在上限以内，超了说明那头配错了，这件按附件没收齐报失败。
+      if (typeof event.data === 'string' && event.data.length > FRAME_MAX_BYTES) return;
       handleMessage(event.data);
     };
 
