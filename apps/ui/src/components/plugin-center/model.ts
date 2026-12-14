@@ -53,6 +53,7 @@ export const PLUGIN_ORDER: readonly string[] = [
   'canvas',
   'quick-memo',
   'schedule',
+  'projects',
   'gemini-bridge',
   'magpie-agent',
   'member-antigravity',
@@ -122,6 +123,7 @@ const SIDE_PLUGINS: readonly string[] = [
   'canvas',
   'quick-memo',
   'schedule',
+  'projects',
   'gemini-bridge',
 ];
 

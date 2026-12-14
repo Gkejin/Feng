@@ -30,11 +30,11 @@
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`index.mjs:370`）
+- `groups/session-deleted`（`index.mjs:371`）
 - `acp/command`（`server/index.mjs:256`）
 - `approvals/decision`（`server/index.mjs:273`）
 - `member-marvis/command`（`server/index.mjs:288`）
-- `plugin/loaded`（`server/index.mjs:320`）
+- `plugin/loaded`（`server/index.mjs:322`）
 
 ## 文件
 
@@ -101,7 +101,7 @@ Marvis 启动策略：不访问端口、不查进程、不拉起程序。
 | `buildApprovalCard({…})` | 函数 | 252 | M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 |
 | `marvisMemberDefinition()` | 函数 | 290 |  |
 | `registerMarvisMember(registry)` | 函数 | 300 |  |
-| `createMarvisService(options)` | 函数 | 328 |  |
+| `createMarvisService(options)` | 函数 | 329 |  |
 
 ### `server/index.mjs`
 

@@ -112,6 +112,9 @@ describe('打开以后那条提示', () => {
     expect(openedNoticeText('画布', openedPlace('canvas'))).toBe(
       '已打开「画布」，入口在左栏插件组最下面',
     );
+    expect(openedNoticeText('项目', openedPlace('projects'))).toBe(
+      '已打开「项目」，入口在左栏插件组最下面',
+    );
     expect(openedNoticeText('清理帮手对话', openedPlace('session-cleanup'))).toBe(
       '已打开「清理帮手对话」，设置在设置页「清理帮手对话」一节',
     );

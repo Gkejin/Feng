@@ -444,8 +444,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `isAllowedFrameUrl(raw)` | 函数 | 18 |  |
 | `openExternalIfAllowed(raw)` | 函数 | 34 |  |
 | `NavigationGuardOptions` | 接口 | 47 |  |
-| `handOffToSystemBrowser(raw)` | 函数 | 55 | 预览里点到别的网站不在窗格里跳，http/https 交系统浏览器，别的协议只拦。 |
-| `installNavigationGuards(options)` | 函数 | 68 |  |
+| `handOffToSystemBrowser(raw)` | 函数 | 57 | 预览里点到别的网站不在窗格里跳，http/https 交系统浏览器，别的协议只拦。 |
+| `installNavigationGuards(options)` | 函数 | 70 |  |
 
 ### `src/notify.ts`
 
@@ -590,7 +590,9 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `parsePreviewFilePath(raw)` | 函数 | 188 | 地址 → 绝对路径：只认绝对路径，带 . / .. 段、二次编码、反斜杠的一律不认。 |
 | `isAllowedPreviewUrl(raw)` | 函数 | 244 | 导航守卫用：预览自己的协议里、解析得出本地绝对路径的地址才放行。 |
 | `isPreviewSchemeUrl(raw)` | 函数 | 249 | webRequest 只拦外网地址：preview:// 是自己的读盘协议，不算外网。 |
-| `parseLocalAppUrl、parseWebUrl` | 转出 | 258 | 从 @feng/contracts |
+| `CHROMIUM_PDF_VIEWER_EXTENSION_ID` | 常量 | 258 | Chromium 内置 PDF 查看器扩展：PDF 预览加载后会在扩展子帧里渲染工具栏和按段读取。 |
+| `isPdfViewerExtensionUrl(raw)` | 函数 | 261 | 只认 Chromium 内置 PDF 查看器自己的扩展地址，别的扩展和协议一律不认。 |
+| `parseLocalAppUrl、parseWebUrl` | 转出 | 273 | 从 @feng/contracts |
 
 ### `src/preview-state.ts`
 
@@ -612,22 +614,23 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `isPreviewTestMode(env, isPackaged)` | 函数 | 40 | e2e 探针开关只在开发进程生效；正式包无论环境变量怎样都不开。 |
-| `PREVIEW_CHANNELS` | 常量 | 44 |  |
-| `PreviewBounds` | 接口 | 59 |  |
-| `PreviewWebContentsLike` | 接口 | 67 | 控制器只用到视图的这几个方法：单测拿假视图顶替，不引真的 Electron。 |
-| `PreviewViewLike` | 接口 | 78 |  |
-| `PreviewController` | 接口 | 86 |  |
-| `PreviewControllerOptions` | 接口 | 104 |  |
-| `previewSession()` | 函数 | 116 | 预览视图的会话：权限请求一律拒绝，权限检查也一律拒绝。 |
-| `installPreviewIsolation()` | 函数 | 120 |  |
-| `ByteRangeResult` | 类型 | 149 |  |
-| `parseByteRange(header, size)` | 函数 | 155 | Chromium 的 PDF 查看器按 Range 分段取字节；不回 206 它就只给一张白板。 |
-| `isAllowedPreviewNavigation(raw)` | 函数 | 203 |  |
-| `attachPreviewProtocol()` | 函数 | 249 |  |
-| `createPreviewController(options)` | 函数 | 317 |  |
-| `PreviewIpcOptions` | 接口 | 724 |  |
-| `registerPreviewIpc(controller, options)` | 函数 | 744 |  |
+| `isPreviewTestMode(env, isPackaged)` | 函数 | 42 | e2e 探针开关只在开发进程生效；正式包无论环境变量怎样都不开。 |
+| `PREVIEW_CHANNELS` | 常量 | 46 |  |
+| `PreviewBounds` | 接口 | 61 |  |
+| `PreviewWebContentsLike` | 接口 | 69 | 控制器只用到视图的这几个方法：单测拿假视图顶替，不引真的 Electron。 |
+| `PreviewViewLike` | 接口 | 80 |  |
+| `PreviewController` | 接口 | 88 |  |
+| `PreviewControllerOptions` | 接口 | 106 |  |
+| `previewSession()` | 函数 | 118 | 预览视图的会话：权限请求一律拒绝，权限检查也一律拒绝。 |
+| `installPreviewIsolation()` | 函数 | 122 |  |
+| `ByteRangeResult` | 类型 | 151 |  |
+| `parseByteRange(header, size)` | 函数 | 157 | Chromium 的 PDF 查看器按 Range 分段取字节；不回 206 它就只给一张白板。 |
+| `isAllowedPreviewNavigation(raw)` | 函数 | 207 |  |
+| `isAllowedPreviewFrameNavigation(raw, isMainFrame)` | 函数 | 222 | Chromium 内置 PDF 查看器在主帧加载完 preview:// PDF 后，会起一个内部扩展子帧来渲染页面与按段读；只在当前确为 PDF 预览且确为子帧（isMainFrame === false）时放行，绝不放行顶层或 HTML 里的扩展帧。 |
+| `attachPreviewProtocol()` | 函数 | 266 |  |
+| `createPreviewController(options)` | 函数 | 334 |  |
+| `PreviewIpcOptions` | 接口 | 754 |  |
+| `registerPreviewIpc(controller, options)` | 函数 | 774 |  |
 
 ### `src/quick-memo-pages.ts`
 

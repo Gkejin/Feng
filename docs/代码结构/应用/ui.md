@@ -133,19 +133,19 @@
 | `isProtectedPlugin(pluginId)` | 函数 | 38 | 停用表里写了也不作数的几个：安全模式要保留，旧版关过也照样跑着。 |
 | `categoryOf(row)` | 函数 | 43 | 一个插件归哪一组。 |
 | `PLUGIN_ORDER` | 常量 | 50 | 分类里的先后，照规格 3.2 分类表；表里没有的排在后面，按名字排。 |
-| `sortInCategory(rows)` | 函数 | 69 | 一组里的先后：表里的按表，表外的排后面按名字。 |
-| `groupRows(rows)` | 函数 | 80 | 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 |
-| `filterRows(rows, query)` | 函数 | 93 | 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 |
-| `withCoreApp(rows)` | 函数 | 102 | 目录里的几行加上主程序；目录里没有主程序时补上。 |
-| `OpenedPlace` | 类型 | 107 | 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 |
-| `openedPlace(pluginId)` | 函数 | 128 |  |
-| `openedNoticeText(title, place)` | 函数 | 137 | 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 |
-| `switchFailureText(off, reason)` | 函数 | 145 | 开关写不上时这一行下面那句。 |
-| `nextDisabled(disabled, pluginIds, off)` | 函数 | 151 | 停用表里改几个：关的放进去，开的拿出来。 |
-| `MEMBER_PLUGIN_MEMBERS` | 常量 | 164 | 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。 |
-| `busyCountOf(pluginId, running)` | 函数 | 173 | 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 |
-| `stopAskText(title, busy, others, joined)` | 函数 | 181 | 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 |
-| `stopConfirmLabel(othersCount)` | 函数 | 193 | 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 |
+| `sortInCategory(rows)` | 函数 | 70 | 一组里的先后：表里的按表，表外的排后面按名字。 |
+| `groupRows(rows)` | 函数 | 81 | 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 |
+| `filterRows(rows, query)` | 函数 | 94 | 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 |
+| `withCoreApp(rows)` | 函数 | 103 | 目录里的几行加上主程序；目录里没有主程序时补上。 |
+| `OpenedPlace` | 类型 | 108 | 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 |
+| `openedPlace(pluginId)` | 函数 | 130 |  |
+| `openedNoticeText(title, place)` | 函数 | 139 | 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 |
+| `switchFailureText(off, reason)` | 函数 | 147 | 开关写不上时这一行下面那句。 |
+| `nextDisabled(disabled, pluginIds, off)` | 函数 | 153 | 停用表里改几个：关的放进去，开的拿出来。 |
+| `MEMBER_PLUGIN_MEMBERS` | 常量 | 166 | 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。 |
+| `busyCountOf(pluginId, running)` | 函数 | 175 | 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 |
+| `stopAskText(title, busy, others, joined)` | 函数 | 183 | 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 |
+| `stopConfirmLabel(othersCount)` | 函数 | 195 | 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 |
 
 ### `src/components/plugin-center/PluginCenterPage.tsx`
 
@@ -1349,16 +1349,16 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `HostBridge` | 接口 | 22 | 宿主用到的预加载接口；单测里换成假的。 |
-| `PluginStatus` | 类型 | 49 |  |
-| `SlotEntry` | 类型 | 51 |  |
-| `ActiveEntry` | 类型 | 68 |  |
-| `RegionView` | 接口 | 70 |  |
-| `CommandView` | 接口 | 77 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
-| `RuntimeState` | 接口 | 89 |  |
-| `HostRuntime` | 接口 | 112 |  |
-| `RuntimeOptions` | 接口 | 137 |  |
-| `fetchJson(url)` | 函数 | 215 | 取基座的一个只读地址，按 JSON 读回来。 |
-| `createHostRuntime(options)` | 函数 | 224 |  |
+| `PluginStatus` | 类型 | 50 |  |
+| `SlotEntry` | 类型 | 52 |  |
+| `ActiveEntry` | 类型 | 69 |  |
+| `RegionView` | 接口 | 71 |  |
+| `CommandView` | 接口 | 78 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
+| `RuntimeState` | 接口 | 90 |  |
+| `HostRuntime` | 接口 | 113 |  |
+| `RuntimeOptions` | 接口 | 138 |  |
+| `fetchJson(url)` | 函数 | 218 | 取基座的一个只读地址，按 JSON 读回来。 |
+| `createHostRuntime(options)` | 函数 | 227 |  |
 
 ### `src/layout.ts`
 
