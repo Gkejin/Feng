@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DISPATCH_INDEX, searchHits, settingsIndex } from './SettingsPage';
+import { DISPATCH_INDEX, searchHits, searchShownKeys, settingsIndex } from './SettingsPage';
 import { pluginSettingPlaceText } from '../../host/plugin-settings';
 import { requestOpenUsage, takeUsageOpen } from '../status/UsageCard';
 
@@ -60,5 +60,31 @@ describe('记忆、资料库的设置搬进各自的页后照样搜得到', () =
     expect(
       searchHits(index, '通知').find((item) => item.key === 'notify.quiet')?.pluginId,
     ).toBeUndefined();
+  });
+});
+
+describe('搜索时只留命中的项', () => {
+  const index = settingsIndex([
+    { id: 'notify', group: '通知', schema: { properties: { 'notify.quiet': {} } } },
+    { id: 'reading', group: '阅读', schema: { properties: { 'reading.fontSize': {} } } },
+    { id: 'knowledge', group: '资料库', schema: { properties: { 'knowledge.directory': {} } } },
+  ]);
+
+  it('没在搜、或一项都没命中：回 null，整页照常全显示', () => {
+    expect(searchShownKeys(index, '')).toBeNull();
+    expect(searchShownKeys(index, '   ')).toBeNull();
+    expect(searchShownKeys(index, '不存在的设置xyz')).toBeNull();
+  });
+
+  it('按组名命中：只留这一组的项', () => {
+    expect([...(searchShownKeys(index, '通知') ?? [])]).toEqual(['notify.quiet']);
+  });
+
+  it('搬去插件页的项不算在这页留的里头（它们在上面单列一行）', () => {
+    expect(searchShownKeys(index, '资料库')?.has('knowledge.directory')).toBe(false);
+  });
+
+  it('自画节的项照样留：搜「额度」留订阅额度', () => {
+    expect(searchShownKeys(index, '额度')?.has('usage.quota')).toBe(true);
   });
 });

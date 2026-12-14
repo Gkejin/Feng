@@ -293,6 +293,34 @@ export function searchHits(index: readonly IndexItem[], query: string): readonly
   );
 }
 
+/**
+ * 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。
+ * 整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；
+ * 插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。
+ */
+export function searchShownKeys(
+  index: readonly IndexItem[],
+  query: string,
+): ReadonlySet<string> | null {
+  const hits = searchHits(index, query);
+  if (hits.length === 0) return null;
+  return new Set(hits.filter((item) => !isMoved(item)).map((item) => item.key));
+}
+
+/** 搜索时某一整块节留不留：没在搜都留；在搜时它管的项有一项命中才留。 */
+function sectionShown(shown: ReadonlySet<string> | null, keys: Iterable<string>): boolean {
+  if (shown === null) return true;
+  for (const key of keys) if (shown.has(key)) return true;
+  return false;
+}
+
+/** 自画的节各管哪几项：照 DISPATCH_INDEX 的组名分。 */
+function dispatchKeysOf(groupName: string, except: readonly string[] = []): readonly string[] {
+  return DISPATCH_INDEX.filter(
+    (item) => item.groupName === groupName && !except.includes(item.key),
+  ).map((item) => item.key);
+}
+
 export interface SettingsPageProps {
   readonly values: Readonly<Record<string, unknown>>;
   /** 当前版本号，只在「关于」区块显示。 */
@@ -510,23 +538,26 @@ export function SettingsPage({
     index.some((item) => item.name === term),
   );
 
-  // 「只看我改过的」是过滤器：只留含已改项的组与项；搜索仍按 S09 的定位高亮，不在这里筛。
+  // 搜索也是过滤器：只留命中的项和它们所在的小节，清空搜索恢复全部（2026-12-14 真机走查：只跳过去不藏，一屏还是一大堆）。
+  const shownKeys = useMemo(() => searchShownKeys(index, query), [index, query]);
+  // 「只看我改过的」也是过滤器：只留含已改项的组与项；两个一起开时两样都要满足。
   const visibleDeclarations = useMemo(() => {
-    if (!onlyModified) return formDeclarations;
+    if (!onlyModified && shownKeys === null) return formDeclarations;
     return formDeclarations
       .map((declaration) => ({
         ...declaration,
         schema: {
           ...declaration.schema,
           properties: Object.fromEntries(
-            Object.entries(declaration.schema.properties ?? {}).filter(([key]) =>
-              modified.has(key),
+            Object.entries(declaration.schema.properties ?? {}).filter(
+              ([key]) =>
+                (!onlyModified || modified.has(key)) && (shownKeys === null || shownKeys.has(key)),
             ),
           ),
         },
       }))
       .filter((declaration) => Object.keys(declaration.schema.properties ?? {}).length > 0);
-  }, [formDeclarations, onlyModified, modified]);
+  }, [formDeclarations, onlyModified, modified, shownKeys]);
 
   // 主题两项由 ThemeSettings 渲染；阅读项仍走统一 SettingsForm，组顺序与恢复范围不变。
   const appearanceIndex = formDeclarations.findIndex((item) => item.id === 'appearance');
@@ -947,25 +978,35 @@ export function SettingsPage({
                   ))}
                 </div>
               )}
-              <DispatchMembers deepLinkId={deepLinkId} onOpenLogin={onOpenLogin} />
-              <DispatchRules />
-              <ModelServices />
-              <button
-                type="button"
-                className="settings-memory-entry"
-                data-settings-key="usage.quota"
-                data-testid="settings-usage-entry"
-                onClick={() => {
-                  onClose();
-                  // 设置收起、焦点回去之后再开浮层，免得浮层一开就被焦点移走收掉。
-                  window.setTimeout(() => requestOpenUsage(), 0);
-                }}
-              >
-                <span>订阅额度</span>
-                <span>在底栏「用量」里看</span>
-              </button>
+              {sectionShown(shownKeys, [
+                ...dispatchKeysOf('成员'),
+                ...index.filter((item) => item.groupName === '成员').map((item) => item.key),
+              ]) ? (
+                <DispatchMembers deepLinkId={deepLinkId} onOpenLogin={onOpenLogin} />
+              ) : null}
+              {sectionShown(shownKeys, dispatchKeysOf('分工规则')) ? <DispatchRules /> : null}
+              {sectionShown(shownKeys, dispatchKeysOf('模型服务', ['usage.quota'])) ? (
+                <ModelServices />
+              ) : null}
+              {sectionShown(shownKeys, ['usage.quota']) ? (
+                <button
+                  type="button"
+                  className="settings-memory-entry"
+                  data-settings-key="usage.quota"
+                  data-testid="settings-usage-entry"
+                  onClick={() => {
+                    onClose();
+                    // 设置收起、焦点回去之后再开浮层，免得浮层一开就被焦点移走收掉。
+                    window.setTimeout(() => requestOpenUsage(), 0);
+                  }}
+                >
+                  <span>订阅额度</span>
+                  <span>在底栏「用量」里看</span>
+                </button>
+              ) : null}
               {renderSettingsForm(leadingDeclarations)}
-              {appearanceDeclaration === undefined ? null : (
+              {appearanceDeclaration === undefined ||
+              !sectionShown(shownKeys, THEME_KEYS) ? null : (
                 <ThemeSettings
                   values={values}
                   modified={modified}
@@ -987,7 +1028,8 @@ export function SettingsPage({
               </div>
               {renderSettingsForm(trailingDeclarations)}
               {/* 「Magpie 换模型」是可选插件带来的一节：插件中心里关掉它，这一节就不出现；目录里归「插件」。 */}
-              {disabledPlugins(values).includes('magpie-agent') ? null : (
+              {disabledPlugins(values).includes('magpie-agent') ||
+              !sectionShown(shownKeys, ['dispatch.feng.magpie']) ? null : (
                 <section
                   className="settings-group"
                   data-group="Magpie 换模型"
@@ -1000,83 +1042,96 @@ export function SettingsPage({
                   <FengMagpie highlighted={deepLinkId === 'dispatch.feng.magpie'} />
                 </section>
               )}
-              <Slot name="settings.section" />
-              <section className="settings-danger" data-testid="settings-danger-zone">
-                <h2 className="settings-danger-title">恢复全部默认</h2>
-                <p className="settings-danger-note">
-                  恢复前会先把现在的设置另存一份，不满意能一键还原
-                </p>
-                <button
-                  type="button"
-                  className="settings-danger-button"
-                  data-testid="settings-restore-all"
-                  onClick={() => {
-                    void runRestore({ scope: 'all' }, true);
-                  }}
-                >
-                  恢复全部默认
-                </button>
-              </section>
-              <section className="settings-about" data-testid="settings-about">
-                <h2 className="settings-about-title">关于与更新</h2>
-                <dl className="settings-about-list">
-                  <UpdateRows
-                    fallbackVersion={version}
-                    mode={values['update.mode'] === 'manual' ? 'manual' : 'auto'}
-                    onEditSource={() => locate('update.source')}
-                  />
-                  <LoginItemRow />
-                  {[
-                    {
-                      label: '程序文件夹',
-                      path: aboutPaths.program,
-                      testId: 'settings-about-program',
-                    },
-                    { label: '数据文件夹', path: aboutPaths.data, testId: 'settings-about-data' },
-                    { label: '日志文件夹', path: aboutPaths.logs, testId: 'settings-about-logs' },
-                  ].map((row) => (
-                    <div className="settings-about-row" key={row.testId}>
-                      <dt>{row.label}</dt>
-                      <dd>
-                        <span className="settings-about-path" title={row.path}>
-                          {row.path === '' ? '现在读不到' : middleEllipsis(row.path)}
-                        </span>
-                        <button
-                          type="button"
-                          className="link-btn"
-                          data-testid={
-                            'settings-about-open-' + row.testId.slice('settings-about-'.length)
-                          }
-                          disabled={row.path === ''}
-                          onClick={() => {
-                            const open =
-                              row.testId === 'settings-about-logs'
-                                ? window.fengApp
-                                    .openLogsFolder()
-                                    .then(
-                                      (result) =>
-                                        result.ok || Promise.reject(new Error(result.reason ?? '')),
-                                    )
-                                : window.fengApp.previewOpenExternal({ path: row.path });
-                            void open
-                              .then((ok) => {
-                                if (ok === false) {
-                                  flash(`没能打开${row.label}，可以照左边写的位置自己打开`);
-                                }
-                              })
-                              .catch((error: unknown) => {
-                                flash(`没能打开${row.label}：${messageOf(error)}`);
-                              });
-                          }}
-                          aria-label={`打开${row.label}`}
-                        >
-                          打开
-                        </button>
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
+              {shownKeys === null ? (
+                <>
+                  <Slot name="settings.section" />
+                  <section className="settings-danger" data-testid="settings-danger-zone">
+                    <h2 className="settings-danger-title">恢复全部默认</h2>
+                    <p className="settings-danger-note">
+                      恢复前会先把现在的设置另存一份，不满意能一键还原
+                    </p>
+                    <button
+                      type="button"
+                      className="settings-danger-button"
+                      data-testid="settings-restore-all"
+                      onClick={() => {
+                        void runRestore({ scope: 'all' }, true);
+                      }}
+                    >
+                      恢复全部默认
+                    </button>
+                  </section>
+                  <section className="settings-about" data-testid="settings-about">
+                    <h2 className="settings-about-title">关于与更新</h2>
+                    <dl className="settings-about-list">
+                      <UpdateRows
+                        fallbackVersion={version}
+                        mode={values['update.mode'] === 'manual' ? 'manual' : 'auto'}
+                        onEditSource={() => locate('update.source')}
+                      />
+                      <LoginItemRow />
+                      {[
+                        {
+                          label: '程序文件夹',
+                          path: aboutPaths.program,
+                          testId: 'settings-about-program',
+                        },
+                        {
+                          label: '数据文件夹',
+                          path: aboutPaths.data,
+                          testId: 'settings-about-data',
+                        },
+                        {
+                          label: '日志文件夹',
+                          path: aboutPaths.logs,
+                          testId: 'settings-about-logs',
+                        },
+                      ].map((row) => (
+                        <div className="settings-about-row" key={row.testId}>
+                          <dt>{row.label}</dt>
+                          <dd>
+                            <span className="settings-about-path" title={row.path}>
+                              {row.path === '' ? '现在读不到' : middleEllipsis(row.path)}
+                            </span>
+                            <button
+                              type="button"
+                              className="link-btn"
+                              data-testid={
+                                'settings-about-open-' + row.testId.slice('settings-about-'.length)
+                              }
+                              disabled={row.path === ''}
+                              onClick={() => {
+                                const open =
+                                  row.testId === 'settings-about-logs'
+                                    ? window.fengApp
+                                        .openLogsFolder()
+                                        .then(
+                                          (result) =>
+                                            result.ok ||
+                                            Promise.reject(new Error(result.reason ?? '')),
+                                        )
+                                    : window.fengApp.previewOpenExternal({ path: row.path });
+                                void open
+                                  .then((ok) => {
+                                    if (ok === false) {
+                                      flash(`没能打开${row.label}，可以照左边写的位置自己打开`);
+                                    }
+                                  })
+                                  .catch((error: unknown) => {
+                                    flash(`没能打开${row.label}：${messageOf(error)}`);
+                                  });
+                              }}
+                              aria-label={`打开${row.label}`}
+                            >
+                              打开
+                            </button>
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                </>
+              ) : null}
             </>
           )}
         </div>

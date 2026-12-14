@@ -45,6 +45,14 @@ test('设置页：按名称搜索命中后滚动定位并闪一下', async () =>
     await expect(field).toHaveClass(/is-flash/);
     await expect(field).toBeInViewport();
     await expect(page.getByTestId('settings-match-count')).toBeVisible();
+    // 搜索时只留命中的项和所在小节，别的收起；清空搜索全回来（2026-12-14 真机走查）。
+    await expect(page.locator('[data-settings-key="update.mode"]')).toHaveCount(0);
+    await expect(page.getByTestId('settings-danger-zone')).toHaveCount(0);
+    await expect(page.getByTestId('settings-usage-entry')).toHaveCount(0);
+    await page.getByTestId('settings-search-clear').click();
+    await expect(page.locator('[data-settings-key="update.mode"]')).toHaveCount(1);
+    await expect(page.getByTestId('settings-danger-zone')).toBeVisible();
+    await expect(field).toBeVisible();
   } finally {
     await electronApp.close();
   }
