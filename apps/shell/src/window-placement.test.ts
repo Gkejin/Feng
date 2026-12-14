@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isFullScreenToggle,
   parsePlacement,
   placementOnScreen,
   readPlacement,
@@ -97,5 +98,15 @@ describe('主窗口位置', () => {
     expect(temp).toMatch(/窗口位置\.json\.\d+\.tmp$/u);
     expect(renamed).toEqual([`${temp} -> D:/数据/设置/窗口位置.json`]);
     expect(readPlacement('x', [MAIN], () => written.get(temp!)!)).toEqual(placement);
+  });
+});
+
+describe('F11 进出全屏', () => {
+  it('只认按下那一下、不带修饰键的 F11', () => {
+    expect(isFullScreenToggle({ type: 'keyDown', key: 'F11' })).toBe(true);
+    expect(isFullScreenToggle({ type: 'keyUp', key: 'F11' })).toBe(false);
+    expect(isFullScreenToggle({ type: 'keyDown', key: 'F11', control: true })).toBe(false);
+    expect(isFullScreenToggle({ type: 'keyDown', key: 'F11', shift: true })).toBe(false);
+    expect(isFullScreenToggle({ type: 'keyDown', key: 'F10' })).toBe(false);
   });
 });

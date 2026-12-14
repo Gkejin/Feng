@@ -225,7 +225,12 @@ import { createButlerSecretPushClient } from './src/butler-secret-push';
 import { shellSafeStorage } from './src/safe-storage';
 import { STARTUP_HANDSHAKE_TIMEOUT_MS, readFailuresPerStepOverride } from './src/recovery';
 import { resolveDataDirs, resolveRuntimeDataDirs } from './src/data-root';
-import { readPlacement, WINDOW_PLACEMENT_FILE, writePlacement } from './src/window-placement';
+import {
+  isFullScreenToggle,
+  readPlacement,
+  WINDOW_PLACEMENT_FILE,
+  writePlacement,
+} from './src/window-placement';
 import { seedFengHome } from './src/feng-home';
 import {
   type JournalSend,
@@ -4127,11 +4132,19 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
       additionalArguments: previewTestMode ? ['--preview-test-mode=1'] : [],
     },
   });
-  if (saved?.maximized === true) {
-    // 开机自启只进托盘时窗口还藏着，等第一次露面再最大化，免得一最大化就弹出来。
+  // 一律最大化打开，不开小窗；上次的普通大小照旧记着，点「还原」时回到它。
+  // 开机自启只进托盘时窗口还藏着，等第一次露面再最大化，免得一最大化就弹出来。e2e 隐藏窗口不动，截图尺寸照旧。
+  if (!e2eHidden) {
     if (window.isVisible()) window.maximize();
     else window.once('show', () => window.maximize());
   }
+  // F11 进出全屏，跟浏览器一个按法；按住 Ctrl/Alt/Shift 的不算，留给别的快捷键。
+  window.webContents.on('before-input-event', (event, input) => {
+    if (isFullScreenToggle(input)) {
+      event.preventDefault();
+      window.setFullScreen(!window.isFullScreen());
+    }
+  });
   window.on('close', (event) => {
     if (!e2eHidden) {
       try {

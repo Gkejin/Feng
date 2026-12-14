@@ -107,3 +107,22 @@ export function writePlacement(
   io.write(temp, JSON.stringify(placement, null, 2) + '\n');
   io.rename(temp, file);
 }
+
+/** 键盘事件里认 F11：按下那一下、不带 Ctrl/Alt/Shift/Win，进出全屏。 */
+export function isFullScreenToggle(input: {
+  readonly type: string;
+  readonly key: string;
+  readonly control?: boolean;
+  readonly alt?: boolean;
+  readonly shift?: boolean;
+  readonly meta?: boolean;
+}): boolean {
+  return (
+    input.type === 'keyDown' &&
+    input.key === 'F11' &&
+    input.control !== true &&
+    input.alt !== true &&
+    input.shift !== true &&
+    input.meta !== true
+  );
+}
