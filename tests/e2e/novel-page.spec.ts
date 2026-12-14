@@ -53,9 +53,11 @@ test('写小说：「新建作品」是带遮罩、够宽的弹窗，作品页�
     await card.getByRole('button', { name: '删除作品' }).click();
     await card.getByRole('button', { name: '删除', exact: true }).click();
     await expect(novel.locator('.novel-card')).toHaveCount(0);
-    const notice = page.getByTestId('notice-stack').getByText('已删除「测试长篇」');
+    // 提示条：整页比提示栈高一层，提示条就地出在作品列表下面。
+    const notice = page.locator('.app-notice').filter({ hasText: '已删除「测试长篇」' });
     await expect(notice).toBeVisible();
-    await page.getByTestId('notice-stack').getByRole('button', { name: '撤销' }).click();
+    await notice.getByRole('button', { name: '撤销' }).click();
+    await expect(notice).toHaveCount(0);
     await expect(novel.locator('.novel-card').filter({ hasText: '测试长篇' })).toHaveCount(1);
   } finally {
     await electronApp.close();
