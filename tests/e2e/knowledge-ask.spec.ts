@@ -485,3 +485,28 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     await new Promise<void>((resolve) => fake.server.close(() => resolve()));
   }
 });
+
+test('设置页搜「资料文件夹」：点结果收起设置，打开资料库整页的设置分区并定位到那一项', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await page.keyboard.press('Control+Comma');
+    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    await page.getByTestId('settings-search').fill('资料文件夹');
+    const hit = page
+      .getByTestId('settings-moved-hit')
+      .filter({ hasText: '在资料库 › 设置' })
+      .first();
+    await expect(hit).toBeVisible();
+    await hit.click();
+    await expect(page.getByRole('dialog', { name: '设置' })).toHaveCount(0);
+    await expect(page.getByTestId('plugin-page-knowledge-main')).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-testid="plugin-settings-knowledge"] [data-settings-key="knowledge.directory"]',
+      ),
+    ).toBeVisible();
+  } finally {
+    await electronApp.close();
+  }
+});
