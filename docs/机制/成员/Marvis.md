@@ -178,5 +178,5 @@ stateDiagram-v2
 
 - 上下游机制：派活 —— [派出和领](../派活/派出和领.md)、[交回和验收](../派活/交回和验收.md)、[起会话和判卡住](../派活/起会话和判卡住.md)；任务中心 —— [状态机](../任务中心/状态机.md)。
 - 代码地图：[member-marvis](../../代码结构/插件/member-marvis.md)
-- 插件说明书：[member-marvis](../../../plugins/member-marvis/README.md)
+- 插件功能：[member-marvis](../../代码结构/插件/member-marvis.md)
 - 契约与设置项：`autoConfirm.marvis`（`index.mjs:5`）、`concurrency.marvis`（`index.mjs:92`）；七操作名单 `MARVIS_DRIVER_OPERATIONS`（`index.mjs:17-25`）。

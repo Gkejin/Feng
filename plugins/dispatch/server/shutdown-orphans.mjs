@@ -5,7 +5,7 @@ import { isRecord, str } from './util.mjs';
  * 建关机准备与孤儿任务重排这块：基座关停前广播收手，回在跑会话数给基座；
  * 风重启后第一次拿到任务中心状态，把对不上现有会话的在做任务放回队里重派。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createShutdownOrphans(shared) {
   /** 收到准备关停就一直保持收手：不领新活、不起新会话，手上这轮照跑完。 */

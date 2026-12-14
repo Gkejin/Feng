@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { EXECUTOR_TOOL_NAMES, SCHEDULER_TOOL_NAMES } from '../../plugins/dispatch/mcp/core.mjs';
 
-const README = fileURLToPath(new URL('../../plugins/task-board/README.md', import.meta.url));
+// 工具清单写在任务中心的功能文件里（唯一出处），不看生成出来的页面。
+const README = fileURLToPath(new URL('../../docs/功能/task-board.json', import.meta.url));
 
 /** README「主助手与成员工具」那行用反引号列出的工具名（去重）。 */
 function listedTools(): string[] {

@@ -15,7 +15,7 @@ const SESSION_CWD_LIMIT = 500;
 /**
  * 建工作副本这块：按编号找工作副本路径、发话前钉恢复点、「回到这句之前」退文件都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createWorktrees(shared) {
   /** 用 worktrees 插件现有 store 服务把 worktree 编号/任务号解析成工作副本路径。 */

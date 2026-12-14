@@ -7,7 +7,7 @@ import { isRecord, str } from './util.mjs';
  * 经 dispatch_task 派出的活同时记进任务中心（旧任务队列那件照发）；任务中心只有调度能改任务，
  * 所以这几笔用调度身份记：发布、标成在做、做完验收、失败作废。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createMirror(shared) {
   /** 续租最多一分钟一次：和任务中心派活那边一样，不每拍都写盘。 */

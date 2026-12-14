@@ -1,7 +1,7 @@
 /**
  * Codex 成员适配：headless 启动参数、登录体检、额度识别的解析逻辑。
  *
- * 参数与体检命令按官方文档核对（出处见本插件 README）：
+ * 参数与体检命令按官方文档核对（出处见 docs/功能/member-codex.json）：
  *   - CLI reference: https://developers.openai.com/codex/cli/reference/
  *
  * 本模块不执行任何命令、不读取任何登录文件、不碰配置目录。

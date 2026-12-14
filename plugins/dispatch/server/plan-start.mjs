@@ -50,7 +50,7 @@ const DEEPWIKI_SERVER = Object.freeze({
 /**
  * 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createPlanStart(shared) {
   /** 在不在岗：命令里带了（外壳从界面派活时带上）就照命令，没带就照外壳交来的名额；都没有算在岗。 */

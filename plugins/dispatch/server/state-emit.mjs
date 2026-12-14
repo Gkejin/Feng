@@ -6,7 +6,7 @@ import { quotaView } from './members-health.mjs';
  * 建状态发射与节流这块：emitState 把派活状态发成 dispatch/state，停摆只在进出时补发（没变就不发），
  * tickCenter 跑一轮中心派活、跑完看停摆进没进出没出。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createStateEmit(shared) {
   function emitState(extra = null) {

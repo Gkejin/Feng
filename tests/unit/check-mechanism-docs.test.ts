@@ -46,14 +46,14 @@ describe('机制手册元数据解析', () => {
     expect(entry.commit).toBeNull();
   });
 
-  it('从目录里收条目，跳过模板、总览和 README', () => {
+  it('从目录里收条目，跳过模板和目录索引', () => {
     const root = mkdtempSync(join(tmpdir(), 'feng-mech-parse-'));
     tempDirs.push(root);
     const dir = join(root, 'docs', '机制', '基座');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, '示例.md'), SAMPLE);
     writeFileSync(join(root, 'docs', '机制', '模板.md'), SAMPLE);
-    writeFileSync(join(dir, 'README.md'), SAMPLE);
+    writeFileSync(join(dir, '索引.md'), SAMPLE);
     const entries = collectEntries(root);
     expect(entries).toHaveLength(1);
     expect(entries[0]?.file).toBe('docs/机制/基座/示例.md');

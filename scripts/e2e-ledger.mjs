@@ -48,11 +48,11 @@ import { e2eOutputDir, outputDirFromLog } from '../tests/e2e/helpers/e2eOutputDi
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf } from './affected-checks.mjs';
 import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
+import { readAllFeatures } from './check-feature-docs.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const LEDGER_DIR = 'docs/测试状态';
 const LEDGER_FILE = `${LEDGER_DIR}/账本.json`;
-const FEATURE_FILE = `${LEDGER_DIR}/功能清单.json`;
 const SUMMARY_FILE = `${LEDGER_DIR}/测试状态.md`;
 const LOCK_FILE = '.cache/测过账本.lock';
 // 副本跑独占锁：真正的锁放副本自己的 .cache；副本还没建时用主仓 .cache 里的小锁挡住「两边同时建同一座工作树」。
@@ -404,16 +404,9 @@ export function readLedger(root = ROOT) {
   return { ...parsed, specs, manual };
 }
 
-/** 功能清单：每条 {功能, 入口, 端到端:[spec 文件名], 手测:[编号]}；顶层数组或对象的 .功能 都认。 */
+/** 功能清单：docs/功能/<单元>.json 里的「功能」摊平，每条 {功能, 入口, 端到端:[spec 文件名], 手测:[编号], 单元}。 */
 export function readFeatures(root = ROOT) {
-  try {
-    const parsed = JSON.parse(readFileSync(join(root, FEATURE_FILE), 'utf8'));
-    if (Array.isArray(parsed)) return parsed;
-    const list = parsed && typeof parsed === 'object' ? parsed.功能 : undefined;
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
+  return readAllFeatures(root);
 }
 
 /** 手测的指纹跟端到端同一套算法：把编号当测试名、覆盖的文件或目录当登记范围，拆出不混 core 的 own 和共用 core。 */
@@ -1179,7 +1172,7 @@ export async function runCopy({
           if (!existsSync(dir)) return;
           const backupDir = join(target, '.cache', '副本跑账本备份');
           mkdirSync(backupDir, { recursive: true });
-          for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+          for (const name of ['账本.json', '测试状态.md']) {
             const file = join(dir, name);
             if (existsSync(file)) copyFileSync(file, join(backupDir, name));
             else rmSync(join(backupDir, name), { force: true });
@@ -1191,7 +1184,7 @@ export async function runCopy({
           const dir = join(target, LEDGER_DIR);
           if (!existsSync(backupDir)) return;
           mkdirSync(dir, { recursive: true });
-          for (const name of ['账本.json', '测试状态.md', '功能清单.json']) {
+          for (const name of ['账本.json', '测试状态.md']) {
             const backup = join(backupDir, name);
             if (existsSync(backup)) copyFileSync(backup, join(dir, name));
           }

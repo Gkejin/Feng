@@ -138,7 +138,7 @@ export default async function apply(ctx, resources) {
   /**
    * 各块共用的东西：ctx、resources、state，跟着块走的可变数据，和暂时还没拆成块的公共动作。
    * 块之间互相调用一律在调用时经 shared 取（shared.<块>.<函数>()），不在建工厂时取一份存着；
-   * 拆法见 plugins/dispatch/README.md「服务端怎么拆块」。
+   * 拆法见 docs/模块/dispatch.md「服务端怎么拆块」。
    */
   const shared = {
     ctx,

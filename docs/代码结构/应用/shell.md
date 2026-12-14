@@ -6,6 +6,23 @@
 
 Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命令按白名单转给插件
 
+## 功能
+
+出处：[docs/功能/shell.json](../../功能/shell.json)。
+
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| 随手问全局快捷键：在系统任意处按下快捷键将风唤到前台并直接聚焦对话输入框，被占用时顶部提示 | 全局快捷键（在设置页「通用」配置） | 无 | 无 |
+| 系统通知与免打扰设置：配置提醒时机、提示音、免打扰时段，试发一条提醒与一键补放开始菜单快捷方式 | 设置页「通知」一节 | `notify.spec.ts` | 无 |
+| 防睡眠唤醒锁、关窗托盘常驻与后台异常重启自动重连 | 设置页「通用」一节、系统托盘 | `wake.spec.ts`、`wake-lock.spec.ts`、`smoke.spec.ts` | 无 |
+| 开机自启开关：配置风随 Windows 开机自动启动 | 设置页「关于与更新」一节开机自启行 | 无 | 无 |
+| 窗口安全：app:// 只给首页、静态资源和插件客户端，页面内跳转与新窗口被拦，没有 CSP 违规；基座和插件端口只听本机 | 主窗口（自动生效） | `security-app-protocol.spec.ts`、`security-navigation.spec.ts`、`loopback-listen.spec.ts` | 无 |
+| 窗口打开即最大化，F11 进出全屏 | 启动风、键盘 F11 | 无 | 无 |
+
+## 计划开发
+
+暂无。
+
 ## 文件
 
 ### `main.ts`
@@ -894,3 +911,4 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `placementOnScreen(saved, workAreas)` | 函数 | 55 | 上次的位置还落在哪块屏幕上：露出的部分够大才认，并把大小收进那块屏幕的可用区域；一块都落不上（屏幕拔了、分辨率变了）返回 null，调用方按首启摆。 |
 | `readPlacement(file, workAreas, read)` | 函数 | 78 |  |
 | `writePlacement(file, placement, io)` | 函数 | 95 | 先写同目录临时文件再改名替换：关窗时断电也只会留下上一次完整的那份。 |
+| `isFullScreenToggle(input)` | 函数 | 112 | 键盘事件里认 F11：按下那一下、不带 Ctrl/Alt/Shift/Win，进出全屏。 |

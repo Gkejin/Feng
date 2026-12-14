@@ -20,7 +20,7 @@ async function groups(page: Page, op: string, payload: Record<string, unknown> =
   );
 }
 
-test('左栏批量删除：勾选删除、整批撤销、全部删除、按小组清空最近删除、删整个小组', async () => {
+test('左栏批量删除：勾选删除、整批撤销、全部删除、按小组清空最近删除、单删撤销、小组改名移出与删整个小组', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -28,7 +28,7 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     // 一次删很多时先问一次；清空最近删除也问，这里都点确定。
     page.on('dialog', (dialog) => void dialog.accept());
 
-    await groups(page, 'createGroup', { id: 'g-del', name: '删除测试组' });
+    await groups(page, 'createGroup', { id: 'g-del', name: '删除测试组', members: ['feng'] });
     await groups(page, 'switchGroup', { groupId: 'g-del' });
     for (let index = 1; index <= 8; index += 1) {
       await groups(page, 'createSession', { id: `del-${index}`, appTitle: `待删对话${index}` });
@@ -64,12 +64,39 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await expect(list.getByRole('button', { name: /最近删除/u })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^删除测试组/u })).toBeVisible();
 
-    // 删整个小组：走小组设置里的「删除小组」，命令要过外壳白名单（2026-12-14 真应用里被拦过）。
+    // 删单个对话：行菜单「删除」进最近删除，提示条撤销拿回来。
+    await groups(page, 'createSession', { id: 'del-single', appTitle: '单删对话' });
+    const single = list.locator('li[data-session-id="del-single"]');
+    // 右键行出菜单（「⋯」按钮只在悬停时露出来）。
+    await single.locator('.session-item').click({ button: 'right' });
+    await page
+      .getByRole('list', { name: '「单删对话」的操作' })
+      .getByRole('button', { name: '删除' })
+      .click();
+    await expect(page.getByText('已把「单删对话」移到最近删除，7 天内可以恢复')).toBeVisible();
+    await page.getByRole('button', { name: '撤销' }).click();
+    await expect(
+      list.locator('li[data-session-id="del-single"] .session-item:not(.is-trashed)'),
+    ).toHaveCount(1);
+
+    // 小组设置：改名、移出成员，命令都要过外壳白名单（2026-12-14 真应用里被拦过）。
     await page.getByRole('button', { name: '小组设置' }).first().click();
     const settings = page.getByRole('dialog', { name: /小组设置/u });
+    await settings.locator('#group-settings-name').fill('删除测试组改名');
+    await settings.getByRole('button', { name: '保存名称' }).click();
+    // 对话框开着时背后是读屏隐藏的：看对话框标题跟着改了名。
+    await expect(page.getByRole('dialog', { name: /删除测试组改名/u })).toBeVisible();
+    await settings
+      .getByRole('button', { name: /^把.+移出小组$/u })
+      .first()
+      .click();
+    await expect(settings.getByText('小组里还没有成员')).toBeVisible();
+
+    // 删整个小组：走小组设置里的「删除小组」。
     await settings.getByRole('button', { name: '删除小组' }).click();
     await settings.getByRole('button', { name: '确定删除' }).click();
     await expect(page.getByRole('button', { name: /^删除测试组/u })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^删除测试组改名/u })).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

@@ -23,7 +23,7 @@ import { watchAlertNotice } from './watch-alert-text.mjs';
 /**
  * 建会话登记这块：登记表、进程判活、对账、失联收口都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createSessions(shared) {
   // 会话登记存插件数据目录（和出新版那份状态一样）：风重启后据此认领还活着的成员会话。

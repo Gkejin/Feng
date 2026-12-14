@@ -56,7 +56,7 @@ describe('提交前按暂存的文件跑碰到的单测', () => {
     expect(unitTargetOf('config/vitest.config.ts')).toBe('full');
     expect(unitTargetOf('package.json')).toBe('full');
     expect(unitTargetOf('pnpm-lock.yaml')).toBe('full');
-    expect(unitTargetOf('docs/代码结构/README.md')).toBe('none');
+    expect(unitTargetOf('docs/代码结构/索引.md')).toBe('none');
     expect(unitTargetOf('tests/e2e/layout.spec.ts')).toBe('none');
     expect(unitTargetOf('.githooks/pre-commit')).toBe('none');
   });

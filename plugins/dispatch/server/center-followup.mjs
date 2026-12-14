@@ -7,7 +7,7 @@ import { isRecord, str } from './util.mjs';
  * 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），
  * 会话没起来时当场按失败收口并把中心那件放回队里重派。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createCenterFollowup(shared) {
   /** 交回正文：成员这一轮真正说的话（lastReply）优先，没有才退回固定状态行 body；都没有就明说，不拿空串糊过去。 */

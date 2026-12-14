@@ -5,7 +5,7 @@
  * 同时把「加载失败、页面报错、可见文字太少、整页纯色」这类明显异常打印出来，
  * 有异常就以非零退出码结束，方便人和机器都能判断这份稿子到底渲染出来没有。
  *
- * 用法见同目录 README.md；命令入口是根 package.json 的「设计稿截图」。
+ * 用法见 docs/模块/design-shot.md；命令入口是根 package.json 的「设计稿截图」。
  */
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

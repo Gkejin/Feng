@@ -5,7 +5,7 @@ import { isRecord, str } from './util.mjs';
  * 建通知与推送这块：发 dispatch/notice 事件、任务中心报的失联卡住没进展疑似卡死推给派活方对话、
  * 成员失败每多一条推一条、空位补位补上了活说一句，都在里面。
  * shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），
- * 见 plugins/dispatch/README.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
+ * 见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。
  */
 export function createNotices(shared) {
   function emitNotice(kind, message, details = [], taskId = '') {

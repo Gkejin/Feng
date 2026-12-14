@@ -6,6 +6,31 @@
 
 主窗口界面：React 写的三栏布局，插件的界面在里面占位
 
+## 功能
+
+出处：[docs/功能/ui.json](../../功能/ui.json)。
+
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| 右栏「对话容量」：查看当前对话各成员上下文用量与压缩次数 | 主窗口右栏「对话容量」分组 | `m8-s25.spec.ts` | 无 |
+| 右栏「工作环境」：查看当前对话各成员的工作目录、所用模型与权限档位 | 主窗口右栏「工作环境」分组 | `right-side-panel.spec.ts` | 无 |
+| 右栏「改动文件」：列出当前对话成员在工作副本中可撤回的改动并点击跳转撤回中心 | 主窗口右栏「改动文件」分组 | `right-side-panel.spec.ts` | 无 |
+| 右栏「产出」：查看当前对话关联的任务产出列表 | 主窗口右栏「产出」分组 | `right-side-panel.spec.ts` | 无 |
+| 左栏插件入口排序：通过拖动、右键菜单或 Alt+↑/↓ 调整左栏插件组入口顺序并保存 | 左栏底部插件组入口列表 | `shell-prefs-and-order.spec.ts` | 无 |
+| 命令面板：按 Ctrl+K 打开，关键词实时筛选命令、方向键选择回车执行、支持填值型命令与 Esc 焦点还回 | 全局快捷键 Ctrl+K | `m9-command-palette.spec.ts`、`m9-command-palette-shots.spec.ts` | 无 |
+| 用量与订阅额度查看：按群和时间段汇总各成员用量与花费（标出估算），查看订阅额度 | 底部状态栏「用量」按钮、设置页「订阅额度」入口 | `m9-usage.spec.ts`、`m8-s25.spec.ts`、`u17a-status-bar-shots.spec.ts`、`acp-m5.spec.ts` | 无 |
+| 内置预览窗格：在风窗口内安全预览图片、网页、PDF（翻页缩放）与本机应用地址，支持最近列表、浮层让位与外链交系统浏览器 | 点击对话里的本机链接或可预览文件路径、命令面板「在预览里打开本机地址」 | `m8-s26-preview.spec.ts`、`m8-groups.spec.ts` | 无 |
+| 响应三栏布局与状态栏适配：随窗口宽度和字号切换宽/中/窄档与抽屉，窄屏或放大字号时状态栏次要项自动收进「更多」 | 主窗口三栏框架与底部状态栏「更多」 | `layout.spec.ts`、`u17a-status-layout.spec.ts`、`u47a4-drawer-narrow-shots.spec.ts`、`wake.spec.ts`、`notice-drawer.spec.ts` | 无 |
+| 整页浮层的焦点围栏：Tab 不漏到背后；记忆页、命令面板盖在上面时焦点留在上层 | apps/ui/src/components/preview/overlay.tsx 的 useFocusFence，设置页 SettingsPage.tsx 用它 | `settings-feng-rules.spec.ts`、`settings-skeleton.spec.ts`、`m8-s26-preview.spec.ts` | 无 |
+| 外观主题、边看边改与自定义主题文件：切换内置主题包与浅/深/跟随系统，打开边看边改实时调色并可取消，加载数据文件夹自定义主题 | 设置页「外观」一节、命令面板「边看边改界面设计」 | `theme.spec.ts`、`user-extensions.spec.ts`、`visual.spec.ts`、`dark-palette-shot.spec.ts` | 无 |
+| 阅读排版设置：调整全局字号（至 200% 不横向滚动）、行距与阅读宽度 | 设置页「阅读」一节 | `reading.spec.ts`、`wake.spec.ts` | 无 |
+| 插件命令失败带着错误码和文案显示在界面上，浅深主题的错误态 | 各插件页的出错提示 | `command-failure.spec.ts`、`command-failure-shots.spec.ts` | 无 |
+| 界面走查截图：普通用户一路会看到的页面、浅深两色 | 主窗口各页面 | `product-walkthrough-shots.spec.ts`、`screenshots.spec.ts` | 无 |
+
+## 计划开发
+
+暂无。
+
 ## 文件
 
 ### `src/App.tsx`

@@ -1,3 +1,7 @@
+/** 功能文件所在目录（每个单元功能的唯一出处）。 */
+export const FEATURE_DIR: string;
+/** 目录入口页名。 */
+export const INDEX_PAGE: string;
 /** 生成的文档放在仓库里的哪个目录。 */
 export const OUT_DIR: string;
 /** 去掉注释记号，按空行分段，取第一段并成一行。 */

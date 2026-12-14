@@ -14,12 +14,19 @@ export const OUT_DIR = 'docs/代码结构';
 const GENERATED_NOTE =
   '<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->';
 
-/** 三类单元：每个子目录一个，有 package.json 才算。 */
+/** 四类单元：每个子目录一个，有 package.json 或 docs/功能/ 里有它的功能文件才算。 */
 const GROUPS = [
   { dir: 'apps', title: '应用', folder: '应用' },
   { dir: 'packages', title: '包', folder: '包' },
   { dir: 'plugins', title: '插件', folder: '插件' },
+  { dir: 'tools', title: '工具', folder: '工具' },
 ];
+
+/** 每个单元做了什么、怎么测、打算做什么的唯一出处；本页只照着它渲染，不另写一份。 */
+export const FEATURE_DIR = 'docs/功能';
+
+/** 目录入口页名：项目里只有仓库根叫 README，其余目录入口叫「索引」。 */
+export const INDEX_PAGE = '索引.md';
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.mjs', '.js', '.cjs']);
 /** 这些目录里不是给人读的源码：依赖、产物、测试、运行时数据、风执行器的会话和技能。 */
@@ -379,24 +386,6 @@ function uniqueEvents(refs) {
   });
 }
 
-/** README 里第一段正文（标题和空行之后那段）。 */
-function readmeSummary(path) {
-  if (!existsSync(path)) return '';
-  const paragraph = [];
-  for (const line of readFileSync(path, 'utf8').split(/\r?\n/u)) {
-    if (line.startsWith('#') || line.startsWith('<!--')) {
-      if (paragraph.length > 0) break;
-      continue;
-    }
-    if (line.trim() === '') {
-      if (paragraph.length > 0) break;
-      continue;
-    }
-    paragraph.push(line.trim());
-  }
-  return joinLines(paragraph);
-}
-
 function firstSentence(text) {
   const match = text.match(/^.*?[。！？]/u);
   return (match?.[0] ?? text).trim();
@@ -471,18 +460,12 @@ export function readmeSectionText(text, title) {
     .trim();
 }
 
-function readmeSection(repoRoot, title) {
-  const path = join(repoRoot, 'README.md');
-  if (!existsSync(path)) return '';
-  return readmeSectionText(readFileSync(path, 'utf8'), title);
-}
-
 /** 扫一个单元：清单、说明、每个源码文件的开头说明和导出。 */
 function readUnit(repoRoot, group, name, contractNames) {
   const root = join(repoRoot, group.dir, name);
-  const pkg = readJson(join(root, 'package.json'));
+  const feature = readJson(join(repoRoot, FEATURE_DIR, `${name}.json`));
+  const pkg = readJson(join(root, 'package.json')) ?? (feature === null ? null : {});
   if (pkg === null) return null;
-  const readme = join(root, 'README.md');
   const found = sourceFiles(root)
     .map((file) => ({ file, path: posix(relative(root, file)) }))
     .sort((a, b) => a.path.localeCompare(b.path, 'en'));
@@ -498,7 +481,7 @@ function readUnit(repoRoot, group, name, contractNames) {
   const manifest = pkg.fengApp ?? null;
   const description =
     (typeof pkg.description === 'string' ? pkg.description : '') ||
-    firstSentence(readmeSummary(readme)) ||
+    firstSentence(typeof feature?.是什么 === 'string' ? feature.是什么 : '') ||
     (typeof manifest?.title === 'string' ? manifest.title : '');
   return {
     group,
@@ -506,7 +489,7 @@ function readUnit(repoRoot, group, name, contractNames) {
     title: typeof manifest?.id === 'string' ? manifest.id : name,
     packageName: typeof pkg.name === 'string' ? pkg.name : name,
     location: `${group.dir}/${name}`,
-    hasReadme: existsSync(readme),
+    feature,
     description,
     manifest,
     files,
@@ -561,13 +544,49 @@ function eventItems(unit, kind) {
   return lines;
 }
 
+/** 照 docs/功能/<单元>.json 渲染：是什么、功能（入口、端到端、手测）、要点、计划、详见。 */
+function featureSection(unit) {
+  const feature = unit.feature;
+  const source = `../../功能/${unit.name}.json`;
+  if (feature === null || typeof feature !== 'object') return [];
+  const lines = [];
+  if (typeof feature.是什么 === 'string' && feature.是什么 !== '') lines.push(feature.是什么, '');
+  const items = Array.isArray(feature.功能) ? feature.功能 : [];
+  lines.push('## 功能', '', `出处：[docs/功能/${unit.name}.json](${source})。`, '');
+  if (items.length === 0) lines.push('还没登记功能。', '');
+  else {
+    lines.push('| 功能 | 入口 | 端到端 | 手测 |', '| --- | --- | --- | --- |');
+    for (const item of items) {
+      const specs = Array.isArray(item.端到端) ? item.端到端 : [];
+      const manual = Array.isArray(item.手测) ? item.手测 : [];
+      lines.push(
+        `| ${cell(item.功能 ?? '')} | ${cell(item.入口 ?? '')} | ${specs.length === 0 ? '无' : specs.map((s) => `\`${cell(s)}\``).join('、')} | ${manual.length === 0 ? '无' : manual.map((s) => cell(s)).join('、')} |`,
+      );
+    }
+    lines.push('');
+  }
+  const points = Array.isArray(feature.要点) ? feature.要点 : [];
+  if (points.length > 0) lines.push('## 要点', '', ...points.map((point) => `- ${point}`), '');
+  const plan = Array.isArray(feature.计划) ? feature.计划 : [];
+  lines.push(
+    '## 计划开发',
+    '',
+    ...(plan.length === 0 ? ['暂无。'] : plan.map((item) => `- ${item}`)),
+    '',
+  );
+  if (typeof feature.详见 === 'string') {
+    lines.push(`用法与结构详见 [${feature.详见}](../../../${feature.详见})。`, '');
+  }
+  return lines;
+}
+
 function unitPage(unit) {
   const lines = [`# ${unit.title}`, '', GENERATED_NOTE, ''];
   lines.push(`位置：\`${unit.location}\`（包名 \`${unit.packageName}\`）`, '');
-  if (unit.description !== '') lines.push(unit.description, '');
-  if (unit.hasReadme) {
-    lines.push(`为什么这么做、怎么用：[README](../../../${unit.location}/README.md)`, '');
-  }
+  // 有功能文件的「是什么」就只印它：一句话简介本来就取自它的第一句。
+  const intro = typeof unit.feature?.是什么 === 'string' ? unit.feature.是什么 : '';
+  if (intro === '' && unit.description !== '') lines.push(unit.description, '');
+  lines.push(...featureSection(unit));
   if (unit.manifest !== null) {
     const manifest = unit.manifest;
     lines.push(
@@ -609,7 +628,7 @@ function unitPage(unit) {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
-function overviewPage(units, repoRoot) {
+function overviewPage(units) {
   const lines = [
     '# 代码结构',
     '',
@@ -618,14 +637,10 @@ function overviewPage(units, repoRoot) {
     '风是 Electron 桌面应用：主进程（壳）拉起基座，基座按插件清单装插件，插件之间只经服务和事件往来；界面是 React，插件的界面在里面占位。下面按应用、包、插件列出每一块做什么，点进去看每个文件的说明和导出。',
     '',
   ];
-  for (const title of ['已实现', '计划开发']) {
-    lines.push(
-      `## ${title}`,
-      '',
-      readmeSection(repoRoot, title) || `未提供；请在仓库根 README.md 的「${title}」小节维护。`,
-      '',
-    );
-  }
+  lines.push(
+    '产品总览（已实现、计划开发）在仓库根 [README](../../README.md)；每个单元的功能、要点和计划在 [docs/功能/](../功能/)，下面各单元页照着渲染。',
+    '',
+  );
   for (const group of GROUPS) {
     const members = units.filter((unit) => unit.group === group);
     if (members.length === 0) continue;
@@ -653,7 +668,7 @@ function overviewPage(units, repoRoot) {
 /** 要生成的全部页面：相对 docs/代码结构/ 的路径 → 正文。 */
 export function renderDocs(repoRoot) {
   const units = readUnits(repoRoot);
-  const pages = new Map([['README.md', overviewPage(units, repoRoot)]]);
+  const pages = new Map([[INDEX_PAGE, overviewPage(units)]]);
   for (const unit of units) pages.set(`${unit.group.folder}/${pageName(unit)}`, unitPage(unit));
   return pages;
 }

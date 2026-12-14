@@ -14,7 +14,7 @@ description: 要改风自己时用：加功能、做插件、换颜色。先按�
 
 ## 改源码
 
-1. 只在任务给的工作副本里改，只改写范围里的文件。开工先读源码根的 `AGENTS.md`、`docs/代码结构/README.md`，要改哪块再读那块的 `README.md`。
+1. 只在任务给的工作副本里改，只改写范围里的文件。开工先读源码根的 `AGENTS.md`、`docs/代码结构/索引.md`，要改哪块再读那块的 `README.md`。
 2. 写完照 `AGENTS.md` 的开发规矩验：
    - 类型：`npx pnpm typecheck`
    - 代码和格式：`npx pnpm lint`

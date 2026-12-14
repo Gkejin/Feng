@@ -4,7 +4,7 @@
 关键词: [Antigravity, antigravity-claude, agy, ACP, 额度池, 并发名额, 体检, 派活配置, member-antigravity]
 代码位置:
   - plugins/member-registry/registry.mjs
-  - plugins/member-registry/README.md
+  - docs/代码结构/插件/member-registry.md
   - plugins/acp-driver/driver.mjs
   - plugins/acp-driver/server/index.mjs
   - plugins/member-antigravity/server/index.mjs
@@ -109,11 +109,11 @@ Antigravity 命令行（`agy acp`）同一个可执行文件里跑着两套模�
 - 额度拿不到：Antigravity 没有命令行额度查询办法，体检恒报「查不了」（`plugins/health/check.mjs:49`、`:55`）；`error-guidance.ts` 里有能认 Antigravity「Resets in XhYmZs」的 `parseQuotaReset`（`packages/contracts/src/error-guidance.ts:334`、`:338`、`:388`），但全仓没有任何调用方，两池的 five_hour / weekly 重置时刻只有 claude（`plugins/member-claude/agent/stream-json.mjs:271-277`）和 codex（`plugins/member-codex/launch.mjs:121-130`）会写。改进候选：把 `parseQuotaReset` 接进 antigravity 的报错路径，给两池各自写 windows —— 会动 `plugins/member-antigravity` 和外壳写 `派活配置.json` 的逻辑。
 - `antigravity-claude` 登记了但没有体检行、不在设置成员列表（`plugins/health/check.mjs:47`；`apps/ui/src/components/settings/member-registry.ts:40`），用户只能靠派活点名认识这池。改进候选：体检与设置页补上第二池 —— 会动 `check.mjs` 的 `HEALTH_TARGETS` 和 UI 的 `REGISTRY_MEMBERS`。
 - 账号摘要只认 `antigravity` 一池（`plugins/dispatch/quota-account.mjs:35-39` 没有 `antigravity-claude` 项），第二池换账号后额度重置时刻无法按账号隔离。
-- 会话清理只认 `history.jsonl` 里写了 `conversationId` 的行，没写编号的对话记不到（`plugins/member-antigravity/history.mjs:46-62`；插件 README 的「计划开发」同述，`plugins/member-registry/README.md` 见 `:9` 附近）。
+- 会话清理只认 `history.jsonl` 里写了 `conversationId` 的行，没写编号的对话记不到（`plugins/member-antigravity/history.mjs:46-62`；插件 README 的「计划开发」同述，`docs/代码结构/插件/member-registry.md` 见 `:9` 附近）。
 
 ## 相关
 
 - 上下游机制：派活依赖注册表出的启动参数与单次覆盖（`plugins/member-registry/registry.mjs:76-120`）；体检行的额度状态是派活「额度挡活」的输入（`plugins/dispatch/server/index.mjs:1763-1785`）；群会话删除是 member-antigravity 的触发源（`plugins/groups/server/index.mjs:604`）。
 - 代码地图：[插件 member-antigravity](../../代码结构/插件/member-antigravity.md)、[插件 member-registry](../../代码结构/插件/member-registry.md)
-- 插件说明书：`plugins/member-antigravity/README.md`、`plugins/member-registry/README.md`
+- 插件功能：`docs/代码结构/插件/member-antigravity.md`、`docs/代码结构/插件/member-registry.md`
 - 契约与设置项：`派活配置.json`（说明在 `apps/shell/src/dispatch-config.ts:41`）、`DispatchQuota`（`packages/contracts/src/dispatch-quota.ts:16-43`）、`groups/session-deleted`（`packages/contracts/src/groups.ts:15`）

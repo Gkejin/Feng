@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { missingReadmeSections } from '../../scripts/check-readme-status.mjs';
+import { rootReadmeProblems, strayReadmes } from '../../scripts/check-feature-docs.mjs';
 import {
   commentSummary,
   describeSource,
@@ -97,8 +97,8 @@ describe('代码结构文档：从代码生成', () => {
 
   it('总览列出插件的提供和依赖，单元页列文件和导出；测试文件不进文档', () => {
     const pages = renderDocs(tempRepo());
-    expect([...pages.keys()]).toEqual(['README.md', '插件/demo.md']);
-    expect(pages.get('README.md')).toContain(
+    expect([...pages.keys()]).toEqual(['索引.md', '插件/demo.md']);
+    expect(pages.get('索引.md')).toContain(
       '| [demo](插件/demo.md) | 演示插件 | `svc` | `other:store` |',
     );
     const unit = pages.get('插件/demo.md') ?? '';
@@ -108,17 +108,31 @@ describe('代码结构文档：从代码生成', () => {
     expect(unit).not.toContain('state.test.mjs');
   });
 
-  it('总览从根 README 同步已实现和计划开发，不另维护一份功能进度', () => {
+  it('单元页照 docs/功能 渲染功能、要点和计划，总览只链到根 README，不另抄一份', () => {
     const root = tempRepo();
     write(
       root,
       'README.md',
-      '# 风\n\n## 已实现\n\n- 群聊和插件热加载。\n\n## 计划开发\n\n- 远程同步。\n\n## 安装\n\n略。\n',
+      '# 风\n\n## 已实现\n\n- 群聊和插件热加载。\n\n## 计划开发\n\n- 远程同步。\n',
     );
-    const overview = renderDocs(root).get('README.md') ?? '';
-    expect(overview).toContain('## 已实现\n\n- 群聊和插件热加载。');
-    expect(overview).toContain('## 计划开发\n\n- 远程同步。');
-    expect(overview).not.toContain('## 安装');
+    write(
+      root,
+      'docs/功能/demo.json',
+      JSON.stringify({
+        单元: 'plugins/demo',
+        功能: [{ 功能: '做加法', 入口: '演示页', 端到端: ['demo.spec.ts'], 手测: [] }],
+        要点: ['只做加法。'],
+        计划: [],
+      }),
+    );
+    const pages = renderDocs(root);
+    const overview = pages.get('索引.md') ?? '';
+    expect(overview).not.toContain('群聊和插件热加载');
+    expect(overview).toContain('](../../README.md)');
+    const unit = pages.get('插件/demo.md') ?? '';
+    expect(unit).toContain('| 做加法 | 演示页 | `demo.spec.ts` | 无 |');
+    expect(unit).toContain('## 要点\n\n- 只做加法。');
+    expect(unit).toContain('## 计划开发\n\n暂无。');
   });
 
   it('小节解析忽略代码围栏里的伪标题，围栏正文仍归原小节', () => {
@@ -185,31 +199,25 @@ describe('代码结构文档：从代码生成', () => {
         '<!-- 还没想好 -->',
       ].join('\n'),
     );
-    expect(missingReadmeSections(root)).toEqual(['README.md：缺「计划开发」小节或内容为空']);
+    expect(rootReadmeProblems(root)).toEqual(['README.md：缺「计划开发」小节或内容为空']);
     write(
       root,
       'README.md',
       ['## 已实现', '', '- 真做了。', '', '## 计划开发', '', '- 真计划。'].join('\n'),
     );
-    expect(missingReadmeSections(root)).toEqual([]);
+    expect(rootReadmeProblems(root)).toEqual([]);
   });
 
-  it('README 检查要求两节都有内容，第三方 vendor 文档不掺进来', () => {
+  it('根以外的 README 一律报出来，第三方 vendor 文档不掺进来', () => {
     const root = tempRepo();
     write(root, 'README.md', '# 风\n\n## 已实现\n\n- 群聊。\n\n## 计划开发\n\n- 远程同步。\n');
-    write(root, 'plugins/demo/README.md', '# demo\n\n## 已实现\n\n- 演示。\n');
+    write(root, 'plugins/demo/README.md', '# demo\n');
     write(root, 'vendor/upstream/README.md', '# Upstream\n');
     // 开发态跑过应用，「运行数据\我的」会带一份给用户看的 README，也不归这条规矩。
     write(root, '运行数据/我的/README.md', '# 我的\n');
-    expect(missingReadmeSections(root)).toEqual([
-      'plugins/demo/README.md：缺「计划开发」小节或内容为空',
-    ]);
-    write(
-      root,
+    expect(strayReadmes(root).map((line) => line.split('：')[0])).toEqual([
       'plugins/demo/README.md',
-      '# demo\n\n## 已实现\n\n- 演示。\n\n## 计划开发\n\n- 暂无。\n',
-    );
-    expect(missingReadmeSections(root)).toEqual([]);
+    ]);
   });
 
   it('插件页列出 emit 和 on 的事件名、位置与紧挨着的注释第一句，常量换成字面值', () => {
@@ -245,7 +253,7 @@ describe('代码结构文档：从代码生成', () => {
 
   it('改了代码没重新生成、删了单元留着旧页、少了页，检查都报出来', () => {
     const root = tempRepo();
-    expect(staleDocs(root)).toEqual(['缺 README.md', '缺 插件/demo.md']);
+    expect(staleDocs(root)).toEqual(['缺 索引.md', '缺 插件/demo.md']);
     writeDocs(root);
     expect(staleDocs(root)).toEqual([]);
     write(root, 'plugins/demo/state.mjs', '/** 换了说明。 */\nexport const one = 1;\n');

@@ -31,7 +31,7 @@ const declarations = new Map<string, readonly string[] | '全部'>([
 
 describe('出发布只跑受影响的测试', () => {
   it('改动按块归类：文档和单测不碰端到端，人人都用的全跑，插件和界面分块按登记', () => {
-    expect(e2eUnitOf('docs/代码结构/README.md')).toBe('none');
+    expect(e2eUnitOf('docs/代码结构/索引.md')).toBe('none');
     expect(e2eUnitOf('plugins/task-board/client/ui/TaskBoard.test.ts')).toBe('none');
     expect(e2eUnitOf('plugins/task-board/state.mjs')).toBe('plugins/task-board');
     expect(e2eUnitOf('plugins/chat/server/index.mjs')).toBe('all');

@@ -14,8 +14,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = process.env['FENG_MECHANISM_ROOT'] ?? fileURLToPath(new URL('..', import.meta.url));
 const DOCS_DIR = 'docs/机制';
-/** 不是机制条目：模板、总览、数值总表、各目录 README。 */
-const SKIP_FILES = new Set(['模板.md', 'README.md', '数值总表.md']);
+/** 不是机制条目：模板、目录索引、数值总表。 */
+const SKIP_FILES = new Set(['模板.md', '索引.md', '数值总表.md']);
 
 /**
  * 解析一份条目开头的 frontmatter。

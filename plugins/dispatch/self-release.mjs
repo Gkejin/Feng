@@ -59,7 +59,7 @@ const CHECKS = [
   [/vitest/u, '单元测试'],
   [/lint-tokens|check-tokens/u, '设计变量检查'],
   [
-    /eslint|prettier|check-private-paths|check-copy|check-readme-status|gen-code-docs/u,
+    /eslint|prettier|check-private-paths|check-copy|check-feature-docs|gen-code-docs/u,
     '代码规范检查',
   ],
   [/tsc .*--noEmit/u, '类型检查'],
