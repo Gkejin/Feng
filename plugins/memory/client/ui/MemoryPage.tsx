@@ -1450,8 +1450,9 @@ export function MemoryPage({
   return (
     <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
       <header className="memory-page-head">
+        {/* 和别的整页页头同一个叫法（PluginPage 的「← 回到对话」）。 */}
         <button className="btn" type="button" onClick={onBack} data-testid="memory-back">
-          <span aria-hidden="true">←</span> 返回
+          ← 回到对话
         </button>
         <strong>记忆管理</strong>
         <div className="memory-page-actions">

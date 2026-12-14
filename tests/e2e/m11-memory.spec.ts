@@ -446,6 +446,8 @@ test('M11 记忆管理独立页：左栏进入、深链规则、改一行保存�
     await expect(editor).toBeFocused();
     await expect(fullSearch).toBeHidden();
 
+    // 页头返回和别的整页一个叫法。
+    await expect(page.getByTestId('memory-back')).toHaveText('← 回到对话');
     await page.getByTestId('memory-back').click();
     await expect(memoryPage).toHaveCount(0);
     await expect(page.getByTestId('open-memory-page')).toBeFocused();
