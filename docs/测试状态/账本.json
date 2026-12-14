@@ -443,10 +443,10 @@
     },
     "tests/e2e/o3-main-chain.spec.ts": {
       "result": "过",
-      "ownFingerprint": "bd2912a7821b18af",
-      "coreFingerprint": "1eb032c209c4a174",
-      "at": "2026-12-11T02:52:05.627Z",
-      "commit": "cc62f8bc92ac"
+      "ownFingerprint": "eb6ad67939ceef83",
+      "coreFingerprint": "945b627926145074",
+      "at": "2026-12-14T09:29:16.534Z",
+      "commit": "f65e5eef297a"
     },
     "tests/e2e/o6-portable.spec.ts": {
       "result": "过",
@@ -807,10 +807,10 @@
     },
     "tests/e2e/groups-bulk-delete.spec.ts": {
       "result": "过",
-      "ownFingerprint": "ac6af1c21e564253",
-      "coreFingerprint": "38bfa524d82e3f0e",
-      "at": "2026-12-14T08:30:10.856Z",
-      "commit": "18269beb6f85"
+      "ownFingerprint": "33d8264bff9075f2",
+      "coreFingerprint": "945b627926145074",
+      "at": "2026-12-14T09:29:16.534Z",
+      "commit": "f65e5eef297a"
     }
   },
   "manual": {
