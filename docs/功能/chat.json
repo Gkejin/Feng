@@ -16,7 +16,7 @@
         "m8-timeline-long-name-shots.spec.ts",
         "u47d-timeline-shots.spec.ts"
       ],
-      "手测": []
+      "手测": ["M-管家收发"]
     },
     {
       "功能": "对话分支与导出：从一句话分出旁支对话或顺便问一句，将对话导出为 Markdown",

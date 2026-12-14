@@ -1139,6 +1139,60 @@
       "证据": "IsZoomed=True；全屏时任务栏和标题按钮消失，退出后恢复",
       "at": "2026-12-14T10:36:26.246Z",
       "commit": "d161e66b72cc"
+    },
+    "M-管家收发": {
+      "说明": "真应用管家小组发一句话，风成员回复",
+      "覆盖": [
+        "plugins/chat",
+        "plugins/groups",
+        "plugins/member-feng"
+      ],
+      "fingerprint": "4a56449037ae9db8",
+      "ownFingerprint": "f74518d00732e8f0",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "约 20 秒内回「好」，左栏新建了这条对话",
+      "at": "2026-12-14T11:37:03.404Z",
+      "commit": "a0536034d3fb"
+    },
+    "M-单删撤销": {
+      "说明": "真应用右键对话删除，提示条点撤销",
+      "覆盖": [
+        "plugins/groups"
+      ],
+      "fingerprint": "c26ebb17fdf578da",
+      "ownFingerprint": "c4237e7b2d221874",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "提示条出现，撤销后 deleted_at 为空；撤销后中栏停在新对话没跳回原对话",
+      "at": "2026-12-14T11:37:03.969Z",
+      "commit": "a0536034d3fb"
+    },
+    "M-任务中心总览": {
+      "说明": "真应用打开任务中心，看分组、排队和新任务表单",
+      "覆盖": [
+        "plugins/task-board"
+      ],
+      "fingerprint": "f35c2e4b336979f1",
+      "ownFingerprint": "edda545a43694e20",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "六组和排队 2 件显示正常，新任务表单能展开收起",
+      "at": "2026-12-14T11:41:15.065Z",
+      "commit": "a0536034d3fb"
+    },
+    "M-资料库打开即有资料": {
+      "说明": "真应用打开资料库，看全部资料",
+      "覆盖": [
+        "plugins/knowledge"
+      ],
+      "fingerprint": "721c41ec094853bf",
+      "ownFingerprint": "f4054191feaf203a",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "没过",
+      "证据": "打开显示已读进 0 份，要手动点刷新资料才出卡片",
+      "at": "2026-12-14T11:41:15.600Z",
+      "commit": "a0536034d3fb"
     }
   }
 }

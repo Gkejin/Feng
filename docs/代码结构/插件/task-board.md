@@ -12,7 +12,7 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 任务中心整页：跨群按六组查看任务进度、就地展开「新任务」一句话发活、开关自动派与并排对比方案并行初稿 | 左栏必备组「任务中心」、命令面板「打开任务中心」 | `task-center.spec.ts`、`m9-task-board.spec.ts`、`u13b-rail-badge.spec.ts`、`u47a4-drawer-narrow-shots.spec.ts` | 无 |
+| 任务中心整页：跨群按六组查看任务进度、就地展开「新任务」一句话发活、开关自动派与并排对比方案并行初稿 | 左栏必备组「任务中心」、命令面板「打开任务中心」 | `task-center.spec.ts`、`m9-task-board.spec.ts`、`u13b-rail-badge.spec.ts`、`u47a4-drawer-narrow-shots.spec.ts` | M-任务中心总览 |
 | 任务决策卡：成员阻塞待拍板时在时间线和任务中心出不预选决策卡，点选确认后继续推进 | 中栏时间线决策卡、任务中心「等你处理」 | `m9-decision.spec.ts`、`m9-decision-timeline.spec.ts`、`m9-dispatch.spec.ts` | 无 |
 | 任务详情看门狗预警条：任务或命令疑似卡死时弹出预警，可直接停掉当前命令或继续等待 | 任务中心任务详情预警条 | `watch-alert.spec.ts` | 无 |
 | 任务报告、任务日记与单件任务资料包导出：在任务中心查看导出汇总报告、配置任务日记并导出单件任务资料包 | 任务中心「报告」分区与任务详情「导出资料包」、设置页「任务日记」一节 | `task-report-export.spec.ts` | 无 |
