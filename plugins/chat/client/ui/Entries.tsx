@@ -370,7 +370,14 @@ export function TurnRow({
   return (
     <article className="entry" data-entry="turn" aria-label={`${look.label}的回复`}>
       <div className="entry-side">
-        {look.icon !== '' && <img className="entry-avatar" src={look.icon} alt="" />}
+        {look.icon !== '' ? (
+          <img className="entry-avatar" src={look.icon} alt="" />
+        ) : (
+          // 没有官方图标的成员也带头像：名字头一个字放进小方块，颜色跟名字一样（规范：成员回复靠左带头像和名字）。
+          <span className="entry-avatar is-letter" style={{ color: look.color }} aria-hidden="true">
+            {Array.from(shortName(look.label))[0] ?? '?'}
+          </span>
+        )}
         <b style={{ color: look.color }} title={look.label}>
           <SenderName name={shortName(look.label)} />
         </b>

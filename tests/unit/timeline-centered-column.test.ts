@@ -19,9 +19,9 @@ function block(selector: string): string {
 }
 
 describe('对话流居中限宽', () => {
-  it('整行宽 = 正文宽 + 两边各 80：名字栏挂在正文左边，正文中线就是中栏中线', () => {
+  it('整行宽 = 名字槽 80 + 正文宽 + 四分之一正文宽：成员贴左，你的话靠右', () => {
     expect(block('.col-center .flow > *')).toContain(
-      'max-width: calc(var(--reading-measure) + 160px)',
+      'max-width: calc(var(--reading-measure) * 1.25 + 80px)',
     );
   });
 
@@ -30,17 +30,17 @@ describe('对话流居中限宽', () => {
     expect(rule).toContain('margin-inline: auto');
   });
 
-  it('输入框和正文共用左右边：和整行同宽同中线的轨道，框子让出名字槽落在正文那一栏', () => {
+  it('输入框和整行共用左右边：和整行同宽的轨道，框子让出名字槽、伸到整行右边', () => {
     const rule = block('.col-center .composer');
     expect(rule).toContain(
-      'grid-template-columns: minmax(0, calc(var(--reading-measure) + 160px))',
+      'grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.25 + 80px))',
     );
     expect(rule).toContain('justify-content: center');
     // 两边和消息流一样留出滚动条位，出不出滚动条都对得上
     expect(rule).toContain('scrollbar-gutter: stable both-edges');
     expect(block('.col-center .flow')).toContain('scrollbar-gutter: stable both-edges');
     const inner = block('.col-center .composer > *');
-    expect(inner).toContain('max-width: var(--reading-measure)');
+    expect(inner).not.toContain('max-width');
     expect(inner).toContain('margin-left: var(--entry-fold-indent)');
   });
 
@@ -55,22 +55,27 @@ describe('对话流居中限宽', () => {
     const rule = block('.col-center .flow .entry-text:not(.is-folded) .md :is(table, pre)');
     expect(rule).toContain('left: 50%');
     expect(rule).toContain('translate: -50% 0');
-    expect(rule).toContain('max-width: min(1100px, 100cqw - 80px)');
+    expect(rule).toContain(
+      'max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 4 - 80px))',
+    );
     expect(block('.col-center .flow')).toContain('container-type: inline-size');
   });
 
-  // 放宽的上限为什么是 100cqw - 80：正文中心到消息流两边的距离取近的一边的两倍，和正文多宽无关。
+  // 放宽的上限：正文中心到消息流两边的距离取近的一边的两倍，不小于 CSS 里给的上限，就不会伸出主区。
   it.each([
     [600, 480],
     [600, 720],
+    [1100, 816],
     [1300, 480],
     [1300, 720],
-  ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 消息流宽 - 80', (flow, measure) => {
-    const row = Math.min(flow, measure + 160);
+    [1600, 816],
+  ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
+    const row = Math.min(flow, measure * 1.25 + 80);
     const body = Math.min(measure, row - 80);
     const start = (flow - row) / 2;
     const center = start + 80 + body / 2;
-    expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(flow - 80);
+    const cap = flow - 80 - Math.max(0, measure / 4 - 80);
+    expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(cap - 0.001);
   });
 });
 

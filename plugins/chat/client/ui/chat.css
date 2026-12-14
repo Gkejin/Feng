@@ -330,6 +330,15 @@
   border-radius: var(--radius-xs);
 }
 
+.entry-avatar.is-letter {
+  display: grid;
+  place-items: center;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-semibold);
+  background: var(--c-surface-selected);
+}
+
 .entry-ask > .entry > .entry-side > .entry-avatar {
   width: 20px;
   height: 20px;
@@ -363,6 +372,46 @@
 
 .entry-text.is-plain {
   white-space: pre-wrap;
+}
+
+/*
+ * 你说的话靠右（界面设计规范「对话左右」）：「你 · 时刻」一行在上，正文成一块浅底气泡贴右边，
+ * 最宽是阅读宽度的八成；改这句、附件、重发这些也都靠右。成员的回复照旧靠左、带头像和名字。
+ */
+.entry.is-user {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--space-1);
+  justify-items: end;
+}
+
+.entry.is-user > .entry-side {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  text-align: right;
+}
+
+.entry.is-user > .entry-side b {
+  display: inline;
+  margin-bottom: 0;
+}
+
+.entry.is-user > .entry-body {
+  align-items: flex-end;
+  width: 100%;
+}
+
+.entry.is-user .entry-text,
+.entry.is-user .entry-text.is-plain.is-plain {
+  box-sizing: border-box;
+  max-width: min(calc(var(--reading-measure) * 0.8), 100%);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-selected);
+}
+
+.entry.is-user .user-edit {
+  align-self: stretch;
 }
 
 .entry-meta,

@@ -408,8 +408,8 @@
  * 对话流在主区里居中限宽（t1990，design-manual 场景/10「对话流在主区里居中限宽，表格和代码可以放宽」）：
  * 正文栏宽度跟阅读设置里的「行宽」走（和 reading.css 里 .entry-text 同一个算法，只认设置里的值，不另设上限），
  * 正文那一栏的中线就是中栏中线：左边「你/风和时间」那一栏（64 + 间距 16）挂在正文左边、不算进居中，
- * 所以整行两边各留 80，宽 = 阅读宽度 + 160，右边那 80 空着。输入框去掉左边那一格、和正文同宽同中线；
- * 提示条按中栏居中，也是这条线。窗口变宽时两侧留白一起变；中栏比整行窄时正文跟着收窄，排法和原来一样。
+ * 整行宽 = 80 + 阅读宽度 + 四分之一阅读宽度：成员的话贴左、正文最宽一个阅读宽度，你的话是靠右的气泡。
+ * 输入框去掉左边那一格、伸到整行右边；提示条按输入框框子对齐。中栏比整行窄时整行撑满、正文跟着收窄。
  * 令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
  */
 .col-center .flow {
@@ -436,8 +436,10 @@
   }
 }
 
+/* 整行（2026-12-14 起）：左边名字槽 80 + 成员正文最宽一个阅读宽度，再往右留四分之一阅读宽度给靠右的「你说的话」，
+   你的气泡贴整行右边、成员的话贴左边，宽屏时对话铺开、不在两边留大片空框；正文行长照旧是阅读宽度（35–45 字）。 */
 .col-center .flow > * {
-  max-width: calc(var(--reading-measure) + 160px);
+  max-width: calc(var(--reading-measure) * 1.25 + 80px);
   margin-inline: auto;
   font-size: var(--text-flow);
 }
@@ -454,7 +456,7 @@
   box-sizing: border-box;
   width: 100%;
   font-size: var(--text-flow);
-  grid-template-columns: minmax(0, calc(var(--reading-measure) + 160px));
+  grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.25 + 80px));
   justify-content: center;
   /* 输入框里的弹出层都走门户，不会被裁。 */
   overflow: hidden;
@@ -464,7 +466,6 @@
 
 .col-center .composer > * {
   grid-column: 1;
-  max-width: var(--reading-measure);
   margin-left: var(--entry-fold-indent);
 }
 
@@ -481,7 +482,9 @@
 
 /*
  * 表格、代码块可以比正文宽，最多 1100，以正文为中心对称放宽，横向放不下就滚。
- * 100cqw 是消息流内容宽：正文中心离两边各至少 50cqw - 40，所以对称最宽 100cqw - 80，不会伸出主区。
+ * 100cqw 是消息流内容宽。窗口窄、整行撑满时正文中心偏右 40，离近的一边 50cqw - 40；
+ * 宽屏整行（80 + 阅读宽度 + 四分之一阅读宽度）居中时正文中心偏左 阅读宽度/8 - 40。
+ * 所以对称最宽 100cqw - 80 再减掉 max(0, 阅读宽度/4 - 80)，两种情况都不伸出主区。
  * 收起成 8 行的长消息会裁掉伸出去的部分，一问多答的卡片本身就窄，这两处不放宽。
  */
 .col-center .flow .entry-text:not(.is-folded) .md :is(table, pre) {
@@ -490,7 +493,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  max-width: min(1100px, 100cqw - 80px);
+  max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 4 - 80px));
   translate: -50% 0;
 }
 
