@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { factsAt, chapterOrderOf } from '../src/core/facts.ts';
-import { MemoryFiles, NovelStore } from '../src/store/store.ts';
+import { MemoryFiles, NOVEL_TRASH_MS, NovelStore } from '../src/store/store.ts';
 import { memStore, seedNovel } from './helpers.ts';
 
 describe('NovelStore', () => {
+  it('删作品先进「最近删除」：列表不出、撤销原样拿回，放满 7 天才彻底删', () => {
+    let t = Date.parse('2026-12-12T00:00:00Z');
+    let n = 0;
+    const st = NovelStore.memory({
+      now: () => new Date(t).toISOString(),
+      newId: () => `id${++n}`,
+    });
+    const a = st.createNovel({ title: '要删的' });
+    const b = st.createNovel({ title: '留着的' });
+    st.trashNovel(a.id);
+    expect(st.listNovels().map((x) => x.title)).toEqual(['留着的']);
+    expect(st.restoreNovel(a.id).trashedAt).toBeNull();
+    expect(st.listNovels()).toHaveLength(2);
+    st.trashNovel(a.id);
+    t += NOVEL_TRASH_MS - 1000;
+    expect(st.purgeTrashedNovels()).toBe(0);
+    expect(st.getNovel(a.id).title).toBe('要删的');
+    t += 1000;
+    expect(st.purgeTrashedNovels()).toBe(1);
+    expect(() => st.getNovel(a.id)).toThrow();
+    expect(st.getNovel(b.id).title).toBe('留着的');
+  });
+
   it('作品与 JSON 字段读写', () => {
     const st = memStore();
     const n = st.createNovel({ title: 'A', comps: ['活着'], settings: { contextBudget: 8000 } });

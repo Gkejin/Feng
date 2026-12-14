@@ -24,11 +24,18 @@ const num = (p: P, k: string): number | undefined => (typeof p[k] === 'number' ?
 
 export const METHODS: Record<string, Handler> = {
   // 作品
-  listNovels: (_s, st) => st.listNovels(),
+  /** 列作品前把「最近删除」里放满 7 天的彻底删掉。 */
+  listNovels: (_s, st) => {
+    st.purgeTrashedNovels();
+    return st.listNovels();
+  },
   getNovel: (_s, st, p) => st.getNovel(id(p)),
   createNovel: (_s, st, p) => st.createNovel(obj(p, 'data')),
   updateNovel: (_s, st, p) => st.updateNovel(id(p), obj(p, 'patch')),
   deleteNovel: (_s, st, p) => st.deleteNovel(id(p)),
+  /** 界面上的「删除作品」：进「最近删除」，能撤销。 */
+  trashNovel: (_s, st, p) => st.trashNovel(id(p)),
+  restoreNovel: (_s, st, p) => st.restoreNovel(id(p)),
   /** 打开一部作品时一次拿全：设定、大纲、伏笔。正文按场景另取。 */
   loadNovel: (_s, st, p) => {
     const nid = id(p);

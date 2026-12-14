@@ -45,6 +45,8 @@ export interface Novel {
   settings: NovelSettings;
   createdAt: string;
   updatedAt: string;
+  /** 删到「最近删除」的时刻；没删是 null 或没有这一项（老存档）。 */
+  trashedAt?: string | null;
 }
 
 // ───────────────────────── 设定集 ─────────────────────────

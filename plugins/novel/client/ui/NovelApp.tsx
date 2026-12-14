@@ -1,5 +1,6 @@
 /** 插件根组件：作品选择 + 三栏（大纲/设定 · 正文 · 场景卡与检查）。 */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { NoticeFrame } from '@host';
 import type { ContextOverrides, Id, Issue, Novel } from '../../src/core/types';
 import { createNovelClient, type NovelClient, type NovelTransport } from './client';
 import {
@@ -88,7 +89,12 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
           }}
         />
       ) : (
-        <NovelList novels={novels ?? []} onOpen={setNovelId} onCreated={(id) => setNovelId(id)} />
+        <NovelList
+          novels={novels ?? []}
+          onOpen={setNovelId}
+          onCreated={(id) => setNovelId(id)}
+          onChanged={() => void loadList()}
+        />
       )}
       {settings ? <SettingsDialog onClose={() => setSettings(false)} /> : null}
     </div>
@@ -99,14 +105,36 @@ function NovelList({
   novels,
   onOpen,
   onCreated,
+  onChanged,
 }: {
   novels: Novel[];
   onOpen: (id: Id) => void;
   onCreated: (id: Id) => void;
+  /** 删了、撤销了：重读作品列表。 */
+  onChanged: () => void;
 }) {
   const client = useClient();
   const { run, error, busy } = useAction();
   const [creating, setCreating] = useState(false);
+  /** 哪部作品的「⋯」菜单开着；confirm 是已点「删除作品」、在等确认。 */
+  const [menu, setMenu] = useState<{ id: Id; confirm: boolean } | null>(null);
+  /** 刚删掉的那部：底部提示条带「撤销」。 */
+  const [trashed, setTrashed] = useState<Novel | null>(null);
+  const trash = (n: Novel): void => {
+    void run(async () => {
+      await client.call('trashNovel', { id: n.id });
+      setMenu(null);
+      setTrashed(n);
+      onChanged();
+    });
+  };
+  const restore = (n: Novel): void => {
+    void run(async () => {
+      await client.call('restoreNovel', { id: n.id });
+      setTrashed(null);
+      onChanged();
+    });
+  };
   const [title, setTitle] = useState('');
   const [logline, setLogline] = useState('');
   return (
@@ -124,19 +152,87 @@ function NovelList({
         </p>
       ) : (
         novels.map((n) => (
-          <button
+          <div
             key={n.id}
-            type="button"
-            onClick={() => onOpen(n.id)}
-            className="mb-2 block w-full rounded border border-border p-3 text-left hover:bg-muted"
+            className="novel-card mb-2 rounded border border-border"
+            data-novel-id={n.id}
+            onContextMenu={(event) => {
+              // 右键也能出菜单，和左栏对话行一样。
+              event.preventDefault();
+              setMenu({ id: n.id, confirm: false });
+            }}
           >
-            <div className="font-medium">{n.title}</div>
-            <div className="text-[length:var(--text-label)] text-muted-foreground">
-              {n.logline || '（还没写一句话故事）'}
+            <div className="flex items-start">
+              <button
+                type="button"
+                onClick={() => onOpen(n.id)}
+                className="block min-w-0 flex-1 p-3 text-left hover:bg-muted"
+              >
+                <div className="font-medium">{n.title}</div>
+                <div className="text-[length:var(--text-label)] text-muted-foreground">
+                  {n.logline || '（还没写一句话故事）'}
+                </div>
+              </button>
+              <button
+                type="button"
+                className="m-2 rounded px-2 py-1 text-muted-foreground hover:bg-muted"
+                aria-label={`「${n.title}」的操作`}
+                aria-expanded={menu?.id === n.id}
+                onClick={() => setMenu(menu?.id === n.id ? null : { id: n.id, confirm: false })}
+              >
+                ⋯
+              </button>
             </div>
-          </button>
+            {menu?.id === n.id ? (
+              menu.confirm ? (
+                <div
+                  className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2"
+                  role="group"
+                  aria-label={`确认删除「${n.title}」`}
+                >
+                  <span className="flex-1 text-[length:var(--text-label)]">
+                    删除「{n.title}」？设定、大纲和正文一起移到最近删除，7 天内能撤销
+                  </span>
+                  <Button kind="danger" disabled={busy} onClick={() => trash(n)}>
+                    删除
+                  </Button>
+                  <Button onClick={() => setMenu(null)}>不删</Button>
+                </div>
+              ) : (
+                <div
+                  className="flex gap-2 border-t border-border px-3 py-2"
+                  role="group"
+                  aria-label={`「${n.title}」的操作`}
+                >
+                  <Button kind="danger" onClick={() => setMenu({ id: n.id, confirm: true })}>
+                    删除作品
+                  </Button>
+                </div>
+              )
+            ) : null}
+          </div>
         ))
       )}
+      {trashed !== null ? (
+        <NoticeFrame className="app-notice" role="status">
+          <span className="app-notice-text">已删除「{trashed.title}」，7 天内可以撤销</span>
+          <button
+            type="button"
+            className="link-btn"
+            disabled={busy}
+            onClick={() => restore(trashed)}
+          >
+            撤销
+          </button>
+          <button
+            type="button"
+            className="link-btn app-notice-close"
+            onClick={() => setTrashed(null)}
+          >
+            关上
+          </button>
+        </NoticeFrame>
+      ) : null}
       {creating ? (
         <Modal title="新建作品" onClose={() => setCreating(false)}>
           <ErrorLine error={error} />

@@ -294,6 +294,9 @@ interface PartFile {
   tables: Record<string, unknown>;
 }
 
+/** 删到「最近删除」的作品放多久后彻底删：7 天。 */
+export const NOVEL_TRASH_MS = 7 * 24 * 60 * 60 * 1000;
+
 export class NovelStore {
   private readonly now: () => string;
   private readonly newId: () => string;
@@ -608,9 +611,10 @@ export class NovelStore {
     return n;
   }
 
+  /** 作品列表：删到「最近删除」的不列。 */
   listNovels(): Novel[] {
     return stableSort(
-      this.novels.filter(() => true),
+      this.novels.filter((n) => !n.trashedAt),
       (a, b) => byStr(b.updatedAt, a.updatedAt),
     );
   }
@@ -626,7 +630,34 @@ export class NovelStore {
     return this.getNovel(id);
   }
 
-  /** 删作品：它的设定、章节、场景、版本、提案一并删掉。 */
+  /**
+   * 界面上删作品：先进「最近删除」，作品列表里不再出，什么都不丢，撤销（restoreNovel）原样拿回来；
+   * 放满 NOVEL_TRASH_MS 后由 purgeTrashedNovels 彻底删。顺手把已经放满的清掉。
+   */
+  trashNovel(id: Id): void {
+    this.getNovel(id);
+    this.novels.update(id, { trashedAt: this.now() });
+    this.purgeTrashedNovels();
+  }
+
+  /** 从「最近删除」拿回来。 */
+  restoreNovel(id: Id): Novel {
+    this.getNovel(id);
+    this.novels.update(id, { trashedAt: null });
+    return this.getNovel(id);
+  }
+
+  /** 在「最近删除」里放满 NOVEL_TRASH_MS 的作品彻底删掉，回删了几部。 */
+  purgeTrashedNovels(): number {
+    const cutoff = Date.parse(this.now()) - NOVEL_TRASH_MS;
+    const expired = this.novels.filter(
+      (n) => typeof n.trashedAt === 'string' && Date.parse(n.trashedAt) <= cutoff,
+    );
+    for (const n of expired) this.deleteNovel(n.id);
+    return expired.length;
+  }
+
+  /** 彻底删作品：它的设定、章节、场景、版本、提案一并删掉。 */
   deleteNovel(id: Id): void {
     if (!this.novels.has(id)) return;
     this.transaction(() => {
