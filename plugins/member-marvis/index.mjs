@@ -286,8 +286,9 @@ export function registerMarvisMember(registry) {
   if (registry === undefined || registry === null || typeof registry.register !== 'function') {
     throw new Error('没有可用的成员注册表，Marvis 不能登记');
   }
-  registry.register(MARVIS_MEMBER_ID, marvisMemberDefinition());
-  return registry;
+  const unregister = registry.register(MARVIS_MEMBER_ID, marvisMemberDefinition());
+  // 交回撤销函数：插件关掉时撤下这次登记；老注册表的 register 不交回函数时给个空操作。
+  return typeof unregister === 'function' ? unregister : () => false;
 }
 
 function defaultMarvisDataDir() {

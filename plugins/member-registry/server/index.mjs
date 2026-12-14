@@ -1,28 +1,17 @@
 /** 成员注册表插件：把共享注册表登记为服务，供驱动从注册表取启动参数。 */
-import { configureClaudeFromWhere, sharedRegistry } from '../registry.mjs';
+// 内置成员名单在 registry.mjs 一处定义：外部消息不许借 register 盖掉、也不许借 unregister 撤掉它们。
+import { configureClaudeFromWhere, isBuiltinMemberId, sharedRegistry } from '../registry.mjs';
 
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
 const MEMBER_REGISTRY_STATE_EVENT = 'member-registry/state';
 const MEMBER_REGISTRY_COMMAND_RESULT_EVENT = 'member-registry/command-result';
-
-/** 内置成员由默认登记表或各自插件经服务登记，外部消息不许借 register 盖掉它们的启动命令。 */
-const BUILTIN_MEMBER_IDS = new Set([
-  'claude',
-  'codex',
-  'antigravity',
-  'antigravity-claude',
-  'fake',
-  'fake-member',
-  'feng',
-  'marvis',
-]);
 
 /** 校验经消息登记的自定义成员：编号、command、args 类型不对或想盖内置成员，都退回并写清原因。 */
 export function validateRegistration(memberId, definition) {
   if (typeof memberId !== 'string' || memberId.trim() === '') {
     return { ok: false, reason: '成员编号必须是非空字符串' };
   }
-  if (BUILTIN_MEMBER_IDS.has(memberId)) {
+  if (isBuiltinMemberId(memberId)) {
     return { ok: false, reason: `成员 ${memberId} 是内置成员，不能被覆盖` };
   }
   if (definition === null || typeof definition !== 'object' || Array.isArray(definition)) {
@@ -37,6 +26,17 @@ export function validateRegistration(memberId, definition) {
       definition['args'].some((arg) => typeof arg !== 'string'))
   ) {
     return { ok: false, reason: '启动参数 args 必须是字符串数组' };
+  }
+  return { ok: true, reason: '' };
+}
+
+/** 校验经消息撤销的成员：编号得是非空字符串，内置成员一律不许外部撤。 */
+export function validateUnregistration(memberId) {
+  if (typeof memberId !== 'string' || memberId.trim() === '') {
+    return { ok: false, reason: '成员编号必须是非空字符串' };
+  }
+  if (isBuiltinMemberId(memberId)) {
+    return { ok: false, reason: `成员 ${memberId} 是内置成员，不能被外部撤销` };
   }
   return { ok: true, reason: '' };
 }
@@ -73,10 +73,38 @@ export default async function apply(ctx, resources) {
       members: visibleMembers(),
     });
   };
+  const emitResult = (op, memberId, ok, reason) => {
+    ctx.emit(MEMBER_REGISTRY_COMMAND_RESULT_EVENT, {
+      type: MEMBER_REGISTRY_COMMAND_RESULT_EVENT,
+      pluginId: 'member-registry',
+      op,
+      memberId: typeof memberId === 'string' ? memberId : '',
+      ok,
+      reason,
+    });
+  };
+  /** 经消息撤自定义成员：内置成员不许外部撤，名单里没有的也写清原因。 */
+  const handleUnregister = (memberId) => {
+    const verdict = validateUnregistration(memberId);
+    if (!verdict.ok) {
+      process.stderr.write(`[member-registry] 撤销 ${String(memberId)} 被拒：${verdict.reason}\n`);
+      emitResult('unregister', memberId, false, verdict.reason);
+      return;
+    }
+    if (!sharedRegistry.unregister(memberId)) {
+      emitResult('unregister', memberId, false, `名单里没有成员 ${memberId}`);
+      return;
+    }
+    emitResult('unregister', memberId, true, '');
+  };
   const stopCommand = ctx.on(MEMBER_REGISTRY_COMMAND_EVENT, (payload) => {
     const record = payload !== null && typeof payload === 'object' ? payload : {};
     if (record['op'] === 'list') {
       emitState();
+      return;
+    }
+    if (record['op'] === 'unregister') {
+      handleUnregister(record['memberId']);
       return;
     }
     if (record['op'] !== 'register') {
@@ -88,14 +116,7 @@ export default async function apply(ctx, resources) {
     if (!verdict.ok) {
       const reason = `[member-registry] 登记 ${String(memberId)} 被拒：${verdict.reason}`;
       process.stderr.write(reason + '\n');
-      ctx.emit(MEMBER_REGISTRY_COMMAND_RESULT_EVENT, {
-        type: MEMBER_REGISTRY_COMMAND_RESULT_EVENT,
-        pluginId: 'member-registry',
-        op: 'register',
-        memberId: typeof memberId === 'string' ? memberId : '',
-        ok: false,
-        reason: verdict.reason,
-      });
+      emitResult('register', memberId, false, verdict.reason);
       return;
     }
     sharedRegistry.register(memberId, definition);

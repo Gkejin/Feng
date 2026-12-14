@@ -25,12 +25,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `member-feng/state`（`server/index.mjs:206`）
+- `member-feng/state`（`server/index.mjs:233`）
 
 订阅的事件（`ctx.on`）：
 
-- `member-feng/command`（`server/index.mjs:249`）
-- `groups/session-deleted`（`server/index.mjs:272`）
+- `member-feng/command`（`server/index.mjs:276`）
+- `groups/session-deleted`（`server/index.mjs:299`）
 
 ## 文件
 
@@ -100,11 +100,12 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `PLUGIN_ID` | 常量 | 19 |  |
-| `COMMAND_EVENT` | 常量 | 20 |  |
-| `STATE_EVENT` | 常量 | 21 |  |
-| `fengHome()` | 函数 | 24 | 风的根目录：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 |
-| `createMemberFengService({…})` | 函数 | 127 | 读写服务：openFs(允许的目录) 返回受限的文件读写口，dataDir 存各段上一版。 extraSkillDirs() 给派活会一起交给风的技能文件夹（「我的」里的「技能」），预览和风实际读到的一样。写动作排队一个个做，连点两下也不会交错着读写上一版或那份 MCP 配置。 |
-| `default(ctx, resources)` | 函数 | 188 |  |
+| `MEMBER_IDS` | 常量 | 21 | 本插件认的成员编号：风的启动配置由派活登记，这里只管关掉时撤下、再开时放回。 |
+| `COMMAND_EVENT` | 常量 | 22 |  |
+| `STATE_EVENT` | 常量 | 23 |  |
+| `fengHome()` | 函数 | 26 | 风的根目录：和风自己一样，设了 FENG_HOME 就用它，否则是仓库里的 apps/风/。 |
+| `createMemberFengService({…})` | 函数 | 151 | 读写服务：openFs(允许的目录) 返回受限的文件读写口，dataDir 存各段上一版。 extraSkillDirs() 给派活会一起交给风的技能文件夹（「我的」里的「技能」），预览和风实际读到的一样。写动作排队一个个做，连点两下也不会交错着读写上一版或那份 MCP 配置。 |
+| `default(ctx, resources)` | 函数 | 212 |  |
 
 ### `system-prompt.mjs`
 

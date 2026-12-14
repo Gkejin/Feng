@@ -26,11 +26,36 @@ export function sessionDirOf(dataDir, sessionId) {
   return join(dataDir, '会话', safe);
 }
 
+/** 成员注册表服务名：清单里记成可选依赖，注册表没装时本插件照常起，只是不撤不放。 */
+const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+
+/** 取成员注册表：没装、没起来或不认 withdraw/reinstate 的老注册表都给 null。 */
+function memberRegistryOf(ctx) {
+  try {
+    const reflect = ctx?.reflect;
+    const registry =
+      typeof reflect?.get === 'function'
+        ? reflect.get(MEMBER_REGISTRY_SERVICE, false)
+        : ctx?.[MEMBER_REGISTRY_SERVICE];
+    return registry !== null &&
+      typeof registry === 'object' &&
+      typeof registry.withdraw === 'function' &&
+      typeof registry.reinstate === 'function'
+      ? registry
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export default async function apply(ctx, resources) {
+  // 再开时把关掉时撤下的成员放回派活名单；第一次装时名单里本来就有，放回什么也不做。
+  const registry = memberRegistryOf(ctx);
+  registry?.reinstate(MEMBER_IDS);
   const dataDir =
     isRecord(resources) && typeof resources.dataDir === 'string' ? resources.dataDir : '';
   // 家目录默认系统家目录；单测经 resources.homeDir 指到临时目录，不碰真家目录。
@@ -69,6 +94,9 @@ export default async function apply(ctx, resources) {
           void forgetSession(payload);
         })
       : null;
-  // 插件关掉时退订：不退订的话关掉的插件还会去删文件。
-  return () => stop?.();
+  // 插件关掉时退订：不退订的话关掉的插件还会去删文件；成员也撤出派活名单，免得还往关掉的成员派活。
+  return () => {
+    stop?.();
+    (registry ?? memberRegistryOf(ctx))?.withdraw(MEMBER_IDS);
+  };
 }

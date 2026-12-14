@@ -19,6 +19,9 @@
       "service"
     ],
     "requires": [],
+    "optional": [
+      "member-registry:registry"
+    ],
     "slots": [],
     "permissions": []
   }

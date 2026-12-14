@@ -96,6 +96,7 @@ import {
   type WorkMode,
 } from './ptc/index.ts';
 import { renderLogo } from './logo.ts';
+import { killTrackedDetachedChildren } from './utils/shell.ts';
 import {
   loadMcpConfig,
   MAGPIE_MCP_FILE,
@@ -267,6 +268,8 @@ export interface CliDeps {
   exit?: (code: number) => void;
   /** 收到关停信号后等任务中心回话的上限；缺省 3 秒，测试里调小免得干等。 */
   shutdownTimeoutMs?: number;
+  /** 退出前结束命令工具派生的后台子进程树；不给就用 utils/shell.ts 的 killTrackedDetachedChildren，测试注入假的。 */
+  killDetachedChildren?: () => void;
   /** 跑一条 git 命令读工作目录改了什么；测试注入假的，不给就照工作目录真跑。 */
   gitRun?: (args: string[]) => Promise<string | undefined>;
   /** 自领改码件时备独立工作副本：返回副本路径；拿不到就照旧在原目录做。不给就经任务中心备。 */
@@ -1702,6 +1705,25 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   const signalSource: SignalSource = deps.signalSource ?? process;
   const exitProcess = deps.exit ?? ((code: number) => process.exit(code));
   const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  /**
+   * 结束命令工具派生的后台子进程树：进程一退，它们就成了没人管的孤儿进程。
+   * 关停信号和主流程收尾两条退出路径都调；出错只记一行，不挡退出。
+   */
+  const killDetachedChildren = deps.killDetachedChildren ?? killTrackedDetachedChildren;
+  const stopDetachedChildren = (): void => {
+    try {
+      killDetachedChildren();
+    } catch (error) {
+      log(
+        JSON.stringify({
+          type: 'cleanup',
+          action: 'kill_detached_children',
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    }
+  };
   /** 关停只处理一次：连按两下 Ctrl+C 不重复发命令。 */
   let shuttingDown = false;
   /**
@@ -1712,6 +1734,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     if (shuttingDown) return;
     shuttingDown = true;
     stopHeartbeat();
+    // 先收掉后台子进程：放回队里要等任务中心回话，别让它们在这段时间里接着跑、退出后变孤儿。
+    stopDetachedChildren();
     if (taskStarted && !taskSettled && !taskSettling && taskNoLongerOurs === '') {
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
@@ -3019,6 +3043,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
     }
     // 信号监听摘掉：跑完还留着的话，后面接着跑的代码会莫名其妙被退掉。
     for (const { signal, handler } of shutdownHandlers) signalSource.off(signal, handler);
+    // 命令工具留在后台的子进程树一并结束，进程退出后不留孤儿。
+    stopDetachedChildren();
     // 兜底对齐；正常路径每条消息已经落盘了。
     sessionWriter.sync(agent.state.messages);
     await mcp.close();

@@ -69,5 +69,6 @@ export interface MarvisServiceOptions {
 }
 export declare function createMarvisService(options: MarvisServiceOptions): MarvisService;
 export declare function marvisMemberDefinition(): Record<string, unknown>;
-export declare function registerMarvisMember(registry: any): any;
+/** 登记进成员注册表，交回只撤这一次登记的函数（插件关掉时调）。 */
+export declare function registerMarvisMember(registry: any): () => boolean;
 export declare function buildApprovalCard(input: Record<string, unknown>): Record<string, unknown>;

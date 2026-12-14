@@ -2,7 +2,7 @@
  * M4-隔3 验收：三类坏探针 + 装卸 20 次宿主归零 + 热重载 PID 变化。
  * 由 `npx pnpm verify:isolation` 单独跑（--coverage=false）。
  */
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,6 +15,8 @@ import {
 import { createUtilityProcessHost, HOST_PREPARE_DISPOSE_TIMEOUT_MS } from './utility-process-host';
 
 const fixture = join(process.cwd(), 'tests', 'probes', 'host-fixture.mjs');
+/** 真的插件宿主入口：插件目录放在临时目录时，默认入口按插件目录推算会找不到它。 */
+const realHostEntry = join(process.cwd(), 'plugins', 'plugin-host', 'main.ts');
 const manifest: PluginManifestLike = {
   id: 'isolation-probe',
   server: 'server/index.mjs',
@@ -249,6 +251,113 @@ describe('verify:isolation — 隔 4 优雅关停协议', () => {
     await other.start({ ...manifest, id: 'sample-panel' });
     await expect(other.invoke('invoke', { channel: 'ping' })).resolves.toMatchObject({ ok: true });
     await other.dispose();
+  }, 90_000);
+});
+
+/**
+ * 在临时目录里写一个只用 resources 的小插件，交给真的插件宿主（plugins/plugin-host/main.ts）跑。
+ * 插件不能直接 import node:fs，标记文件都经 resources.file 写进插件数据目录。
+ */
+function writeCleanupPlugin(source: string): {
+  pluginDir: string;
+  serverEntry: string;
+  dataDir: string;
+} {
+  const root = mkdtempSync(join(tmpdir(), 'assistant-apply-cleanup-'));
+  const pluginDir = join(root, 'plugin');
+  const dataDir = join(root, 'data');
+  mkdirSync(join(pluginDir, 'server'), { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  const serverEntry = join(pluginDir, 'server', 'index.mjs');
+  writeFileSync(serverEntry, source, 'utf8');
+  return { pluginDir, serverEntry, dataDir };
+}
+
+function realHost(
+  pluginId: string,
+  paths: { pluginDir: string; serverEntry: string; dataDir: string },
+) {
+  return track(
+    createUtilityProcessHost({
+      pluginId,
+      pluginDir: paths.pluginDir,
+      serverEntry: paths.serverEntry,
+      dataDir: paths.dataDir,
+      inject: [],
+      hostEntry: realHostEntry,
+    }),
+  );
+}
+
+describe('verify:isolation — apply() 返回的清理函数', () => {
+  it('apply 返回的函数在 prepare-dispose 时执行，且先于 ctx.effect 登记的清理', async () => {
+    const paths = writeCleanupPlugin(`
+export default async function apply(ctx, resources) {
+  ctx.effect(() => async () => {
+    // 倒序执行：apply 返回的清理若已先跑，这里能看到它留下的标记。
+    const seen = await ctx.fs().exists('apply.marker');
+    await ctx.fs().writeText('order.txt', seen ? 'apply-first' : 'effect-first');
+  });
+  return async () => {
+    await ctx.fs().writeText('apply.marker', 'apply-cleanup');
+  };
+}
+`);
+    const host = realHost('apply-cleanup-probe', paths);
+    await host.start({ ...manifest, id: 'apply-cleanup-probe' });
+    await expect(host.invoke('invoke', { channel: 'effects' })).resolves.toBe(2);
+    await host.dispose();
+    expect(readFileSync(join(paths.dataDir, 'apply.marker'), 'utf8')).toBe('apply-cleanup');
+    expect(readFileSync(join(paths.dataDir, 'order.txt'), 'utf8')).toBe('apply-first');
+    expect(host.state().pid).toBeNull();
+  }, 90_000);
+
+  it('apply 返回的清理抛错时记进失败数，ctx.effect 的清理照常执行、仍算优雅退出', async () => {
+    const logs: string[] = [];
+    const paths = writeCleanupPlugin(`
+export default async function apply(ctx) {
+  ctx.effect(() => async () => {
+    await ctx.fs().writeText('effect.marker', 'effect-cleanup');
+  });
+  return () => {
+    throw new Error('apply 清理故意失败');
+  };
+}
+`);
+    const host = track(
+      createUtilityProcessHost({
+        pluginId: 'apply-cleanup-throws',
+        pluginDir: paths.pluginDir,
+        serverEntry: paths.serverEntry,
+        dataDir: paths.dataDir,
+        inject: [],
+        hostEntry: realHostEntry,
+        log: (message) => logs.push(message),
+      }),
+    );
+    await host.start({ ...manifest, id: 'apply-cleanup-throws' });
+    await host.invoke('invoke', { channel: 'ping' });
+    await host.dispose();
+    expect(readFileSync(join(paths.dataDir, 'effect.marker'), 'utf8')).toBe('effect-cleanup');
+    const joined = logs.join('\n');
+    expect(joined).toContain('prepare-dispose 完成，1 项失败');
+    expect(joined).not.toContain('未优雅退出');
+  }, 90_000);
+
+  it('apply 返回非函数时不多登记清理，卸载照旧', async () => {
+    const paths = writeCleanupPlugin(`
+export default async function apply(ctx) {
+  ctx.effect(() => async () => {
+    await ctx.fs().writeText('effect.marker', 'effect-cleanup');
+  });
+  return { notACleanup: true };
+}
+`);
+    const host = realHost('apply-returns-value', paths);
+    await host.start({ ...manifest, id: 'apply-returns-value' });
+    await expect(host.invoke('invoke', { channel: 'effects' })).resolves.toBe(1);
+    await host.dispose();
+    expect(readFileSync(join(paths.dataDir, 'effect.marker'), 'utf8')).toBe('effect-cleanup');
   }, 90_000);
 });
 

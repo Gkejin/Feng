@@ -25,11 +25,11 @@ Codex 成员：生成 codex exec 的无界面启动参数、登录体检命令�
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:42`）
+- `plugin/log`（`server/index.mjs:67`）
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`server/index.mjs:68`）
+- `groups/session-deleted`（`server/index.mjs:93`）
 
 ## 文件
 
@@ -66,4 +66,4 @@ Codex 成员适配：headless 启动参数、登录体检、额度识别的解�
 | `PLUGIN_ID` | 常量 | 15 |  |
 | `MEMBER_IDS` | 常量 | 17 | 本插件认的成员编号。 |
 | `sessionDirOf(dataDir, sessionId)` | 函数 | 22 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
-| `default(ctx, resources)` | 函数 | 33 |  |
+| `default(ctx, resources)` | 函数 | 55 |  |
