@@ -12,6 +12,7 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
+| 删除作品：作品列表里卡片「⋯」或右键选「删除作品」，二次确认后移到最近删除，列表下的提示条能撤销，放满 7 天才彻底删 | 写小说作品列表卡片「⋯」菜单、右键菜单 | `novel-page.spec.ts` | 无 |
 | 写小说：在风里写长篇，按章节管理并调用成员协作 | 左栏插件组「写小说」 | `novel-page.spec.ts` | M-写小说新建 |
 
 ## 要点
@@ -30,6 +31,7 @@
 - 定稿回写：一章写完，记录员列出这一章带来的变化（摘要、人物状态、新条目、伏笔推进或回收），确认后才写进设定集。
 - 版本：每次生成、改写、恢复都存一版（每场留最近 50 版），可查看和恢复。
 - 用量和预算：每次调用记 token；配置里填了价格就算花费，可设每日上限，到了就停。
+- 删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）
 - 存档：`src/store/store.ts` 只经 `ctx.fs()` 写插件数据目录下的「写小说/」：`meta.json`（模型配置、用量）、`novels/`（作品和设定）、`chapters/`（每章的场景正文）、`versions/`（历史版本）。先写临时文件再改名；改动停 0.8 秒合并写一次，关插件前写完。读到坏文件挪进 `broken/` 并记日志，其余照常打开。
 - 装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。
 
@@ -108,8 +110,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NovelAppProps` | 接口 | 23 |  |
-| `NovelApp(props)` | 函数 | 31 |  |
+| `NovelAppProps` | 接口 | 24 |  |
+| `NovelApp(props)` | 函数 | 32 |  |
 
 ### `client/ui/NovelPage.tsx`
 
@@ -318,47 +320,47 @@ token 估算。
 | `StyleSample` | 接口 | 11 |  |
 | `NovelSettings` | 接口 | 19 |  |
 | `Novel` | 接口 | 30 |  |
-| `EntityKind` | 类型 | 52 |  |
-| `Importance` | 类型 | 53 |  |
-| `Entity` | 接口 | 55 |  |
-| `Rule` | 接口 | 72 |  |
-| `Fact` | 接口 | 89 | 状态账本里的一条事实。 |
-| `ThreadKind` | 类型 | 106 |  |
-| `ThreadStatus` | 类型 | 107 |  |
-| `PlotThread` | 接口 | 110 | 伏笔、悬念、承诺、支线。 |
-| `Arc` | 接口 | 129 |  |
-| `ChapterStatus` | 类型 | 139 |  |
-| `Chapter` | 接口 | 141 |  |
-| `SceneStatus` | 类型 | 157 |  |
-| `Scene` | 接口 | 159 |  |
-| `VersionOrigin` | 类型 | 183 |  |
-| `SceneVersion` | 接口 | 185 |  |
-| `ProposalKind` | 类型 | 195 |  |
-| `ProposalPayloads` | 接口 | 198 |  |
-| `ProposalStatus` | 类型 | 215 |  |
-| `Proposal` | 类型 | 217 |  |
-| `Role` | 类型 | 231 |  |
-| `ROLES` | 常量 | 232 |  |
-| `Pricing` | 接口 | 234 |  |
-| `LlmProfile` | 接口 | 242 |  |
-| `RoleAssignment` | 类型 | 267 |  |
-| `DailyBudget` | 接口 | 269 |  |
-| `ChatMessage` | 接口 | 276 |  |
-| `SectionId` | 类型 | 281 |  |
-| `ContextItemReport` | 接口 | 295 |  |
-| `ContextReport` | 接口 | 306 |  |
-| `ContextOverrides` | 接口 | 313 |  |
-| `IssueCategory` | 类型 | 322 |  |
-| `Severity` | 类型 | 345 |  |
-| `Issue` | 接口 | 347 |  |
-| `GenerationRecord` | 接口 | 364 |  |
-| `ModelServiceType` | 类型 | 387 |  |
-| `ModelServiceInfo` | 接口 | 390 | 界面和 service 看到的服务信息：没有密钥，也不带密钥编号。 |
-| `NovelEvent` | 类型 | 404 |  |
-| `ProfileView` | 接口 | 411 |  |
-| `ServiceView` | 类型 | 422 | 给界面看的服务清单：不含密钥和密钥编号。 |
-| `GenerateResult` | 接口 | 424 |  |
-| `Replacement` | 接口 | 436 |  |
+| `EntityKind` | 类型 | 54 |  |
+| `Importance` | 类型 | 55 |  |
+| `Entity` | 接口 | 57 |  |
+| `Rule` | 接口 | 74 |  |
+| `Fact` | 接口 | 91 | 状态账本里的一条事实。 |
+| `ThreadKind` | 类型 | 108 |  |
+| `ThreadStatus` | 类型 | 109 |  |
+| `PlotThread` | 接口 | 112 | 伏笔、悬念、承诺、支线。 |
+| `Arc` | 接口 | 131 |  |
+| `ChapterStatus` | 类型 | 141 |  |
+| `Chapter` | 接口 | 143 |  |
+| `SceneStatus` | 类型 | 159 |  |
+| `Scene` | 接口 | 161 |  |
+| `VersionOrigin` | 类型 | 185 |  |
+| `SceneVersion` | 接口 | 187 |  |
+| `ProposalKind` | 类型 | 197 |  |
+| `ProposalPayloads` | 接口 | 200 |  |
+| `ProposalStatus` | 类型 | 217 |  |
+| `Proposal` | 类型 | 219 |  |
+| `Role` | 类型 | 233 |  |
+| `ROLES` | 常量 | 234 |  |
+| `Pricing` | 接口 | 236 |  |
+| `LlmProfile` | 接口 | 244 |  |
+| `RoleAssignment` | 类型 | 269 |  |
+| `DailyBudget` | 接口 | 271 |  |
+| `ChatMessage` | 接口 | 278 |  |
+| `SectionId` | 类型 | 283 |  |
+| `ContextItemReport` | 接口 | 297 |  |
+| `ContextReport` | 接口 | 308 |  |
+| `ContextOverrides` | 接口 | 315 |  |
+| `IssueCategory` | 类型 | 324 |  |
+| `Severity` | 类型 | 347 |  |
+| `Issue` | 接口 | 349 |  |
+| `GenerationRecord` | 接口 | 366 |  |
+| `ModelServiceType` | 类型 | 389 |  |
+| `ModelServiceInfo` | 接口 | 392 | 界面和 service 看到的服务信息：没有密钥，也不带密钥编号。 |
+| `NovelEvent` | 类型 | 406 |  |
+| `ProfileView` | 接口 | 413 |  |
+| `ServiceView` | 类型 | 424 | 给界面看的服务清单：不含密钥和密钥编号。 |
+| `GenerateResult` | 接口 | 426 |  |
+| `Replacement` | 接口 | 438 |  |
 
 ### `src/feng/protocol.ts`
 
@@ -477,10 +479,10 @@ token 估算。
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `METHODS` | 常量 | 25 |  |
-| `MethodName` | 类型 | 138 |  |
-| `CallResponse` | 类型 | 140 |  |
-| `createDispatcher(svc)` | 函数 | 143 |  |
-| `describeError(e)` | 函数 | 159 |  |
+| `MethodName` | 类型 | 145 |  |
+| `CallResponse` | 类型 | 147 |  |
+| `createDispatcher(svc)` | 函数 | 150 |  |
+| `describeError(e)` | 函数 | 166 |  |
 
 ### `src/service/logger.ts`
 
@@ -518,7 +520,8 @@ token 估算。
 | `NewProfile` | 类型 | 266 |  |
 | `NewProposal` | 类型 | 268 |  |
 | `NotFoundError` | 类 | 272 |  |
-| `NovelStore` | 类 | 297 |  |
+| `NOVEL_TRASH_MS` | 常量 | 298 | 删到「最近删除」的作品放多久后彻底删：7 天。 |
+| `NovelStore` | 类 | 300 |  |
 
 ### `test/fake-feng.ts`
 

@@ -114,11 +114,10 @@
     },
     "tests/e2e/first-run-own-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "6226fbad1e24f649",
-      "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:09:46Z",
-      "commit": "658418f6455c",
-      "来源": "云端"
+      "ownFingerprint": "d9beb768cdbf7689",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:50:55.565Z",
+      "commit": "c51550046901"
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
@@ -138,11 +137,10 @@
     },
     "tests/e2e/knowledge-center.spec.ts": {
       "result": "过",
-      "ownFingerprint": "7a7ef104ca76d21e",
-      "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:09:46Z",
-      "commit": "658418f6455c",
-      "来源": "云端"
+      "ownFingerprint": "7be06acd8f3d8bdb",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:48:28.499Z",
+      "commit": "95eb23afb351"
     },
     "tests/e2e/layout.spec.ts": {
       "result": "过",
@@ -170,11 +168,10 @@
     },
     "tests/e2e/m11-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "f6efdf09341e00d0",
-      "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:09:46Z",
-      "commit": "658418f6455c",
-      "来源": "云端"
+      "ownFingerprint": "8fad66ed5db73e49",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:50:55.565Z",
+      "commit": "c51550046901"
     },
     "tests/e2e/m12-members.spec.ts": {
       "result": "过",
@@ -890,11 +887,10 @@
     },
     "tests/e2e/knowledge-ask.spec.ts": {
       "result": "过",
-      "ownFingerprint": "690924258495bd79",
-      "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:09:46Z",
-      "commit": "658418f6455c",
-      "来源": "云端"
+      "ownFingerprint": "ced747baa6c9682b",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:48:28.499Z",
+      "commit": "95eb23afb351"
     },
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
@@ -930,18 +926,17 @@
     },
     "tests/e2e/real-data-open.spec.ts": {
       "result": "过",
-      "ownFingerprint": "219759d18a253970",
-      "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:09:46Z",
-      "commit": "658418f6455c",
-      "来源": "云端"
+      "ownFingerprint": "66b13b005a6e3d6b",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:48:28.499Z",
+      "commit": "95eb23afb351"
     },
     "tests/e2e/novel-page.spec.ts": {
       "result": "过",
-      "ownFingerprint": "bc2cfd5e4d49e227",
-      "coreFingerprint": "7b35ede6ce6f9506",
-      "at": "2026-12-14T13:31:10.573Z",
-      "commit": "7897dc42743a"
+      "ownFingerprint": "31acd2e0872f38a7",
+      "coreFingerprint": "f77fe7431aa10b3e",
+      "at": "2026-12-14T14:59:59.719Z",
+      "commit": "0d67a94c78c7"
     }
   },
   "manual": {
