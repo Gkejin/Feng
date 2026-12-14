@@ -66,6 +66,10 @@ type View = ReturnType<typeof viewWith>;
 type Handler = (payload: unknown) => void;
 
 const serverUrl = new URL('../../plugins/task-board/server/index.mjs', import.meta.url).href;
+const waitUrl = new URL('../../plugins/dispatch/mcp/wait.mjs', import.meta.url).href;
+const { pollTask } = (await import(waitUrl)) as {
+  pollTask: (options: Record<string, unknown>) => Promise<unknown>;
+};
 const { default: applyServer } = (await import(serverUrl)) as {
   default: (ctx: unknown, resources: unknown) => unknown;
 };
@@ -358,6 +362,58 @@ describe('按编号取已结束的件', () => {
     // 广播那一份照旧只有未结束的件，条数没变。
     expect(h.states.at(-1)!.state.center.tasks.map((task) => task.id)).toEqual(['t1', 't33']);
     expect(h.states.at(-1)!.state.center.finishedTotal).toBe(2);
+  });
+});
+
+describe('dispatch_task 派的活验收通过后等交回当场认得出（旧队列那件停在 queued）', () => {
+  it('pollTask 和 query_task 一样：广播里只剩旧队列的 queued，按编号去任务中心取已验收的那份', async () => {
+    // dispatch_task 那条路两边都记：任务中心里那件已验收并回（不在广播里），旧任务队列同编号那件永远是 queued。
+    const h = setupServer([
+      record('t1', 'open'),
+      record('mcp-1-2', 'accepted', {
+        merge: { status: 'merged', error: '', at: NOW },
+        finishedAt: NOW + 5,
+        submission: {
+          at: NOW,
+          version: 0,
+          summary: '成员做完，提交号 abc1234',
+          changedFiles: [],
+          commit: 'abc1234',
+          branch: '',
+          memberId: 'fake-member',
+        },
+      }),
+    ]);
+    h.handler({ op: 'queue', taskId: 'mcp-1-2', title: '派出去的活', groupId: 'g1' });
+    // sendCommand 走真插件：op state / lookup 都由 task-board 服务端的真动作表答，回包形状照管道。
+    const sendCommand = (command: { payload: Record<string, unknown> }) => {
+      h.handler(command.payload);
+      return Promise.resolve({ states: { 'task-board/state': h.states.at(-1) } });
+    };
+    const broadcast = h.states.at(-1)!.state as unknown as {
+      tasks: { id: string; status: string }[];
+      center: { tasks: { id: string }[] };
+    };
+    expect(broadcast.center.tasks.map((task) => task.id)).toEqual(['t1']);
+    expect(broadcast.tasks.find((task) => task.id === 'mcp-1-2')?.status).toBe('queued');
+    // 假时钟：每等一拍往后拨 15 秒，改前那样认不出时会一路等到「可能卡住」（15 分钟没动静）才回。
+    let clock = NOW + 60_000;
+    const result = (await pollTask({
+      taskId: 'mcp-1-2',
+      timeoutMs: 20 * 60_000,
+      everyMs: 15_000,
+      quietMs: 15 * 60_000,
+      sendCommand,
+      sleep: (ms: number) => {
+        clock += ms;
+        return Promise.resolve();
+      },
+      now: () => clock,
+    })) as { kind: string; status: string; waitedMs: number };
+    expect(result.kind).toBe('settled');
+    expect(result.status).toBe('accepted');
+    // 第一拍就认出来，不白等。
+    expect(result.waitedMs).toBe(0);
   });
 });
 

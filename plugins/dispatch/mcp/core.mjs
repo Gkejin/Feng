@@ -1351,11 +1351,12 @@ async function boardOutcome(reply, taskId, lookUp = null) {
     const found = taskFromReply(reply, wanted);
     const center = found.center;
     // 广播里只有未结束的件：已结束的件按编号单独取一次，查过去的活才查得到。
+    // 只在旧队列里认到的（dispatch_task 派的活那边永远是 queued）也要取：任务中心那份才是真状态。
     const lookedUp =
-      found.task === null && lookUp !== null && activeOnlyPayload(reply)
+      found.fromCenter !== true && lookUp !== null && activeOnlyPayload(reply)
         ? await lookUp(wanted)
         : null;
-    const task = found.task ?? lookedUp;
+    const task = lookedUp ?? found.task;
     // 风没开时新发布、新改的只在 pending 里，tasks 还是上次写盘的旧样子。
     const pendingChanges = center?.offline === true ? pendingFor(center.pending, wanted) : [];
     if (task === null) {

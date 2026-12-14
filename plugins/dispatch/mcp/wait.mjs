@@ -128,16 +128,18 @@ export function taskFromReply(reply, taskId) {
   const center = isRecord(board?.state?.center) ? board.state.center : null;
   const centerTasks = Array.isArray(center?.tasks) ? center.tasks : [];
   const task = centerTasks.find((item) => isRecord(item) && item.id === taskId) ?? null;
-  if (task !== null) return { task, failure: null, center };
+  if (task !== null) return { task, failure: null, center, fromCenter: true };
+  // 旧任务队列里同编号那件（dispatch_task 派的活两边都记）状态永远停在 queued：
+  // 只当兜底，fromCenter 为 false 时调用方先按编号去任务中心取已结束的那份（见 pollTask）。
   const legacyTasks = Array.isArray(board?.state?.tasks) ? board.state.tasks : [];
   const old = legacyTasks.find((item) => isRecord(item) && item.id === taskId) ?? null;
-  if (old !== null) return { task: old, failure: null, center };
+  if (old !== null) return { task: old, failure: null, center, fromCenter: false };
   const dispatch = states['dispatch/state'];
   const failures = Array.isArray(dispatch?.state?.dispatchFailures)
     ? dispatch.state.dispatchFailures
     : [];
   const failure = failures.find((item) => isRecord(item) && item.taskId === taskId) ?? null;
-  return { task: null, failure, center };
+  return { task: null, failure, center, fromCenter: false };
 }
 
 /** lookup 命令的请求编号自己排：每发一次取一件或一批已结束的件的全量字段。 */
@@ -359,8 +361,9 @@ export async function pollTask({
     }
     if (reply !== null) {
       const found = taskFromReply(reply, taskId);
-      // 已结束的件不在广播里：查不到就按编号单独取一次，等一件已结束的活才等得到它结束。
-      if (found.task === null && activeOnlyPayload(reply)) {
+      // 已结束的件不在广播里：任务中心里没认到（查不到、或只在旧队列里认到个停在 queued 的）
+      // 就按编号单独取一次，dispatch_task 派的活验收通过后才等得到它结束。
+      if (!found.fromCenter && activeOnlyPayload(reply)) {
         const lookedUp = await lookUpTask(sendCommand, taskId);
         if (lookedUp !== null) found.task = lookedUp;
       }
