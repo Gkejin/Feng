@@ -442,3 +442,43 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
     await electronApp.close();
   }
 });
+
+test('任务中心：宽屏铺开；「已结束」一页 20 件，上一页、下一页翻看', async () => {
+  test.setTimeout(240_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, 1920);
+    // 先关掉自动派给成员，发出去的不派；再一件件取消，攒 45 件已结束。
+    await schedule(electronApp, 'pause', {});
+    for (let index = 1; index <= 45; index += 1) {
+      const id = `jieshu${String(index)}`;
+      await schedule(electronApp, 'publish', readOnlyTask(`结束的第 ${String(index)} 件`, { id }));
+      await schedule(electronApp, 'cancel', { taskId: id, reason: '测翻页' });
+    }
+    const region = await board(page);
+    // 宽屏不再只用中间 1200 宽：内容列跟着铺开。
+    const inner = await region.locator('.tc-page-inner').boundingBox();
+    expect(inner?.width ?? 0).toBeGreaterThan(1400);
+    const finished = region.locator('section[aria-label="已结束"]');
+    await expect(finished.locator('.tc-count')).toHaveText('45');
+    await finished.getByRole('button', { name: /已结束/ }).click();
+    const rows = finished.locator('.tc-list').first().locator('.tc-item');
+    await expect(rows).toHaveCount(20);
+    const pager = finished.getByRole('navigation', { name: '已结束翻页' });
+    await expect(pager).toContainText('第 1 / 3 页');
+    await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled();
+    await pager.getByRole('button', { name: '下一页' }).click();
+    await expect(pager).toContainText('第 2 / 3 页');
+    await expect(rows).toHaveCount(20);
+    await pager.getByRole('button', { name: '下一页' }).click();
+    await expect(pager).toContainText('第 3 / 3 页');
+    await expect(rows).toHaveCount(5);
+    await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
+    await pager.getByRole('button', { name: '回到最近的' }).click();
+    await expect(pager).toContainText('第 1 / 3 页');
+    await expect(rows).toHaveCount(20);
+  } finally {
+    await electronApp.close();
+  }
+});
