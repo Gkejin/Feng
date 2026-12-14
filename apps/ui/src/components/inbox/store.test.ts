@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { contextLine } from '../status/UsageCard';
-import { applyActivityEvent, formatCost, formatCount, percent, type UsageRow } from './store';
+import {
+  activityState,
+  applyActivityEvent,
+  formatCost,
+  formatCount,
+  percent,
+  pointsToLive,
+  type UsageRow,
+} from './store';
 
 function row(over: Partial<UsageRow> = {}): UsageRow {
   return {
@@ -64,5 +72,48 @@ describe('S25 用量三态与金额', () => {
   it('估算态显式标估算，size 为 0 不冒充不可用', () => {
     expect(contextLine(row({ estimated: true }), false).title).toBe('对话容量 22%（估算）');
     expect(percent(row({ used: 0, size: 0 }))).toBeNull();
+  });
+});
+
+describe('删了小组、对话后，指向它们的通知不留', () => {
+  const groups = new Set(['g1']);
+  const sessions = new Set(['s1']);
+  it('小组或对话不在了就不算', () => {
+    expect(pointsToLive({ groupId: 'g1', sessionId: 's1' }, groups, sessions)).toBe(true);
+    expect(pointsToLive({ groupId: 'g2', sessionId: 's1' }, groups, sessions)).toBe(false);
+    expect(pointsToLive({ groupId: 'g1', sessionId: 's9' }, groups, sessions)).toBe(false);
+    expect(pointsToLive({ groupId: '', sessionId: 'idle' }, groups, sessions)).toBe(true);
+  });
+
+  it('整状态推来时，删掉的小组和删进最近删除的对话那几条从通知里去掉', () => {
+    const inbox = [
+      { id: 'n-keep', groupId: 'g1', sessionId: 's1', kind: 'new_reply', at: 1 },
+      { id: 'n-group', groupId: 'g-gone', sessionId: 's-gone', kind: 'new_reply', at: 2 },
+      { id: 'n-trash', groupId: 'g1', sessionId: 's-trash', kind: 'new_reply', at: 3 },
+    ];
+    applyActivityEvent('groups/state', {
+      state: {
+        groups: [
+          { id: 'g1', name: '留着' },
+          { id: 'g-gone', name: '要删' },
+        ],
+        sessions: [{ id: 's1' }, { id: 's-gone' }, { id: 's-trash' }],
+        inbox,
+      },
+    });
+    expect(activityState().items.map((item) => item.id)).toEqual(
+      expect.arrayContaining(['n-keep', 'n-group', 'n-trash']),
+    );
+    applyActivityEvent('groups/state', {
+      state: {
+        groups: [{ id: 'g1', name: '留着' }],
+        sessions: [{ id: 's1' }, { id: 's-trash', deletedAt: 5 }],
+        inbox: [inbox[0], inbox[2]],
+      },
+    });
+    const ids = activityState().items.map((item) => item.id);
+    expect(ids).toContain('n-keep');
+    expect(ids).not.toContain('n-group');
+    expect(ids).not.toContain('n-trash');
   });
 });

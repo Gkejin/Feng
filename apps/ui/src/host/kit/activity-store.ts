@@ -291,6 +291,34 @@ function applyUsage(
   };
 }
 
+/** 整状态里还在的小组和（没删的）对话；状态里没带这两份（不是整份推送）回 null，不按它筛。 */
+function liveTargetsOf(
+  state: Record<string, unknown>,
+): { readonly groups: ReadonlySet<string>; readonly sessions: ReadonlySet<string> } | null {
+  if (!Array.isArray(state['groups']) || !Array.isArray(state['sessions'])) return null;
+  const groups = new Set(list(state['groups']).map((raw) => text(asDict(raw)['id'])));
+  const sessions = new Set(
+    list(state['sessions'])
+      .map((raw) => asDict(raw))
+      .filter((record) => typeof record['deletedAt'] !== 'number')
+      .map((record) => text(record['id'])),
+  );
+  return { groups, sessions };
+}
+
+/** 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 */
+export function pointsToLive(
+  item: Pick<ActivityItem, 'groupId' | 'sessionId'>,
+  groups: ReadonlySet<string>,
+  sessions: ReadonlySet<string>,
+): boolean {
+  if (item.groupId !== '' && !groups.has(item.groupId)) return false;
+  if (item.sessionId !== '' && item.sessionId !== 'idle' && !sessions.has(item.sessionId)) {
+    return false;
+  }
+  return true;
+}
+
 /** 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 */
 export function applyActivityEvent(type: string, event: Record<string, unknown>): void {
   if (type === 'groups/state') {
@@ -330,6 +358,13 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       if (index >= 0) items[index] = { ...item, read: items[index]?.read ?? false };
       else items.push(item);
     }
+    // 删了小组、彻底删了或删进「最近删除」的对话：指向它们的通知点了只会说「没能打开这个对话」，
+    // 照这份整状态里还在的小组和对话把它们去掉（2026-12-14 真机走查：删小组后「新回复」里还留着）。
+    const live = liveTargetsOf(state);
+    const shown =
+      live === null
+        ? items
+        : items.filter((item) => pointsToLive(item, live.groups, live.sessions));
     const usage = { ...store.getState().usage };
     const noUsage = new Set(store.getState().noUsage);
     const view = asDict(state['usage']);
@@ -371,7 +406,7 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
     const quotaRows =
       state['quota'] === undefined ? store.getState().quotaRows : quotaRowsFromRaw(state['quota']);
     store.setState({
-      items,
+      items: shown,
       usage,
       env,
       envBySession,

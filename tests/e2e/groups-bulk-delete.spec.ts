@@ -1,4 +1,4 @@
-// 覆盖：plugins/groups/client/ui plugins/groups/server
+// 覆盖：plugins/groups/client/ui plugins/groups/server apps/ui/src/host/kit/activity-store.ts
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
 
@@ -105,6 +105,38 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await settings.getByRole('button', { name: '确定删除' }).click();
     await expect(page.getByRole('button', { name: /^删除测试组/u })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^删除测试组改名/u })).toHaveCount(0);
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('删小组：指向这个小组对话的通知跟着清掉，不留着点了打不开', async () => {
+  test.setTimeout(120_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await groups(page, 'createGroup', { id: 'g-note', name: '通知测试组', members: ['feng'] });
+    await groups(page, 'switchGroup', { groupId: 'g-note' });
+    await groups(page, 'createSession', { id: 'note-1', appTitle: '有回复的对话' });
+    // 成员回了一句：走后台同一个收件箱入口记一条「新回复」，指向这个小组的这条对话。
+    await groups(page, 'inboxUpsert', {
+      sessionId: 'note-1',
+      groupId: 'g-note',
+      memberId: 'feng',
+      kind: 'unread',
+      message: '这一句是成员回的',
+    });
+    await page.locator('[data-kind="inbox-trigger"]').click();
+    await page.getByRole('tab', { name: /新回复/ }).click();
+    const note = page.locator('[data-kind="inbox-item"]').filter({ hasText: '这一句是成员回的' });
+    await expect(note).toHaveCount(1);
+    await page.keyboard.press('Escape');
+
+    await groups(page, 'deleteGroup', { groupId: 'g-note' });
+    await expect(page.getByRole('button', { name: /^通知测试组/u })).toHaveCount(0);
+    await page.locator('[data-kind="inbox-trigger"]').click();
+    await page.getByRole('tab', { name: /新回复/ }).click();
+    await expect(note).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
