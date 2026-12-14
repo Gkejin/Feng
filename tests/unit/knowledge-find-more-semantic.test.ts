@@ -458,7 +458,13 @@ describe('再多找仍走按意思找', () => {
           JSON.stringify({
             data: texts.map((text, index) => ({
               index,
-              embedding: 同向(text) ? [1, 0] : [0, 1],
+              // 问句和红果子正对 [1, 0]，猫段同向但略偏：语义分高低分明，不靠同分时的排序（CI 上同分次序会变，红果子曾被挤出前排）。
+              embedding:
+                text === '猫在窗边' || text.includes('红果子') || text.includes('西红柿')
+                  ? [1, 0]
+                  : 同向(text)
+                    ? [0.98, 0.2]
+                    : [0, 1],
             })),
           }),
           { status: 200 },
@@ -523,7 +529,13 @@ describe('再多找仍走按意思找', () => {
           JSON.stringify({
             data: texts.map((text, index) => ({
               index,
-              embedding: 同向(text) ? [1, 0] : [0, 1],
+              // 问句和红果子正对 [1, 0]，猫段同向但略偏：语义分高低分明，不靠同分时的排序（CI 上同分次序会变，红果子曾被挤出前排）。
+              embedding:
+                text === '猫在窗边' || text.includes('红果子') || text.includes('西红柿')
+                  ? [1, 0]
+                  : 同向(text)
+                    ? [0.98, 0.2]
+                    : [0, 1],
             })),
           }),
           { status: 200 },
