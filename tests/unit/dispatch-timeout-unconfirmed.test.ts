@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { createMcpServer } from '../../plugins/dispatch/mcp/core.mjs';
 
 /**
- * dispatch_task 超时：命令已经送进基座，会话可能已经起来了，不能报成失败让调用方盲重发
- * （重发会多起一条会话）。回包要说清「没确认」、带上任务号和请求号，并让同一个请求号
- * 重试时还是同一件（t2197 复审）。
+ * dispatch_task 超时：管道那头已换新连接补发过一次还是没回话，就当场报失败带原因，
+ * 带上任务号和请求号，同一个请求号重试时还是同一件（派活按请求号认得出，不会起第二条会话）。
+ * 送到了但回执里没这件的记录：隔一秒问一次派活状态，等到有下落照实回，20 秒一点痕迹都没有就报失败
+ * （2026-12-14 mcp-21592-1797262989525：派了没下文，task_wait 干等 30 分钟）。
  */
 type Rpc = Record<string, unknown>;
 
@@ -15,7 +16,16 @@ const EMPTY_SNAPSHOT: Rpc = {
 };
 
 async function ready(sendCommand: (command: Rpc) => Promise<unknown>) {
-  const server = createMcpServer({ sendCommand });
+  // 假时钟：确认那 20 秒里每拍一秒，睡一下就把钟拨过去，不真等。
+  let clock = 0;
+  const server = createMcpServer({
+    sendCommand,
+    now: () => clock,
+    sleep: (ms: number) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  });
   await server.handleMessage({
     jsonrpc: '2.0',
     id: 1,
@@ -48,12 +58,13 @@ function writeTimeout(): Error {
 }
 
 describe('dispatch_task 超时与重试', () => {
-  it('超时回「没确认」带任务号和请求号，不报成失败', async () => {
+  it('补发后还是超时：当场报失败带原因，带任务号和请求号', async () => {
     const server = await ready(() => Promise.reject(writeTimeout()));
     const { isError, value } = await call(server, { title: '整理周报', text: '列出来' });
 
-    expect(isError).toBe(false);
-    expect(value['status']).toBe('unconfirmed');
+    expect(isError).toBe(true);
+    expect(value['status']).toBe('failed');
+    expect(String(value['error'])).toContain('没等到风回话');
     expect(typeof value['taskId']).toBe('string');
     expect(typeof value['requestId']).toBe('string');
     expect(String(value['note'])).toContain('requestId');
@@ -77,8 +88,12 @@ describe('dispatch_task 超时与重试', () => {
     });
 
     expect(first.value['taskId']).toBe(second.value['taskId']);
-    expect(sent).toHaveLength(2);
-    for (const command of sent) {
+    // 两次都一点痕迹没有：报失败，别回「没确认」让调用方干等。
+    expect(first.isError).toBe(true);
+    expect(String(first.value['error'])).toContain('没留下任何记录');
+    const dispatches = sent.filter((command) => (command['payload'] as Rpc)['op'] === 'dispatch');
+    expect(dispatches).toHaveLength(2);
+    for (const command of dispatches) {
       const payload = command['payload'] as Rpc;
       expect(payload['requestId']).toBe('mcp-dispatch-same');
       expect(payload['taskId']).toBe(first.value['taskId']);
@@ -96,6 +111,35 @@ describe('dispatch_task 超时与重试', () => {
     const payload = sent[0]?.['payload'] as Rpc;
     expect(payload['taskId']).toBe('t2300');
     expect(typeof payload['requestId']).toBe('string');
+  });
+
+  it('送到时回执里还没这件：等到派活记下这件就照实回派出', async () => {
+    let polls = 0;
+    const server = await ready((command) => {
+      const payload = command['payload'] as Rpc;
+      if (payload['op'] === 'state') polls += 1;
+      if (polls < 3) return Promise.resolve(EMPTY_SNAPSHOT);
+      return Promise.resolve({
+        states: {
+          'dispatch/state': {
+            state: {
+              dispatchFailures: [],
+              dispatchRecords: [{ taskId: 't2400', memberId: 'feng' }],
+              deferredTaskIds: [],
+            },
+          },
+        },
+      });
+    });
+    const { isError, value } = await call(server, {
+      taskId: 't2400',
+      title: '整理周报',
+      text: '列出来',
+    });
+
+    expect(isError).toBe(false);
+    expect(value['status']).toBe('dispatched');
+    expect(polls).toBe(3);
   });
 
   it('不是写超时的错照旧报失败', async () => {

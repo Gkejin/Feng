@@ -247,16 +247,40 @@ export function createRunCommands(shared) {
     return queued ? {} : { ok: false, error: reason };
   }
 
+  /**
+   * 还没进任务中心就挡下的派活：不记任务中心，但派活失败要按任务号记下、写一行日志、通知带上任务号，
+   * dispatch_task 的回执和 task_wait 当场就拿得到原因，不再一点痕迹都不留（2026-12-14 那件派了没下文）。
+   */
+  function refuseEarly(record, kind, reason) {
+    const taskId = str(record['taskId']);
+    logLine('warn', `派活没起会话：${taskId === '' ? '（没带任务号）' : taskId}，${reason}`);
+    if (taskId !== '') {
+      recordDispatchFailure(shared.state, {
+        taskId,
+        memberId: str(record['memberId']),
+        ruleId: '',
+        reasons: [reason],
+      });
+    }
+    shared.notices.emitNotice(kind, reason, [], taskId);
+    shared.stateEmit.emitState();
+    return { ok: false, error: reason };
+  }
+
   async function dispatchTask(payload) {
-    if (shared.shutdownOrphans.isStoppingForShutdown()) return;
     const record = isRecord(payload) ? payload : {};
+    if (shared.shutdownOrphans.isStoppingForShutdown()) {
+      return refuseEarly(
+        record,
+        'dispatch_rules_blocked',
+        '风正在关，派活收手了，这件没起会话：风重开后再派',
+      );
+    }
     // 标题是占位词或空白就不入队：旧任务队列里那几条「x」「test」是这么来的（docs/诊断/右栏执行中排队任务中心数据乱与不刷新.md）。
     // 当场退回给调用方报错，不入队、不记任务中心、不起会话：标题都看不出要做什么，记一件失败的活没意义。
     const titleProblem = titleProblemOf(record['title']);
     if (titleProblem !== '') {
-      shared.notices.emitNotice('tone_blocked', titleProblem);
-      shared.stateEmit.emitState();
-      return;
+      return refuseEarly(record, 'tone_blocked', titleProblem);
     }
     const taskId = str(record['taskId'], `task-${Date.now()}`);
     // 会话号是谁起的：调用方显式给了就归调用方管（哪怕它写成 m9- 开头），没给才是派活自己起的
@@ -551,7 +575,10 @@ export function createRunCommands(shared) {
     }
     const started = await shared.planStart.tryDispatch(config, prompt);
     if (started !== true) {
-      // 没起会话（名额满、休息、额度、没备好工作目录）：件已经排进待派队列，回执写清排队原因。
+      // 没起会话（名额满、休息、额度、Magpie 没开、起不来）：件已经排进待派队列或记了失败，回执写清原因。
+      // 也写一行日志：基座日志里看得到这件派过、为什么没起，不再只有成功的那几行。
+      const why = shared.state.deferredDispatches.has(taskId) ? '先排队' : '起不来，已记失败';
+      logLine('info', `派活没起会话：${taskId} 派给 ${plannedMemberId}，${why}`);
       shared.stateEmit.emitState();
       return;
     }

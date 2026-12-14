@@ -23,6 +23,8 @@ interface PollOptions {
   sendCommand: (command: Rpc) => Promise<Rpc>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  unreachableMs?: number;
+  onTick?: (tick: { waitedMs: number; status: string; reached: boolean; error: string }) => void;
 }
 const { waitForTask, pollTask, describeWait } = (await import(waitUrl)) as unknown as {
   waitForTask: (options: PollOptions) => Promise<{ code: number; output: string }>;
@@ -222,6 +224,49 @@ describe('dispatch_task 交回等待脚本', () => {
     expect(result.code).toBe(0);
     expect(calls).toBe(2);
     expect(result.output).toContain('好了');
+  });
+
+  it('连续拿不到风的回话超过 unreachableMs：带最后一次的错回来，每拍都回进度', async () => {
+    const clock = fakeClock();
+    const ticks: { reached: boolean; error: string }[] = [];
+    const result = await pollTask({
+      taskId: 'mcp-test-unreachable',
+      timeoutMs: 20 * 60_000,
+      everyMs: 15_000,
+      unreachableMs: 3 * 60_000,
+      sendCommand: () => Promise.reject(new Error('任务中心管道超时（等了 30 秒）')),
+      onTick: (tick) => ticks.push({ reached: tick.reached, error: tick.error }),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.kind).toBe('unreachable');
+    expect(result.waitedMs).toBe(3 * 60_000);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(ticks.every((tick) => !tick.reached && tick.error.includes('管道超时'))).toBe(true);
+    const text = describeWait(result);
+    expect(text).toContain('连续 3 分钟拿不到风的回话');
+    expect(text).toContain('最后一次的错：任务中心管道超时');
+  });
+
+  it('中途拿到过回话就重新计时，不算连不上', async () => {
+    const clock = fakeClock();
+    let calls = 0;
+    const result = await pollTask({
+      taskId: 'mcp-test-flaky',
+      timeoutMs: 6 * 60_000,
+      everyMs: 60_000,
+      unreachableMs: 3 * 60_000,
+      sendCommand: () => {
+        calls += 1;
+        // 每三拍有一拍拿到回话：连续拿不到最多两分钟，到不了三分钟。
+        return calls % 3 === 0
+          ? Promise.resolve(stateReply({ id: 'mcp-test-flaky', title: '改戊', status: 'claimed' }))
+          : Promise.reject(new Error('管道超时'));
+      },
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.kind).toBe('timeout');
   });
 
   it('排队件被挡超过 quietMs：先回 quiet，文案带挡着的原因', async () => {

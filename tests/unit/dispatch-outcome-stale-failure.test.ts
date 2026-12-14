@@ -20,7 +20,16 @@ function snapshot(failures: Rpc[], records: Rpc[] = []): Rpc {
 
 /** 走真实的 MCP 回执路径：握手后调一次 dispatch_task，取出回执。 */
 async function dispatchResult(sendCommand: () => Promise<unknown>, taskId = 't2149') {
-  const server = createMcpServer({ sendCommand });
+  let clock = Date.now();
+  const server = createMcpServer({
+    sendCommand,
+    // 假时钟：派活确认那 20 秒里睡一下就把钟拨过去，不真等。
+    now: () => clock,
+    sleep: (ms: number) => {
+      clock += ms;
+      return Promise.resolve();
+    },
+  });
   await server.handleMessage({
     jsonrpc: '2.0',
     id: 1,
@@ -62,12 +71,13 @@ describe('重派同一件的回执只认这次派出之后的失败', () => {
     expect(JSON.stringify(value)).not.toContain('起会话超时');
   });
 
-  it('旧失败还在、这次还没写派活记录：回 unconfirmed 而不是旧失败', async () => {
+  it('旧失败还在、这次一直没有派活记录：报这次没下落，不拿旧失败充数', async () => {
     const { isError, value } = await dispatchResult(() =>
       Promise.resolve(snapshot([oldFailure(Date.now() - 60_000)])),
     );
-    expect(isError).toBe(false);
-    expect(value['status']).toBe('unconfirmed');
+    expect(isError).toBe(true);
+    expect(value['status']).toBe('failed');
+    expect(String(value['error'])).toContain('没留下任何记录');
     expect(JSON.stringify(value)).not.toContain('起会话超时');
   });
 

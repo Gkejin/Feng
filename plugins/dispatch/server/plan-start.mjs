@@ -218,6 +218,12 @@ export function createPlanStart(shared) {
     if (magpieAddress !== '' && (await shared.membersHealth.magpieDown(magpieAddress))) {
       config['magpieBlocked'] = true;
       shared.state.deferredDispatches.set(config.taskId, { config, prompt });
+      // 排着要说清为什么：不然派活方回执里只有一句排队、任务中心那件也看不出在等什么。
+      noteQueuedReason(
+        config,
+        `${shared.membersHealth.memberLabel(memberId)} 走的 Magpie 连不上，这件先排队没起会话：Magpie 开起来后自动接着派`,
+        'magpie_down',
+      );
       // 放回队列也照发一次状态：刚才撤下来时界面上的排队列表已经少了这一件。
       shared.stateEmit.emitState();
       shared.membersHealth.scheduleMagpieRetry?.();

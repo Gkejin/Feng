@@ -226,10 +226,10 @@
     },
     "tests/e2e/m19-schedules.spec.ts": {
       "result": "过",
-      "ownFingerprint": "635fcde6b017e6da",
-      "coreFingerprint": "e31329a3b046f638",
-      "at": "2026-12-14T15:54:07.311Z",
-      "commit": "2da5aa945022"
+      "ownFingerprint": "05ee2de2cba93ecc",
+      "coreFingerprint": "5c5e74726bdde99e",
+      "at": "2026-12-14T17:13:07.100Z",
+      "commit": "11829e1be386"
     },
     "tests/e2e/m19-traffic.spec.ts": {
       "result": "过",
@@ -374,10 +374,10 @@
     },
     "tests/e2e/m9-dispatch.spec.ts": {
       "result": "过",
-      "ownFingerprint": "893ae12fbd939de2",
-      "coreFingerprint": "e31329a3b046f638",
-      "at": "2026-12-14T15:54:07.311Z",
-      "commit": "2da5aa945022"
+      "ownFingerprint": "1a2f3da505a9c957",
+      "coreFingerprint": "5c5e74726bdde99e",
+      "at": "2026-12-14T17:13:07.100Z",
+      "commit": "11829e1be386"
     },
     "tests/e2e/m9-global-pause-shots.spec.ts": {
       "result": "过",
@@ -734,9 +734,9 @@
     "tests/e2e/task-center.spec.ts": {
       "result": "过",
       "ownFingerprint": "befa59e55b99ae2a",
-      "coreFingerprint": "e31329a3b046f638",
-      "at": "2026-12-14T16:32:21.221Z",
-      "commit": "5a91b8bf08db"
+      "coreFingerprint": "5c5e74726bdde99e",
+      "at": "2026-12-14T17:13:07.100Z",
+      "commit": "11829e1be386"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",

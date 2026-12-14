@@ -94,7 +94,19 @@ const BUTLER_WAIT_MS = 20_000;
 const BUTLER_POLL_MS = 200;
 /** task_wait 的默认值：最多等 20 分钟，15 分钟没动静先回来报可能卡住；每 15 秒查一次。 */
 const WAIT_EVERY_MS = 15_000;
+/**
+ * 一次 task_wait 最多等这么久：调用方客户端有空闲超时（主助手那边 1800 秒没回包就掐掉），
+ * 给得再大也在这之前回来报一声，调用方接着再等，不至于被掐掉什么都没拿到。
+ */
+const WAIT_CAP_MIN = 25;
+/** task_wait 连续这么久一条回话都拿不到（风关着、管道不通）就带原因回来，不闷等到超时。 */
+const WAIT_UNREACHABLE_MS = 3 * 60_000;
+/** task_wait 期间多久回一次进度（调用方给了 progressToken 时发 notifications/progress）。 */
+const WAIT_PROGRESS_EVERY_MS = 60_000;
 const WAIT_MAX_MIN = 20;
+/** dispatch_task 送到后最多等这么久确认派活有了下落（派出、排队或失败），等不到当场报失败。 */
+const DISPATCH_CONFIRM_MS = 20_000;
+const DISPATCH_CONFIRM_EVERY_MS = 1000;
 const WAIT_QUIET_MIN = 15;
 /** task_events 的默认值：最多等 2 分钟，没有动静就回空清单。 */
 const EVENTS_TIMEOUT_SEC = 120;
@@ -211,7 +223,7 @@ export const TOOLS = [
     name: 'task_wait',
     title: '等交回',
     description:
-      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。成员起不来、会话崩、换人（失败每多一条）也当场回来，带上新的失败原因、哪个成员和换没换人。会话进程退出、疑似卡死、没进展也当场回来，带上事件原文、正在做什么和做了多久；同一条没进展只报一次。超过 maxMinutes（默认 20）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
+      '派完活调它等交回，不用另起等待命令：每 15 秒查一次任务状态，变成待验收、已通过、卡住、失联或放回队里（派活编号有了结果也一样）就立刻回来，告诉你状态和交回正文。成员起不来、会话崩、换人（失败每多一条）也当场回来，带上新的失败原因、哪个成员和换没换人。会话进程退出、疑似卡死、没进展也当场回来，带上事件原文、正在做什么和做了多久；同一条没进展只报一次。超过 maxMinutes（默认 20，最多 25）回来报当前状态和最近一次动静；最近一次动静（事件、进展、任务更新）早于 quietMinutes（默认 15）分钟就先回来报「可能卡住」；连续 3 分钟拿不到风的回话（风关着、管道不通）也先回来报。调用时带 progressToken 会每分钟收到一条进度。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你，所以放心让它等。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1525,6 +1537,33 @@ export function createMcpServer(options = {}) {
           };
   const waitNow = typeof options.now === 'function' ? options.now : Date.now;
   const waitSleep = typeof options.sleep === 'function' ? options.sleep : sleep;
+  /** 往调用方推一条 MCP 通知（进度）；没给 notify（单测、老入口）就不推。 */
+  const notify = typeof options.notify === 'function' ? options.notify : null;
+  /**
+   * 进度回报：调用方在 tools/call 的 _meta 里给了 progressToken 才发 notifications/progress，
+   * 不然什么都不发（协议规定没要的不推）。同一次调用里进度数一路往上加。
+   */
+  function progressReporter(progressToken) {
+    if (
+      notify === null ||
+      (typeof progressToken !== 'string' && typeof progressToken !== 'number')
+    ) {
+      return null;
+    }
+    let count = 0;
+    return (message) => {
+      count += 1;
+      try {
+        notify({
+          jsonrpc: '2.0',
+          method: 'notifications/progress',
+          params: { progressToken, progress: count, message },
+        });
+      } catch {
+        // 推不出去不影响等。
+      }
+    };
+  }
 
   /** 按编号一次取几件的全量字段：已结束的件不在广播里，查过去的活、detail=full 补正文都走这条。 */
   async function lookUpMany(taskIds) {
@@ -1938,12 +1977,58 @@ export function createMcpServer(options = {}) {
   const answeredWaitEvents = new Map();
 
   /** task_wait：派完活等交回，交回/无响应/卡住/超时/久无动静/编号不存在都有话回。 */
-  async function callTaskWait(args) {
+  /**
+   * 派活命令送到了、回执里还没这件的记录：基座回的是发命令那一刻的快照，派活那边可能还在走。
+   * 隔一秒问一次派活的状态，等到这件有了下落（派出、排队、失败，或任务中心里有了）就照实回；
+   * 等满 DISPATCH_CONFIRM_MS 还是一点痕迹都没有，回 null，由调用方当场报失败。
+   */
+  async function confirmDispatch(taskId, sentAt) {
+    const deadline = waitNow() + DISPATCH_CONFIRM_MS;
+    for (;;) {
+      await waitSleep(DISPATCH_CONFIRM_EVERY_MS);
+      let reply;
+      try {
+        reply = await sendDispatch({
+          pluginId: 'dispatch',
+          event: 'dispatch/command',
+          payload: { op: 'state', taskId },
+        });
+      } catch {
+        reply = null;
+      }
+      if (reply !== null && reply !== DISPATCH_BACKEND_DOWN) {
+        const outcome = dispatchOutcome(reply, taskId, sentAt);
+        if (outcome.value.status !== 'sent') return outcome;
+        if (taskFromReply(reply, taskId).fromCenter === true) {
+          return { value: { taskId, status: 'dispatched' }, isError: false };
+        }
+      }
+      if (waitNow() >= deadline) return null;
+    }
+  }
+
+  async function callTaskWait(args, progressToken) {
     const taskId = typeof args['taskId'] === 'string' ? args['taskId'].trim() : '';
     if (taskId === '') {
       return { value: { error: '等交回要给 taskId：任务中心编号或派活返回的编号' }, isError: true };
     }
-    const maxMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
+    const askedMinutes = positiveNumber(args['maxMinutes'], WAIT_MAX_MIN);
+    const maxMinutes = Math.min(askedMinutes, WAIT_CAP_MIN);
+    const report = progressReporter(progressToken);
+    let reportedAt = waitNow();
+    const onTick =
+      report === null
+        ? null
+        : ({ waitedMs, status, reached, error }) => {
+            if (waitNow() - reportedAt < WAIT_PROGRESS_EVERY_MS) return;
+            reportedAt = waitNow();
+            const minutes = Math.max(1, Math.round(waitedMs / 60_000));
+            report(
+              reached
+                ? `等 ${taskId} 已 ${minutes} 分钟，现在是 ${status === '' ? '还没查到' : statusText(status)}`
+                : `等 ${taskId} 已 ${minutes} 分钟，这一拍没拿到风的回话：${error || '没回话'}`,
+            );
+          };
     const quietMinutes = positiveNumber(args['quietMinutes'], WAIT_QUIET_MIN);
     // 任务中心新加的三种动静：进程退出、疑似卡死、没进展，看到就回来，不再闷等到超时。
     const eventLabels = Object.freeze({
@@ -2066,6 +2151,8 @@ export function createMcpServer(options = {}) {
         everyMs: WAIT_EVERY_MS,
         stopStatuses: endStatuses,
         missingIsError: true,
+        unreachableMs: WAIT_UNREACHABLE_MS,
+        onTick,
         sendCommand: sendWithSweep,
         pushes,
         sleep: waitSleep,
@@ -2142,6 +2229,15 @@ export function createMcpServer(options = {}) {
       ...(alertHit === null ? {} : { watchAlert: { ...alertHit } }),
       notices: notices.value(),
       waitedMinutes: Math.round((result.waitedMs ?? 0) / 60_000),
+      ...(result.kind === 'unreachable'
+        ? { unreachable: true, ...(result.error ? { error: result.error } : {}) }
+        : {}),
+      ...(result.kind === 'timeout' && askedMinutes > maxMinutes
+        ? {
+            capped: true,
+            note: `一次最多等 ${WAIT_CAP_MIN} 分钟（调用方客户端有空闲超时），还没结果：接着再调 task_wait 等`,
+          }
+        : {}),
       ...(result.activity !== null
         ? {
             lastActivityAt: new Date(result.activity.at).toISOString(),
@@ -2173,7 +2269,11 @@ export function createMcpServer(options = {}) {
             doingLine) +
         (alertHit === null ? '' : '\n' + watchAlertLine(alertHit)),
     };
-    return { value, isError: result.kind === 'missing' || result.kind === 'failed' };
+    return {
+      value,
+      isError:
+        result.kind === 'missing' || result.kind === 'failed' || result.kind === 'unreachable',
+    };
   }
 
   /**
@@ -2605,7 +2705,8 @@ export function createMcpServer(options = {}) {
           return ok(id, toolResult(value, isError));
         }
         if (name === 'task_wait') {
-          const { value, isError } = await callTaskWait(args);
+          const meta = isRecord(params['_meta']) ? params['_meta'] : {};
+          const { value, isError } = await callTaskWait(args, meta['progressToken']);
           return ok(id, toolResult(value, isError));
         }
         if (name === 'task_wait_batch') {
@@ -2639,7 +2740,10 @@ export function createMcpServer(options = {}) {
               commandFor(name, { ...args, taskId, requestId }, conversationId),
             );
           } catch (error) {
-            // 派活命令超时：会话可能已经起来了，不能报成失败让调用方盲重发（重发会多起一条会话）。
+            // 派活命令超时：管道那头已经换新连接、带同一个请求号补发过一次（server.mjs 的 withPipe），
+            // 还是等不到风回话，就当场报失败带原因，别回一句「没确认」让调用方干等（2026-12-14
+            // mcp-21592-1797262989525：命令没送进风，任务中心和日志都没有这件，task_wait 等了 30 分钟）。
+            // 风其实收到了也不怕：带同一个请求号重派，派活认得出是同一笔，不会起第二条会话。
             if (!isWriteTimeout(error)) throw error;
             return ok(
               id,
@@ -2647,10 +2751,11 @@ export function createMcpServer(options = {}) {
                 {
                   taskId,
                   requestId,
-                  status: 'unconfirmed',
-                  note: '派活命令已送出、基座还没回话，会话可能已经起来了：先用 task_wait 或 query_task 按 taskId 确认；要重试就带同一个 requestId，派活不会为同一笔另起第二条会话',
+                  status: 'failed',
+                  error: `派活命令送了两次都没等到风回话（任务中心管道不通或风卡住了），没确认送到、也没起会话：${error instanceof Error ? error.message : String(error)}`,
+                  note: '先用 query_task 按 taskId 看风那边有没有这件；没有就等风恢复后带同一个 requestId 重派，派活不会为同一笔另起第二条会话',
                 },
-                false,
+                true,
               ),
             );
           }
@@ -2662,15 +2767,21 @@ export function createMcpServer(options = {}) {
           // （t2105 就是这样回了 sent，其实会话根本没起来）。没有派活记录就照实说「没确认」，
           // 派活那边 60 秒内没等到会话在跑会把「派出去没起来」写进失败、放回队里，task_wait 当场看得到。
           if (outcome.value.status === 'sent') {
+            const confirmed = await confirmDispatch(taskId, sentAt);
+            if (confirmed !== null) {
+              return ok(id, toolResult(confirmed.value, confirmed.isError));
+            }
             return ok(
               id,
               toolResult(
                 {
                   taskId,
-                  status: 'unconfirmed',
-                  note: '派活命令送到基座了，回执里还没有会话建起的记录：别当成已起会话，用 task_wait 等结果（起不来会带原因回来）',
+                  requestId,
+                  status: 'failed',
+                  error: `风收到了派活命令，但 ${Math.round(DISPATCH_CONFIRM_MS / 1000)} 秒内派活程序没留下任何记录：没记进任务中心、没排队、没起会话、也没报失败`,
+                  note: '先用 query_task 按 taskId 再确认一次；还是没有就带同一个 requestId 重派，派活不会为同一笔另起第二条会话',
                 },
-                false,
+                true,
               ),
             );
           }

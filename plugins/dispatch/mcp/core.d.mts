@@ -83,6 +83,11 @@ export declare function createMcpServer(options?: {
         events?: readonly string[],
         notices?: { add(frame: unknown): void },
       ) => TaskMcpPushSubscription | null | Promise<TaskMcpPushSubscription | null>);
+  /** 等交回、派活确认用的钟和睡：测试注入假时钟，不真等。 */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** 往调用方推 MCP 通知（task_wait 的进度）；不给就不推。 */
+  notify?: (message: Record<string, unknown>) => void;
 }): McpServer;
 /** 某个工具名是不是会改任务中心的写工具（超时回「可能已生效 + 请求号」的那批）。 */
 export function isWriteCenterTool(name: string): boolean;

@@ -317,6 +317,9 @@ function failureLineOf(failure) {
  * 文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。
  * missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。
  * shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。
+ * unreachableMs > 0 时，连续这么久一条回话都没拿到（风关着、管道不通、风卡住）就回 unreachable，
+ * 带上最后一次的错，不再一声不吭等到超时；0 表示不查（命令行照旧一直等风开）。
+ * onTick：每拍查完调一次 { waitedMs, status, reached, error }，task_wait 拿它定期回进度。
  */
 export async function pollTask({
   taskId,
@@ -326,6 +329,8 @@ export async function pollTask({
   stopStatuses = WAIT_STOP_STATUSES,
   missingIsError = false,
   shouldStop = null,
+  unreachableMs = 0,
+  onTick = null,
   sendCommand,
   pushes = null,
   sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)),
@@ -338,6 +343,9 @@ export async function pollTask({
   let blockedSince = { value: '', at: 0 };
   // 这件活上次看到失败了几条：第一次看到只记基线，之后每多一条就当场回来带原因。
   let failuresSeen = null;
+  // 最近一次拿到回话的时刻和最后一次的错：连续拿不到回话太久就带着错回来。
+  let reachedAt = startedAt;
+  let lastError = '';
   for (;;) {
     // 外面已经不用再等了（一批里别的件先有了结果）：当场收手，别再挂一拍。
     if (typeof shouldStop === 'function' && shouldStop()) {
@@ -356,8 +364,32 @@ export async function pollTask({
         event: 'task-board/command',
         payload: { op: 'state', taskId },
       });
-    } catch {
+    } catch (error) {
       // 风没开、还没起来或管道中途断了：不报错，下一拍重连再查。
+      lastError = error instanceof Error ? error.message : String(error);
+    }
+    if (reply !== null) reachedAt = now();
+    if (typeof onTick === 'function') {
+      try {
+        onTick({
+          waitedMs: now() - startedAt,
+          status: last.task === null ? '' : String(last.task.status ?? ''),
+          reached: reply !== null,
+          error: reply === null ? lastError : '',
+        });
+      } catch {
+        // 回进度出错不影响等。
+      }
+    }
+    if (reply === null && unreachableMs > 0 && now() - reachedAt >= unreachableMs) {
+      return snapshot(
+        'unreachable',
+        taskId,
+        last,
+        last.task === null ? '' : String(last.task.status ?? ''),
+        now() - startedAt,
+        { error: lastError, unreachedMs: now() - reachedAt },
+      );
     }
     if (reply !== null) {
       const found = taskFromReply(reply, taskId);
@@ -865,6 +897,13 @@ export function describeWait(result) {
     return `任务中心没有 ${taskId}：核对编号，或先用 task_list 看现在有哪些任务\n`;
   }
   if (kind === 'failed') return resultText(taskId, null, failure, center, false);
+  if (kind === 'unreachable') {
+    return (
+      `等 ${taskId} 时连续 ${Math.max(1, Math.round((result.unreachedMs ?? waitedMs) / 60_000))} 分钟拿不到风的回话（风关着、任务中心管道不通或风卡住了），先回来报一声` +
+      `${typeof result.error === 'string' && result.error !== '' ? `\n最后一次的错：${result.error}` : ''}` +
+      '\n风恢复后再用 task_wait 接着等；这件在风那边的状态以 query_task 查到的为准\n'
+    );
+  }
   const title =
     task !== null && typeof task.title === 'string' && task.title !== '' ? task.title : taskId;
   const label = statusText(status);

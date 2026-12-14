@@ -17,7 +17,14 @@ describe('派活带上派活方会话', () => {
   it('带 conversationId 起的 MCP 调 dispatch_task：命令里有 requesterConversationId，派活插件记在派活记录里', async () => {
     // 1) MCP 侧：用 conversationId 起服务，调 dispatch_task，看发出的命令。
     const sent: Rpc[] = [];
+    let clock = 0;
     const server = createMcpServer({
+      // 假时钟：派活确认那 20 秒里睡一下就把钟拨过去，不真等。
+      now: () => clock,
+      sleep: (ms: number) => {
+        clock += ms;
+        return Promise.resolve();
+      },
       sendCommand: (command: Rpc) => {
         sent.push(command);
         return Promise.resolve({
@@ -56,7 +63,12 @@ describe('派活带上派活方会话', () => {
         },
       },
     });
-    expect(sent.length).toBe(1);
+    // 回执里一直没这件的记录：派活确认那几拍只问状态，派活命令只发了一条。
+    const dispatches = sent.filter(
+      (command) => isRecord(command['payload']) && command['payload']['op'] === 'dispatch',
+    );
+    expect(dispatches.length).toBe(1);
+    expect(sent[0]).toBe(dispatches[0]);
     expect(sent[0]).toMatchObject({
       pluginId: 'dispatch',
       event: 'dispatch/command',

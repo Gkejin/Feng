@@ -19,7 +19,7 @@
 
 ## 要点
 
-- 派给成员：有能领的活、有空位的成员，就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
+- 派给成员：只派点过名的活（主助手 dispatch_task、换人、发布时 dispatchNow，或用户在任务中心点「派出」），有空位的成员就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
 - 方案并行稿：命中方案规则的活，先由几家各出一份方案（只出方案不动手），稿齐了交给整合的那家合成一份，原稿跟着交付留着；没出成的那家写明原因照样整合，几家都没出成记失败换人（`center-dispatch.mjs` 出稿与整合话术、`concurrency.mjs` 双方案代价卡）
 - 按规矩挑成员：代码、脚本、测试类的活只派给风；本机没登记或只给测试用的假成员不进候选；点了名的照点名派；这件失败过的成员本轮不挑。只算内存里的表，不碰插件、不读盘（`center-wiring.mjs` 在岗表、`member-fit.mjs`）
 - 名额和停派原因：每个成员有并发上限，在休息的一个空位都不给，否则上限减去在跑的；名额满、在休息、没在岗都写清原因，界面里能顺着提示去改（`concurrency.mjs` 计数与提示、`center-wiring.mjs` 空位计算）
@@ -30,9 +30,10 @@
 - 预警与受控停止：收到任务中心疑似卡死或看门狗预警时只通知上级并保留现场与工作目录，绝不擅自结束进程树或丢弃工作副本；只有收到上级下达的停会话决定或用户手动点停下时，才按进程创建时刻核对后结束进程树，编号被复用的不误杀（`server/sessions.mjs`、`server/index.mjs`）
 - 停摆：连着三轮有件却一件没派出就算停摆，原因取这几轮跳过最多的那条；派出一件就解除；进出停摆补发一次状态（`center-dispatch.mjs` 停摆窗口、`server/index.mjs` 停摆补发）
 - 会话登记与重启认领：会话按编号收口，结束、超时、出错、作废都落 closed，不再算在跑；重启后照登记认领还活着的会话，认不出进程的问成员插件判活（`session-registry.mjs`、`state.mjs`）
-- 等交回：派完活调它等交回，按间隔查任务中心，交回、失败、久无动静、超时都回来；风没开、管道断了只当还没交回，下一拍重连再查，绝不报错退出（`mcp/wait.mjs`）
+- 等交回：派完活调它等交回，按间隔查任务中心，交回、失败、久无动静、超时都回来；风没开、管道断了只当还没交回，下一拍重连再查；task_wait 一次最多等 25 分钟（赶在调用方客户端的空闲超时前回来），连续 3 分钟拿不到风的回话就带原因先回来，调用方给了进度号就每分钟推一条进度（`mcp/wait.mjs`、`mcp/core.mjs`）
+- 派活送不到就当场报：管道写出去等不到回话就作废这条连接、换新连接带同一个请求号补发一次（派活按请求号认同一笔，不会起两条会话），还不通 dispatch_task 当场报失败带原因；送到了却 20 秒内没留下记录（没进任务中心、没排队、没起会话、没报失败）也报失败；派活在进任务中心前挡下的（风正在关、标题是占位词）照样按任务号记失败、写日志（`mcp/server.mjs`、`mcp/core.mjs`、`server/run-commands.mjs`）
 - 离线待写补写：风没开时，派活和改动作记进待写文件，风打开后按先后补写；查看走只读库；库不在、被占、读不出都退回记待写，不静默写坏（`mcp/offline.mjs`、`mcp/replay-journal-direct.mjs`、`mcp/direct.mjs`）
-- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、暂停领活、接着领活、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）
+- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）
 - 项目规则提醒：不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`）
 - 出新版：改 Feng 源码的活并回去后，排队出一次本机测试版（只跑受影响的检查、出差量包），跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`）
 - 口吻检查：任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`）
@@ -214,12 +215,12 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 63 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `EXECUTOR_TOOL_NAMES` | 常量 | 68 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
 | `BUTLER_TOOL_NAMES` | 常量 | 88 |  |
-| `TOOL_NAMES` | 常量 | 109 | 不给角色时（主助手）列出的全部工具。 |
-| `TOOLS` | 常量 | 160 |  |
-| `isWriteCenterTool(name)` | 函数 | 758 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
-| `checkToolArgs(name, args)` | 函数 | 1036 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1076 |  |
-| `createMcpServer(options)` | 函数 | 1483 |  |
+| `TOOL_NAMES` | 常量 | 121 | 不给角色时（主助手）列出的全部工具。 |
+| `TOOLS` | 常量 | 172 |  |
+| `isWriteCenterTool(name)` | 函数 | 770 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
+| `checkToolArgs(name, args)` | 函数 | 1048 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1088 |  |
+| `createMcpServer(options)` | 函数 | 1495 |  |
 
 ### `mcp/direct.mjs`
 
@@ -275,16 +276,16 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `lookUpTask(sendCommand, taskId)` | 函数 | 190 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
 | `lastActivityOf(task, center, taskId)` | 函数 | 220 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
 | `returnedToQueue(task, center, taskId)` | 函数 | 255 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
-| `pollTask({…})` | 函数 | 321 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。 |
-| `openPipePushStream({…})` | 函数 | 445 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
-| `createStreamReporter()` | 函数 | 503 | 盯输出的记性：上次状态、看过哪些事件、10 秒内打过哪些、还没补的已结束件。 |
-| `streamLineAt(reporter, taskId, kind, text, at)` | 函数 | 518 | 一行只写一件事；同一件同一类 10 秒内压掉，不重复刷屏。 |
-| `streamLinesOfReply(reporter, reply, at)` | 函数 | 586 | 一拍回执里有哪些新动静：状态、新失败、中心事件、攒着的派活通知。 |
-| `watchStream({…})` | 函数 | 687 | 一直盯任务中心：推送来了或每拍兜底查一次，有新动静就打一行，断线自动重连。 sendCommand / openStream / sleep / now / write 都能注入，测试不碰真管道。 |
-| `openStreamWatch({…})` | 函数 | 758 | 订阅所有件的推送，顺手从订阅帧里捞 dispatch_notice 的正文（openTaskMcpPushStream 的 next() 只叫醒、不带载荷）。 |
-| `describeWait(result)` | 函数 | 862 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
-| `waitForTask({…})` | 函数 | 955 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
-| `run(argv)` | 函数 | 999 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。 |
+| `pollTask({…})` | 函数 | 324 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。 unreachableMs > 0 时，连续这么久一条回话都没拿到（风关着、管道不通、风卡住）就回 unreachable，带上最后一次的错，不再一声不吭等到超时；0 表示不查（命令行照旧一直等风开）。 onTick：每拍查完调一次 { waitedMs, status, reached, error }，task_wait 拿它定期回进度。 |
+| `openPipePushStream({…})` | 函数 | 477 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
+| `createStreamReporter()` | 函数 | 535 | 盯输出的记性：上次状态、看过哪些事件、10 秒内打过哪些、还没补的已结束件。 |
+| `streamLineAt(reporter, taskId, kind, text, at)` | 函数 | 550 | 一行只写一件事；同一件同一类 10 秒内压掉，不重复刷屏。 |
+| `streamLinesOfReply(reporter, reply, at)` | 函数 | 618 | 一拍回执里有哪些新动静：状态、新失败、中心事件、攒着的派活通知。 |
+| `watchStream({…})` | 函数 | 719 | 一直盯任务中心：推送来了或每拍兜底查一次，有新动静就打一行，断线自动重连。 sendCommand / openStream / sleep / now / write 都能注入，测试不碰真管道。 |
+| `openStreamWatch({…})` | 函数 | 790 | 订阅所有件的推送，顺手从订阅帧里捞 dispatch_notice 的正文（openTaskMcpPushStream 的 next() 只叫醒、不带载荷）。 |
+| `describeWait(result)` | 函数 | 894 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
+| `waitForTask({…})` | 函数 | 994 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
+| `run(argv)` | 函数 | 1038 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。 |
 
 ### `member-fit.mjs`
 

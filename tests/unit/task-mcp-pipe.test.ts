@@ -228,14 +228,78 @@ describe('任务中心本机 MCP 管道', () => {
       await normal;
       // 等 30 秒就放弃，照实数报 30 秒，别写成「等了 1 分钟」。
       expect(seen.normal?.message).toBe('任务中心管道超时（等了 30 秒）');
-      // Gemini 那条也照普通命令处理：30 秒一起放弃，报同一句，不带类型名。
+      // Gemini 那条也照普通命令 30 秒放弃；同一条连接先超时的那条已把连接作废，
+      // 它要么也报超时、要么报连接断了（外面见这句会重连），总之不再干等。
       await gemini;
       expect(seen.geminiDone).toBe(true);
-      expect(seen.gemini?.message).toBe('任务中心管道超时（等了 30 秒）');
-      // 查知识库那档等两分钟，报「等了 2 分钟」，带类型名。
-      await vi.advanceTimersByTimeAsync(90000);
+      expect(['任务中心管道超时（等了 30 秒）', '风关了，管道断了']).toContain(
+        seen.gemini?.message,
+      );
+      // 连接作废了，还在等的知识库查询当场收到「断了」，不再等满两分钟。
       await knowledge;
-      expect(seen.knowledge?.message).toBe('任务中心管道超时（knowledge，等了 2 分钟）');
+      expect(seen.knowledge?.message).toBe('风关了，管道断了');
+    } finally {
+      await bridge.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // 查知识库单独一条连接：那档等两分钟，报「等了 2 分钟」，带类型名。
+    const quiet = createServer((socket) => {
+      socket.on('data', () => undefined);
+      socket.on('error', () => undefined);
+    });
+    const quietPath = testPipePath();
+    await new Promise<void>((resolve) => quiet.listen(quietPath, () => resolve()));
+    const alone = await connectPipeBridge(quietPath);
+    try {
+      let knowledgeError: Error | undefined;
+      const asked = alone
+        .send({ type: 'knowledge', op: 'search', question: '按钮' })
+        .catch((error: Error) => {
+          knowledgeError = error;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.advanceTimersByTimeAsync(120000);
+      await asked;
+      expect(knowledgeError?.message).toBe('任务中心管道超时（knowledge，等了 2 分钟）');
+    } finally {
+      await alone.close();
+      await new Promise<void>((resolve) => quiet.close(() => resolve()));
+    }
+  });
+
+  it('写出去等不到回话：这条连接当场作废、通知外面丢缓存，不在死连接上接着干等', async () => {
+    const path = testPipePath();
+    const server = createServer((socket) => {
+      socket.on('data', () => undefined);
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(path, () => resolve()));
+    let dropped = 0;
+    const bridge = await (
+      connectPipeBridge as unknown as (
+        path: string,
+        onclose: () => void,
+      ) => ReturnType<typeof connectPipeBridge>
+    )(path, () => {
+      dropped += 1;
+    });
+    try {
+      let first: Error | undefined;
+      const pending = bridge
+        .sendCommand({ pluginId: 'dispatch', event: 'dispatch/command', payload: { op: 'state' } })
+        .catch((error: Error) => {
+          first = error;
+        });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.advanceTimersByTimeAsync(30000);
+      await pending;
+      expect(first?.message).toContain('任务中心管道超时');
+      expect(dropped).toBeGreaterThanOrEqual(1);
+      // 作废后的连接不再发：当场报断了，外面见这句会重连。
+      await expect(
+        bridge.sendCommand({ pluginId: 'dispatch', event: 'dispatch/command', payload: {} }),
+      ).rejects.toThrow('风关了，管道断了');
     } finally {
       await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));

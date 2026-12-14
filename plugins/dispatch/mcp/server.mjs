@@ -265,6 +265,22 @@ export async function connectPipeBridge(path, onclose = null, token = '') {
     }
     pending.clear();
   });
+  /**
+   * 写出去等不到回话：这条连接多半已经半死（命令没送进风，或风的回包回不来）。
+   * 当场作废它、通知外面丢掉缓存，下一条命令重连；不然以后每条命令都在这条死连接上干等超时，
+   * 派活回「没确认」、等交回一直等不到（2026-12-14 mcp-21592-1797262989525）。
+   */
+  function abandon() {
+    if (closed) return;
+    closed = true;
+    if (typeof onclose === 'function') onclose();
+    for (const waiter of pending.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('风关了，管道断了'));
+    }
+    pending.clear();
+    socket.destroy();
+  }
   async function send(command) {
     if (closed) throw new Error('风关了，管道断了');
     const requestId = `pipe-${(sequence += 1)}`;
@@ -273,6 +289,7 @@ export async function connectPipeBridge(path, onclose = null, token = '') {
       const timer = setTimeout(() => {
         pending.delete(requestId);
         rejectCommand(timeoutError(command, timeoutMs));
+        abandon();
       }, timeoutMs);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
       socket.write(
@@ -475,6 +492,10 @@ async function main() {
     butler: process.env['FENG_BUTLER_TOOLS'] === '1',
     conversationId: process.env['FENG_CONVERSATION_ID'],
     owner: process.env['FENG_TASK_OWNER'],
+    // task_wait 等的时候回进度：直接写一行通知，不排在答话队列后面。
+    notify: (message) => {
+      process.stdout.write(`${JSON.stringify(message)}\n`);
+    },
   });
 
   let buffer = '';

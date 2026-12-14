@@ -101,6 +101,30 @@ function startedSessions(events: { event: string; payload: any }[]): string[] {
 }
 
 describe('派活没发出去时当场记失败并通知等这件的人', () => {
+  it('标题是占位词：不记任务中心，但按任务号记失败、通知带任务号，等这件的人当场拿到原因', async () => {
+    const harness = await startPlugin();
+    const taskId = 'mcp-title-placeholder';
+    await harness.command(DISPATCH_COMMAND_EVENT, {
+      op: 'dispatch',
+      taskId,
+      memberId: 'feng',
+      title: 'test',
+      text: '做点什么',
+    });
+
+    const state = latestDispatchState(harness.events);
+    const failure = (state?.dispatchFailures ?? []).find((item: any) => item.taskId === taskId);
+    expect(failure?.reasons?.[0]).toContain('占位词');
+    const notice = notices(harness.events).find((item) => item.kind === 'tone_blocked');
+    expect(notice?.taskId).toBe(taskId);
+    // 基座日志里留一行，看得出这件派过、为什么没起。
+    const logged = harness.events.find(
+      (item) => item.event === 'plugin/log' && String(item.payload.message).includes(taskId),
+    );
+    expect(String(logged?.payload.message)).toContain('派活没起会话');
+    expect(boardQueues(harness.events).find((item) => item.taskId === taskId)).toBeUndefined();
+  });
+
   it('口吻检查挡下：派活记录记成失败、原因就是检查的输出，通知带任务编号', async () => {
     const harness = await startPlugin();
     const taskId = 'mcp-26548-1796839158069';
