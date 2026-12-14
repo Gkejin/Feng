@@ -361,6 +361,8 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await expect(
       memoryPage.getByTestId('memory-doc-read').getByRole('heading', { name: '周报' }),
     ).toBeVisible();
+    // 开头的信息头单独一小块，不被排成大标题。
+    await expect(memoryPage.getByLabel('文件信息')).toContainText('name: weekly');
     await memoryPage.getByTestId('memory-edit').click();
     await expect(content).toHaveValue(/# 周报/u);
     // 每份技能都叫 SKILL.md：标题写技能名，位置从记忆文件夹算起。

@@ -37,6 +37,7 @@ import {
   type MemorySideGroup,
 } from './feng-prompt-items';
 import { baseName, groupByFolder, groupByProject, sectionOf } from './folder-groups';
+import { splitFrontMatter } from './front-matter';
 import { lineRange, type MemoryPageTarget } from './memory-hash';
 import { MemoryCheckTools, MemorySyncTools } from './MemoryTools';
 import {
@@ -103,6 +104,21 @@ interface RuleItem {
   readonly description: string;
   /** 核心记忆（通用记忆.md）：挪进「记忆」以后光看位置分不出来，插件标出来。 */
   readonly isCore?: boolean;
+}
+
+/** 按排版读：开头的信息头单独摆成一小块原文，正文交给 Markdown。 */
+function ReadView({ text }: { readonly text: string }) {
+  const { head, body } = splitFrontMatter(text);
+  return (
+    <>
+      {head === '' ? null : (
+        <pre className="memory-doc-front" aria-label="文件信息">
+          {head}
+        </pre>
+      )}
+      <Markdown source={body} />
+    </>
+  );
 }
 
 /** 是不是 Markdown 文件：只有它按排好版的样子读。 */
@@ -1839,7 +1855,7 @@ export function MemoryPage({
                       这份文件还是空的，点「编辑原文」写点什么
                     </p>
                   ) : (
-                    <Markdown source={currentContent} />
+                    <ReadView text={currentContent} />
                   )}
                 </article>
               ) : (
