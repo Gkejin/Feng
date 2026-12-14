@@ -186,7 +186,7 @@ describe('乐观锁 rev 与取号', () => {
         undefined,
         { tasks: { t1: la.taskRevs['t1']! } },
       );
-      expect(first).toEqual({ ok: true });
+      expect(first).toMatchObject({ ok: true });
 
       // 后到的还拿着旧 rev=1：撞车，整批回滚，回冲突编号。
       const second = sb.save(
@@ -222,7 +222,7 @@ describe('乐观锁 rev 与取号', () => {
       expect(lb.metaRev).toBe(1);
 
       const first = sa.save([], { seq: 1, paused: true }, [], undefined, { meta: la.metaRev! });
-      expect(first).toEqual({ ok: true });
+      expect(first).toMatchObject({ ok: true });
 
       // 后到的拿着旧 meta rev=1 写，撞车。
       const second = sb.save([], { seq: 1, paused: false }, [], undefined, { meta: lb.metaRev! });

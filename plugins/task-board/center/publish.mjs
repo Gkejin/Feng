@@ -3,7 +3,7 @@
  * 从 center.mjs 拆出来的；报错、事件、改状态这些共用小件仍从那边拿。
  */
 
-import { STATUS, STATUS_LABELS, LEASE_MS, TITLE_MAX } from './constants.mjs';
+import { HOLDING, STATUS, STATUS_LABELS, LEASE_MS, TITLE_MAX } from './constants.mjs';
 import { settled } from './blocking.mjs';
 import { sharedScopeHit, scopesOverlap } from './scope.mjs';
 import { dependsReaches, makesCycle } from './graph.mjs';
@@ -37,8 +37,8 @@ function withNeedsUserTitle(task) {
 }
 
 export const FINAL = new Set([STATUS.accepted, STATUS.cancelled]);
-/** 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
-export const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
+/** 占着写范围的状态：定义在 constants.mjs（视图索引也要用），这里照旧导出给老调用方。 */
+export { HOLDING };
 
 const EDITABLE_FIELDS = [
   'title',
@@ -568,6 +568,11 @@ export function approveProposal(center, actor, input, now) {
   ]);
 }
 
+/** 收口改动只带 moreRounds：别的字段要么没写、要么写成 undefined（JSON 里本来就丢掉的）。 */
+function onlyMoreRoundsChange(changes) {
+  return Object.keys(changes).every((key) => key === 'moreRounds' || changes[key] === undefined);
+}
+
 export function edit(center, actor, input, now) {
   const denied = checkRole(center, actor, ['scheduler']);
   if (denied !== '') return fail(denied);
@@ -576,13 +581,15 @@ export function edit(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   // 「还有下一轮」的分组可能被旧版本在内存里误标成通过、却没落库；库里仍是 open。
-  // 这时只放它把 moreRounds 改回 false：改完由 settleFrom 按真状态重判，库内存一起收口。
-  // 「还有下一轮」的分组可能被旧版本在内存里误标成通过、却没落库；库里仍是 open。
-  // 只在下级真都结了、改动也并回了时放它把 moreRounds 改回 false；挡住把没做完的分组强收。
+  // 只在下级真都结了、改动也并回了时放它把 moreRounds 改回 false：改完由 settleFrom 按真状态重判，
+  // 库内存一起收口。放行收得很窄：只认已通过的分组，changes 里除 moreRounds 外不许顺带改别的字段；
+  // 已作废的分组一律不放（作废是终态，收口不能把它翻回来）。
   const strandedMoreRounds =
+    task.status === STATUS.accepted &&
     task.moreRounds === true &&
     isRecord(record.changes) &&
     record.changes.moreRounds === false &&
+    onlyMoreRoundsChange(record.changes) &&
     !childrenOf(center, task.id).some(
       (child) => child.status !== STATUS.cancelled && !settled(center, child),
     );

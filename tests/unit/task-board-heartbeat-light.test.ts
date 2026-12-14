@@ -17,11 +17,28 @@ interface Harness {
   states: EmittedState[];
   notices: Record<string, unknown>[];
   writes: string[];
+  /** 看门狗挂过几次 setTimeout：到期时刻没变就不该再挂。 */
+  timeouts: () => number;
 }
 
 const { default: applyServer } = (await import(
   new URL('../../plugins/task-board/server/index.mjs', import.meta.url).href
 )) as { default: (ctx: unknown, resources: unknown) => unknown };
+
+const { createReportStatsCache } = (await import(
+  new URL('../../plugins/task-board/report.mjs', import.meta.url).href
+)) as {
+  createReportStatsCache: () => {
+    get(center: { tasks?: Record<string, unknown>[] }, revision: number): unknown;
+  };
+};
+
+const { nextWatchDeadline, watchActive } = (await import(
+  new URL('../../plugins/task-board/center.mjs', import.meta.url).href
+)) as {
+  nextWatchDeadline: (center: { tasks: unknown }, now: number) => number | null;
+  watchActive: (task: Record<string, unknown>) => boolean;
+};
 
 /** 造一件进行中的任务：心跳要用同成员同会话续租，状态字段照真 StatePayload 给全。 */
 function claimedTask(claim: Record<string, unknown> = {}) {
@@ -80,6 +97,7 @@ function setupServer(tasks: Record<string, unknown>[]): Harness {
     },
   };
   const timers: Record<string, unknown>[] = [];
+  let timeouts = 0;
   const resources = {
     timer: {
       setInterval: () => {
@@ -88,6 +106,7 @@ function setupServer(tasks: Record<string, unknown>[]): Harness {
         return timer;
       },
       setTimeout: () => {
+        timeouts += 1;
         const timer = { dispose: () => undefined };
         timers.push(timer);
         return timer;
@@ -100,7 +119,23 @@ function setupServer(tasks: Record<string, unknown>[]): Harness {
     states,
     notices,
     writes,
+    timeouts: () => timeouts,
   };
+}
+
+function lookupCommand(requestId: string) {
+  return {
+    op: 'center',
+    action: 'lookup',
+    requestId,
+    actor: { role: 'user' },
+    input: {},
+  };
+}
+
+/** 已结束的件：通过、作废各一件，只用来数 finishedTotal。 */
+function finishedTask(id: string, status: string, finishedAt: number) {
+  return { id, title: `任务 ${id}`, status, updatedAt: finishedAt, finishedAt, order: 2 };
 }
 
 function heartbeatCommand(requestId = 'r-beat', ack?: number) {
@@ -179,5 +214,78 @@ describe('任务中心心跳轻量化', () => {
     expect('card' in receipt).toBe(false);
     expect('returned' in receipt).toBe(false);
     expect('empty' in receipt).toBe(false);
+  });
+});
+
+describe('状态广播轻量化与看门狗只盯活跃件', () => {
+  it('库没变时连发几条只读命令，看门狗到期时刻没变就不重挂定时器', () => {
+    const h = setupServer([claimedTask()]);
+    h.command(lookupCommand('r-look-1'));
+    const armed = h.timeouts();
+    expect(armed).toBeGreaterThan(0);
+    h.command(lookupCommand('r-look-2'));
+    h.command(lookupCommand('r-look-3'));
+
+    expect(h.timeouts()).toBe(armed);
+  });
+
+  it('finishedTotal 直接数已结束的件，数目和翻页口径一致', () => {
+    const h = setupServer([
+      claimedTask(),
+      finishedTask('t-done', 'accepted', NOW - 1_000),
+      finishedTask('t-void', 'cancelled', NOW - 2_000),
+    ]);
+    h.command(lookupCommand('r-total'));
+
+    const receipt = h.states.at(-1)!.state.center.results!['r-total']!;
+    expect(receipt['finishedTotal']).toBe(2);
+  });
+
+  it('统计按库版本缓存：同一版本不重算，版本变了或给不出版本就重算', () => {
+    const cache = createReportStatsCache();
+    const center = { tasks: [finishedTask('t-done', 'accepted', NOW)] };
+    const first = cache.get(center, 3);
+
+    expect(cache.get(center, 3)).toBe(first);
+    expect(cache.get(center, 4)).not.toBe(first);
+    const unknown = cache.get(center, -1);
+    expect(cache.get(center, -1)).not.toBe(unknown);
+  });
+
+  it('nextWatchDeadline 只判活跃件：排队和已结束的件连 claim 都不读', () => {
+    const touched: string[] = [];
+    const watched = (task: Record<string, unknown>) =>
+      new Proxy(task, {
+        get(target, key, receiver) {
+          if (key !== 'status' && key !== 'merge')
+            touched.push(`${String(target['id'])}.${String(key)}`);
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    const tasks = new Map<string, Record<string, unknown>>([
+      ['t-open', watched({ id: 't-open', status: 'open' })],
+      ['t-done', watched({ id: 't-done', status: 'accepted' })],
+      ['t-void', watched({ id: 't-void', status: 'cancelled' })],
+    ]);
+
+    expect(nextWatchDeadline({ tasks }, NOW)).toBeNull();
+    expect(touched).toEqual([]);
+  });
+
+  it('活跃件的口径：在做、待验收、合并卡住算，其余不算', () => {
+    expect(watchActive({ status: 'claimed' })).toBe(true);
+    expect(watchActive({ status: 'submitted' })).toBe(true);
+    expect(watchActive({ status: 'accepted', merge: { status: 'blocked' } })).toBe(true);
+    expect(watchActive({ status: 'accepted' })).toBe(false);
+    expect(watchActive({ status: 'open' })).toBe(false);
+    expect(watchActive({ status: 'cancelled' })).toBe(false);
+  });
+
+  it('进行中的件照旧算出到期时刻，界面看到的结果不变', () => {
+    const tasks = new Map([['t-heart', claimedTask()]]);
+    const deadline = nextWatchDeadline({ tasks }, NOW);
+
+    expect(deadline).not.toBeNull();
+    expect(deadline).toBeLessThanOrEqual(NOW + 60_000);
   });
 });

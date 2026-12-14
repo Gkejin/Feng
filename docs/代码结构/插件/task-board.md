@@ -26,16 +26,16 @@
 发出的事件（`ctx.emit`）：
 
 - `plugin/log`（`server/index.mjs:94`）
-- `dispatch/notice`（`server/index.mjs:346`）
-- `task-board/state`（`server/index.mjs:466`）
-- `task-board/log`（`server/index.mjs:508`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:858`）
+- `dispatch/notice`（`server/index.mjs:353`）
+- `task-board/state`（`server/index.mjs:477`）
+- `task-board/log`（`server/index.mjs:519`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:869`）
 
 订阅的事件（`ctx.on`）：
 
-- `task-board/command`（`server/index.mjs:815`）
-- `usage/updated`（`server/index.mjs:885`）
-- `groups/session-deleted`（`server/index.mjs:914`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
+- `task-board/command`（`server/index.mjs:826`）
+- `usage/updated`（`server/index.mjs:896`）
+- `groups/session-deleted`（`server/index.mjs:925`）：会话被彻底删掉（不是进「最近删除」）：它手上在做的那件照失联处理，记一笔失败放回队里，别一直挂在「在做」。
 
 ## 文件
 
@@ -44,7 +44,7 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `RECENT_EVENT_LIMIT` | 常量 | 53 | 界面上看最近多少条事件；存档里全都留着。 |
-| `createCenterService({…})` | 函数 | 162 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
+| `createCenterService({…})` | 函数 | 188 | store：任务中心存档（task-center:store），没有就只在内存里（单测和存档坏了时）。 onChange(view, result)：每次动作后调用，插件拿它发状态事件。 |
 
 ### `center.mjs`
 
@@ -60,27 +60,27 @@
 | `claim、startBySelf、current、requeue、release、renew、heartbeat、watchAlert、attachWorktree` | 转出 | 47 | 从 ./center/claim.mjs |
 | `commitChecked、machineEligible` | 转出 | 58 | 从 ./center/submit.mjs |
 | `stuck、accept、reject、mergeDone、reassign、reopen、sessionFailed、processExited、recordUsage、watchDecision、settleFrom` | 转出 | 59 | 从 ./center/settle.mjs |
-| `sweep、nextWatchDeadline、setPaused、isFinishedTask、viewCenter、taskCard` | 转出 | 73 | 从 ./center/sweep.mjs |
-| `COMMANDER_IDLE_MS` | 常量 | 83 | 在岗指挥多久没动静，别人就能接班：调度工具调用顺带刷新这个时间；5 分钟。 |
-| `MERGE_RETRY_WAIT_MS` | 常量 | 85 | 改动没并回去时自动再并的间隔：一次比一次等得久，免得一直撞同一个冲突把派活占死。 |
-| `MAX_MERGE_ATTEMPTS` | 常量 | 87 | 自动再并的次数上限；用完就停在「已完成、改动没并回去」，等人工出口。 |
-| `NEEDS_USER_TYPE` | 常量 | 89 | 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认；判据和右栏 center-view.ts 的 needsUser 同一套。 |
-| `NEEDS_USER_PREFIX` | 常量 | 90 |  |
-| `fail(error, extra)` | 函数 | 92 |  |
-| `done(task, events, changed)` | 函数 | 96 |  |
-| `event(taskId, actor, kind, text, now)` | 函数 | 106 |  |
-| `checkRole(center, actor, allowed)` | 函数 | 132 | 只有调度能改任务；派活程序替辅助蜂群领、续、交、报失败。角色由 MCP 按会话定：任务中心派出去的会话只拿辅助蜂群工具，调度身份是群里的主脑，谁当主脑在建群时选。 |
-| `commanderTake(center, actor, input, now)` | 函数 | 154 | 登记当指挥：空岗、或原指挥 5 分钟没动静才接得住；force:true 可强行接管。 who 是在岗者的名字，空的按调用方身份顶上；接岗时 since 和最后一次动静都从现在算。 |
-| `commanderRelease(center, actor, input, now)` | 函数 | 182 | 交出指挥岗：没人在岗是空操作；给了 who 就只认这个人交，免得别人替你放。 |
-| `commanderBeat(center, actor, input, now)` | 函数 | 211 | 在岗者调调度工具时顺带刷新动静：who 对得上当前在岗的人才刷；没给 who 就刷当前在岗的。不当指挥的人调工具不替别人续命，5 分钟后照样能被接班。 |
-| `mergeAttemptsOf(task)` | 函数 | 230 | 并回失败过几次：老存档没这项按 0 算。 |
-| `claimedBy(center, actor, input)` | 函数 | 238 | 找到正在做的那件。辅助蜂群不写编号时按它的会话找：一个会话手上只有一件。辅助蜂群只能动自己这个会话领的那件。 |
-| `closeSegment(task, now)` | 函数 | 280 |  |
-| `lostClaimOf(claim)` | 函数 | 288 | 标失联时留下原领取人和是否自做：claim 清掉后验收还认得出是谁做的。 |
-| `markRealActivity(claim, now)` | 函数 | 301 | 记一次真动静。验收、放回、接着派这几个动作写完就把领取记录清掉了，写不上也留不下：那件已经不在做，下次领的人从自己领的那一刻重新算。 |
-| `clearWatchAlert(task, now)` | 函数 | 306 | 正常有新进展或交回时清掉旧预警；没消费的 watchCommand 留着，等心跳带 ackCommandSeq 来清。 |
-| `submit(center, actor, input, now)` | 函数 | 314 | 交回也是真进展：预警留在 claim 上没意义，交回前先清；旧指令不动。 |
-| `prepareWorkspace(center, actor, input, now)` | 函数 | 328 | 管道操作：登记改码件的工作副本位置，幂等。副本本身由派活在插件层建好后带进来。只读件、没仓库、没写范围的件不建副本，也不改任务；派活程序起的（dispatcher）和命令行自领的（scheduler）件都能调。已经登记过就返回原路径，不重复建、不覆盖上一任留下的位置。 |
+| `sweep、nextWatchDeadline、watchActive、setPaused、isFinishedTask、viewCenter、taskCard` | 转出 | 73 | 从 ./center/sweep.mjs |
+| `COMMANDER_IDLE_MS` | 常量 | 84 | 在岗指挥多久没动静，别人就能接班：调度工具调用顺带刷新这个时间；5 分钟。 |
+| `MERGE_RETRY_WAIT_MS` | 常量 | 86 | 改动没并回去时自动再并的间隔：一次比一次等得久，免得一直撞同一个冲突把派活占死。 |
+| `MAX_MERGE_ATTEMPTS` | 常量 | 88 | 自动再并的次数上限；用完就停在「已完成、改动没并回去」，等人工出口。 |
+| `NEEDS_USER_TYPE` | 常量 | 90 | 要本人出面的件：任务类型写「等本人」，老数据按标题前缀认；判据和右栏 center-view.ts 的 needsUser 同一套。 |
+| `NEEDS_USER_PREFIX` | 常量 | 91 |  |
+| `fail(error, extra)` | 函数 | 93 |  |
+| `done(task, events, changed)` | 函数 | 97 |  |
+| `event(taskId, actor, kind, text, now)` | 函数 | 107 |  |
+| `checkRole(center, actor, allowed)` | 函数 | 133 | 只有调度能改任务；派活程序替辅助蜂群领、续、交、报失败。角色由 MCP 按会话定：任务中心派出去的会话只拿辅助蜂群工具，调度身份是群里的主脑，谁当主脑在建群时选。 |
+| `commanderTake(center, actor, input, now)` | 函数 | 155 | 登记当指挥：空岗、或原指挥 5 分钟没动静才接得住；force:true 可强行接管。 who 是在岗者的名字，空的按调用方身份顶上；接岗时 since 和最后一次动静都从现在算。 |
+| `commanderRelease(center, actor, input, now)` | 函数 | 183 | 交出指挥岗：没人在岗是空操作；给了 who 就只认这个人交，免得别人替你放。 |
+| `commanderBeat(center, actor, input, now)` | 函数 | 212 | 在岗者调调度工具时顺带刷新动静：who 对得上当前在岗的人才刷；没给 who 就刷当前在岗的。不当指挥的人调工具不替别人续命，5 分钟后照样能被接班。 |
+| `mergeAttemptsOf(task)` | 函数 | 231 | 并回失败过几次：老存档没这项按 0 算。 |
+| `claimedBy(center, actor, input)` | 函数 | 239 | 找到正在做的那件。辅助蜂群不写编号时按它的会话找：一个会话手上只有一件。辅助蜂群只能动自己这个会话领的那件。 |
+| `closeSegment(task, now)` | 函数 | 281 |  |
+| `lostClaimOf(claim)` | 函数 | 289 | 标失联时留下原领取人和是否自做：claim 清掉后验收还认得出是谁做的。 |
+| `markRealActivity(claim, now)` | 函数 | 302 | 记一次真动静。验收、放回、接着派这几个动作写完就把领取记录清掉了，写不上也留不下：那件已经不在做，下次领的人从自己领的那一刻重新算。 |
+| `clearWatchAlert(task, now)` | 函数 | 307 | 正常有新进展或交回时清掉旧预警；没消费的 watchCommand 留着，等心跳带 ackCommandSeq 来清。 |
+| `submit(center, actor, input, now)` | 函数 | 315 | 交回也是真进展：预警留在 claim 上没意义，交回前先清；旧指令不动。 |
+| `prepareWorkspace(center, actor, input, now)` | 函数 | 329 | 管道操作：登记改码件的工作副本位置，幂等。副本本身由派活在插件层建好后带进来。只读件、没仓库、没写范围的件不建副本，也不改任务；派活程序起的（dispatcher）和命令行自领的（scheduler）件都能调。已经登记过就返回原路径，不重复建、不覆盖上一任留下的位置。 |
 
 ### `center/blocking.mjs`
 
@@ -88,13 +88,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `settled(center, task)` | 函数 | 19 | 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。 |
-| `unmetDependencies(center, task)` | 函数 | 32 | 只查依赖有没有做完：给 startBySelf 和 accept(selfHeld) 用。不套 blockedReason——暂停、进行中、有下级、写范围被占都挡不住主会话自己做的活，但前面的依赖确实没做完（或作废了）就是没做完，自接也得等。 |
-| `blockedDetail(center, task, memberId, viewIndex)` | 函数 | 42 | 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致， refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。 viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。 |
-| `blockedReason(center, task, memberId, viewIndex)` | 函数 | 71 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。 |
-| `blockedReasonOf(center, task, memberId, viewIndex, manual)` | 函数 | 84 | blockedReason 的本体：manual 是点名领（用户或主助手按编号点名要它做，见 claim 的 manual）。等本人的件只留在右栏「等你处理」：自动派件的选件、列候选、成员自己领都挡，点名领的照样能领。 |
-| `sortedOpen(center)` | 函数 | 109 |  |
-| `followUpOf(center, taskId, memberId)` | 函数 | 119 | 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。 |
+| `settled(center, task, viewIndex)` | 函数 | 20 | 这件算不算彻底做完：通过了，改动也并回去了（没有工作副本的不用并）；上级要下级都做完。排在它后面的要等到这一步，免得从还没并进改动的旧代码上接着做。 viewIndex 是 viewCenter 一次建好的索引：下级查表、结论按件记下，同一次视图里一件只算一次；别处单件调用不传，照旧现扫全表。 |
+| `unmetDependencies(center, task)` | 函数 | 62 | 只查依赖有没有做完：给 startBySelf 和 accept(selfHeld) 用。不套 blockedReason——暂停、进行中、有下级、写范围被占都挡不住主会话自己做的活，但前面的依赖确实没做完（或作废了）就是没做完，自接也得等。 |
+| `blockedDetail(center, task, memberId, viewIndex)` | 函数 | 72 | 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致， refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。 viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。 |
+| `blockedReason(center, task, memberId, viewIndex)` | 函数 | 97 | 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。 viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。 |
+| `blockedReasonOf(center, task, memberId, viewIndex, manual)` | 函数 | 110 | blockedReason 的本体：manual 是点名领（用户或主助手按编号点名要它做，见 claim 的 manual）。等本人的件只留在右栏「等你处理」：自动派件的选件、列候选、成员自己领都挡，点名领的照样能领。 |
+| `sortedOpen(center)` | 函数 | 131 |  |
+| `followUpOf(center, taskId, memberId)` | 函数 | 141 | 刚验收完的这件之后，哪件接着在同一个会话里做：排在它后面（依赖它）、轮得到这个成员、调度没要新会话。「接着」（continue）一律接；「看情况」（auto）要同一个仓库、都只读或写同一批文件，上下文缓存才用得上。 |
 
 ### `center/claim.mjs`
 
@@ -119,27 +119,28 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `STATUS` | 常量 | 4 | 状态：排队中、进行中、待验收、已完成、卡住、待重排、失联、已取消。 |
-| `STATUS_LABELS` | 常量 | 15 |  |
-| `STATUS_ALIASES` | 常量 | 30 | 方案里给这几个状态起了另一种叫法：和界面叫法（STATUS_LABELS）一样认，筛任务、查任务都从这里取，别处不另记一份，免得两边叫法走岔。 |
-| `statusKeyOf(raw)` | 函数 | 40 | 英文键、界面叫法、方案叫法都认成英文状态键；认不出的原样回，调用方自己看得出筛不到。 |
-| `LEASE_MS` | 常量 | 52 | 领到以后多久没续就算无响应：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 |
-| `SELF_LEASE_MS` | 常量 | 54 | 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 |
-| `HUNG_AFTER_MS` | 常量 | 56 | 会话每 30 秒报一声平安；连着 3 次没报（90 秒）只报警、界面标疑似卡死，不改状态、不放开写范围，由上级定夺。 |
-| `HUNG_RELEASE_MS` | 常量 | 58 | 报过平安的会话连着 5 分钟没报：只发看门狗预警，不标无响应、不放开文件；真进程退出另由 processExited 收。 |
-| `REAL_ACTIVITY_LOST_MS` | 常量 | 60 | 报平安只说明进程还在，不等于在干活：领活、报进展、交回这些真动静 5 分钟没有只报警，不判失联、不放开文件。 |
-| `SESSION_IDLE_STUCK_MS` | 常量 | 62 | 成员会话 3 分钟没有模型请求、思考或输出事件只报警；生成视频这类自带长耗时的模型放到 5 分钟。 |
-| `VIDEO_SESSION_IDLE_STUCK_MS` | 常量 | 63 |  |
-| `MAX_CLAIM_MS` | 常量 | 66 | 一件活从领走到现在挂了这么久（12 小时）还没交：只报警，不擅自标无响应、不放开文件。 |
-| `WATCH_ALERT_REPEAT_MS` | 常量 | 68 | 同一类看门狗预警多久没新进展再提醒一次；顺延期内的重复报警一律压住。 |
-| `DEFAULT_WATCH_EXTEND_MS` | 常量 | 70 | 上级选择「继续」时默认顺延多久，只压住重复报警，不改任务状态、不替成员续租。 |
-| `DEFAULT_DOING_TIMEOUT_MS` | 常量 | 72 | 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 |
-| `EXIT_TAIL_LIMIT` | 常量 | 75 | 会话进程退出时，会话记录最后几行最多留这么多字。 |
-| `MAX_REJECTS` | 常量 | 77 | 验收不过达到上限（两次）后不再退回原人，等调度换人或拆细。 |
-| `MAX_SESSION_FAILURES` | 常量 | 79 | 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 |
-| `SCHEDULER_AWAY_MS` | 常量 | 81 | 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 |
-| `TITLE_MAX` | 常量 | 84 | 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 |
-| `REVIEW_NUDGE_MS` | 常量 | 86 | 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 |
-| `AUTO_ACCEPT_SAMPLE` | 常量 | 88 | 机器能核的件自动通过时每五件抽一件留给主会话：核得了的也不能全信机器，留一份人工看。 |
+| `HOLDING` | 常量 | 16 | 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 |
+| `STATUS_LABELS` | 常量 | 18 |  |
+| `STATUS_ALIASES` | 常量 | 33 | 方案里给这几个状态起了另一种叫法：和界面叫法（STATUS_LABELS）一样认，筛任务、查任务都从这里取，别处不另记一份，免得两边叫法走岔。 |
+| `statusKeyOf(raw)` | 函数 | 43 | 英文键、界面叫法、方案叫法都认成英文状态键；认不出的原样回，调用方自己看得出筛不到。 |
+| `LEASE_MS` | 常量 | 55 | 领到以后多久没续就算无响应：续租由辅助蜂群的任何一次调用、或派活看到会话还在跑时自动做。 |
+| `SELF_LEASE_MS` | 常量 | 57 | 主会话自己接的活多久没报进展算无响应：它一轮常做一两个小时，比成员宽；到点没报，界面上看得出没人在管了。 |
+| `HUNG_AFTER_MS` | 常量 | 59 | 会话每 30 秒报一声平安；连着 3 次没报（90 秒）只报警、界面标疑似卡死，不改状态、不放开写范围，由上级定夺。 |
+| `HUNG_RELEASE_MS` | 常量 | 61 | 报过平安的会话连着 5 分钟没报：只发看门狗预警，不标无响应、不放开文件；真进程退出另由 processExited 收。 |
+| `REAL_ACTIVITY_LOST_MS` | 常量 | 63 | 报平安只说明进程还在，不等于在干活：领活、报进展、交回这些真动静 5 分钟没有只报警，不判失联、不放开文件。 |
+| `SESSION_IDLE_STUCK_MS` | 常量 | 65 | 成员会话 3 分钟没有模型请求、思考或输出事件只报警；生成视频这类自带长耗时的模型放到 5 分钟。 |
+| `VIDEO_SESSION_IDLE_STUCK_MS` | 常量 | 66 |  |
+| `MAX_CLAIM_MS` | 常量 | 69 | 一件活从领走到现在挂了这么久（12 小时）还没交：只报警，不擅自标无响应、不放开文件。 |
+| `WATCH_ALERT_REPEAT_MS` | 常量 | 71 | 同一类看门狗预警多久没新进展再提醒一次；顺延期内的重复报警一律压住。 |
+| `DEFAULT_WATCH_EXTEND_MS` | 常量 | 73 | 上级选择「继续」时默认顺延多久，只压住重复报警，不改任务状态、不替成员续租。 |
+| `DEFAULT_DOING_TIMEOUT_MS` | 常量 | 75 | 报平安时没给这一步自带的超时就按 10 分钟算；长命令跑自己的超时。 |
+| `EXIT_TAIL_LIMIT` | 常量 | 78 | 会话进程退出时，会话记录最后几行最多留这么多字。 |
+| `MAX_REJECTS` | 常量 | 80 | 验收不过达到上限（两次）后不再退回原人，等调度换人或拆细。 |
+| `MAX_SESSION_FAILURES` | 常量 | 82 | 会话起不来、没登录、额度用完、中途崩这类失败，换人换模型重试几次后等调度重排。 |
+| `SCHEDULER_AWAY_MS` | 常量 | 84 | 调度（群里的主脑）多久没动静就在界面上标「主脑不在」：进行中的照做，待验收的排着等它回来验。 |
+| `TITLE_MAX` | 常量 | 87 | 标题是任务列表里一行的字，太长折成几行看不清；和界面 new-task.ts 同一个上限。 |
+| `REVIEW_NUDGE_MS` | 常量 | 89 | 待验收太久没人验，发一次催验事件；不自动放开写范围，改动还在里面。 |
+| `AUTO_ACCEPT_SAMPLE` | 常量 | 91 | 机器能核的件自动通过时每五件抽一件留给主会话：核得了的也不能全信机器，留一份人工看。 |
 
 ### `center/core.mjs`
 
@@ -162,8 +163,8 @@
 | `snapshotOf(center)` | 函数 | 227 | 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 |
 | `childrenOf(center, id)` | 函数 | 240 |  |
 | `isLeaf(center, task)` | 函数 | 244 |  |
-| `indexForView(center)` | 函数 | 252 | 视图要用的两样东西一遍建好：按上级分好的下级（先后和存档里一致）和各状态的件数。每件都现扫全表的话，件数一多就是平方开销——10 秒一次的刷新会越跑越慢。 |
-| `leafIn(center, task, viewIndex)` | 函数 | 266 | 这件是不是叶子：带了视图索引就用索引，别处单件调用照旧现扫全表。 |
+| `indexForView(center)` | 函数 | 254 | 视图要用的东西一遍建好：按上级分好的下级（先后和存档里一致）、各状态的件数、占着写范围的活跃件（进行中、待验收），外加两张按件记的备忘（做完没有、排队卡在哪）。每件都现扫全表的话，件数一多就是平方开销——10 秒一次的刷新会越跑越慢。备忘只在这一次视图里有效：索引每次视图现建，库一变就是新的一份，不会拿旧结论。 |
+| `leafIn(center, task, viewIndex)` | 函数 | 270 | 这件是不是叶子：带了视图索引就用索引，别处单件调用照旧现扫全表。 |
 
 ### `center/graph.mjs`
 
@@ -181,13 +182,12 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `FINAL` | 常量 | 39 |  |
-| `HOLDING` | 常量 | 41 | 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 |
 | `publish(center, actor, input, now)` | 函数 | 547 |  |
 | `propose(center, actor, input, now)` | 函数 | 553 | 成员（和主脑）递方案：登记成任务但挂着 proposal，主脑 approveProposal 点头前领不了。 |
 | `approveProposal(center, actor, input, now)` | 函数 | 557 |  |
-| `edit(center, actor, input, now)` | 函数 | 571 |  |
-| `cancel(center, actor, input, now)` | 函数 | 698 |  |
-| `touchScheduler(center, actor, now)` | 函数 | 748 | 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 |
+| `edit(center, actor, input, now)` | 函数 | 576 |  |
+| `cancel(center, actor, input, now)` | 函数 | 705 |  |
+| `touchScheduler(center, actor, now)` | 函数 | 755 | 主脑露面：只有调度角色算。只查不写的动作（列板、翻已结束的页、按编号查）也走这里，界面才不误标「主脑不在」。 |
 
 ### `center/scope.mjs`
 
@@ -237,11 +237,12 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `sweep(center, now)` | 函数 | 99 | 报了平安的会话按心跳判：90 秒没报只发预警、界面标疑似卡死（文件先不放）；心跳断了很久（HUNG_RELEASE_MS）、租约到期没人续、或者 5 分钟没有真动静（只报平安不算）都只发 watch_alert 预警，不标无响应、不放开文件；报过平安也会死的由上级定夺。正在做的那一步超过它自己声明的时限（默认 10 分钟）也只预警；是否继续、停命令、停会话由上级用 watchDecision 下指令，看门狗不替它续租、不替它收进程。这一段挂了太久（MAX_CLAIM_MS）同样只预警；没报过平安的（主脑自己接的、还没升级的会话）照旧按续租时刻预警，不回收。唯一仍按失联收的是「进行中却没有领取记录」的坏数据，以及真会话进程退出（processExited）。 |
-| `nextWatchDeadline(center, now)` | 函数 | 343 | 下一次该唤醒看门狗的时刻：没有要等的活返回 null，有就取最早的那个到期时刻。和 sweep 判的是同一套点，到点唤醒就一定有事可做，空闲时一个定时器都不留：真动静 5 分钟没续、正在做的那一步超时、租约到期、待验收该催、改动该再并。传状态机（tasks 是 Map）或 viewCenter 的整份（tasks 是数组）都认，服务端不必拿到内部 Map。 |
-| `setPaused(center, actor, paused, now)` | 函数 | 415 |  |
-| `isFinishedTask(task)` | 函数 | 447 | 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。 |
-| `viewCenter(center, now, options)` | 函数 | 458 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。已结束的件是终态、不会再改，默认浅拷贝就够（几千件时省掉整表 JSON 深拷贝）；未结束的件照旧深拷贝，派活拿去判能不能派、租约、写范围一个不少。字段和值跟深拷贝时一样，界面和工具看到的不变；确要逐件深拷贝传 { deepFinished: true }。 |
-| `taskCard(task)` | 函数 | 520 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
+| `watchActive(task)` | 函数 | 341 | 看门狗要盯的活跃件：进行中、待验收、改动没并回去（合并卡住）的。其余的（排队、已结束、卡住等人改）到点也没事可判，算下一次唤醒时刻时直接跳过。 |
+| `nextWatchDeadline(center, now)` | 函数 | 352 | 下一次该唤醒看门狗的时刻：没有要等的活返回 null，有就取最早的那个到期时刻。和 sweep 判的是同一套点，到点唤醒就一定有事可做，空闲时一个定时器都不留：真动静 5 分钟没续、正在做的那一步超时、租约到期、待验收该催、改动该再并。传状态机（tasks 是 Map）或 viewCenter 的整份（tasks 是数组）都认，服务端不必拿到内部 Map。 |
+| `setPaused(center, actor, paused, now)` | 函数 | 426 |  |
+| `isFinishedTask(task)` | 函数 | 458 | 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。 |
+| `viewCenter(center, now, options)` | 函数 | 469 | 给界面和 MCP 看的整份：每件带上下级、能不能领、为什么领不了、续租还剩多久。已结束的件是终态、不会再改，默认浅拷贝就够（几千件时省掉整表 JSON 深拷贝）；未结束的件照旧深拷贝，派活拿去判能不能派、租约、写范围一个不少。字段和值跟深拷贝时一样，界面和工具看到的不变；确要逐件深拷贝传 { deepFinished: true }。 |
+| `taskCard(task)` | 函数 | 531 | 给辅助蜂群的任务卡：最小那层写清改哪、每一步、怎么验、什么情况停下交回。 |
 
 ### `client/index.mjs`
 
@@ -593,7 +594,8 @@
 | --- | --- | --- | --- |
 | `buildDailyDiary(center, date)` | 函数 | 61 |  |
 | `buildReportStats(center, now)` | 函数 | 89 | 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 |
-| `buildTaskReports(center, now)` | 函数 | 111 |  |
+| `createReportStatsCache()` | 函数 | 115 | 统计按库版本缓存：同一版本只算一次，版本一变或给不出版本（-1）就重算。心跳连发、看门狗空转时库没变，就不再每次把全部件过一遍。 |
+| `buildTaskReports(center, now)` | 函数 | 133 |  |
 
 ### `server/auto-verify.mjs`
 
@@ -636,7 +638,7 @@
 | --- | --- | --- | --- |
 | `usageSessionId(record)` | 函数 | 72 | 用量归群只认派活时登记的 sessionId；conversationId 只是兼容备用键。 |
 | `publishInputOf(record)` | 函数 | 80 | 发布这件活时把派活方对话号交给中心：命令外层带了就用它，没带就沿用 input 里的。中心据此记 sourceConversationId，再随状态载荷发给界面。 |
-| `default(ctx, resources)` | 函数 | 256 |  |
+| `default(ctx, resources)` | 函数 | 264 |  |
 
 ### `state-payload.mjs`
 

@@ -12,6 +12,9 @@ export const STATUS = Object.freeze({
   cancelled: 'cancelled',
 });
 
+/** 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
+export const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
+
 export const STATUS_LABELS = Object.freeze({
   open: '排队中',
   claimed: '进行中',

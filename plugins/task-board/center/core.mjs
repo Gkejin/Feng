@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { STATUS, LEASE_MS } from './constants.mjs';
+import { HOLDING, STATUS, LEASE_MS } from './constants.mjs';
 import { makesCycle } from './graph.mjs';
 
 export const SESSION_POLICIES = new Set(['auto', 'new', 'continue']);
@@ -246,20 +246,24 @@ export function isLeaf(center, task) {
 }
 
 /**
- * 视图要用的两样东西一遍建好：按上级分好的下级（先后和存档里一致）和各状态的件数。
+ * 视图要用的东西一遍建好：按上级分好的下级（先后和存档里一致）、各状态的件数、
+ * 占着写范围的活跃件（进行中、待验收），外加两张按件记的备忘（做完没有、排队卡在哪）。
  * 每件都现扫全表的话，件数一多就是平方开销——10 秒一次的刷新会越跑越慢。
+ * 备忘只在这一次视图里有效：索引每次视图现建，库一变就是新的一份，不会拿旧结论。
  */
 export function indexForView(center) {
   const children = new Map();
   const counts = Object.fromEntries(Object.keys(STATUS).map((key) => [key, 0]));
+  const holdingTasks = [];
   for (const task of center.tasks.values()) {
     const siblings = children.get(task.parentId);
     if (siblings === undefined) children.set(task.parentId, [task]);
     else siblings.push(task);
     // 认不出的状态原样保留但不数：界面只认这几个，别让计数里冒出别的字段。
     if (Object.hasOwn(counts, task.status)) counts[task.status] += 1;
+    if (HOLDING.has(task.status)) holdingTasks.push(task);
   }
-  return { children, counts };
+  return { children, counts, holdingTasks, settled: new Map(), blocking: new Map() };
 }
 
 /** 这件是不是叶子：带了视图索引就用索引，别处单件调用照旧现扫全表。 */

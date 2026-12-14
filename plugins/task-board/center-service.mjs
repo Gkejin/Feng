@@ -51,7 +51,8 @@ const performance = globalThis.performance;
 
 /** 界面上看最近多少条事件；存档里全都留着。 */
 export const RECENT_EVENT_LIMIT = 200;
-/** 便宜探测之外最多隔多久整份重读一次：兜住只改任务行、不写事件的外部直写。 */
+/** 存档没有轻量戳（老替身）时，便宜探测之外最多隔多久整份重读一次：兜住只改任务行、不写事件的外部直写。
+ *  真存档有 probeStamp：一条 SQL 就看得出外部直改，不再靠这 10 秒兜底整份重读。 */
 const FULL_RELOAD_FALLBACK_MS = 10_000;
 
 /** 这些动作只改在岗记录这份 meta，没有任务改动也要写盘，重启后还在。 */
@@ -120,16 +121,41 @@ function metaOf(center) {
   };
 }
 
-/** 库的便宜指纹：meta 的 rev、任务条数、各任务 rev 之和；三样全一样就认为库没变。 */
-function fingerprintOf(loaded) {
+/** 库的便宜指纹：meta 的 rev、任务条数、各任务 rev 之和；三样全一样就认为库没变。
+ *  count 不给时按 tasks 的条数算（整份 load 的老口径）。 */
+function fingerprintOf(loaded, count = null) {
   const revs = isRecord(loaded?.taskRevs) ? loaded.taskRevs : {};
   let sum = 0;
   for (const rev of Object.values(revs)) {
     if (Number.isFinite(rev)) sum += rev;
   }
-  const count = Array.isArray(loaded?.tasks) ? loaded.tasks.length : 0;
+  const rows =
+    Number.isFinite(count) && count !== null
+      ? count
+      : Array.isArray(loaded?.tasks)
+        ? loaded.tasks.length
+        : 0;
   const meta = Number.isFinite(loaded?.metaRev) ? loaded.metaRev : 0;
-  return `${meta}:${count}:${sum}`;
+  return `${meta}:${rows}:${sum}`;
+}
+
+/** 存档轻量戳拼成短串：meta 的 rev、行数、rev 之和；形状不对回 null，调用方按「可能变了」处理。 */
+function stampKeyOf(stamp) {
+  if (!isRecord(stamp)) return null;
+  const parts = [stamp.metaRev, stamp.count, stamp.revSum].map(Number);
+  if (!parts.every((part) => Number.isFinite(part))) return null;
+  return parts.join(':');
+}
+
+/**
+ * 写盘成功后库的戳应该是什么：写前戳加上这一批——meta 那一行总写一次（没有就新建、rev 记 1），
+ * 新建的件行数加一、rev 记 1，改的件 rev 加一。和存档在事务里回的戳一样，才说明写前内存和库是齐的。
+ */
+function predictedStampKey(before, inserted, written) {
+  if (before === null) return null;
+  const [meta, count, sum] = before.split(':').map(Number);
+  if (![meta, count, sum].every((part) => Number.isFinite(part))) return null;
+  return [meta === 0 ? 1 : meta + 1, count + inserted, sum + written].join(':');
 }
 
 /**
@@ -198,6 +224,18 @@ export function createCenterService({
   let lastProbeSeq = null;
   /** 上一次整份重读的时间：不写事件的外部直写（只改任务行）探测看不出来，最多隔这么久整份重读一次兜底。 */
   let lastFullLoadAt = null;
+  /** 内存和库对齐时库的轻量戳（存档有 probeStamp 才有）：查询前一条 SQL 比一下，一样就整份不读。
+   *  重读时取的是读之前那一刻的戳，读的途中别处又写了，下一次比对照样对不上、照样重读。 */
+  let lastStamp = null;
+  /** 取库的轻量戳；存档没有这个口子或读不出来回 null，走老的事件序号探测。 */
+  function probeStampNow() {
+    if (store === null || typeof store.probeStamp !== 'function') return null;
+    try {
+      return stampKeyOf(store.probeStamp());
+    } catch {
+      return null;
+    }
+  }
   /** 只读最近一条事件的序号；读不出来回 null，调用方按「可能变了」处理。 */
   function probeSeqNow() {
     if (store === null) return null;
@@ -335,23 +373,26 @@ export function createCenterService({
    *  force=true 时跳过便宜探测、一定整份重读：写盘撞车后重跑动作前用，那一次必须拿到最新库。 */
   function reload(force = false) {
     const wasBroken = storeBroken;
-    // 便宜探测：只读最近一条事件的序号。序号没变就说明自上次整份重读后库没动过，
+    // 便宜探测：存档有轻量戳就一条 SQL 取 meta 的 rev、行数和 rev 之和，和内存对齐时记下的那份比；
+    // 没有（老替身）才只读最近一条事件的序号，外加 10 秒兜底整份重读。
     // 整份 load（读并解析全部任务行）是这条只读快照的主要开销，跳过它状态命令就不再被库读拖住。
     const probeStartedAt = performance.now();
-    const probeSeq = probeSeqNow();
+    const stamp = probeStampNow();
+    const probeSeq = stamp === null ? probeSeqNow() : lastProbeSeq;
     timings.probe += performance.now() - probeStartedAt;
-    const fresh = lastFullLoadAt !== null && now() - lastFullLoadAt < FULL_RELOAD_FALLBACK_MS;
-    if (
-      !force &&
-      fresh &&
-      probeSeq !== null &&
-      lastProbeSeq !== null &&
-      probeSeq === lastProbeSeq &&
-      !storeBroken &&
-      center !== undefined
-    ) {
-      // 库没动：不整份重读、不重建 center、不读事件、不发状态。
-      return false;
+    if (!force && !storeBroken && center !== undefined) {
+      // 戳一样：自上次对齐后谁都没动过库（外部直改任务行也会改 rev），不整份重读、不重建、不发状态。
+      if (stamp !== null && stamp === lastStamp) return false;
+      const fresh = lastFullLoadAt !== null && now() - lastFullLoadAt < FULL_RELOAD_FALLBACK_MS;
+      if (
+        stamp === null &&
+        fresh &&
+        probeSeq !== null &&
+        lastProbeSeq !== null &&
+        probeSeq === lastProbeSeq
+      ) {
+        return false;
+      }
     }
     const before =
       center === undefined ? null : viewSignature([...center.tasks.values()], taskRevs, metaRev);
@@ -383,14 +424,14 @@ export function createCenterService({
             isRecord(since.taskRevs) &&
             Object.keys(since.taskRevs).length === Object.keys(taskRevs).length
           ) {
-            const fingerprint = fingerprintOf({
-              metaRev: since.metaRev,
-              taskRevs: since.taskRevs,
-              tasks: loaded.tasks,
-            });
+            const fingerprint = fingerprintOf(
+              { metaRev: since.metaRev, taskRevs: since.taskRevs },
+              Object.keys(since.taskRevs).length,
+            );
             if (fingerprint === lastFingerprint && !storeBroken) {
               // 事件序号变了但每件的内容没变：不重建、不读事件，和整份 load 的老行为一致。
               lastProbeSeq = probeSeq;
+              lastStamp = stamp;
               return false;
             }
             // 变了的行里有读不出来的：退回整份重读，按老规矩保留原来的坏行。
@@ -415,10 +456,13 @@ export function createCenterService({
           timings.load += performance.now() - loadStartedAt;
           lastFullLoadAt = now();
           const fingerprint = fingerprintOf(nextLoaded);
-          if (fingerprint === lastFingerprint && !storeBroken) {
+          // 强制重读（写盘撞车、动作或写盘出错后对齐）一定照库重建：内存可能已被这次动作改过，
+          // 指纹一样也不能早退，不然重跑动作会在改过的内存上再跑一遍（第 12 项双执行）。
+          if (!force && fingerprint === lastFingerprint && !storeBroken) {
             // 库没变：不重建 center、不读事件、不发状态。
             // 刚才是坏档（storeBroken）时不早退：这次读出来了要把坏档状态清掉，界面才能继续接改动。
             lastProbeSeq = probeSeq;
+            lastStamp = stamp;
             return false;
           }
           nextRecent = store.recentEvents(RECENT_EVENT_LIMIT);
@@ -433,10 +477,12 @@ export function createCenterService({
       // 存档临时读不出来：不拿空表盖掉内存里已经有的任务。
       storeBroken = true;
       storeProblem = nextProblem;
+      lastStamp = null;
       return false;
     }
     lastFingerprint = nextFingerprint;
     lastProbeSeq = probeSeq;
+    lastStamp = nextBroken ? null : stamp;
     loaded = nextLoaded;
     // 上一回各件的行版本：增量接上时要按它看出哪几件真变了（赋值以后 taskRevs 就是新的了）。
     const previousRevs = taskRevs;
@@ -458,7 +504,9 @@ export function createCenterService({
     }
     if (problems.length > 0) storeProblem = problems.join('；');
     // 库变了：能按件接上就只换变了的任务，已通过、已作废的件不跟着重建；接不上才整份重建。
-    let incremental = tryApplyIncremental(nextLoaded, skipped, previousRevs);
+    // 强制重读是为了把内存对齐回库：这一刻内存可能已被动作改过，按件接只换库里变了的几件，
+    // 被改过、库里没变的那件会原样留着改过的样子，所以强制时一律整份重建。
+    let incremental = force ? false : tryApplyIncremental(nextLoaded, skipped, previousRevs);
     if (!incremental && usedIncremental) {
       // 增量结果只含变了的几件：拿它整份重建会把没变的件全丢（复审 t2219）。
       // 先整份重读取完整表，再用完整表重建；taskRevs、指纹、读不出来的编号也按完整表记，能自己恢复。
@@ -516,7 +564,8 @@ export function createCenterService({
 
   reload();
 
-  /** 动作前的整份内存快照：存档写不进去时按它退回，界面不会先看见改动、10 秒后又变回来。 */
+  /** 动作前的整份内存快照：只给没有存档的纯内存模式用（单测、存档坏了），出错按它退回。
+   *  有存档时不再每次动作都整表深拷贝：出错改为从库强制重读对齐（库里就是动作前那样）。 */
   function snapshotCenter() {
     return { ...snapshotOf(center), reservedIds: [...center.reservedIds] };
   }
@@ -525,6 +574,15 @@ export function createCenterService({
   function restoreCenter(snapshot) {
     center = createCenter(snapshot);
     bumpVersion();
+  }
+
+  /** 动作或写盘出错后把内存对齐回动作前：纯内存模式按快照退回，有存档就强制整份重读库重建。 */
+  function realign(snapshot) {
+    if (snapshot !== null) {
+      restoreCenter(snapshot);
+      return;
+    }
+    if (store !== null) reload(true);
   }
 
   /** 写盘失败的回报：给调用方一句中文原因，不把裸异常抛出去。 */
@@ -556,18 +614,20 @@ export function createCenterService({
       }
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      // 没有存档时 save 不会抛，也就不用拷快照。
-      const snapshot = store === null ? null : snapshotCenter();
+      // 纯内存模式才拷快照；有存档时出错从库重读，不为每次动作（心跳几秒一次）整表深拷贝。
+      const snapshot = store === null ? snapshotCenter() : null;
       let result;
       try {
         result = run();
       } catch (error) {
         // 动作算到一半出错：内存可能已经改了，退回动作前再回 ok:false。
-        if (snapshot !== null) restoreCenter(snapshot);
+        realign(snapshot);
         return saveFailure(error);
       }
       if (result.changed.length > 0 || result.events.length > 0 || forceSave) {
-        const changed = result.changed
+        // 同一件可能被动作和随后的收口各记一次（分组收口就是）：去重后再写，不然同一行按同一个
+        // 旧版本条件写两遍，第二遍必撞车，三次重跑全撞、回「别处刚改过」（第 12 项的起因）。
+        const changed = [...new Set(result.changed)]
           .map((id) => center.tasks.get(id))
           .filter((task) => task !== undefined);
         const expected = { tasks: { ...taskRevs }, meta: metaRev };
@@ -581,9 +641,9 @@ export function createCenterService({
             expected,
           );
         } catch (error) {
-          // 存不进库（盘满、只读、SQLITE_BUSY、停写守卫拒写）：状态机已经改过内存，先退回动作前
+          // 存不进库（盘满、只读、SQLITE_BUSY、停写守卫拒写）：状态机已经改过内存，先从库重读对齐
           // 再回 ok:false——界面和调用方看见的是「没成」，不会出现 10 秒后自己变回去的鬼影。
-          if (snapshot !== null) restoreCenter(snapshot);
+          realign(snapshot);
           return saveFailure(error);
         }
         if (saved !== undefined && saved.ok === false) {
@@ -594,10 +654,21 @@ export function createCenterService({
         }
         // 写成了：本地行版本跟着往前走，下回条件写才对得上库。
         if (saved !== undefined) {
+          const inserted = changed.filter((task) => !Number.isFinite(taskRevs[task.id])).length;
           for (const task of changed) {
             taskRevs[task.id] = Number.isFinite(taskRevs[task.id]) ? taskRevs[task.id] + 1 : 1;
           }
           if (metaRev !== undefined) metaRev += 1;
+          // 指纹和戳跟着写盘往前走：自己刚写的不算外部改动，下一次查询不再因为指纹失效整份重读。
+          lastFingerprint = fingerprintOf({ metaRev, taskRevs }, Object.keys(taskRevs).length);
+          // 存档在同一事务里回了写完的戳：和「写前戳 + 这一批」对得上才记，对不上说明写前就和库
+          // 不齐（别处直改过），记空让下一次查询老老实实重读一次。
+          const savedStamp = stampKeyOf(saved?.stamp);
+          lastStamp =
+            savedStamp !== null &&
+            savedStamp === predictedStampKey(lastStamp, inserted, changed.length)
+              ? savedStamp
+              : null;
         }
         recent = [...recent, ...result.events].slice(-RECENT_EVENT_LIMIT);
         // 内存里的中心刚动过：缓存的那份视图作废，界面看到的是这次动作后的样子。
