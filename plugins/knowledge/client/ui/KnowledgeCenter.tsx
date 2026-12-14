@@ -17,6 +17,7 @@ import {
   openPluginCenter,
   sameFolder,
 } from './KnowledgeAsk';
+import { plainExcerpt } from './excerpt';
 import { knowledgeFailure, plainReason, stillShowing } from './knowledge-failure';
 import {
   askBelongsTo,
@@ -82,14 +83,9 @@ interface RelatedNote {
 /** 一篇笔记旁边最多列几篇相关的。 */
 const RELATED_LIMIT = 8;
 
-/** 摘要：去掉就是标题的那行一级标题，标题不重复显示。 */
+/** 摘要：去掉和标题重复的一级标题，再把 Markdown 记号去掉成纯文字（见 excerpt.ts）。 */
 function excerptOf(node: NoteNode): string {
-  const lines = node.text.split(/\r?\n/u);
-  const at = lines.findIndex(
-    (line) => /^#[ \t]+/u.test(line) && line.replace(/^#[ \t]+|[ \t#]+$/gu, '') === node.title,
-  );
-  if (at >= 0) lines.splice(at, 1);
-  return lines.join('\n').trim();
+  return plainExcerpt(node.text, node.title);
 }
 
 /** 底下那行提示：done 是做完了，error 是出错，出错用警示色并立刻读出来。 */
