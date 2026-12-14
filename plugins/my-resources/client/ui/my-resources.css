@@ -1,0 +1,353 @@
+/* 我的资源整页：顶栏标题和「新增资源」，下面一列资源卡；颜色、间距、字号全用令牌，深浅主题跟着走。 */
+.mr-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) 0;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  overflow: hidden;
+}
+
+.mr-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.mr-head-title {
+  min-width: 0;
+}
+
+.mr-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.mr-subtitle,
+.mr-summary {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.mr-summary {
+  margin: 0;
+}
+
+.mr-head .btn {
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+/* 操作结果那一行：成功用成功色的浅底，出问题用警示色的浅底，文字说清楚，不只靠颜色。 */
+.mr-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.mr-notice.is-ok {
+  background: var(--c-success-soft);
+  color: var(--c-success-fg);
+}
+
+.mr-notice.is-warn {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.mr-notice-close {
+  display: inline-flex;
+  margin-left: auto;
+  padding: var(--space-0-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.mr-body {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: var(--space-6);
+  overflow: hidden auto;
+}
+
+.mr-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-8) auto 0;
+  max-width: 420px;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: center;
+}
+
+.mr-state p {
+  margin: 0;
+}
+
+.mr-state.is-error {
+  color: var(--c-danger-fg);
+}
+
+.mr-empty-title {
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 资源卡：窄窗一列，宽窗按最小 320 自动排几列；长名字一行省略，权益和来源任意处折行。 */
+.mr-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mr-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.mr-card.is-urgent {
+  border-color: var(--c-warning);
+}
+
+.mr-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.mr-card-name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 状态标签：写着「有效」「暂停」「已过期」，颜色只是辅助。 */
+.mr-tag {
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-medium);
+}
+
+.mr-tag.is-active {
+  background: var(--c-success-soft);
+  color: var(--c-success-fg);
+}
+
+.mr-tag.is-paused {
+  background: var(--c-surface-secondary);
+  color: var(--c-fg-muted);
+}
+
+.mr-tag.is-expired {
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-subtle);
+}
+
+/* 离日子还有几天：快到期用警示色，日子已过用危险色，都带着文字。 */
+.mr-due {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  white-space: nowrap;
+}
+
+.mr-due.is-soon {
+  color: var(--c-warning-fg);
+  font-weight: var(--font-weight-medium);
+}
+
+.mr-due.is-overdue {
+  color: var(--c-danger-fg);
+  font-weight: var(--font-weight-medium);
+}
+
+.mr-card-meta,
+.mr-card-source {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.mr-card-source {
+  color: var(--c-fg-subtle);
+}
+
+.mr-benefits,
+.mr-promos {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mr-benefit {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.mr-benefit p {
+  margin: 0;
+}
+
+.mr-benefit-what {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-weight: var(--font-weight-medium);
+}
+
+.mr-benefit-quota {
+  color: var(--c-accent);
+  font-weight: var(--font-weight-normal);
+}
+
+.mr-benefit-how,
+.mr-benefit-ai {
+  color: var(--c-fg-muted);
+}
+
+.mr-promo {
+  color: var(--c-info);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.mr-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
+/* 弹窗表单：内容多时由宿主的弹窗整体滚动。 */
+.mr-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.mr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.mr-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.mr-group {
+  gap: var(--space-3);
+}
+
+.mr-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+}
+
+.mr-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.mr-row-title {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--c-fg-muted);
+}
+
+.mr-row-remove,
+.mr-add-row {
+  gap: var(--space-1);
+}
+
+.mr-add-row {
+  align-self: flex-start;
+}
+
+.mr-card,
+.mr-notice {
+  animation: mr-enter var(--duration-2) var(--ease-enter);
+}
+
+@keyframes mr-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-card,
+  .mr-notice {
+    animation: none;
+  }
+}

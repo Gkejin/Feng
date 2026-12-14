@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "resources": [
+    {
+      "id": "sample-1",
+      "name": "",
+      "plan": "",
+      "price": "",
+      "cycle": "month",
+      "date": "",
+      "dateKind": "renew",
+      "status": "active",
+      "benefits": [
+        {
+          "what": "",
+          "quota": "",
+          "howTo": "",
+          "aiUsers": []
+        }
+      ],
+      "promos": [
+        {
+          "what": "",
+          "start": "",
+          "end": "",
+          "untilStopped": false
+        }
+      ],
+      "source": "",
+      "checkedOn": "",
+      "createdAt": 0,
+      "updatedAt": 0
+    }
+  ]
+}

@@ -33,6 +33,8 @@ export const RUNTIME_RESOURCES = [
   'plugins/session-cleanup/scripts/清理辅助蜂群会话.cjs',
   // dispatch/server/index.mjs 用 pluginDir + mcp 拼路径。
   'plugins/dispatch/mcp/server.mjs',
+  // my-resources/server/index.mjs 用 pluginDir + mcp 拼「查资源」工具的入口，交给派活插件挂到会话上。
+  'plugins/my-resources/mcp/server.mjs',
   // gemini-bridge/server/index.mjs 用 pluginDir + connector 拼连接器入口，不按服务端文件的位置推。
   'plugins/gemini-bridge/connector/index.mjs',
   // 两个成员的 launch.mjs 用 new URL(..., import.meta.url) 定位各自的 ACP 端，它们再按相对导入带上翻译和审批那几份。

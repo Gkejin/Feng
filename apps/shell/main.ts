@@ -31,6 +31,7 @@ import {
   PROJECTS_COMMAND_EVENT,
   QUICK_MEMO_COMMAND_EVENT,
   QUICK_MEMO_STATE_EVENT,
+  MY_RESOURCES_COMMAND_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -362,6 +363,7 @@ const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
 const HOST_NOVEL_COMMAND_CHANNEL = 'host:novel-command';
 const HOST_PROJECTS_COMMAND_CHANNEL = 'host:projects-command';
 const HOST_QUICK_MEMO_COMMAND_CHANNEL = 'host:quick-memo-command';
+const HOST_MY_RESOURCES_COMMAND_CHANNEL = 'host:my-resources-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
@@ -2395,6 +2397,42 @@ ipcMain.handle(HOST_QUICK_MEMO_COMMAND_CHANNEL, async (event, payload: unknown) 
   }
   try {
     return await sendM7PluginCommand(QUICK_MEMO_PLUGIN_ID, QUICK_MEMO_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/** 我的资源整页能发的命令：列清单、新增、编辑、删除。 */
+const MY_RESOURCES_COMMAND_OPS = [
+  'resources.list',
+  'resources.add',
+  'resources.update',
+  'resources.remove',
+] as const;
+
+function isMyResourcesCommandOp(value: unknown): value is string {
+  return (
+    typeof value === 'string' && (MY_RESOURCES_COMMAND_OPS as readonly string[]).includes(value)
+  );
+}
+
+// 我的资源整页：界面发命令，插件后端收 my-resources/command，回执经 my-resources/state 事件按 requestId 认领。
+ipcMain.handle(HOST_MY_RESOURCES_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('我的资源命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isMyResourcesCommandOp(op)) {
+    throw new Error('我的资源命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('my-resources', MY_RESOURCES_COMMAND_EVENT, {
       ...payload,
       op,
     });

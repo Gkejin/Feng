@@ -25,6 +25,7 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/event': 'novel',
   'projects/state': 'projects',
   'quick-memo/state': 'quick-memo',
+  'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',
 };
 
@@ -33,7 +34,8 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
  * 渲染进程只放行上面的 PLUGIN_EVENT_OWNERS，两张表职责不同、互不冒充。
  */
 export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]>> = {
-  'notify/test': ['sample-panel'],
+  // 我的资源在续费或到期前 3 天发系统通知，经外壳按用户的通知设置弹出。
+  'notify/test': ['sample-panel', 'my-resources'],
   'member/activity': ['sample-panel'],
   'render-run/state': ['render-run'],
   'groups/state': ['groups'],
@@ -74,6 +76,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'projects/state': ['projects'],
   // 随手记命令由界面和速记小窗经外壳转给 quick-memo 插件，回执经基座广播给外壳认领。
   'quick-memo/state': ['quick-memo'],
+  // 我的资源命令由界面经外壳转给 my-resources 插件，回执和清单变化经基座广播给外壳认领。
+  'my-resources/state': ['my-resources'],
   // 任务中心 MCP 的资料库命令由外壳转给 knowledge 插件，回执状态经基座广播给外壳认领。
   'knowledge/state': ['knowledge'],
   // 模型服务命令由外壳转给 model-services 插件，回执状态经基座广播给外壳认领。

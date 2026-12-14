@@ -41,6 +41,8 @@ import { isRecord, str } from './util.mjs';
  */
 const DEFAULT_MEMBER_ID = 'feng';
 
+/** 「我的资源」只读工具在会话里的 MCP 名字。 */
+const MY_RESOURCES_MCP_NAME = 'my-resources';
 /** 卡里提到 DeepWiki 时按需挂的 MCP：和派满风的 mcpEnvFor 同一份地址与规则。 */
 const DEEPWIKI_SERVER = Object.freeze({
   name: 'deepwiki',
@@ -260,22 +262,22 @@ export function createPlanStart(shared) {
   }
 
   /**
-   * 连接器插件给的 Gemini MCP 启动配置：command、参数、环境变量照搬 connectorLaunch；
-   * 插件没装、服务还没起来、形状不对就是 null，不报错也不挡派活。
+   * 别的插件服务给的 MCP 启动配置：command、参数、环境变量照搬；
+   * 插件没装、关着、服务还没起来、形状不对就是 null，不报错也不挡派活。
    */
-  function geminiConnectorLaunch() {
+  function serviceLaunch(serviceName, key) {
     let service = undefined;
     const reflect = shared.ctx['reflect'];
     if (isRecord(reflect) && typeof reflect['get'] === 'function') {
       try {
-        service = reflect['get'](shared.GEMINI_SERVICE);
+        service = reflect['get'](serviceName);
       } catch {
         service = undefined;
       }
     }
     if (service === undefined) {
       try {
-        service = shared.ctx[shared.GEMINI_SERVICE];
+        service = shared.ctx[serviceName];
       } catch {
         service = undefined;
       }
@@ -283,7 +285,7 @@ export function createPlanStart(shared) {
     if (!isRecord(service)) return null;
     let launch;
     try {
-      launch = service['connectorLaunch'];
+      launch = service[key];
     } catch {
       return null;
     }
@@ -294,6 +296,21 @@ export function createPlanStart(shared) {
       : [];
     if (command === '' || (args[0] ?? '') === '') return null;
     return { command, args, env: isRecord(launch['env']) ? { ...launch['env'] } : {} };
+  }
+
+  /** 连接器插件给的 Gemini MCP 启动配置（connectorLaunch）。 */
+  function geminiConnectorLaunch() {
+    return serviceLaunch(shared.GEMINI_SERVICE, 'connectorLaunch');
+  }
+
+  /**
+   * 「我的资源」插件的只读「查资源」工具：插件开着就给 mcpLaunch，关掉后回 null，新起的会话就不挂。
+   * 入口文件在插件自己的文件夹里，随插件一起装，不另查在不在。
+   */
+  function myResourcesMcpServer() {
+    if (typeof shared.MY_RESOURCES_SERVICE !== 'string') return null;
+    const launch = serviceLaunch(shared.MY_RESOURCES_SERVICE, 'mcpLaunch');
+    return launch === null ? null : { name: MY_RESOURCES_MCP_NAME, ...launch };
   }
 
   /**
@@ -372,6 +389,9 @@ export function createPlanStart(shared) {
     if (!executor) {
       const gemini = geminiMcpServer();
       if (gemini !== null) servers.push(gemini);
+      // 派活前先查用户手上有哪些订阅和权益：只读工具，和 Gemini 一样不给辅助蜂群挂。
+      const myResources = myResourcesMcpServer();
+      if (myResources !== null) servers.push(myResources);
     }
     // 卡里写了 DeepWiki（标题、目标、步骤、补充都会进 prompt 或 text）的，起会话时接上；
     // 没写的不接，已有同名项不重复加。规则看的是这张卡本身，不是随包配置。
@@ -786,6 +806,7 @@ export function createPlanStart(shared) {
     geminiConnectorLaunch,
     refreshGeminiEntry,
     geminiMcpServer,
+    myResourcesMcpServer,
     mcpServersFor,
     fengModelLaunch,
     centerCardTaskOf,
