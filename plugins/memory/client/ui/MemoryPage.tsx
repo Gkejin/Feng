@@ -15,6 +15,7 @@ import {
   EMPTY_WORKSPACE_STORE,
   FengPromptPane,
   Icon,
+  Markdown,
   memberDisplayName,
   messageOf,
   useMemberLook,
@@ -102,6 +103,11 @@ interface RuleItem {
   readonly description: string;
   /** 核心记忆（通用记忆.md）：挪进「记忆」以后光看位置分不出来，插件标出来。 */
   readonly isCore?: boolean;
+}
+
+/** 是不是 Markdown 文件：只有它按排好版的样子读。 */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown)$/iu.test(path);
 }
 
 interface DocumentView {
@@ -428,6 +434,11 @@ export function MemoryPage({
   const [capacity, setCapacity] = useState<MemoryCapacity | null>(null);
   const [blockConflict, setBlockConflict] = useState<MemoryBlock | null>(null);
   const [document, setDocument] = useState<DocumentView | null>(null);
+  /**
+   * 正在改的是哪份文件（路径）；不是这份就按排好版的样子读。打开文件默认是读，
+   * 点「编辑」才露原文（2026-12-14 真机走查：打开就是 ##、** 原样一片）。
+   */
+  const [editingPath, setEditingPath] = useState('');
   const [documentDraft, setDocumentDraft] = useState('');
   // 打开的这份文件留下的旧版（新到旧）；「看差别」那一版对现在的按行对比；「回到这一版…」等确认的那一版。
   const [fileVersions, setFileVersions] = useState<readonly FileVersionView[]>([]);
@@ -732,15 +743,21 @@ export function MemoryPage({
 
   useEffect(() => {
     const line = pendingLine.current;
+    if (line === null || document === null) return;
+    // 跳到某一行要在原文里选中那行：先换成编辑，原文框出来后这里再跑一次。
+    if (editingPath !== document.path) {
+      setEditingPath(document.path);
+      return;
+    }
     const editor = editorRef.current;
-    if (line === null || editor === null || document === null) return;
+    if (editor === null) return;
     pendingLine.current = null;
     const { start, end } = lineRange(documentDraft, line);
     editor.focus();
     editor.setSelectionRange(start, end);
     const lineHeight = Number.parseFloat(getComputedStyle(editor).lineHeight) || 20;
     editor.scrollTop = Math.max(0, (line - 3) * lineHeight);
-  }, [document, documentDraft]);
+  }, [document, documentDraft, editingPath]);
 
   // 左栏搜索框写的是「搜索便签」，就只筛便签；规则和项目资料照常全列。
   const visibleBlocks = useMemo(() => {
@@ -1137,6 +1154,9 @@ export function MemoryPage({
         (currentBlock === undefined
           ? draft.label.trim() !== '' || draft.content !== ''
           : draft.content !== currentBlock.content || draft.label !== currentBlock.label);
+  // Markdown 文件按排好版的样子读；便签短、常随手改，纯文本文件没有排版，照旧直接是编辑框。
+  const readable = document !== null && isMarkdownPath(document.path);
+  const reading = readable && editingPath !== document.path;
   const submitBlocked = !dirty || busy !== '';
   const searchSummary = searchSummaryOf(searchedQuery, hits.length);
 
@@ -1790,14 +1810,48 @@ export function MemoryPage({
                   />
                 </label>
               ) : null}
-              <textarea
-                ref={editorRef}
-                className="memory-editor-input"
-                aria-label="正文内容"
-                data-testid="memory-doc-content"
-                value={currentContent}
-                onChange={(event) => setCurrentContent(event.target.value)}
-              />
+              {readable ? (
+                <div className="memory-read-bar" role="group" aria-label="看文件的方式">
+                  <button
+                    type="button"
+                    className="link-btn"
+                    aria-pressed={reading}
+                    data-testid="memory-read"
+                    onClick={() => setEditingPath('')}
+                  >
+                    看排版
+                  </button>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    aria-pressed={!reading}
+                    data-testid="memory-edit"
+                    onClick={() => setEditingPath(document?.path ?? '')}
+                  >
+                    编辑原文
+                  </button>
+                </div>
+              ) : null}
+              {reading ? (
+                <article className="memory-doc-read" data-testid="memory-doc-read" tabIndex={0}>
+                  {currentContent.trim() === '' ? (
+                    <p className="memory-doc-read-empty">
+                      这份文件还是空的，点「编辑原文」写点什么
+                    </p>
+                  ) : (
+                    <Markdown source={currentContent} />
+                  )}
+                </article>
+              ) : (
+                <textarea
+                  ref={editorRef}
+                  className="memory-editor-input"
+                  aria-label="正文内容"
+                  data-testid="memory-doc-content"
+                  value={currentContent}
+                  onChange={(event) => setCurrentContent(event.target.value)}
+                />
+              )}
               <div className="memory-statusbar">
                 <span>
                   <span className="num" data-testid="memory-line-count">

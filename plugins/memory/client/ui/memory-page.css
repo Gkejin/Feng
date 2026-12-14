@@ -437,6 +437,43 @@
   line-height: var(--leading-lg);
 }
 
+/* 文件读的样子：排好版，和编辑框同样的内边距、同一块底色，整块滚动。 */
+.memory-read-bar {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--sheet-inline) 0;
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.memory-read-bar .link-btn[aria-pressed='true'] {
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.memory-doc-read {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4) var(--sheet-inline);
+  background: var(--c-surface);
+  color: var(--c-fg);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-line) transparent;
+}
+
+.memory-doc-read:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.memory-doc-read-empty {
+  margin: 0;
+  color: var(--c-fg-muted);
+}
+
 .memory-editor-input:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);

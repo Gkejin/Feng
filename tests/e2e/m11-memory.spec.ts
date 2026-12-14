@@ -446,3 +446,50 @@ test('M11 记忆管理独立页：左栏进入、深链规则、改一行保存�
     await electronApp.close();
   }
 });
+
+test('记忆管理：打开 Markdown 文件按排好版的样子读，点「编辑原文」才露原文', async () => {
+  const fixture = makeFengHome();
+  const mdFile = join(fixture.root, '记忆仓库', '排版看看.md');
+  writeFileSync(mdFile, '## 做事规矩\n\n- **删东西**进回收站\n- 不碰网络配置\n', 'utf8');
+  const { electronApp, page } = await launchApp({
+    useTempDataDir: true,
+    env: { FENG_HOME: fixture.home },
+  });
+  try {
+    await expect
+      .poll(() => page.evaluate(() => window.fengApp.getHostStatus()))
+      .toMatchObject({ connected: true });
+    await page.evaluate(
+      (path) => window.fengApp.patchSettings({ 'memory.rulesPath': path }),
+      mdFile,
+    );
+    await page.getByTestId('open-memory-page').click();
+    await expect(page.getByTestId('memory-page')).toBeVisible();
+    await page.evaluate(
+      (hash) => {
+        window.location.hash = hash;
+      },
+      `#/memory/rule/${encodeURIComponent(mdFile)}`,
+    );
+    // 读：标题、加粗、列表排好版，## 和 ** 不原样露出来（2026-12-14 真机走查）。
+    const read = page.getByTestId('memory-doc-read');
+    await expect(read.getByRole('heading', { name: '做事规矩' })).toBeVisible();
+    await expect(read.locator('strong')).toHaveText('删东西');
+    await expect(read.getByRole('listitem')).toHaveCount(2);
+    await expect(read).not.toContainText('##');
+    await expect(page.getByTestId('memory-doc-content')).toHaveCount(0);
+    // 改：点「编辑原文」露出原文，改了保存，再切回「看排版」看到新的一条。
+    await page.getByTestId('memory-edit').click();
+    const editor = page.getByTestId('memory-doc-content');
+    await expect(editor).toHaveValue(/## 做事规矩/);
+    await editor.fill((await editor.inputValue()) + '- 新加一条\n');
+    await page.getByTestId('memory-submit').click();
+    await expect(page.getByTestId('memory-notice')).toHaveText('已保存');
+    await page.getByTestId('memory-read').click();
+    await expect(read.getByRole('listitem')).toHaveCount(3);
+    expect(readFileSync(mdFile, 'utf8')).toContain('- 新加一条');
+  } finally {
+    await electronApp.close();
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
