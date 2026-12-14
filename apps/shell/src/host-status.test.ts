@@ -116,4 +116,18 @@ describe('buildHostStatus', () => {
     );
     expect(buildHostStatus(state, true, {}).startupFailure).toBeNull();
   });
+
+  it('重启中、已停止或缺少 pid/握手时，即使底层传入 true 也报未连接', () => {
+    const handshake = { version: '0.1.0', port: 52134, token: 'secret-token' };
+    expect(buildHostStatus({ pid: null, handshake, status: 'restarting' }, true).connected).toBe(
+      false,
+    );
+    expect(buildHostStatus({ pid: 123, handshake, status: 'restarting' }, true).connected).toBe(
+      false,
+    );
+    expect(buildHostStatus({ pid: 123, handshake, status: 'stopped' }, true).connected).toBe(false);
+    expect(buildHostStatus({ pid: null, handshake: null, status: 'running' }, true).connected).toBe(
+      false,
+    );
+  });
 });

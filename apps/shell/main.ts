@@ -1260,6 +1260,8 @@ function reportError(error: unknown): void {
 
 /** 本趟从启动参数读到的首档；没带参数就是 normal。 */
 const initialStartMode: StartMode = readInitialStartMode(process.argv);
+/** 上一次握手定下的启动档：重启清掉 currentHandshake 时用它比对档位是否变化。 */
+let lastStartMode: StartMode = initialStartMode;
 let startModeReason = '';
 let lastGoodAt = '';
 let startModeSwitch: StartModeSwitch | null = null;
@@ -1338,6 +1340,14 @@ function pushHostState(): void {
 
 function onDaemonStatus(status: DaemonStatus): void {
   daemonStatus = status;
+  if (status === 'restarting' || (status === 'stopped' && !quitting)) {
+    // 重启或意外停下后旧握手和事件流立即作废，防止接口继续打向正在退出的旧基座。
+    currentHandshake = null;
+    connectionState = false;
+    baseEvents?.close();
+    baseEvents = null;
+    sendToWindow(HOST_CONNECTION_CHANNEL, false);
+  }
   if (mainWindow !== null && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(DAEMON_STATUS_CHANNEL, status);
   }
@@ -1765,10 +1775,11 @@ function onHandshake(handshake: Handshake): void {
     console.warn(`基座握上手，进程起来 ${process.uptime().toFixed(1)} 秒`);
   }
   // 握手前的档位：降档、换回正常档都靠它认出档位变了。
-  const previousStartMode = currentHandshake?.startMode ?? initialStartMode;
+  const previousStartMode = lastStartMode;
   currentHandshake = handshake;
   // 守护换档后基座重拉、再握手，档位跟着变：托盘菜单按新档重建，换回正常档就撤掉「回到正常启动」。
   const startMode = handshake.startMode ?? initialStartMode;
+  lastStartMode = startMode;
   if (startMode !== previousStartMode && tray !== null && trayMenuHandlers !== null) {
     setTrayMode(tray, trayMenuHandlers, startMode);
   }
