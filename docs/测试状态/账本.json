@@ -2,10 +2,10 @@
   "specs": {
     "tests/e2e/data-layout.spec.ts": {
       "result": "过",
-      "ownFingerprint": "424c298ce5286f19",
-      "coreFingerprint": "c5454393f33241da",
-      "at": "2026-12-14T05:55:29.820Z",
-      "commit": "8238dd420aac"
+      "ownFingerprint": "79ed838f1ed358a8",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:18:29.310Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/acp-m5.spec.ts": {
       "result": "过",
@@ -16,10 +16,10 @@
     },
     "tests/e2e/all-plugins-start.spec.ts": {
       "result": "过",
-      "ownFingerprint": "aea5f10044324d34",
-      "coreFingerprint": "c5454393f33241da",
-      "at": "2026-12-14T05:55:29.820Z",
-      "commit": "8238dd420aac"
+      "ownFingerprint": "be15b420ec0e0787",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:18:29.310Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/canvas-accept-shots.spec.ts": {
       "result": "过",
@@ -93,17 +93,17 @@
     },
     "tests/e2e/first-run-memory-choice.spec.ts": {
       "result": "过",
-      "ownFingerprint": "ae0b82e16a67163a",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T03:54:26.236Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "80a7b4416c6a2e6e",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:18:29.310Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/first-run-own-memory.spec.ts": {
       "result": "过",
-      "ownFingerprint": "fea8b9a70b665adc",
-      "coreFingerprint": "da99cedab04da2c1",
-      "at": "2026-12-12T11:47:11.998Z",
-      "commit": "384b09494478"
+      "ownFingerprint": "dd469c6e758c3026",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:18:29.310Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/gemini-connect.spec.ts": {
       "result": "过",
@@ -128,10 +128,10 @@
     },
     "tests/e2e/layout.spec.ts": {
       "result": "过",
-      "ownFingerprint": "208234cd47faec23",
-      "coreFingerprint": "c5454393f33241da",
-      "at": "2026-12-14T05:55:29.820Z",
-      "commit": "8238dd420aac"
+      "ownFingerprint": "6b562b7eb34d875f",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:18:29.310Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/loopback-listen.spec.ts": {
       "result": "过",
@@ -457,10 +457,10 @@
     },
     "tests/e2e/o6d-first-run.spec.ts": {
       "result": "过",
-      "ownFingerprint": "abac65159a4ecd96",
-      "coreFingerprint": "59782a5f7ab3bc89",
-      "at": "2026-12-11T04:53:25.048Z",
-      "commit": "e0227fb90c5b"
+      "ownFingerprint": "4bbb90e9ad93aa23",
+      "coreFingerprint": "60e4cb94328bff28",
+      "at": "2026-12-14T08:12:07.398Z",
+      "commit": "94e7fd8c4904"
     },
     "tests/e2e/plugin-control-validation.spec.ts": {
       "result": "过",
@@ -823,7 +823,10 @@
     },
     "M-查已结束的件": {
       "说明": "12-12 17:47 在 3210d24 上经 feng MCP 按编号查 t2197/t2201/t2237：拿到 accepted 状态、交回正文和验收说明；task_list 正常分页返回 2186 件",
-      "覆盖": ["plugins/dispatch/mcp/core.mjs", "plugins/task-board/server/index.mjs"],
+      "覆盖": [
+        "plugins/dispatch/mcp/core.mjs",
+        "plugins/task-board/server/index.mjs"
+      ],
       "fingerprint": "994355462d57c6fb",
       "ownFingerprint": "09914f8da31f99a2",
       "coreFingerprint": "569c2c567cfe203f",
@@ -834,7 +837,10 @@
     },
     "M-换版": {
       "说明": "12-12 17:46 用根目录 风.exe --更新 把 a992486 换成 3210d24 测试版：版本.json commit=3210d245ea80、builtAt=2026-12-12T09:43:56.868Z、dirty false、testBuild true；壳 pid 4316 带 --更新完成、不带 --更新；基座 pid 30748 起；管家健康检查正常 7 项、异常 0",
-      "覆盖": ["apps/shell/src/portable-update.ts", "apps/启动器/启动器.cs"],
+      "覆盖": [
+        "apps/shell/src/portable-update.ts",
+        "apps/启动器/启动器.cs"
+      ],
       "fingerprint": "601290395ffe8fda",
       "ownFingerprint": "918ca8f239fb7322",
       "coreFingerprint": "569c2c567cfe203f",
@@ -845,7 +851,9 @@
     },
     "M-派活给Marvis": {
       "说明": "12-12 17:17 在 a992486（含 Marvis lastReply 修复，3210d24 只改管家日志不受影响）上经 dispatch_task 派 t2237 给 Marvis：会话 m9-t2237 起、17:18:23 交回，正文带命令行 Get-Date 实测日期时间与 +8 时区，任务中心记 submitted→accepted",
-      "覆盖": ["plugins/member-marvis"],
+      "覆盖": [
+        "plugins/member-marvis"
+      ],
       "fingerprint": "298f27f6eb5301da",
       "ownFingerprint": "850ceabe11a2c166",
       "coreFingerprint": "569c2c567cfe203f",
@@ -856,7 +864,10 @@
     },
     "M-派活给Antigravity": {
       "说明": "12-12 17:10 在 3210d24 上派 t2236 给 antigravity-claude：ACP start 直接回 Authentication required；命令行 agy -p 打印 Google OAuth 链接并 60 秒超时；启动 Antigravity 桌面版后仍未登录。需用户本人谷歌登录后才能复验，本轮未过",
-      "覆盖": ["plugins/member-antigravity", "plugins/acp-driver"],
+      "覆盖": [
+        "plugins/member-antigravity",
+        "plugins/acp-driver"
+      ],
       "fingerprint": "16ca58bb15339183",
       "ownFingerprint": "3c946593e4fdfb99",
       "coreFingerprint": "569c2c567cfe203f",
@@ -867,7 +878,11 @@
     },
     "M-资料库搜索": {
       "说明": "12-12 17:52 在换上的 3210d24 上经 feng MCP knowledge_search 问「测过的东西怎么记账」：命中 记忆/验收/测试与挑刺.md:52「测过台账」段，mode=索引加对话模型扩词重排，indexMs=30412、literalMs=1259、modelMs=6630，没报模型失败",
-      "覆盖": ["plugins/knowledge", "apps/知识库/src", "plugins/dispatch/mcp/knowledge-direct.mjs"],
+      "覆盖": [
+        "plugins/knowledge",
+        "apps/知识库/src",
+        "plugins/dispatch/mcp/knowledge-direct.mjs"
+      ],
       "fingerprint": "664890f9ae3931c4",
       "ownFingerprint": "7767b078f792c615",
       "coreFingerprint": "569c2c567cfe203f",
@@ -878,7 +893,11 @@
     },
     "M-出包目录出测试版": {
       "说明": "12-12 17:37-17:46 在 Feng-build（3210d24）跑 pnpm 出测试版：release13 因 agent-core 指针脏作废，恢复后 release14 出成，差量包 123.0MB、builtAt=2026-12-12T09:43:56.868Z、dirty false",
-      "覆盖": ["scripts/build-release.mjs", "scripts/build-dir.mjs", "scripts/affected-checks.mjs"],
+      "覆盖": [
+        "scripts/build-release.mjs",
+        "scripts/build-dir.mjs",
+        "scripts/affected-checks.mjs"
+      ],
       "fingerprint": "706fac69018fef13",
       "ownFingerprint": "0c0d0e2fc4dc1db9",
       "coreFingerprint": "569c2c567cfe203f",
@@ -889,7 +908,9 @@
     },
     "M-风会话回空重发": {
       "说明": "12-12 17:54 在 3210d24 上收 t2238（派给风成员）交回：正文带命令行 date 原样结果与本机时区，无提交号（只读件），任务中心 accepted",
-      "覆盖": ["apps/风/src/cli.ts"],
+      "覆盖": [
+        "apps/风/src/cli.ts"
+      ],
       "fingerprint": "55a5960fa9be1a59",
       "ownFingerprint": "b529e199fbeec361",
       "coreFingerprint": "569c2c567cfe203f",

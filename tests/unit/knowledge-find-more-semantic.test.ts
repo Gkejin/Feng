@@ -81,6 +81,8 @@ function setup() {
   const 红果子 = join(notes, '红果子.md');
   // 不写一级标题：篇名由文件名给，正文只有「西红柿」这一节，少一段同名的语义专属段抢留位。
   writeFileSync(红果子, '## 西红柿\n\n西红柿喜欢阳光，结果期多浇水。\n');
+  // 和小路同理：和建索引同一秒写下会被扫图当成旧文件、一直扫不进来，云端检查机器上等多久都等不到。
+  utimesSync(红果子, future, future);
 
   globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

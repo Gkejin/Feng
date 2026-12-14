@@ -126,21 +126,24 @@ describe('quickjs 真运行时', () => {
       description: 'shell 测试工具',
       parameters: Type.Object({ timeout: Type.Number() }),
       execute: () =>
-        new Promise((resolve) => setTimeout(() => resolve(toolResult('长命令跑完了')), 120)),
+        new Promise((resolve) => setTimeout(() => resolve(toolResult('长命令跑完了')), 1200)),
     };
+    // 初始时限要比 QuickJS 起来并调到 shell 的时间宽裕：检查机器慢时 40ms 不够，
+    // 还没调到 shell 就被初始时限掐掉，测不到「延长」这件事。长命令本身远长于初始时限。
     const { run } = makeTool({
       code: 'const r = await shell({ timeout: 1 }); inspect(r.text);',
       tools: { shell },
       toolDefinitions: [shell],
-      totalTimeoutMs: 40,
+      totalTimeoutMs: 400,
     });
     const started = Date.now();
     const result = await run();
     const text = textOf(result);
 
-    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    // 先看结果再看耗时：没延长时报错文字比耗时更能说明哪里坏了。
     expect(result.isError).toBeFalsy();
     expect(text).toContain('长命令跑完了');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
   });
 
   it('alert_only 到总时限只预警：不收工、不卡在收尾，等子调用自然跑完照常交回', async () => {

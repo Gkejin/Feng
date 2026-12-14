@@ -1250,6 +1250,13 @@ let storageFault: StoreFaultMessage | null = null;
 let storageReconnecting = false;
 const groupsStateWaiter = createStateWaiter<GroupsSnapshot | null>();
 let firstRunStarted = false;
+/**
+ * 群插件在不在基座已装的插件里。它不在握手前必装那一组，握手后才装；
+ * 连上就去要群状态会撞「插件还没加载」，这一趟就不说话了（慢机器上首次打开没有欢迎语）。
+ */
+let groupsPluginLoaded = false;
+/** 「我的」接进设置那一步不等群插件，连上就走一次。 */
+let memoryHomeStarted = false;
 /** 首次启动要群状态时最多等这么久；等不到就这次不说话，下次打开再试。 */
 const FIRST_RUN_STATE_TIMEOUT_MS = 15_000;
 
@@ -1840,6 +1847,9 @@ function onHandshake(handshake: Handshake): void {
     (plugins) => {
       dispatchRoster.setLoaded(plugins.map((entry) => entry.pluginId));
       sendToWindow(HOST_PLUGINS_CHANNEL, plugins);
+      groupsPluginLoaded = plugins.some((entry) => entry.pluginId === 'groups');
+      // 群插件比连上晚装好：等它到了再走首次打开。
+      if (connectionState) startFirstRun();
     },
     onShellEvent,
     (view) => {
@@ -3712,18 +3722,25 @@ async function requestGroupsState(): Promise<GroupsSnapshot | null> {
 
 /** 连上基座后只跑一次：第一次打开建管家群并说第一句，换了电脑说一句，再记下这次的电脑名和位置。 */
 function startFirstRun(): void {
-  if (!firstRunEnabled || firstRunStarted) {
+  if (!firstRunEnabled) {
+    return;
+  }
+  if (!memoryHomeStarted) {
+    memoryHomeStarted = true;
+    // 这份数据第一次打开时「我的」里本来就有用户自己的东西（从 GitHub 下风、带着自己记忆的新用户），
+    // 直接接进设置。只在第一次打开接一次，之后用户改掉了不再改回来；空的等界面问过用户再接。
+    void memoryHomeProbe
+      .then(async (probe) => {
+        if (probe !== 'existing' || previousOpen !== null) return;
+        await connectMemoryHome(memoryHomeDir, 'existing');
+      })
+      .catch((error: unknown) => console.error('「我的」没接进设置', error));
+  }
+  // 群插件还没装好就先不说话：基座推来新的插件清单时再来一次。
+  if (firstRunStarted || !groupsPluginLoaded) {
     return;
   }
   firstRunStarted = true;
-  // 这份数据第一次打开时「我的」里本来就有用户自己的东西（从 GitHub 下风、带着自己记忆的新用户），
-  // 直接接进设置。只在第一次打开接一次，之后用户改掉了不再改回来；空的等界面问过用户再接。
-  void memoryHomeProbe
-    .then(async (probe) => {
-      if (probe !== 'existing' || previousOpen !== null) return;
-      await connectMemoryHome(memoryHomeDir, 'existing');
-    })
-    .catch((error: unknown) => console.error('「我的」没接进设置', error));
   void runFirstOpen(openFacts.kind, previousOpen?.welcomed === true, {
     sendGroups: (payload) => sendM7PluginCommand('groups', GROUPS_COMMAND_EVENT, payload),
     requestGroupsState,
