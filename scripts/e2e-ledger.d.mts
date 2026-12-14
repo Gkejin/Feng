@@ -33,6 +33,8 @@ export interface Feature {
   端到端?: string[];
   手测?: string[];
   单元?: string;
+  /** 用户用过点头的日期。 */
+  认可?: string;
 }
 export interface Coverage {
   状态: '过且代码没变' | '要重测' | '没过' | '没测过';
@@ -306,4 +308,13 @@ export function manualChecklist(input: {
   manualPrints: SplitFingerprints;
   smokeOk: boolean;
   touched: readonly string[] | null;
-}): { 功能: string; 入口: string; 单元: string; 手测: string[] }[];
+}): { 功能: string; 入口: string; 单元: string; 手测: string[]; 档: FeatureTier }[];
+export type FeatureTier = '没测过' | '自动过' | '真机过' | '你认可';
+export const FEATURE_TIERS: readonly FeatureTier[];
+export function featureTier(
+  feature: Feature,
+  prints: SplitFingerprints,
+  manualPrints: SplitFingerprints,
+  ledger: Ledger,
+  smokeOk?: boolean,
+): FeatureTier;

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   cardsToPublish,
   cloudResults,
+  featureTier,
   manualChecklist,
   featureCoverage,
   fileHashes,
@@ -1256,7 +1257,7 @@ describe('云端并入与手测单', () => {
     });
   });
 
-  it('手测单列端到端和手测都不作数的功能，按改到的单元筛', () => {
+  it('手测单列没在真机测过的功能（端到端过了也列），按改到的单元筛', () => {
     const ownA = split.own.get('tests/e2e/a.spec.ts') ?? '';
     const ledger: Ledger = {
       specs: {
@@ -1274,11 +1275,42 @@ describe('云端并入与手测单', () => {
       manualPrints: manualFingerprints(base, {}),
       smokeOk: true,
     };
-    expect(manualChecklist({ ...args, touched: null }).map((item) => item.功能)).toEqual(['定时']);
     expect(
-      manualChecklist({ ...args, touched: ['plugins/dispatch/server/index.mjs'] }).map(
+      manualChecklist({ ...args, touched: null }).map((item) => `${item.档}:${item.功能}`),
+    ).toEqual(['自动过:派活', '没测过:定时']);
+    expect(
+      manualChecklist({ ...args, touched: ['plugins/schedule/server/index.mjs'] }).map(
         (item) => item.功能,
       ),
-    ).toEqual([]);
+    ).toEqual(['定时']);
+  });
+});
+
+describe('功能分档', () => {
+  const split = splitFingerprints(base, declarations);
+  const ownA = split.own.get('tests/e2e/a.spec.ts') ?? '';
+  const manualPrints = manualFingerprints(base, { 'M-1': { 覆盖: ['plugins/dispatch'] } });
+  const ledger: Ledger = {
+    specs: {
+      'tests/e2e/a.spec.ts': { result: '过', ownFingerprint: ownA, coreFingerprint: split.core },
+    },
+    manual: {
+      'M-1': {
+        说明: '真机点过',
+        覆盖: ['plugins/dispatch'],
+        结果: '过',
+        ownFingerprint: manualPrints.own.get('M-1') ?? '',
+        coreFingerprint: manualPrints.core,
+      },
+    },
+  };
+  it('端到端过只算自动过，真机手测过才算真机过，写了认可才算你认可', () => {
+    const tier = (feature: Feature) => featureTier(feature, split, manualPrints, ledger, true);
+    expect(tier({ 功能: 'x', 入口: 'y', 端到端: [], 手测: [] })).toBe('没测过');
+    expect(tier({ 功能: 'x', 入口: 'y', 端到端: ['a.spec.ts'], 手测: [] })).toBe('自动过');
+    expect(tier({ 功能: 'x', 入口: 'y', 端到端: ['a.spec.ts'], 手测: ['M-1'] })).toBe('真机过');
+    expect(tier({ 功能: 'x', 入口: 'y', 端到端: [], 手测: ['M-1'], 认可: '2026-12-14' })).toBe(
+      '你认可',
+    );
   });
 });

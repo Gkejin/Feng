@@ -551,6 +551,32 @@ export function featureCoverage(feature, prints, manualPrints, ledger, smokeOk =
   };
 }
 
+/**
+ * 功能测到哪一档：自动测试只说明「按脚本走一遍没报错」，不等于能用。
+ * 没测过 → 自动过（端到端都过且代码没变）→ 真机过（在真应用里用真实数据手测过且代码没变）→ 你认可（用户用过点头，功能条目写了「认可」日期）。
+ * 真机过才算能用；手测单列的就是没到真机过的。
+ */
+export const FEATURE_TIERS = ['没测过', '自动过', '真机过', '你认可'];
+
+export function featureTier(feature, prints, manualPrints, ledger, smokeOk = false) {
+  const specs = (Array.isArray(feature.端到端) ? feature.端到端 : []).map(specKeyOf);
+  const ids = Array.isArray(feature.手测) ? feature.手测 : [];
+  const manualOk =
+    ids.length > 0 &&
+    ids.every(
+      (id) => manualStateOf(id, ledger.manual?.[id], manualPrints, smokeOk) === '过且代码没变',
+    );
+  if (manualOk) {
+    return typeof feature.认可 === 'string' && feature.认可.trim() !== '' ? '你认可' : '真机过';
+  }
+  const specsOk =
+    specs.length > 0 &&
+    specs.every(
+      (spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk) === '过且代码没变',
+    );
+  return specsOk ? '自动过' : '没测过';
+}
+
 /** 查关键词：端到端文件名和覆盖、手测说明和覆盖、功能清单的每一项都找，列状态。 */
 export function queryLedger({ keyword, prints, manualPrints, ledger, declarations, features }) {
   const kw = keyword.trim().toLowerCase();
@@ -1375,18 +1401,24 @@ export function summaryMarkdown(ledger, prints, options = {}) {
       } else state = '过（代码没变）';
       return `| ${id} | ${entry?.说明 ?? ''} | ${state} | ${entry?.结果 ?? ''} | ${entry?.commit ?? ''} | ${state === '过（代码没变）' ? '否' : '是'} |`;
     });
-  const featureRows = features
-    .map((feature) => ({
-      feature,
-      cov: featureCoverage(feature, prints, manualPrints, ledger, smokeOk),
-    }))
+  const featureItems = features.map((feature) => ({
+    feature,
+    cov: featureCoverage(feature, prints, manualPrints, ledger, smokeOk),
+    tier: featureTier(feature, prints, manualPrints, ledger, smokeOk),
+  }));
+  const tierCounts = FEATURE_TIERS.map(
+    (tier) => `${tier} ${featureItems.filter((item) => item.tier === tier).length}`,
+  ).join('、');
+  const featureRows = featureItems
     .sort(
       (a, b) =>
-        a.cov.条数 - b.cov.条数 || String(a.feature.功能).localeCompare(String(b.feature.功能)),
+        FEATURE_TIERS.indexOf(a.tier) - FEATURE_TIERS.indexOf(b.tier) ||
+        a.cov.条数 - b.cov.条数 ||
+        String(a.feature.功能).localeCompare(String(b.feature.功能)),
     )
     .map(
-      ({ feature, cov }) =>
-        `| ${feature.功能 ?? ''} | ${feature.入口 ?? ''} | ${(feature.端到端 ?? []).join('、')} | ${(feature.手测 ?? []).join('、')} | ${cov.测试情况} | ${cov.要不要重测} |`,
+      ({ feature, cov, tier }) =>
+        `| ${tier} | ${feature.功能 ?? ''} | ${feature.入口 ?? ''} | ${(feature.端到端 ?? []).join('、')} | ${(feature.手测 ?? []).join('、')} | ${cov.测试情况} |`,
     );
   return [
     '---',
@@ -1418,9 +1450,9 @@ export function summaryMarkdown(ledger, prints, options = {}) {
     '',
     '## 功能覆盖',
     '',
-    `共 ${featureRows.length} 个功能；没有任何测试的排最前。`,
+    `共 ${featureRows.length} 个功能：${tierCounts}。「自动过」只说明脚本走一遍没报错，「真机过」才算在真应用里用真实数据点过、能用；「你认可」是用户用过点头的。没到真机过的排最前。`,
     '',
-    '| 功能 | 入口 | 端到端 | 手测 | 测试情况 | 要不要重测 |',
+    '| 档 | 功能 | 入口 | 端到端 | 手测 | 测试情况 |',
     '| --- | --- | --- | --- | --- | --- |',
     ...featureRows,
     '',
@@ -1589,20 +1621,16 @@ export function manualChecklist({ features, ledger, prints, manualPrints, smokeO
     ) {
       continue;
     }
-    const specs = (Array.isArray(feature.端到端) ? feature.端到端 : []).map(specKeyOf);
-    const specsOk =
-      specs.length > 0 &&
-      specs.every(
-        (spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk) === '过且代码没变',
-      );
+    const tier = featureTier(feature, prints, manualPrints, ledger, smokeOk);
+    if (tier === '真机过' || tier === '你认可') continue;
     const manualIds = Array.isArray(feature.手测) ? feature.手测 : [];
-    const manualOk =
-      manualIds.length > 0 &&
-      manualIds.every(
-        (id) => manualStateOf(id, ledger.manual?.[id], manualPrints, smokeOk) === '过且代码没变',
-      );
-    if (specsOk || manualOk) continue;
-    list.push({ 功能: feature.功能, 入口: feature.入口, 单元: feature.单元, 手测: manualIds });
+    list.push({
+      功能: feature.功能,
+      入口: feature.入口,
+      单元: feature.单元,
+      手测: manualIds,
+      档: tier,
+    });
   }
   return list;
 }
@@ -2037,7 +2065,9 @@ async function main() {
     );
     for (const item of list) {
       console.log(
-        '- ' +
+        '- 〔' +
+          item.档 +
+          '〕' +
           item.功能 +
           '｜入口 ' +
           item.入口 +

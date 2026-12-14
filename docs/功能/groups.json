@@ -73,7 +73,7 @@
     {
       "功能": "全部删除：把当前小组的全部对话（连归档的）一次移到最近删除，小组留着，可整批撤销",
       "入口": "左栏对话列表顶上「全部删除」",
-      "端到端": ["groups-bulk-delete.spec.ts"],
+      "端到端": ["groups-bulk-delete.spec.ts", "real-data-open.spec.ts"],
       "手测": ["M-全部删除"]
     },
     {
