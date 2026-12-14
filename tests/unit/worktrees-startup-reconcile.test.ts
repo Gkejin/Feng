@@ -20,7 +20,8 @@ import { createWorktreeStore, openStore, type Store } from '../../packages/store
 const { configureGitDeps } = await import('../../plugins/worktrees/git.mjs');
 const { configurePathDeps } = await import('../../plugins/worktrees/paths.mjs');
 const { configureStateDeps } = await import('../../plugins/worktrees/state.mjs');
-const { default: applyWorktreesPlugin } = await import('../../plugins/worktrees/server/index.mjs');
+const { default: applyWorktreesPlugin, whenStartupReconciled } =
+  await import('../../plugins/worktrees/server/index.mjs');
 
 /** 基座 fs 作用域的最小替身：只在本机临时目录里读写，给对账用的 list/remove 都在。 */
 const controlledFs = {
@@ -136,6 +137,8 @@ async function applyPlugin(
     },
   };
   await applyWorktreesPlugin(ctx, resources);
+  // 启动对账改在后台跑、不挡装载：等它跑完再看结果。
+  await whenStartupReconciled(ctx);
   const states = events
     .filter((item) => item.event === WORKTREES_STATE_EVENT)
     .map(
@@ -168,7 +171,10 @@ describe('工作副本启动对账', () => {
     const reconcile = states.find((item) => item.op === 'reconcile');
     expect(reconcile?.errors).toEqual([]);
     expect(reconcile?.notice).toContain('已清掉 2 个');
-    expect(states.at(-1)?.op).toBe('ready');
+    // 装载先报 ready，后台对账跑完再补一条 reconcile。
+    expect(states.findIndex((item) => item.op === 'ready')).toBeLessThan(
+      states.findIndex((item) => item.op === 'reconcile'),
+    );
   });
 
   it('任务号按目录名规则换算后再比，斜杠任务号不会当成孤儿', async () => {
@@ -214,7 +220,7 @@ describe('工作副本启动对账', () => {
     const reconcile = states.find((item) => item.op === 'reconcile');
     expect(reconcile?.notice).toContain('工作副本对账跳过');
     expect(reconcile?.notice).toContain('settings.db 读不出来');
-    expect(states.at(-1)?.op).toBe('ready');
+    expect(states.some((item) => item.op === 'ready')).toBe(true);
   });
 
   it('工作副本表一条登记都没有而磁盘上有目录时同样不删，只发提示', async () => {
@@ -229,7 +235,7 @@ describe('工作副本启动对账', () => {
     const reconcile = states.find((item) => item.op === 'reconcile');
     expect(reconcile?.errors).toEqual([]);
     expect(reconcile?.notice).toContain('工作副本对账跳过');
-    expect(states.at(-1)?.op).toBe('ready');
+    expect(states.some((item) => item.op === 'ready')).toBe(true);
   });
 
   it('删掉的目录是 git 副本时，按 .git 指到的源仓库去重各跑一次 git worktree prune', async () => {
@@ -362,6 +368,6 @@ describe('工作副本启动对账', () => {
     const { states } = await applyPlugin(worktrees, dataDir);
 
     expect(states.some((item) => item.op === 'reconcile')).toBe(false);
-    expect(states.at(-1)?.op).toBe('ready');
+    expect(states.some((item) => item.op === 'ready')).toBe(true);
   });
 });

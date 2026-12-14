@@ -20,7 +20,8 @@ import { removeTempDirSync } from './helpers/remove-temp-dir';
 const { configureGitDeps } = await import('../../plugins/worktrees/git.mjs');
 const { configurePathDeps } = await import('../../plugins/worktrees/paths.mjs');
 const { configureStateDeps } = await import('../../plugins/worktrees/state.mjs');
-const { default: applyWorktreesPlugin } = await import('../../plugins/worktrees/server/index.mjs');
+const { default: applyWorktreesPlugin, whenStartupReconciled } =
+  await import('../../plugins/worktrees/server/index.mjs');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
@@ -238,6 +239,8 @@ async function applyPlugin(options: {
     },
   };
   await applyWorktreesPlugin(ctx, resources);
+  // 启动对账改在后台跑、不挡装载：等它跑完再看结果。
+  await whenStartupReconciled(ctx);
   const states = () =>
     events
       .filter((item) => item.event === WORKTREES_STATE_EVENT)

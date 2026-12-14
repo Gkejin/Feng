@@ -29,6 +29,9 @@ export default function apply(
   resources: WorktreesPluginResources,
 ): Promise<void>;
 
+/** 等这次装载的后台启动对账跑完（装载本身不等它）；没装载过或已跑完立即返回，从不抛错。 */
+export function whenStartupReconciled(ctx: Record<string, unknown>): Promise<void>;
+
 /**
  * 撤回中心一页的条数：状态只带最新这一页（undoHistory/checkpoints）和总数 undoTotal，
  * 更早的记录用命令 undoHistoryPage 带 offset 往前取，状态里回的 undoOffset 就是这一页的起点。

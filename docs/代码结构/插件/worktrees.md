@@ -25,17 +25,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `worktrees/state`（`server/index.mjs:518`）
-- `worktrees/path`（`server/index.mjs:613`）
-- `audit/entry`（`server/index.mjs:622`）
-- `approvals/command`（`server/index.mjs:1013`）
+- `worktrees/state`（`server/index.mjs:528`）
+- `worktrees/path`（`server/index.mjs:623`）
+- `audit/entry`（`server/index.mjs:632`）
+- `approvals/command`（`server/index.mjs:1108`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/state`（`server/index.mjs:344`）
-- `approvals/decision`（`server/index.mjs:369`）
-- `plugin/unloaded`（`server/index.mjs:396`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
-- `worktrees/command`（`server/index.mjs:2240`）
+- `approvals/state`（`server/index.mjs:354`）
+- `approvals/decision`（`server/index.mjs:379`）
+- `plugin/unloaded`（`server/index.mjs:406`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
+- `worktrees/command`（`server/index.mjs:2373`）
 
 ## 文件
 
@@ -45,38 +45,60 @@
 | --- | --- | --- | --- |
 | `default` | 默认导出 | 2 |  |
 
+### `dead-registrations.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `INITIALIZING_LOCK_REASON` | 常量 | 13 | git 写这把锁时用的原因；只认这一个，用户自己 `git worktree lock` 的都留着。 |
+| `pruneDeadInitializingWorktrees(options)` | 函数 | 23 | repoPaths：要查的源仓库；roots：工作副本数据目录的几种写法（作用域内路径、真实路径），第一个是作用域内路径，判目录在不在时用它拼；exists 查不出来（抛错）按「还在」算，宁可不动。 |
+| `formatDeadRegistrationNotice(cleaned)` | 函数 | 99 | 对账日志那一行：清了几条、在哪几个源仓库。 |
+
+### `deps-guard.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `isInsideDirectory(root, child, caseInsensitive)` | 函数 | 22 | child 是否就是 root 或在 root 里面；按字面比，调用方传进来的都已是真实路径。 |
+| `findHijackedDependencyLinks(options)` | 函数 | 75 | 找出主仓根和各包 node_modules 里解析进这份副本的链接。 directories 是登记了 package.json 的目录（根记成 ''）；fs 要能读主仓（只读）和副本。 |
+| `repairHijackedDependencyLinks(options)` | 函数 | 121 | 把解析进副本的主仓依赖链接改回主仓同名路径：副本里 X 换成主仓里的 X。主仓只读，改链接借副本自己那条依赖联接（副本/<目录>/node_modules → 主仓/<目录>/node_modules）落到主仓；先核对那条联接确实指着主仓同一个 node_modules，主仓同名路径确实在、且不在副本里，才拆旧链建新链。包目录整个 node_modules 被改写的、以及条目不是目录的，没法安全改回，留给调用方报出来。 |
+| `unlinkWorktreeLinks(options)` | 函数 | 187 | 删副本目录前先只拆掉副本里所有符号链接和目录联接本身，链接后面的内容（主仓依赖等）一概不进。判链接：条目的真实路径不等于「父目录真实路径 + 条目名」，或真实路径解不出来（断链、指到作用域外）。拆不掉的返回在 errors 里，调用方据此不删目录。 |
+| `prepareWorktreeRemoval(options)` | 函数 | 227 | 删副本前的整套防护：先把主仓里被改指向副本的依赖链接改回来，再拆副本里的链接。主仓还有改不回来的链接时不拆、不删，交回 blocked，免得删完主仓编译断掉。 |
+| `formatRepairNotice(repaired)` | 函数 | 274 | 给日志和任务提醒的一句话：改回了哪些依赖链接。 |
+
 ### `git.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GIT_PREFIX` | 常量 | 8 | 每条 git 命令都必须带的跨平台配置。 |
-| `configureGitDeps(deps)` | 函数 | 15 | 插件入口把基座的 resources.exec / ctx.fs 注入进来；没有受控接口就不跑 git。 |
-| `formatCommand(args)` | 函数 | 51 |  |
-| `runGitWithStatus(args, options)` | 函数 | 99 | 保留退出码，给 merge-tree 的 0/1/其他三种结果分别处理。 |
-| `runGit(args, options)` | 函数 | 135 | 不经过 shell，直接调用系统 git；失败时带命令参数、退出码和 stderr 末 20 行。 |
-| `gitHead(repoPath)` | 函数 | 144 |  |
-| `currentBranch(repoPath)` | 函数 | 148 |  |
-| `listBranches(repoPath)` | 函数 | 152 |  |
-| `parseWorktreeList(output)` | 函数 | 162 |  |
-| `listWorktrees(repoPath)` | 函数 | 192 |  |
-| `addWorktree(options)` | 函数 | 196 |  |
-| `linkWorktreeDependencies(options)` | 函数 | 207 | 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 |
-| `removeWorktree(options)` | 函数 | 280 |  |
-| `previewMerge(repoPath, targetBranch, worktreeBranch, options)` | 函数 | 373 | 合并前预演：0 干净，1 冲突，其他退出码按出错处理。 --name-only 下，冲突文件在第一行 tree 之后、第一个空行之前。 |
-| `mergeTargetIntoWorktree(worktreePath, targetBranch)` | 函数 | 399 | 并回预演撞冲突时，把目标分支的最新提交合进这份工作副本（合到副本当前分支）。退出码 1 是预期里的冲突：冲突标记正好留给原成员去解，返回 { merged: false, conflicts: true }；其他退出码（副本里已有没结的合并等）才抛错，由调用方把原因带回去。只在副本里跑，不碰主仓。 |
-| `workingTreeChanges(repoPath, paths)` | 函数 | 412 | 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 |
-| `filesChangedInBranch(repoPath, targetBranch, branch)` | 函数 | 425 | 这次并回会动到的文件：主线...分支 三点差，正好是分支相对主线改过的路径。 |
-| `mergeBlockingChanges(repoPath, targetBranch, branch)` | 函数 | 439 | 会挡住这次并回的未提交改动：只看主线...分支列出的那几个文件在主仓里脏没脏。主仓别处常年有别的活留下的改动（docs/代码结构/ 等），按整个仓库判就一件都合不进去。 |
-| `branchExtraCommits(repoPath, mainBranch, branch)` | 函数 | 451 | 分支里有没有主线之外的提交：git rev-list 主线..分支 有输出就算有。命令失败按“有”算（保守不清），调用方据此保留旧副本并提醒。 |
-| `diffChanges(repoPath, targetBranch, worktreeBranch)` | 函数 | 462 | 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 |
-| `mergeWorktree(options)` | 函数 | 476 | 真合并：只在不脏且预演干净时调用，不替用户提交或暂存。 |
-| `undoMerge(options)` | 函数 | 528 | 撤销：24 小时窗口内且目标分支没有新提交，才 reset --keep 回合并前。 |
-| `snapshotWorktree(worktreePath)` | 函数 | 566 | 把工作副本当前内容写成一棵 git tree：暂存区、已修改和未跟踪文件都收，忽略文件不收。先记下原索引再 add -A，写完 finally 读回原索引；检查点不偷改成员本来准备提交的暂存状态。 |
-| `diffWorktreeTrees(worktreePath, leftTree, rightTree)` | 函数 | 577 | 两棵工作副本快照的差异文件；-z 避免空格和中文路径被截断。 |
-| `restoreWorktreeCheckpoint(worktreePath, tree)` | 函数 | 592 | 回到检查点：工作区换成检查点那棵树，之后新建、没被忽略的文件删掉，被忽略的不动；最后把暂存区退回 HEAD，免得检查点里原本没跟踪的文件变成「已暂存」。 |
-| `worktreeHasConflicts(worktreePath)` | 函数 | 598 |  |
-| `gitTreeExists(worktreePath, tree)` | 函数 | 603 |  |
-| `sameGitPath(left, right)` | 函数 | 610 |  |
+| `GIT_PREFIX` | 常量 | 10 | 每条 git 命令都必须带的跨平台配置。 |
+| `configureGitDeps(deps)` | 函数 | 17 | 插件入口把基座的 resources.exec / ctx.fs 注入进来；没有受控接口就不跑 git。 |
+| `formatCommand(args)` | 函数 | 53 |  |
+| `STARTUP_LOCK_RETRY` | 常量 | 83 | 启动对账用：撞锁当场放弃、不等，留给下次启动或用户操作再试。 |
+| `withGitLockRetry(lockRetry, fn)` | 函数 | 96 | 在 fn 里跑的 runGit / runGitWithStatus 按 lockRetry 等锁；单次调用传的选项仍优先。 |
+| `runGitWithStatus(args, options)` | 函数 | 123 | 保留退出码，给 merge-tree 的 0/1/其他三种结果分别处理。 |
+| `runGit(args, options)` | 函数 | 162 | 不经过 shell，直接调用系统 git；失败时带命令参数、退出码和 stderr 末 20 行。 |
+| `gitHead(repoPath)` | 函数 | 171 |  |
+| `currentBranch(repoPath)` | 函数 | 175 |  |
+| `listBranches(repoPath)` | 函数 | 179 |  |
+| `parseWorktreeList(output)` | 函数 | 199 |  |
+| `listWorktrees(repoPath)` | 函数 | 231 |  |
+| `addWorktree(options)` | 函数 | 235 |  |
+| `workspaceDirectories(repoPath)` | 函数 | 246 | 仓库里登记了 package.json 的各个目录（根目录记成 ''），即各包 node_modules 所在处。 |
+| `linkWorktreeDependencies(options)` | 函数 | 261 | 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 |
+| `removeWorktree(options)` | 函数 | 325 |  |
+| `previewMerge(repoPath, targetBranch, worktreeBranch, options)` | 函数 | 443 | 合并前预演：0 干净，1 冲突，其他退出码按出错处理。 --name-only 下，冲突文件在第一行 tree 之后、第一个空行之前。 |
+| `mergeTargetIntoWorktree(worktreePath, targetBranch)` | 函数 | 469 | 并回预演撞冲突时，把目标分支的最新提交合进这份工作副本（合到副本当前分支）。退出码 1 是预期里的冲突：冲突标记正好留给原成员去解，返回 { merged: false, conflicts: true }；其他退出码（副本里已有没结的合并等）才抛错，由调用方把原因带回去。只在副本里跑，不碰主仓。 |
+| `workingTreeChanges(repoPath, paths)` | 函数 | 482 | 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 |
+| `filesChangedInBranch(repoPath, targetBranch, branch)` | 函数 | 495 | 这次并回会动到的文件：主线...分支 三点差，正好是分支相对主线改过的路径。 |
+| `mergeBlockingChanges(repoPath, targetBranch, branch)` | 函数 | 509 | 会挡住这次并回的未提交改动：只看主线...分支列出的那几个文件在主仓里脏没脏。主仓别处常年有别的活留下的改动（docs/代码结构/ 等），按整个仓库判就一件都合不进去。 |
+| `branchExtraCommits(repoPath, mainBranch, branch)` | 函数 | 521 | 分支里有没有主线之外的提交：git rev-list 主线..分支 有输出就算有。命令失败按“有”算（保守不清），调用方据此保留旧副本并提醒。 |
+| `diffChanges(repoPath, targetBranch, worktreeBranch)` | 函数 | 532 | 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 |
+| `mergeWorktree(options)` | 函数 | 546 | 真合并：只在不脏且预演干净时调用，不替用户提交或暂存。 |
+| `undoMerge(options)` | 函数 | 598 | 撤销：24 小时窗口内且目标分支没有新提交，才 reset --keep 回合并前。 |
+| `snapshotWorktree(worktreePath)` | 函数 | 636 | 把工作副本当前内容写成一棵 git tree：暂存区、已修改和未跟踪文件都收，忽略文件不收。先记下原索引再 add -A，写完 finally 读回原索引；检查点不偷改成员本来准备提交的暂存状态。 |
+| `diffWorktreeTrees(worktreePath, leftTree, rightTree)` | 函数 | 647 | 两棵工作副本快照的差异文件；-z 避免空格和中文路径被截断。 |
+| `restoreWorktreeCheckpoint(worktreePath, tree)` | 函数 | 662 | 回到检查点：工作区换成检查点那棵树，之后新建、没被忽略的文件删掉，被忽略的不动；最后把暂存区退回 HEAD，免得检查点里原本没跟踪的文件变成「已暂存」。 |
+| `worktreeHasConflicts(worktreePath)` | 函数 | 668 |  |
+| `gitTreeExists(worktreePath, tree)` | 函数 | 673 |  |
+| `sameGitPath(left, right)` | 函数 | 680 |  |
 
 ### `paths.mjs`
 
@@ -97,13 +119,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `UNDO_PAGE_SIZE` | 常量 | 74 | 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。 |
-| `expireDeadlineOf(row, taskMerge)` | 函数 | 154 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
-| `centerTaskIdOf(taskId)` | 函数 | 169 | 任务中心派活建的工作副本，登记的任务号前面带这一段（和派活插件 center-wiring 的 WORKTREE_PREFIX 一致），拿去和任务中心的任务号比之前先去掉；别的登记原样返回。 |
-| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 190 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
-| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 234 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
-| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 254 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
-| `default(ctx, resources)` | 函数 | 268 |  |
+| `UNDO_PAGE_SIZE` | 常量 | 87 | 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。 |
+| `expireDeadlineOf(row, taskMerge)` | 函数 | 167 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
+| `centerTaskIdOf(taskId)` | 函数 | 182 | 任务中心派活建的工作副本，登记的任务号前面带这一段（和派活插件 center-wiring 的 WORKTREE_PREFIX 一致），拿去和任务中心的任务号比之前先去掉；别的登记原样返回。 |
+| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 203 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
+| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 247 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
+| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 267 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
+| `whenStartupReconciled(ctx)` | 函数 | 285 | 等这次装载的后台启动对账跑完；没装载过或已跑完都立即返回，从不抛错。 |
+| `default(ctx, resources)` | 函数 | 289 |  |
 
 ### `state.mjs`
 
