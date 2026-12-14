@@ -10,7 +10,9 @@
 
 出处：[docs/功能/acp-driver.json](../../功能/acp-driver.json)。
 
-还没登记功能。
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| 与命令行成员收发：经 ACP 连接 Claude Code、Codex 等成员，流水可在右栏和管家里查 | 群聊和派活（自动生效） | `m19-traffic.spec.ts` | 无 |
 
 ## 要点
 

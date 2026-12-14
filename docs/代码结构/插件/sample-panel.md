@@ -10,22 +10,22 @@
 
 出处：[docs/功能/sample-panel.json](../../功能/sample-panel.json)。
 
-还没登记功能。
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| 示例插件面板：给插件开发看的样板，测插件热加载、隔离和收尾 | 插件中心「示例面板」 | `plugin-panel.spec.ts`、`hot-reload.spec.ts` | 无 |
 
 ## 要点
 
-- | 功能 | 现状与为什么 |
-- | --- | --- |
-- | 面板服务与内容 | 提供 `samplePanel` 服务，文本「示例面板已就绪」；`client/index.mjs` 只导出面板描述，`client/index.html` + `main.js` 是可独立打开的沙箱帧 |
-- | 热重载探针 | `client/panel.json` 只作为 client-only 热重载探针，供内核按路径判定改动；面板逻辑不读取它，改一行即可验「2 秒内生效、基座 PID 和端口不变」 |
-- | 定时器与日志 | 每 400 毫秒经 `resources.timer` 写一次 `panel.log`，文件句柄由 `resources.file` 交给内核记账；卸载时逆序收回 |
-- | 端口监听 | 经 `resources.net.listen('127.0.0.1', 0)` 占一个回环端口，把端口写进日志；装载失败后可按端口断言已交回内核 |
-- | 事件订阅 | 订阅 `sample/ping` 并计数；`ctx.effect` 退订，和定时器一起构成卸载回零证据 |
-- | 卸载标记 | `sample-panel:stop-marker` 在卸载时写 `stopped.marker`，证明写盘在卸载回包前完成 |
-- | 外壳假事件 | 把壳发来的 `sample/notify`、`sample/member-activity` 转成 `notify/test`、`member/activity`，用来走通 WS→壳通道，不打扰真实成员与通知 |
-- | 沙箱帧桥 | `main.js` 校验来源后接 `ui.theme`、`ui.width`，发 `ui.ready` 和带 w/h 的 `ui.resize`；CSP 不放行内联脚本，所以脚本单独成文件 |
-- | 三类落点 | 侧栏、设置节、聊天卡片三个 iframe 声明集中在 `ui-frame/server/index.mjs`，本插件不自己声明宿主组件 |
-- | 命令回包 | 装载/卸载命令按白名单校验，失败经 `requestId` 回包，不吞成空列表 |
+- 面板服务与内容：提供 `samplePanel` 服务，文本「示例面板已就绪」；`client/index.mjs` 只导出面板描述，`client/index.html` + `main.js` 是可独立打开的沙箱帧
+- 热重载探针：`client/panel.json` 只作为 client-only 热重载探针，供内核按路径判定改动；面板逻辑不读取它，改一行即可验「2 秒内生效、基座 PID 和端口不变」
+- 定时器与日志：每 400 毫秒经 `resources.timer` 写一次 `panel.log`，文件句柄由 `resources.file` 交给内核记账；卸载时逆序收回
+- 端口监听：经 `resources.net.listen('127.0.0.1', 0)` 占一个回环端口，把端口写进日志；装载失败后可按端口断言已交回内核
+- 事件订阅：订阅 `sample/ping` 并计数；`ctx.effect` 退订，和定时器一起构成卸载回零证据
+- 卸载标记：`sample-panel:stop-marker` 在卸载时写 `stopped.marker`，证明写盘在卸载回包前完成
+- 外壳假事件：把壳发来的 `sample/notify`、`sample/member-activity` 转成 `notify/test`、`member/activity`，用来走通 WS→壳通道，不打扰真实成员与通知
+- 沙箱帧桥：`main.js` 校验来源后接 `ui.theme`、`ui.width`，发 `ui.ready` 和带 w/h 的 `ui.resize`；CSP 不放行内联脚本，所以脚本单独成文件
+- 三类落点：侧栏、设置节、聊天卡片三个 iframe 声明集中在 `ui-frame/server/index.mjs`，本插件不自己声明宿主组件
+- 命令回包：装载/卸载命令按白名单校验，失败经 `requestId` 回包，不吞成空列表
 
 ## 计划开发
 

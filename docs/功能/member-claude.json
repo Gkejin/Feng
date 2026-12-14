@@ -2,7 +2,14 @@
   "单元": "plugins/member-claude",
   "名称": "member-claude（Claude Code 成员）",
   "是什么": "风自己的 ACP 端：驱动按 ACP 跟它说话，它拉起用户自己装的、原样不改的官方 `claude` 程序，用 claude 的无界面模式（`-p`，一行一个 JSON）收发。用户在官方程序里登录自己的账号，风不碰登录。供 `member-registry` 调用；另有一个只做会话记录清理的后端入口（`server/index.mjs`，见下）。\n\n为什么不用别人的转接程序：那些转接程序底下是 Agent SDK，官方规定用 Agent SDK 做的产品要用 API 密钥、不能配订阅登录；用户拿自己的订阅登录原样不改的 Claude Code，官方写明不禁止。出处：[法律与合规](https://code.claude.com/docs/en/legal-and-compliance)，2026-11-30 核过。",
-  "功能": [],
+  "功能": [
+    {
+      "功能": "Claude Code 成员：拉起用户自己装的 claude 程序接活，打开官方登录、在岗开关",
+      "入口": "设置页「成员」中的 Claude Code",
+      "端到端": [],
+      "手测": []
+    }
+  ],
   "要点": [
     "启动：成员注册表经 `where claude` 找到官方程序（先 `.exe` 再 `.cmd`），用当前 Node 跑 `agent/acp-agent.mjs`（成员进程，不在插件宿主里跑，和插件代码分开放），路径经环境变量 `FENG_CLAUDE_EXECUTABLE` 交给它；没装就在这一轮报「找不到官方 claude 程序」。",
     "一个会话一个 claude 进程，连着几轮都用它；新开用 `--session-id`，重开用 `--resume` 接上同一段对话，接不上就开一段新的接着做并说一声。",

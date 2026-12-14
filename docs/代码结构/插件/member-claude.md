@@ -12,7 +12,9 @@
 
 出处：[docs/功能/member-claude.json](../../功能/member-claude.json)。
 
-还没登记功能。
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| Claude Code 成员：拉起用户自己装的 claude 程序接活，打开官方登录、在岗开关 | 设置页「成员」中的 Claude Code | 无 | 无 |
 
 ## 要点
 

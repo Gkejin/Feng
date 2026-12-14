@@ -10,7 +10,9 @@ Codex 的 headless 启动参数、登录和 token 用量解析工具包，供 `m
 
 出处：[docs/功能/member-codex.json](../../功能/member-codex.json)。
 
-还没登记功能。
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| Codex 成员：拉起 codex 命令行接活，在岗开关 | 设置页「成员」中的 Codex | 无 | 无 |
 
 ## 要点
 

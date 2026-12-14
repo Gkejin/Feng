@@ -126,6 +126,11 @@ export function featureProblems(root) {
       problems.push(`${file}：对不上任何单元（apps/packages/plugins/tools 下的文件夹名）`);
     else if (record.单元 !== unit.location) problems.push(`${file}：「单元」应写 ${unit.location}`);
     if (!Array.isArray(record.功能)) problems.push(`${file}：缺「功能」数组`);
+    else if (record.功能.length === 0 && unit?.plugin === true) {
+      problems.push(
+        `${file}：能装载的插件至少登记一条功能（用户能做的动作），不然台账和手测单都漏掉它`,
+      );
+    }
     if (!isTextList(record.要点)) problems.push(`${file}：「要点」得是文字数组`);
     if (!isTextList(record.计划)) problems.push(`${file}：「计划」得是文字数组`);
     if (record.详见 !== undefined && !existsSync(join(root, record.详见))) {

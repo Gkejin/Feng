@@ -10,7 +10,9 @@ Antigravity 命令行（`agy acp`）成员的插件入口。目前只管一件�
 
 出处：[docs/功能/member-antigravity.json](../../功能/member-antigravity.json)。
 
-还没登记功能。
+| 功能 | 入口 | 端到端 | 手测 |
+| --- | --- | --- | --- |
+| Antigravity 成员：经 agy 命令行接活，在岗开关 | 设置页「成员」中的 Antigravity | 无 | 无 |
 
 ## 要点
 

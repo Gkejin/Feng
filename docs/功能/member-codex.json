@@ -2,7 +2,14 @@
   "单元": "plugins/member-codex",
   "名称": "member-codex（Codex 成员）",
   "是什么": "Codex 的 headless 启动参数、登录和 token 用量解析工具包，供 `member-registry` 调用；另有一个只做会话记录清理的后端入口（`server/index.mjs`）。",
-  "功能": [],
+  "功能": [
+    {
+      "功能": "Codex 成员：拉起 codex 命令行接活，在岗开关",
+      "入口": "设置页「成员」中的 Codex",
+      "端到端": [],
+      "手测": []
+    }
+  ],
   "要点": [
     "生成 `codex exec --json` 参数；带会话号时使用 `exec resume`，支持模型、单次模型覆盖、强度、沙箱、审批模式和开发者指示。",
     "生成空的启动环境配置，不设置全局禁用变量。",
