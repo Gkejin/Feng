@@ -927,6 +927,13 @@
       "at": "2026-12-14T10:57:06Z",
       "commit": "9a127c5fd64e",
       "来源": "云端"
+    },
+    "tests/e2e/real-data-open.spec.ts": {
+      "result": "过",
+      "ownFingerprint": "59d815ca39fda1ff",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "at": "2026-12-14T12:00:47.984Z",
+      "commit": "696537770540"
     }
   },
   "manual": {
@@ -1193,6 +1200,59 @@
       "证据": "打开显示已读进 0 份，要手动点刷新资料才出卡片",
       "at": "2026-12-14T11:41:15.600Z",
       "commit": "a0536034d3fb"
+    },
+    "M-记忆管理打开": {
+      "说明": "真应用打开记忆管理，点开通用记忆.md",
+      "覆盖": [
+        "plugins/memory"
+      ],
+      "fingerprint": "e7ca9d0cfb1a39fe",
+      "ownFingerprint": "6c2d9b9e8bf2614a",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "左栏列出便签、通用记忆、系统提示词，正文能打开；正文显示 Markdown 原文（## 和 ** 照原样）",
+      "at": "2026-12-14T12:04:39.612Z",
+      "commit": "7e52d01039a5"
+    },
+    "M-设置搜索与主题": {
+      "说明": "真应用设置里搜主题、模型服务、更新，切深色再切回跟随系统",
+      "覆盖": [
+        "plugins/settings",
+        "apps/ui/src"
+      ],
+      "fingerprint": "e184cdc8a5b2d090",
+      "ownFingerprint": "5768a22b97a37763",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "搜索跳到对应节，深色即时生效、切回正常",
+      "at": "2026-12-14T12:04:40.185Z",
+      "commit": "7e52d01039a5"
+    },
+    "M-画布加文字": {
+      "说明": "真应用画布：工具栏文字加文字块、输入、自动保存；新建画布后点空画布中间的文字按钮",
+      "覆盖": [
+        "plugins/canvas"
+      ],
+      "fingerprint": "fce88a4deef30c14",
+      "ownFingerprint": "e4dca5a3d41c4a32",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "没过",
+      "证据": "工具栏加文字和自动保存正常；空画布中间的「文字」按钮点了没反应（两次）",
+      "at": "2026-12-14T12:04:40.752Z",
+      "commit": "7e52d01039a5"
+    },
+    "M-定时任务表单": {
+      "说明": "真应用打开定时任务，展开新建表单再取消",
+      "覆盖": [
+        "plugins/schedule"
+      ],
+      "fingerprint": "05269a6d85294f04",
+      "ownFingerprint": "2fb03ff25358c2c9",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "表单能开能关；时间直接显示 0 9 * * * 这种写法",
+      "at": "2026-12-14T12:04:41.294Z",
+      "commit": "7e52d01039a5"
     }
   }
 }

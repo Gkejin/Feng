@@ -13,7 +13,7 @@
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
 | 对话里的图片路径右键「放进画布」直接导入画布 | 中栏时间线图片路径右键菜单「放进画布」 | `chat-image-to-canvas.spec.ts` | 无 |
-| 画布：新建和切换无限白板，摆放文字块与图片、裁剪图片、自动保存，导出图片并作为草稿发回群聊 | 左栏插件组「画布」、命令面板「打开画布」 | `canvas-accept-shots.spec.ts`、`canvas-export-send-back.spec.ts`、`chat-image-to-canvas.spec.ts`、`layout.spec.ts` | 无 |
+| 画布：新建和切换无限白板，摆放文字块与图片、裁剪图片、自动保存，导出图片并作为草稿发回群聊 | 左栏插件组「画布」、命令面板「打开画布」 | `canvas-accept-shots.spec.ts`、`canvas-export-send-back.spec.ts`、`chat-image-to-canvas.spec.ts`、`layout.spec.ts` | M-画布加文字 |
 
 ## 要点
 

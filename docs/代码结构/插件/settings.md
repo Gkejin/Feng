@@ -12,7 +12,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 设置页搜索、别名定位、深链、已改筛选、坏值拦截与三级恢复默认（含快照还原） | 左栏必备组「设置」、命令面板「打开设置」、快捷键 Ctrl+, / Ctrl+F | `settings-skeleton.spec.ts`、`settings-restore.spec.ts`、`settings-bad.spec.ts`、`settings.spec.ts` | 无 |
+| 设置页搜索、别名定位、深链、已改筛选、坏值拦截与三级恢复默认（含快照还原） | 左栏必备组「设置」、命令面板「打开设置」、快捷键 Ctrl+, / Ctrl+F | `settings-skeleton.spec.ts`、`settings-restore.spec.ts`、`settings-bad.spec.ts`、`settings.spec.ts` | M-设置搜索与主题 |
 | 设置自动备份策略：在设置页配置设置数据库的自动备份频率 | 设置页「备份」一节 | `shell-prefs-and-order.spec.ts` | 无 |
 | 提示词模板管理：在设置页新增、编辑与删除自定义提示词模板 | 设置页「提示词模板」一节 | `chat-entries.spec.ts` | 无 |
 

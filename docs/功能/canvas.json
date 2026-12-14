@@ -18,7 +18,7 @@
         "chat-image-to-canvas.spec.ts",
         "layout.spec.ts"
       ],
-      "手测": []
+      "手测": ["M-画布加文字"]
     }
   ],
   "要点": [
