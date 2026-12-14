@@ -457,6 +457,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     held: false,
     // 发布只排队：主会话发布时明说「现在就派」（dispatchNow）才记上派出，否则等主会话或用户点名派。
     dispatchRequested: !proposal && record.dispatchNow === true,
+    interrupted: null,
+    resumeWorkspace: false,
     status: STATUS.open,
     version: 1,
     versionNote: '',
@@ -737,6 +739,9 @@ export function cancel(center, actor, input, now) {
     item.status = STATUS.cancelled;
     item.finishedAt = now;
     item.cancelReason = reason;
+    // 中断了的件取消就是「丢掉」：副本由派活按作废件当场删掉（目录连分支）。
+    item.interrupted = null;
+    item.resumeWorkspace = false;
     item.claim = null;
     item.updatedAt = now;
     changed.push(item);

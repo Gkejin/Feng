@@ -48,7 +48,8 @@ export function createShutdownOrphans(shared) {
   }
 
   /**
-   * 风重启后对账：任务中心里在做、却对不上现有会话的任务（派活程序领的），放回队里重派，不算谁失败。
+   * 风重启后对账：任务中心里在做、却对不上现有会话的任务（派活程序领的），放回队里记成「中断了」，
+   * 不算谁失败、不自动重派，工作副本留着。
    * 主助手自己标在做的（claim.bySelf 为 true）没有成员会话，不在此列，留着不动。
    * 写法照任务中心派活那边（center-dispatch.mjs 的 requeueOrphans）。
    */
@@ -70,9 +71,11 @@ export function createShutdownOrphans(shared) {
       if (claim['bySelf'] === true) continue;
       if (shared.sessions.isSessionAlive(str(claim['sessionId']))) continue;
       try {
+        // 记成「中断了」：不自动重派，等用户或主会话选接着做（原工作副本接着用）还是丢掉。
         center['requeue'](shared.DISPATCHER_ACTOR, {
           taskId: str(task['id']),
-          reason: '风重启，原会话没了，放回队里',
+          reason: '风重启，原会话没了，中断了，等你选接着做还是丢掉',
+          interrupted: true,
         });
       } catch {
         // 这一件刚好被改掉了：跳过，别拦着其余的。

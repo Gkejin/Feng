@@ -139,6 +139,18 @@ export function normalizeTask(task) {
   ]) {
     if (typeof loaded[field] !== 'boolean') loaded[field] = false;
   }
+  // 中断记号：风或电脑中途关掉、会话没了放回时记下（何时、谁、做到哪、副本在哪）；老存档没有按 null。
+  loaded.interrupted = isRecord(loaded.interrupted)
+    ? {
+        at: Number.isFinite(loaded.interrupted.at) ? loaded.interrupted.at : 0,
+        memberId: str(loaded.interrupted.memberId),
+        sessionId: str(loaded.interrupted.sessionId),
+        progress: str(loaded.interrupted.progress),
+        worktreePath: str(loaded.interrupted.worktreePath),
+        reason: str(loaded.interrupted.reason),
+      }
+    : null;
+  if (typeof loaded.resumeWorkspace !== 'boolean') loaded.resumeWorkspace = false;
   // 重活标记：老存档没有按 null（不表态，派活照文字认）；只认 true/false。
   loaded.heavy = typeof loaded.heavy === 'boolean' ? loaded.heavy : null;
   if (typeof loaded.sessionPolicy !== 'string' || !SESSION_POLICIES.has(loaded.sessionPolicy)) {

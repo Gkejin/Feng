@@ -234,18 +234,20 @@ export function TaskBoard() {
       ? ''
       : workspace.allPaused
         ? '没开动：全部暂停开着'
-        : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
-          ? '没开动：排队的都在等主助手补步骤'
-          : lists.queued.length > 0 && lists.queued.every((task) => task.held)
-            ? '没开动：排队的都停下了，点开一件选「派出」'
-            : lists.queued.length > 0 &&
-                lists.queued.every((task) => task.held || !task.dispatchRequested)
-              ? '没开动：排队的等主助手或你派，点开一件选「派出」'
-              : stalled !== ''
-                ? `没开动：${stalled}`
-                : blocked !== ''
-                  ? `没开动：${blocked}`
-                  : '没开动：还没派给成员';
+        : lists.queued.some((task) => task.interrupted)
+          ? '没开动：有活中途中断了，点开选「接着做」或「丢掉」'
+          : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
+            ? '没开动：排队的都在等主助手补步骤'
+            : lists.queued.length > 0 && lists.queued.every((task) => task.held)
+              ? '没开动：排队的都停下了，点开一件选「派出」'
+              : lists.queued.length > 0 &&
+                  lists.queued.every((task) => task.held || !task.dispatchRequested)
+                ? '没开动：排队的等主助手或你派，点开一件选「派出」'
+                : stalled !== ''
+                  ? `没开动：${stalled}`
+                  : blocked !== ''
+                    ? `没开动：${blocked}`
+                    : '没开动：还没派给成员';
   const waitingCount = plans.length + cards.length + openDecisions.length + lists.user.length;
   const summary = summaryText({
     waiting: waitingCount,

@@ -13,6 +13,7 @@ import { childrenOf, isLeaf, isRecord, str } from './core.mjs';
 import { FINAL, touchScheduler } from './publish.mjs';
 import { commitsIn } from './submit.mjs';
 import { settled, unmetDependencies } from './blocking.mjs';
+import { resumeInterrupted } from './claim.mjs';
 import {
   checkRole,
   claimedBy,
@@ -359,6 +360,8 @@ export function reassign(center, actor, input, now) {
   task.held = false;
   // 换人、放回排队都是点名要它接着做：记上「派出」，派活程序有空位就派。
   task.dispatchRequested = true;
+  // 中断了的件换人或放回就是选了接着做：原工作副本接着用。
+  resumeInterrupted(task);
   task.pinnedMember = memberId !== '' ? memberId : watchdogAlerted ? originalMember : '';
   if (memberId !== '' && memberId !== task.lastMemberId) task.attempt = 0;
   // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
@@ -389,6 +392,8 @@ export function reopen(center, actor, input, now) {
   task.claim = null;
   // 重新打开只回到排队：要开工得有人再点名派。
   task.dispatchRequested = false;
+  task.interrupted = null;
+  task.resumeWorkspace = false;
   task.submission = null;
   task.review = null;
   task.workspace = null;

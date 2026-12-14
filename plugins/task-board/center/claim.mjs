@@ -77,6 +77,8 @@ export function claim(center, actor, input, now) {
     return fail('没有能领的', { empty: true });
   }
   task.status = STATUS.claimed;
+  // 点名派按编号领下中断了的件：就是选了接着做，中断记号清掉、原副本接着用。
+  resumeInterrupted(task);
   if (task.startedAt === null) task.startedAt = now;
   task.segmentStartedAt = now;
   // 每领一次代际号加一：旧会话迟到的交回、放回、报失败带着旧号，一律不算数。
@@ -170,6 +172,8 @@ export function startBySelf(center, actor, input, now) {
     return fail(`文件被「${clash.title}」（${holder}）占着，先等它或改写范围`);
   }
   task.status = STATUS.claimed;
+  // 主会话自己接中断了的件：中断记号清掉，副本里的半成品由它接着看。
+  if (task.interrupted != null) task.interrupted = null;
   if (task.startedAt === null) task.startedAt = now;
   task.segmentStartedAt = now;
   task.claimEpoch = (Number.isFinite(task.claimEpoch) ? task.claimEpoch : 0) + 1;
@@ -225,6 +229,22 @@ export function requeue(center, actor, input, now) {
   // 停下的连「派出」记号一起清掉：再开工要有人重新点名派。派活自己放回的（会话没了、起不来）照旧留着，空位一到接着派。
   task.held = record.hold === true;
   if (task.held) task.dispatchRequested = false;
+  // 再放回就不再沿用上一次「接着做」的副本：照常由派活判要不要换新副本。
+  task.resumeWorkspace = false;
+  // 会话没了放回（风或电脑中途关掉、会话被关）：记成「中断了」，不自动重派，等用户或主会话选接着做还是丢掉。
+  // 工作副本原样留着（task.workspace 不动），接着做时复用；记下中断前做到哪。
+  if (record.interrupted === true) {
+    task.interrupted = {
+      at: now,
+      memberId: str(task.lastMemberId),
+      sessionId: str(task.lastSessionId),
+      progress: str(task.progress?.text),
+      worktreePath: str(task.workspace?.path),
+      reason: str(record.reason),
+    };
+    task.dispatchRequested = false;
+    task.resumeWorkspace = false;
+  }
   task.updatedAt = now;
   const reason = str(record.reason) || '放回队里重派';
   return done(task, [event(task.id, actor, 'requeued', reason, now)]);
@@ -241,13 +261,29 @@ export function release(center, actor, input, now) {
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
   if (task.status !== STATUS.open) return fail(`这件是「${STATUS_LABELS[task.status]}」，不用派出`);
-  if (task.held !== true && task.dispatchRequested === true)
+  const resumed = resumeInterrupted(task);
+  if (!resumed && task.held !== true && task.dispatchRequested === true) {
     return fail('这件已经派出了，在等空位');
+  }
   task.held = false;
   task.dispatchRequested = true;
   markRealActivity(task.claim, now);
   task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'released', '派出：交给派活程序按空位派', now)]);
+  const text = resumed
+    ? '接着做：中断前的工作副本接着用，交给派活程序按空位派'
+    : '派出：交给派活程序按空位派';
+  return done(task, [event(task.id, actor, 'released', text, now)]);
+}
+
+/**
+ * 中断了的件选「接着做」：清掉中断记号，记下派活时复用原工作副本（resumeWorkspace），
+ * 不当成重派删掉重建。返回这件原来是不是中断了的。
+ */
+export function resumeInterrupted(task) {
+  if (task.interrupted == null) return false;
+  task.interrupted = null;
+  task.resumeWorkspace = str(task.workspace?.path) !== '';
+  return true;
 }
 
 export function renew(center, actor, input, now) {

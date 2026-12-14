@@ -99,6 +99,8 @@ export interface CenterTaskItem {
   readonly held: boolean;
   /** 有人点名派过（主助手派的，或你点了「派出」）：有空位就派；没有的停在队里等派。 */
   readonly dispatchRequested: boolean;
+  /** 风或电脑中途关掉、会话没了放回的：等你选接着做还是丢掉；中断前做到哪写在排队原因里。 */
+  readonly interrupted: boolean;
   readonly claimMemberId: string;
   /** 主会话（Claude、Antigravity 这类）自己接的，不是成员经派活领的。 */
   readonly claimBySelf: boolean;
@@ -411,6 +413,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     needsSplit: record['needsSplit'] === true,
     held: record['held'] === true,
     dispatchRequested: record['dispatchRequested'] === true,
+    interrupted: typeof record['interrupted'] === 'object' && record['interrupted'] !== null,
     claimMemberId: str(claim['memberId']),
     claimBySelf: claim['bySelf'] === true,
     claimedAt: num(claim['claimedAt']),

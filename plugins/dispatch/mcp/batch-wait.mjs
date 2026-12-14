@@ -120,6 +120,14 @@ export function batchAttentionOf(watch) {
         reason: statusText(item.status) + '的件不会自己重派，等你点名换人或放回',
       };
     }
+    if (item.status === 'open' && isRecord(item.task) && isRecord(item.task.interrupted)) {
+      return {
+        kind: 'no_redispatch',
+        taskId: item.taskId,
+        reason:
+          '这件中断了（风或电脑中途关掉过），等你选接着做（task_reassign）还是丢掉（task_cancel）',
+      };
+    }
     if (item.status === 'open' && isRecord(item.task) && item.task.held === true) {
       return {
         kind: 'no_redispatch',

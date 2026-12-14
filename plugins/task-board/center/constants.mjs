@@ -18,6 +18,9 @@ export const STATUS = Object.freeze({
  */
 export const AWAIT_DISPATCH = '等主助手或你派';
 
+/** 中断了的件排队原因开头那几个字：风或电脑中途关掉、会话没了，等人选接着做还是丢掉。 */
+export const INTERRUPTED_PREFIX = '中断了：';
+
 /** 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
 export const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
 

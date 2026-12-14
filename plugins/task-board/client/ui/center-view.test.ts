@@ -45,6 +45,7 @@ function makeTask(overrides: Partial<CenterTaskItem> = {}): CenterTaskItem {
     needsSplit: false,
     held: false,
     dispatchRequested: false,
+    interrupted: false,
     claimMemberId: '',
     claimBySelf: false,
     claimedAt: 0,

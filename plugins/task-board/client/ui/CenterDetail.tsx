@@ -68,7 +68,9 @@ type ActionKind = 'stop' | 'release' | 'cancel' | 'requeue' | 'reopen';
 function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
   if (section === 'running') return ['stop'];
   if (section === 'queued') {
-    return task.held || !task.dispatchRequested ? ['release', 'cancel'] : ['cancel'];
+    return task.interrupted || task.held || !task.dispatchRequested
+      ? ['release', 'cancel']
+      : ['cancel'];
   }
   if (section === 'stuck' && task.mergeStatus !== 'blocked') return ['requeue', 'cancel'];
   if (section === 'finished' && task.status === 'cancelled') return ['reopen'];
@@ -89,6 +91,16 @@ const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
   requeue: '重新派出',
   reopen: '重新打开',
 };
+
+/** 中断了的件：派出叫「接着做」（原工作副本接着用），取消叫「丢掉」（副本一起删）。 */
+const INTERRUPTED_TEXT: Readonly<Partial<Record<ActionKind, string>>> = {
+  release: '接着做',
+  cancel: '丢掉',
+};
+
+function actionText(task: CenterTaskItem, kind: ActionKind): string {
+  return (task.interrupted ? INTERRUPTED_TEXT[kind] : undefined) ?? ACTION_TEXT[kind];
+}
 
 /**
  * 点开一件：先说现在怎样了，再给能做的事，再一句目标；步骤、文件、改动收在「详细要求和改动」里。
@@ -152,9 +164,9 @@ export function CenterDetail({
     if (!result.ok) {
       setProblem(
         withNextStep(
-          `没能${ACTION_TEXT[kind]}`,
+          `没能${actionText(task, kind)}`,
           result.reason,
-          `再点一次「${ACTION_TEXT[kind]}」试试`,
+          `再点一次「${actionText(task, kind)}」试试`,
         ),
       );
       return;
@@ -210,7 +222,7 @@ export function CenterDetail({
                 disabled={busy !== '' || waiting}
                 onClick={() => void run(kind)}
               >
-                {waiting ? '正在停下…' : ACTION_TEXT[kind]}
+                {waiting ? '正在停下…' : actionText(task, kind)}
               </button>
             );
           })}

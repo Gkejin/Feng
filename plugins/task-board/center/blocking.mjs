@@ -1,6 +1,6 @@
 /** 排队卡在哪、依赖做完没有、验收后接哪件：这些判定和解锁的判据都在这，从 center.mjs 拆出来的。 */
 
-import { HOLDING, STATUS, STATUS_LABELS } from './constants.mjs';
+import { HOLDING, INTERRUPTED_PREFIX, STATUS, STATUS_LABELS } from './constants.mjs';
 import { normalizeScopePath, scopesOverlap } from './scope.mjs';
 import { childrenOf, leafIn, str } from './core.mjs';
 import { NEEDS_USER_PREFIX, NEEDS_USER_TYPE } from '../center.mjs';
@@ -72,6 +72,7 @@ export function unmetDependencies(center, task) {
 export function blockedDetail(center, task, memberId = '', viewIndex = null) {
   if (task.proposal) return { kind: 'proposal', refs: [] };
   if (task.status !== STATUS.open) return { kind: '', refs: [] };
+  if (task.interrupted != null) return { kind: 'interrupted', refs: [] };
   if (task.container || !leafIn(center, task, viewIndex)) {
     return { kind: 'container', refs: [] };
   }
@@ -100,6 +101,16 @@ export function blockedReason(center, task, memberId = '', viewIndex = null) {
   return blockedReasonOf(center, task, memberId, viewIndex, false);
 }
 
+/**
+ * 中断了的件那一句：说清中断前做到哪，再说要人选什么。开头固定是 INTERRUPTED_PREFIX，
+ * 界面、MCP 据此认出这是中断件。
+ */
+export function interruptedText(task) {
+  const progress = str(task.interrupted?.progress);
+  const where = progress === '' ? '中断前没报过进展' : `中断前做到：${progress}`;
+  return `${INTERRUPTED_PREFIX}${where}；选接着做（原工作副本接着用）或丢掉`;
+}
+
 /** 要本人出面的件：只有本人处理，不派给成员。判据和右栏 center-view.ts 的 needsUser 一样。 */
 function needsUser(task) {
   return task.taskType === NEEDS_USER_TYPE || NEEDS_USER_PREFIX.test(str(task.title));
@@ -112,6 +123,9 @@ function needsUser(task) {
 export function blockedReasonOf(center, task, memberId, viewIndex, manual) {
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
+  // 中断了（风或电脑中途关掉、会话没了）：等用户或主会话选接着做还是丢掉，派活程序不碰。
+  // 点名派按编号领（manual）就是选了接着做，不挡。
+  if (task.interrupted != null && !manual) return interruptedText(task);
   // 停下放回的件停在队里等人点「派出」：派活程序的选件和领件都跳过它。
   if (task.held) return '已停下，点「派出」再派';
   if (needsUser(task) && !manual) return '等本人处理';

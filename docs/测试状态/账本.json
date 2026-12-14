@@ -736,10 +736,10 @@
     },
     "tests/e2e/task-center.spec.ts": {
       "result": "过",
-      "ownFingerprint": "f54bda2b3fa06479",
+      "ownFingerprint": "1cecec8b84852e86",
       "coreFingerprint": "e31329a3b046f638",
-      "at": "2026-12-14T15:49:55.878Z",
-      "commit": "2da5aa945022"
+      "at": "2026-12-14T16:13:31.318Z",
+      "commit": "a554475031da"
     },
     "tests/e2e/theme.spec.ts": {
       "result": "过",

@@ -367,7 +367,7 @@ export const TOOLS = [
     name: 'task_reassign',
     title: '换人',
     description:
-      '卡住、待重排、失联的放回队里，可以点名换给谁；主助手自己接了又做不下去的，也用它放回去。',
+      '卡住、待重排、失联的放回队里，可以点名换给谁；主助手自己接了又做不下去的，也用它放回去。中断了的件（风或电脑中途关掉过，排队原因以「中断了：」开头）用它选接着做，原工作副本接着用；要丢掉用 task_cancel，副本一起删。',
     inputSchema: {
       type: 'object',
       properties: { taskId: { type: 'string' }, memberId: { type: 'string' } },

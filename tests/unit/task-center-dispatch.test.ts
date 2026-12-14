@@ -526,7 +526,7 @@ describe('任务中心派活', () => {
     expect(env.center.view().events.map((item) => item.kind)).toContain('merged');
   });
 
-  it('在做却没有会话跟着的（应用重启过）放回队里重派，不算失败', async () => {
+  it('在做却没有会话跟着的（应用重启过）放回队里记中断了，不算失败、不自动重派；接着做才起新会话', async () => {
     const env = setup();
     publish(env);
     env.center.claim(
@@ -536,6 +536,11 @@ describe('任务中心派活', () => {
     await env.dispatcher.tick();
     const task = env.center.view().tasks.find((item) => item.id === 't1');
     expect(task?.failures).toEqual([]);
+    expect(task?.status).toBe('open');
+    expect(task?.interrupted).not.toBeNull();
+    expect(env.started).toHaveLength(0);
+    expect(env.center.act('reassign', scheduler, { taskId: 't1' }).ok).toBe(true);
+    await env.dispatcher.tick();
     expect(env.started).toHaveLength(1);
     expect(env.started[0]?.config['sessionId']).not.toBe('旧会话');
   });

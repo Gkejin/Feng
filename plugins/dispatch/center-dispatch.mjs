@@ -915,6 +915,8 @@ export function createCenterDispatcher(deps) {
     }
     starting.add(task.id);
     try {
+      // 中断后选了接着做：原工作副本接着用，哪怕之前被标过脏也不删。
+      if (task.resumeWorkspace === true) dirtyWorktrees.delete(task.id);
       if (dirtyWorktrees.has(task.id)) {
         // 重派（会话没了放回队里、退回重做）：先删掉上一任的工作副本，再建新的。
         const removed = await deps.removeWorktree?.(claimed.task);
@@ -1078,6 +1080,8 @@ export function createCenterDispatcher(deps) {
     if (!claimed.ok) return false;
     starting.add(task.id);
     try {
+      // 中断后选了接着做：原工作副本接着用，哪怕之前被标过脏也不删。
+      if (task.resumeWorkspace === true) dirtyWorktrees.delete(task.id);
       if (dirtyWorktrees.has(task.id)) {
         // 重派（方案稿散伙、退回重做）：先删掉上一任的工作副本，再建新的。
         const removed = await deps.removeWorktree?.(claimed.task);
@@ -1363,14 +1367,12 @@ export function createCenterDispatcher(deps) {
         externalSessions.has(task.claim?.sessionId ?? '')
       )
         continue;
-      const reason = '会话不在了（应用重启过或会话被关掉），放回队里重派';
-      center.requeue(DISPATCHER, { taskId: task.id, reason });
+      // 会话没了（风或电脑中途关掉、会话被关）：放回队里记成「中断了」，不自动重派，
+      // 等用户或主会话选接着做（原工作副本接着用）还是丢掉（按作废件删副本）。副本这里不标脏。
+      const reason = '会话不在了（风或电脑中途关掉过、会话被关掉），中断了，等你选接着做还是丢掉';
+      center.requeue(DISPATCHER, { taskId: task.id, reason, interrupted: true });
       center.note?.(DISPATCHER, { taskId: task.id, kind: 'requeued_no_session', text: reason });
       deps.log?.(`任务中心：${task.id} ${reason}`);
-      // 上一任的工作副本留着会让下一任继承半成品，重派时换新的。
-      if (task.workspace?.path !== undefined && task.workspace?.path !== '') {
-        dirtyWorktrees.add(task.id);
-      }
       changed = true;
     }
     return changed;
@@ -2310,6 +2312,8 @@ export function createCenterDispatcher(deps) {
     for (const task of view.tasks) {
       const path = task.workspace?.path ?? '';
       if (path === '' || !RELEASED.has(task.status)) continue;
+      // 中断了等人选、或选了接着做的：副本留着接着用，不标脏。
+      if (task.interrupted != null || task.resumeWorkspace === true) continue;
       if (task.status === 'cancelled') {
         // 删不掉就进重试队列，由派活每一拍再试（次数和停试由 cleanupCancelledWorktree 管）。
         if (!cleanupRetries.has(task.id)) await cleanupCancelledWorktree(center, task);

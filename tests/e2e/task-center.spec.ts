@@ -217,6 +217,69 @@ test('任务中心：发布不点名派的只排队，界面点「派出」才�
   }
 });
 
+test('任务中心：在做的活会话没了（风或电脑中途关掉）标「中断了」，不自动重派；点「接着做」才接着派', async () => {
+  test.setTimeout(180_000);
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await registerFakeMember(page);
+    await schedule(
+      electronApp,
+      'publish',
+      readOnlyTask('关机前在做的', { id: 'zhongduan', dispatchNow: false }),
+    );
+    await expect.poll(() => statusOf(electronApp, '关机前在做的')).toBe('open');
+    // 照关机前的样子摆好：这件被领走、领它的会话现在已经不在了（相当于重启后对不上会话）。
+    await electronApp.evaluate(
+      async (_electron, payload) => {
+        const debug = (globalThis as typeof globalThis & { __fengAppDebug?: DebugProbe })
+          .__fengAppDebug;
+        await debug?.taskCenterCommand?.(payload);
+      },
+      {
+        action: 'claim',
+        actor: { role: 'dispatcher' },
+        input: {
+          taskId: 'zhongduan',
+          memberId: 'fake-member',
+          sessionId: '关机前的会话',
+          manual: true,
+        },
+      },
+    );
+    // 派活对账：放回排队、记中断，不自动重派。
+    await expect
+      .poll(
+        async () =>
+          String(
+            (
+              (await center(electronApp)).tasks?.find((task) => task.id === 'zhongduan') as
+                { blocked?: string } | undefined
+            )?.blocked ?? '',
+          ),
+        { timeout: 60_000 },
+      )
+      .toContain('中断了');
+    await page.waitForTimeout(3_000);
+    expect(await statusOf(electronApp, '关机前在做的')).toBe('open');
+
+    await setWindowWidth(electronApp, 1440);
+    const region = await board(page);
+    const row = region.locator('section[aria-label="排队中"] .tc-item', {
+      hasText: '关机前在做的',
+    });
+    await expect(row).toContainText('中断了');
+    await row.locator('.tc-row').click();
+    await expect(region.getByRole('button', { name: '丢掉', exact: true })).toBeVisible();
+    await region.getByRole('button', { name: '接着做', exact: true }).click();
+    await expect
+      .poll(() => statusOf(electronApp, '关机前在做的'), { timeout: 60_000 })
+      .toBe('submitted');
+  } finally {
+    await electronApp.close();
+  }
+});
+
 test('任务中心：点「新任务」写一句发出，栏里露出刚发的那件', async () => {
   test.setTimeout(120_000);
   const { electronApp, page } = await launchApp();

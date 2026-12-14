@@ -270,7 +270,7 @@ export function createCenterService({
   function blockingSignatureOf() {
     let text = '';
     for (const task of center.tasks.values()) {
-      const flags = `${task.container === true ? 1 : 0}${task.held === true ? 1 : 0}${task.needsSplit === true ? 1 : 0}${task.proposal ? 1 : 0}${task.dispatchRequested === true ? 1 : 0}`;
+      const flags = `${task.container === true ? 1 : 0}${task.held === true ? 1 : 0}${task.needsSplit === true ? 1 : 0}${task.proposal ? 1 : 0}${task.dispatchRequested === true ? 1 : 0}${task.interrupted != null ? 1 : 0}`;
       text += `|${task.id}:${task.status}:${task.parentId}:${task.title}:${task.taskType}:${task.pinnedMember}:${flags}:${task.merge?.status ?? ''}:${(task.dependsOn ?? []).join(',')}:${(task.writeScope ?? []).join(',')}`;
     }
     return text;

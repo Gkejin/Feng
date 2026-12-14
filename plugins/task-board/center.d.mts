@@ -106,6 +106,17 @@ export interface CenterTask {
   held?: boolean;
   /** 有人点名派过（主会话 dispatch_task / task_reassign、发布时 dispatchNow，或用户点「派出」）：派活程序有空位才领它。 */
   dispatchRequested?: boolean;
+  /** 中断了：风或电脑中途关掉、会话没了放回队里时记下，等人选接着做还是丢掉；没中断是 null。 */
+  interrupted?: {
+    at: number;
+    memberId: string;
+    sessionId: string;
+    progress: string;
+    worktreePath: string;
+    reason: string;
+  } | null;
+  /** 选了接着做：派活起会话时复用原工作副本，不删掉重建。 */
+  resumeWorkspace?: boolean;
   status: TaskStatus;
   version: number;
   versionNote: string;
@@ -225,7 +236,14 @@ export interface ActionResult {
 
 /** 排队为什么还没开始；「等主会话或你派」没有种类，只在 blocked 那句里。 */
 export type BlockedKind =
-  '' | 'proposal' | 'container' | 'pinned' | 'voidedDependency' | 'dependency' | 'scope';
+  | ''
+  | 'proposal'
+  | 'interrupted'
+  | 'container'
+  | 'pinned'
+  | 'voidedDependency'
+  | 'dependency'
+  | 'scope';
 
 /** 卡住它的那件：依赖没做完的、作废的依赖、占着文件的那件。 */
 export interface BlockedRef {
@@ -261,6 +279,8 @@ export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
 export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
 /** 排队的件还没人点名派时的排队原因。 */
 export const AWAIT_DISPATCH: string;
+/** 中断了的件排队原因开头那几个字。 */
+export const INTERRUPTED_PREFIX: string;
 export const LEASE_MS: number;
 export const SELF_LEASE_MS: number;
 export const HUNG_AFTER_MS: number;
