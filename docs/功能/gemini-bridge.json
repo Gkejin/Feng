@@ -13,7 +13,7 @@
       "功能": "Gemini 网页版 MCP 工具：经 Chrome 扩展用自己的 Gemini 网页版或谷歌 AI 模式提问、等待全文与发起/修订深度研究方案（gemini_ask、gemini_wait、gemini_result、gemini_plan_action）",
       "入口": "Gemini MCP 服务工具（gemini_ask、gemini_wait、gemini_result、gemini_plan_action）",
       "端到端": [],
-      "手测": []
+      "手测": ["M-Gemini问答"]
     }
   ],
   "要点": [

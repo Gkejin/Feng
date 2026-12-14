@@ -13,7 +13,7 @@
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
 | Gemini 网页版连接页：查看与 Chrome 风扩展的连接状态、安装引导与「用完删掉会话」开关 | 左栏插件组「Gemini 网页版」、命令面板「打开 Gemini 网页版」 | `gemini-connect.spec.ts` | M-Gemini连接页 |
-| Gemini 网页版 MCP 工具：经 Chrome 扩展用自己的 Gemini 网页版或谷歌 AI 模式提问、等待全文与发起/修订深度研究方案（gemini_ask、gemini_wait、gemini_result、gemini_plan_action） | Gemini MCP 服务工具（gemini_ask、gemini_wait、gemini_result、gemini_plan_action） | 无 | 无 |
+| Gemini 网页版 MCP 工具：经 Chrome 扩展用自己的 Gemini 网页版或谷歌 AI 模式提问、等待全文与发起/修订深度研究方案（gemini_ask、gemini_wait、gemini_result、gemini_plan_action） | Gemini MCP 服务工具（gemini_ask、gemini_wait、gemini_result、gemini_plan_action） | 无 | M-Gemini问答 |
 
 ## 要点
 

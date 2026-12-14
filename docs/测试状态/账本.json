@@ -26,11 +26,10 @@
     },
     "tests/e2e/canvas-accept-shots.spec.ts": {
       "result": "过",
-      "ownFingerprint": "4bae947a26c0bfbe",
+      "ownFingerprint": "224802b2818ff139",
       "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T11:30:06Z",
-      "commit": "a0536034d3fb",
-      "来源": "云端"
+      "at": "2026-12-14T12:28:48.294Z",
+      "commit": "bdf2f5d0bcbb"
     },
     "tests/e2e/chat-default-target.spec.ts": {
       "result": "过",
@@ -1319,6 +1318,19 @@
       "证据": "页面正常；当时 Chrome 扩展没连上，显示没连上和排查指引",
       "at": "2026-12-14T12:26:40.102Z",
       "commit": "9de30f8afb8c"
+    },
+    "M-Gemini问答": {
+      "说明": "开谷歌浏览器让扩展连上，经 gemini_ask 问一句、gemini_wait 等回答",
+      "覆盖": [
+        "plugins/gemini-bridge"
+      ],
+      "fingerprint": "abcaa83be30ba18c",
+      "ownFingerprint": "789bc95a0e31f22d",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "约十几秒回「收到」，回答另存一份到数据文件夹 我的/Gemini/",
+      "at": "2026-12-14T12:29:07.070Z",
+      "commit": "bdf2f5d0bcbb"
     }
   }
 }
