@@ -22,6 +22,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { acquireMachineE2ELock, releaseMachineE2ELock } from './e2eLock.mjs';
+import { SLOT_PARTS, resetSlot, slotDir, slotOfDataDir } from './e2eSlots.mjs';
 import { exportPageHtml } from './exportHtml';
 import { makeFengHome } from './fengHome';
 import { REAL_DISPATCH_CONFIG } from './realFiles.mjs';
@@ -202,7 +203,8 @@ export function appStartTimeoutBudget(originalTimeoutMs: number, waitedMs: numbe
 
 function cleanupTempDirs(): void {
   const dataDirs = createdTempDataDirs.splice(0);
-  stopLaunchedBases(dataDirs);
+  // 固定格里的后台也停掉，格本身不删：留到下次清空重用（见 e2eSlots.mjs）。
+  stopLaunchedBases([...dataDirs, ...usedSlotDataDirs.splice(0)]);
   for (const dir of dataDirs) {
     try {
       rmSync(dir, { recursive: true, force: true });
@@ -218,6 +220,40 @@ function cleanupTempDirs(): void {
       console.warn(`[e2e] 临时开始菜单目录没删掉：${dir}`, error);
     }
   }
+}
+
+/** 本进程用过的格里的数据文件夹：退出时只停后台、不删目录。 */
+const usedSlotDataDirs: string[] = [];
+/** 这条用例里第几次全新起应用：换了用例从 1 算，同一条用例起第二个全新应用用下一格。 */
+let slotTestId = '';
+let slotLaunches = 0;
+
+/**
+ * 全新起应用前拿一格：停掉上次留在这格的后台，整格清空重建。
+ * 这格之前记下的派活配置副本、清理隔离目录都作废（目录已经清了）。
+ */
+function claimSlot(): string {
+  let testId: string;
+  try {
+    testId = test.info().testId;
+  } catch {
+    testId = '';
+  }
+  if (testId !== slotTestId) {
+    slotTestId = testId;
+    slotLaunches = 0;
+  }
+  slotLaunches += 1;
+  const slot = slotDir(process.env['TEST_PARALLEL_INDEX'] ?? '0', slotLaunches);
+  const dataDir = join(slot, SLOT_PARTS.data);
+  const left = readAddressPid(dataDir);
+  if (left !== null) stopBasePids(new Set([left]));
+  dispatchCopies.delete(dataDir);
+  cleanEnvs.delete(dataDir);
+  resetSlot(slot);
+  if (!usedSlotDataDirs.includes(dataDir)) usedSlotDataDirs.push(dataDir);
+  ensureTempCleanupHooked();
+  return slot;
 }
 
 function trackTempDataDir(dataDir: string): void {
@@ -240,8 +276,13 @@ const dispatchCopies = new Map<string, string>();
 function tempDispatchConfig(dataDir: string | undefined): string {
   const known = dataDir === undefined ? undefined : dispatchCopies.get(dataDir);
   if (known !== undefined) return known;
-  const dir = mkdtempSync(join(tmpdir(), 'pa-e2e-dispatch-'));
-  trackTempDataDir(dir);
+  // 数据文件夹在固定格里：副本放同一格的 dispatch，不另建临时目录。
+  const slot = slotOfDataDir(dataDir);
+  const dir =
+    slot === null
+      ? mkdtempSync(join(tmpdir(), 'pa-e2e-dispatch-'))
+      : join(slot, SLOT_PARTS.dispatch);
+  if (slot === null) trackTempDataDir(dir);
   const file = join(dir, '派活配置.json');
   if (existsSync(REAL_DISPATCH_CONFIG)) copyFileSync(REAL_DISPATCH_CONFIG, file);
   if (dataDir !== undefined) dispatchCopies.set(dataDir, file);
@@ -254,8 +295,11 @@ const cleanEnvs = new Map<string, Record<string, string>>();
 function tempCleanEnv(dataDir: string | undefined): Record<string, string> {
   const known = dataDir === undefined ? undefined : cleanEnvs.get(dataDir);
   if (known !== undefined) return known;
-  const root = mkdtempSync(join(tmpdir(), 'pa-e2e-clean-'));
-  trackTempDataDir(root);
+  // 数据文件夹在固定格里：清理隔离目录放同一格的 clean，不另建临时目录。
+  const slot = slotOfDataDir(dataDir);
+  const root =
+    slot === null ? mkdtempSync(join(tmpdir(), 'pa-e2e-clean-')) : join(slot, SLOT_PARTS.clean);
+  if (slot === null) trackTempDataDir(root);
   const home = join(root, 'home');
   const fengDir = join(root, 'feng-sessions');
   const ledgerRoot = join(root, 'ledger');
@@ -335,14 +379,23 @@ export async function launchApp(
   stderrRest: () => string;
 }> {
   let dataDir: string | undefined;
+  // 全新起应用用一格固定目录（清空重用，不每次新建再删）；重启类用例拿同一个数据文件夹再起时复用同一格。
+  let slot: string | null;
   if (options.useTempDataDir ?? true) {
     // 数据目录指向临时目录：e2e 不在用户真实的数据根目录里建库。
-    dataDir = mkdtempSync(join(tmpdir(), 'pa-e2e-data-'));
-    trackTempDataDir(dataDir);
+    slot = claimSlot();
+    dataDir = join(slot, SLOT_PARTS.data);
+  } else {
+    slot = slotOfDataDir(options.env?.['FENG_DATA_DIR']);
   }
   // 开始菜单目录也指向临时目录：e2e 不在真实开始菜单里建快捷方式（测试专用开关）。
-  const startMenuDir = mkdtempSync(join(tmpdir(), 'pa-e2e-startmenu-'));
-  trackTempStartMenuDir(startMenuDir);
+  let startMenuDir: string;
+  if (slot !== null) {
+    startMenuDir = join(slot, SLOT_PARTS.startMenu);
+  } else {
+    startMenuDir = mkdtempSync(join(tmpdir(), 'pa-e2e-startmenu-'));
+    trackTempStartMenuDir(startMenuDir);
+  }
   // 外层会话里的 FENG_DATA_DIR、FENG_MCP_PIPE 不带下去：风会话里跑 e2e 时它们指向用户真数据文件夹
   // 和真管道，继承了就会把地址文件写进真数据文件夹、抢掉那个文件夹的任务中心管道。
   // 下面按这条用例自己的临时目录和临时管道重设，用例显式给的 env 再覆盖。
@@ -372,7 +425,9 @@ export async function launchApp(
   if (options.fengHome === 'app') {
     delete launchEnv['FENG_HOME'];
   } else if (options.env?.['FENG_HOME'] === undefined) {
-    launchEnv['FENG_HOME'] = makeFengHome().home;
+    launchEnv['FENG_HOME'] = makeFengHome(
+      slot === null ? {} : { root: join(slot, SLOT_PARTS.feng) },
+    ).home;
   }
   // e2e 一律不写真的派活配置：用例没指定就给一份临时副本。
   if (options.env?.['FENG_DISPATCH_CONFIG'] === undefined) {

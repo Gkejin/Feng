@@ -33,6 +33,13 @@ import {
   repairHijackedDependencyLinks,
 } from '../deps-guard.mjs';
 import {
+  IDLE_DIRECTORY,
+  IDLE_CAP,
+  overCap,
+  parkWorktree,
+  takeIdleWorktree,
+} from '../idle-pool.mjs';
+import {
   formatDeadRegistrationNotice,
   pruneDeadInitializingWorktrees,
 } from '../dead-registrations.mjs';
@@ -1180,6 +1187,117 @@ export default async function apply(ctx, resources) {
     );
   };
 
+  const idleRoot = join(resources.dataDir, IDLE_DIRECTORY);
+
+  /** 能不能用空闲副本：要能列目录、读 .git 文件找源仓库。 */
+  const idlePoolUsable = () =>
+    typeof scopedFs.list === 'function' && typeof scopedFs.readText === 'function';
+
+  /**
+   * 给新任务挪一份同仓库的空闲副本过来；挪成了回 true。挪过来后建分支失败的，
+   * 那个目录按删副本处理掉，回 false 让调用方照常新检出。
+   */
+  const reuseIdleWorktree = async ({ repoPath, worktreePath, branch, baseRef }) => {
+    if (!idlePoolUsable() || !(await pathExists(idleRoot))) return false;
+    try {
+      await scopedFs.mkdir(dirname(worktreePath), { recursive: true });
+      const taken = await takeIdleWorktree({
+        repoPath,
+        worktreePath: (await resolvePathForRepo(worktreePath)).path,
+        branch,
+        baseRef,
+        idleRoot,
+        list: (dir) => scopedFs.list(dir),
+        sourceRepoOf: (dir) => sourceRepoOfWorktree(dir),
+        runGit: (args, options) => runGit(args, options),
+      });
+      return taken !== null;
+    } catch {
+      await removeWorktree({
+        repoPath,
+        worktreePath,
+        fsPath: worktreePath,
+        branch,
+        guardFs: guardFsFor(repoPath),
+      }).catch(() => undefined);
+      return false;
+    }
+  };
+
+  /**
+   * 撤回期过了的副本先试着洗干净留作空闲（不删），成了回 true；主仓依赖链接被改指向它、
+   * 或哪一步不成，回 false，调用方照老办法整份删掉。
+   */
+  const parkExpiredWorktree = async (row) => {
+    if (!idlePoolUsable()) return false;
+    try {
+      let directories = [''];
+      try {
+        directories = await workspaceDirectories(row.repoPath);
+      } catch {
+        // 包清单读不出来就只查根目录。
+      }
+      const hijacked = await findHijackedDependencyLinks({
+        fs: guardFsFor(row.repoPath),
+        repoPath: row.repoPath,
+        worktreePath: row.worktreePath,
+        directories,
+      });
+      if (hijacked.length > 0) return false;
+      await scopedFs.mkdir(idleRoot, { recursive: true });
+      await parkWorktree({
+        row,
+        idleRoot: (await resolvePathForRepo(idleRoot)).path,
+        runGit: (args, options) => runGit(args, options),
+      });
+    } catch {
+      return false;
+    }
+    // 已并回、撤回期也过了：原来的 pa/ 分支删了不丢东西；删不掉只记一笔，副本照样留作空闲。
+    const branchError = await removeGoneWorktreeBranch(row);
+    if (branchError !== null) {
+      audit(row.taskId, `worktree-park-${row.id}`, 'worktree_park_branch_failed', {
+        reasons: [branchError],
+      });
+    }
+    return true;
+  };
+
+  /** 空闲副本超了上限：收掉最旧的（照删副本的老流程，先护住主仓依赖）。 */
+  const trimIdleWorktrees = async () => {
+    const errors = [];
+    if (!idlePoolUsable() || !(await pathExists(idleRoot))) return errors;
+    let names;
+    try {
+      names = await scopedFs.list(idleRoot);
+    } catch (error) {
+      return [`空闲工作副本目录读不出来：${messageOf(error)}`];
+    }
+    for (const name of overCap(names, IDLE_CAP)) {
+      const directory = join(idleRoot, name);
+      try {
+        const repoPath = await sourceRepoOfWorktree(directory);
+        if (repoPath === null) {
+          await scopedFs.remove(directory);
+          continue;
+        }
+        const result = await removeWorktree({
+          repoPath,
+          worktreePath: directory,
+          fsPath: directory,
+          branch: '',
+          guardFs: guardFsFor(repoPath),
+        });
+        for (const error of result.errors) {
+          errors.push(`空闲工作副本 ${name} 收不掉，下次再试：${formatErrors([error])}`);
+        }
+      } catch (error) {
+        errors.push(`空闲工作副本 ${name} 收不掉，下次再试：${messageOf(error)}`);
+      }
+    }
+    return errors;
+  };
+
   const createRecord = async (payload) => {
     const taskId = str(payload['taskId']);
     const repoPath = str(payload['repoPath']);
@@ -1202,12 +1320,31 @@ export default async function apply(ctx, resources) {
     ];
     const branch = branchNameFor(taskId, usedBranches);
     const worktreePath = join(resources.dataDir, '工作副本', taskDirectory(taskId));
-    await addWorktree({ repoPath: resolvedRepoPath, worktreePath, branch, baseRef });
+    // 同仓库有做完留着的空闲副本就挪过来接着用（见 idle-pool.mjs），没有才新检出一份。
+    const reused = await reuseIdleWorktree({
+      repoPath: resolvedRepoPath,
+      worktreePath,
+      branch,
+      baseRef,
+    });
+    if (!reused) {
+      await addWorktree({ repoPath: resolvedRepoPath, worktreePath, branch, baseRef });
+    }
     try {
+      const linkFs = ctx.fs({ readonlyAllow: [resolvedRepoPath] });
       await linkWorktreeDependencies({
         repoPath: resolvedRepoPath,
         worktreePath,
-        fs: ctx.fs({ readonlyAllow: [resolvedRepoPath] }),
+        // 复用来的副本里依赖链接还在：已有的不重建。
+        fs: reused
+          ? {
+              exists: (path) => linkFs.exists(path),
+              linkDirectory: async (target, source) => {
+                if (await linkFs.exists(target)) return;
+                await linkFs.linkDirectory(target, source);
+              },
+            }
+          : linkFs,
       });
     } catch (error) {
       await removeWorktree({
@@ -1615,6 +1752,20 @@ export default async function apply(ctx, resources) {
           audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_expired', { deadline });
           continue;
         }
+        // 先试着洗干净留给同仓库的下一件活（见 idle-pool.mjs），留不成再整份删。
+        if (await parkExpiredWorktree(row)) {
+          if (disposed) {
+            return { removed, errors };
+          }
+          store.markUndoByWorktree(row.id, {
+            state: 'stale',
+            reason: '撤回期已过，工作副本已洗干净留给下一件活复用',
+          });
+          store.remove(row.id);
+          removed.push(directory);
+          audit(row.taskId, `worktree-expire-${row.id}`, 'worktree_parked', { deadline });
+          continue;
+        }
         const result = await removeWorktree({
           repoPath: row.repoPath,
           worktreePath: row.worktreePath,
@@ -1649,6 +1800,9 @@ export default async function apply(ctx, resources) {
           reasons: [messageOf(error)],
         });
       }
+    }
+    if (!disposed) {
+      errors.push(...(await trimIdleWorktrees()));
     }
     if (removed.length > 0 || errors.length > 0) {
       emitState(

@@ -6,8 +6,12 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 export const OUTPUT_ROOT_REL = '.cache/test-results';
 /** reporter 打出的这一行给台账跑和交回直接引用。 */
 export const OUTPUT_DIR_MARKER = '[e2e 输出目录]';
-/** 只清三天前的：刚跑完的、正在写的都留着。 */
-export const STALE_OUTPUT_MS = 3 * 24 * 60 * 60 * 1000;
+/**
+ * 测试结果只留最近一次运行的（用户要求省硬盘）：开跑前把这一趟开始以前的轮次目录全清掉。
+ * 「这一趟」默认就是这一轮；台账「跑」一趟会分几轮起 Playwright，它在环境变量里写下这一趟的开始时刻，
+ * 同一趟里先跑完的几轮留着，好按「这次的输出目录」回看。
+ */
+export const KEEP_OUTPUT_SINCE_ENV = 'FENG_E2E_KEEP_OUTPUT_SINCE';
 const RUN_DIR = /^\d{14}-\d+$/u;
 
 export function outputRootOf(root) {
@@ -46,8 +50,10 @@ export function isRunDir(root, path) {
   );
 }
 
-/** 要清的目录名：文件、别处的目录、名字不合规的都不碰。 */
-export function staleOutputDirs(root, now = Date.now()) {
+/**
+ * 要清的目录名：since 之前的轮次目录，keep（本轮自己的目录名）不清；文件、别处的目录、名字不合规的都不碰。
+ */
+export function staleOutputDirs(root, since = Date.now(), keep = '') {
   const dir = outputRootOf(root);
   let entries;
   try {
@@ -55,22 +61,27 @@ export function staleOutputDirs(root, now = Date.now()) {
   } catch {
     return [];
   }
-  const before = now - STALE_OUTPUT_MS;
   return entries
     .filter((entry) => {
-      if (!entry.isDirectory() || !RUN_DIR.test(entry.name)) return false;
+      if (!entry.isDirectory() || !RUN_DIR.test(entry.name) || entry.name === keep) return false;
       const path = join(dir, entry.name);
       if (!isRunDir(root, path)) return false;
-      return statSync(path).mtimeMs < before;
+      return statSync(path).mtimeMs < since;
     })
     .map((entry) => entry.name)
     .sort();
 }
 
+/** 这一趟从什么时候算：台账跑写了就用它，否则就是现在（只留本轮）。 */
+export function keepOutputSince(env = process.env, now = Date.now()) {
+  const value = Number(env[KEEP_OUTPUT_SINCE_ENV]);
+  return Number.isFinite(value) && value > 0 && value <= now ? value : now;
+}
+
 /** 全局准备里调用：删前再确认在根底下，删不掉的下一轮再收。 */
-export function sweepStaleOutputDirs(root, now = Date.now()) {
+export function sweepStaleOutputDirs(root, since = Date.now(), keep = '') {
   const removed = [];
-  for (const name of staleOutputDirs(root, now)) {
+  for (const name of staleOutputDirs(root, since, keep)) {
     const path = join(outputRootOf(root), name);
     if (!isRunDir(root, path)) continue;
     try {

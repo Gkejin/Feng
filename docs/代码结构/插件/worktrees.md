@@ -4,7 +4,7 @@
 
 位置：`plugins/worktrees`（包名 `@feng/worktrees`）
 
-给改代码的活单独开一份工作副本，让成员在里面动手，主项目不被半成品弄脏；做完能看改动、并回去，也能在窗口内撤回、过期自动清理。
+给改代码的活单独开一份工作副本，让成员在里面动手，主项目不被半成品弄脏；做完能看改动、并回去，也能在窗口内撤回；过了撤回期洗干净留着给同仓库的下一件活复用，留着的有上限。
 
 ## 功能
 
@@ -16,7 +16,7 @@
 
 ## 要点
 
-- 开工建副本：按任务建一条 `pa/` 分支和一份独立目录，同一任务重复建只会拿回已有登记；建完顺手把主仓库各包已装的 node_modules 链进去，免得每次离线重装。出处：`server/index.mjs` 的 `createRecord`（563 行起）、`git.mjs` 的 `addWorktree`（182 行起）和 `linkWorktreeDependencies`（193 行起）。
+- 开工建副本：按任务建一条 `pa/` 分支和一份独立目录，同一任务重复建只会拿回已有登记；同仓库有空闲副本就 `git worktree move` 挪过来、从起点提交建这件的分支接着用，没有才新检出一份；建完顺手把主仓库各包已装的 node_modules 链进去，免得每次离线重装。出处：`server/index.mjs` 的 `createRecord`（563 行起）、`git.mjs` 的 `addWorktree`（182 行起）和 `linkWorktreeDependencies`（193 行起）。
 - 看改动与预演：能列文件清单和逐文件增删行数；合并前先用 `git merge-tree` 预演，有冲突就把冲突文件写出来、把登记标成待决定，不真并。出处：`server/index.mjs` 的 `listRecords`（629 行起）、`previewRecord`（948 行起）和 `diff` 命令分支（1350 行起），`git.mjs` 的 `diffChanges`（352 行起）、`previewMerge`（320 行起）。
 - 并回原项目：只在预演干净、主仓库当前分支就是要并回的分支、且没有未提交改动时才 `merge --no-ff`，不替用户暂存提交；并完记下并回前后版本和 24 小时撤回截止。出处：`server/index.mjs` 的 `mergeRecord`（968 行起），`git.mjs` 的 `mergeWorktree`（366 行起）和 `workingTreeChanges`（343 行起）。
 - 撤回并回：24 小时内、原项目在并回后没有新提交才 `reset --keep` 退回并回前；条件不满足就拒绝，不猜用户新改动。出处：`server/index.mjs` 的 `undoRecord`（998 行起），`git.mjs` 的 `undoMerge`（391 行起）。
@@ -28,7 +28,7 @@
 - 路径白名单与越界披露：副本内还要命中任务给的白名单才让写；白名单外要求在审批队列弹披露卡，批准后才写，这类越界写只登记不可撤回，不假装能退。出处：`server/index.mjs` 的 `checkRecordPath`（1207 行起）、`requestDisclosure`（1119 行起），`paths.mjs` 的 `checkWritePath`（261 行起），`server/index.mjs` 的 `recordNonUndoableRecord`（365 行起）。
 - 启动对账：启动时清掉数据目录里库上已无登记的副本目录，清前先记下它指着的源仓库，删完跑 `git worktree prune`；表读不出来、表是空的就不删，只报提示。对账在后台排进命令队列跑，不挡插件装载；对账里的 git 遇到 `.git/index.lock` 立刻放弃、下次启动再试，平时的命令照旧最多等 10 分钟。出处：`server/index.mjs` 的 `reconcileWorktreeDirectories`（1340 行起）、`runStartupReconcile`（2647 行起），`git.mjs` 的 `withGitLockRetry`（96 行起），`state.mjs` 的 `reconcileRecords`（24 行起）。
 - 清死登记：建副本半路被中止会留下目录已没、却带着 `initializing` 锁的 git 登记，`prune` 跳过锁定项，`git worktree list` 越堆越多。启动对账时只对「在副本数据目录里、目录已不在、锁定原因正好是 initializing」的登记先 `unlock` 再 `prune`，发一行提示；目录还在或别的锁定原因一律不动。出处：`dead-registrations.mjs` 的 `pruneDeadInitializingWorktrees`（23 行起），`server/index.mjs` 的 `reconcileDeadRegistrations`（2615 行起）。
-- 到期自动清理：启动时和每小时各查一次，并回副本过了撤回期就走删除流程，删成功清登记并把撤回记录标失效；删失败留原因下一拍再试。出处：`server/index.mjs` 的 `expireMergedWorktrees`（794 行起）和末尾定时器（1435 行起）。
+- 到期收副本：启动时和每小时各查一次，并回副本过了撤回期先洗干净（扔掉没提交的东西、被忽略的依赖链接和构建产物留着）挪进数据目录的「工作副本-空闲」留给同仓库的下一件活，原 `pa/` 分支删掉；主仓依赖链接指着它或挪不动的照老办法整份删。成功都清登记并把撤回记录标失效；删失败留原因下一拍再试。空闲的最多留 3 份（所有仓库合计），超了收最旧的。出处：`server/index.mjs` 的 `expireMergedWorktrees`、`parkExpiredWorktree`、`trimIdleWorktrees` 和末尾定时器，`idle-pool.mjs`。
 - 串行命令与卸载收尾：命令统一排队跑，避免连点删除时几个 git 抢锁；等审批的 promise、监听和到期定时器在插件卸载时都收掉。出处：`server/index.mjs` 的 `enqueueCommand`（1309 行起）、审批监听清理（174 行起）、定时器清理（1456 行起）。
 
 ## 计划开发
@@ -52,17 +52,17 @@
 
 发出的事件（`ctx.emit`）：
 
-- `worktrees/state`（`server/index.mjs:528`）
-- `worktrees/path`（`server/index.mjs:623`）
-- `audit/entry`（`server/index.mjs:632`）
-- `approvals/command`（`server/index.mjs:1108`）
+- `worktrees/state`（`server/index.mjs:535`）
+- `worktrees/path`（`server/index.mjs:630`）
+- `audit/entry`（`server/index.mjs:639`）
+- `approvals/command`（`server/index.mjs:1115`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/state`（`server/index.mjs:354`）
-- `approvals/decision`（`server/index.mjs:379`）
-- `plugin/unloaded`（`server/index.mjs:406`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
-- `worktrees/command`（`server/index.mjs:2373`）
+- `approvals/state`（`server/index.mjs:361`）
+- `approvals/decision`（`server/index.mjs:386`）
+- `plugin/unloaded`（`server/index.mjs:413`）：审批插件卸载或热加载时，在等的撤回立即按不批结掉并提醒，别让界面一直转圈。
+- `worktrees/command`（`server/index.mjs:2527`）
 
 ## 文件
 
@@ -127,6 +127,18 @@
 | `gitTreeExists(worktreePath, tree)` | 函数 | 673 |  |
 | `sameGitPath(left, right)` | 函数 | 680 |  |
 
+### `idle-pool.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `IDLE_DIRECTORY` | 常量 | 14 | 插件数据目录下放空闲副本的目录名。 |
+| `IDLE_CAP` | 常量 | 16 | 最多留几份空闲副本（所有仓库合计）：超了收最旧的。 |
+| `idleName(now)` | 函数 | 21 | 新收进来的空闲副本的目录名：时间打头，同一毫秒收多份时靠序号分开。 |
+| `sortIdleNames(names)` | 函数 | 27 | 目录名从旧到新排；不是本模块起的名字（时间打头）不认，原样不碰。 |
+| `overCap(names, cap)` | 函数 | 32 | 超了上限要收掉的那几份（最旧的在前）。 |
+| `parkWorktree({…})` | 函数 | 43 | 把并回过、撤回期也过了的副本收成空闲：扔掉没提交的东西（被忽略的依赖、构建产物留着），切到分离头指针，挪进空闲目录。原来的 pa/ 分支由调用方挪完后删（已并回，删了不丢东西）。挪之前哪一步失败就抛，调用方照老办法整份删掉。 idleRoot 要已经建好（git 挪目录不建上层）。deps.runGit(args, { cwd })。 |
+| `takeIdleWorktree({…})` | 函数 | 58 | 给新任务找一份同仓库的空闲副本挪过去用：从新到旧试，挪成了就在那里从起点提交建这件的分支。找不到同仓库的或都挪不动给 null，调用方照老办法新建。挪过去之后建分支失败就抛（带上已挪到的位置），调用方把那个目录按删副本处理掉再新建。 deps：list(idleRoot) 列目录名、sourceRepoOf(dir) 读它属于哪个源仓库、runGit(args, { cwd })。 |
+
 ### `paths.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -146,14 +158,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `UNDO_PAGE_SIZE` | 常量 | 87 | 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。 |
-| `expireDeadlineOf(row, taskMerge)` | 函数 | 167 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
-| `centerTaskIdOf(taskId)` | 函数 | 182 | 任务中心派活建的工作副本，登记的任务号前面带这一段（和派活插件 center-wiring 的 WORKTREE_PREFIX 一致），拿去和任务中心的任务号比之前先去掉；别的登记原样返回。 |
-| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 203 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
-| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 247 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
-| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 267 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
-| `whenStartupReconciled(ctx)` | 函数 | 285 | 等这次装载的后台启动对账跑完；没装载过或已跑完都立即返回，从不抛错。 |
-| `default(ctx, resources)` | 函数 | 289 |  |
+| `UNDO_PAGE_SIZE` | 常量 | 94 | 撤回中心一页的条数：状态只带最新这一页和总数，更早的记录按 offset 分页取，免得记录越攒越多时状态一次推几十万条，也免得旧记录被写死的上限挡住看不到。 |
+| `expireDeadlineOf(row, taskMerge)` | 函数 | 174 | 过期判定用的截止：登记写了就照写；没写就按任务合并时间；再没有就按登记时间，都加一天。合并走任务中心那批老登记没写 mergedAt，得靠任务的合并时间才够得着撤销期。 |
+| `centerTaskIdOf(taskId)` | 函数 | 189 | 任务中心派活建的工作副本，登记的任务号前面带这一段（和派活插件 center-wiring 的 WORKTREE_PREFIX 一致），拿去和任务中心的任务号比之前先去掉；别的登记原样返回。 |
+| `planStaleCopyCleanup(rows, tasks, extraCommitsOf)` | 函数 | 210 | 启动对账挑出要清的旧副本：任务已通过或已作废、还登记着副本、且分支没有主线之外的提交。已并回的交给 expireMergedWorktrees 按撤回窗口处理，这里不碰，免得刚合并就被清掉。 extraCommitsOf(row) 返回分支相对主线有没有新提交；抛错按“有”算，保守不清。 |
+| `formatStaleCopyNotice(kept, removedCount)` | 函数 | 254 | 旧副本对账提醒：清掉的数量 + 留着的任务号和分支名。 |
+| `markUndoneWithRetry(store, id, undoneAt)` | 函数 | 274 | 落盘后写撤回状态：写失败先重试两次，两次重试仍失败就返回 null，让调用方提醒文件已回退但记录没改过来。不引入新的状态值：成功仍是 undone，失败只是没写成。 |
+| `whenStartupReconciled(ctx)` | 函数 | 292 | 等这次装载的后台启动对账跑完；没装载过或已跑完都立即返回，从不抛错。 |
+| `default(ctx, resources)` | 函数 | 296 |  |
 
 ### `state.mjs`
 

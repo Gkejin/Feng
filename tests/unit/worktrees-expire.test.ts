@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -137,6 +138,8 @@ async function applyPlugin(options: {
   /** 让 `git branch -D <分支>` 像真 git 那样报分支不存在（副本早删掉时就是这样）。 */
   missingBranch?: string;
   center?: { view: () => { tasks: readonly unknown[] } };
+  /** `git worktree move` 照真 git 那样把目录挪过去；不给就报挪不动，副本照老办法整份删。 */
+  moveWorks?: boolean;
 }) {
   const { worktrees, dataDir, timer } = options;
   const fs = {
@@ -185,6 +188,15 @@ async function applyPlugin(options: {
           stderr: '',
           timedOut: false,
         });
+      }
+      if (args.includes('worktree') && args.includes('move')) {
+        if (options.moveWorks !== true) {
+          return Promise.resolve({ code: 1, stdout: '', stderr: '模拟挪不动', timedOut: false });
+        }
+        const [from, to] = args.slice(-2) as [string, string];
+        mkdirSync(dirname(to), { recursive: true });
+        renameSync(from, to);
+        return Promise.resolve({ code: 0, stdout: '', stderr: '', timedOut: false });
       }
       if (options.failRemove?.() === true && args.includes('worktree') && args.includes('remove')) {
         return Promise.resolve({
@@ -481,5 +493,43 @@ describe('工作副本撤销期到期自动删除', () => {
     expect(existsSync(join(directory, 'src.ts'))).toBe(true);
     expect(worktrees.getById(row.id)).not.toBeNull();
     expect(calls.some((args) => args.includes('worktree') && args.includes('remove'))).toBe(false);
+  });
+
+  it('过了撤回期的副本洗干净挪进空闲目录留给下一件，不删；登记清掉、原分支删掉', async () => {
+    const dataDir = makeDataDir('parked-task');
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'parked-task');
+    const row = mergedRecord('parked-task', directory, Date.now() - 1000);
+    worktrees.insert(row);
+    const timer = makeTimer();
+
+    const { calls, states } = await applyPlugin({ worktrees, dataDir, timer, moveWorks: true });
+
+    expect(existsSync(directory)).toBe(false);
+    const idle = readdirSync(join(dataDir, '工作副本-空闲'));
+    expect(idle).toHaveLength(1);
+    expect(existsSync(join(dataDir, '工作副本-空闲', idle[0] ?? '', 'src.ts'))).toBe(true);
+    expect(worktrees.getById(row.id)).toBeNull();
+    expect(calls.some((args) => args.includes('remove') && args.includes('worktree'))).toBe(false);
+    expect(calls.some((args) => args.includes('-D') && args.includes('pa/parked-task'))).toBe(true);
+    expect(states().find((item) => item.op === 'expire')?.errors).toEqual([]);
+  });
+
+  it('空闲副本超过上限收最旧的，留下最新的几份', async () => {
+    const dataDir = makeDataDir('newest-task');
+    const idleRoot = join(dataDir, '工作副本-空闲');
+    const old = ['000000000000001-001', '000000000000002-001', '000000000000003-001'];
+    for (const name of old) mkdirSync(join(idleRoot, name), { recursive: true });
+    const worktrees = makeStore();
+    const directory = join(dataDir, '工作副本', 'newest-task');
+    worktrees.insert(mergedRecord('newest-task', directory, Date.now() - 1000));
+    const timer = makeTimer();
+
+    await applyPlugin({ worktrees, dataDir, timer, moveWorks: true });
+
+    const left = readdirSync(idleRoot).sort();
+    expect(left).toHaveLength(3);
+    expect(left).not.toContain(old[0]);
+    expect(left).toContain(old[2]);
   });
 });

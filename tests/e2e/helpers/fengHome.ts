@@ -71,9 +71,15 @@ function track(dir: string): void {
  * 真风根目录和记忆仓库里那份派活固定规矩前后不变（规格 07 验收 7）。
  * manifest 为 false 时只建空目录，用来测「读不到」。
  */
-export function makeFengHome(options: { manifest?: boolean } = {}): FengHomeFixture {
-  const root = mkdtempSync(join(tmpdir(), 'pa-e2e-feng-'));
-  track(root);
+export function makeFengHome(
+  options: {
+    manifest?: boolean;
+    /** 给了就建在这个固定目录（端到端的固定格里，清空由格管），不另建临时目录、也不登记退出时删。 */
+    root?: string;
+  } = {},
+): FengHomeFixture {
+  const root = options.root ?? mkdtempSync(join(tmpdir(), 'pa-e2e-feng-'));
+  if (options.root === undefined) track(root);
   const home = join(root, '风');
   const ruleFile = join(root, '记忆仓库', '派活固定规矩.txt');
   const mcpFile = join(home, 'MCP服务器.json');

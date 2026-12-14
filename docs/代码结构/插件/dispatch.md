@@ -219,7 +219,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `isWriteCenterTool(name)` | 函数 | 758 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
 | `checkToolArgs(name, args)` | 函数 | 1036 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
 | `toolNamesFor(role, options)` | 函数 | 1076 |  |
-| `createMcpServer(options)` | 函数 | 1482 |  |
+| `createMcpServer(options)` | 函数 | 1483 |  |
 
 ### `mcp/direct.mjs`
 
@@ -268,23 +268,23 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `statusText(status)` | 函数 | 46 |  |
 | `parseArgs(argv)` | 函数 | 79 | 命令行参数：<taskId> 加可选的超时、间隔（分钟、秒）；--batch 后面跟一批编号一起等。单件和一批的超时、间隔同一套，缺一个都不许。 |
 | `taskFromReply(reply, taskId)` | 函数 | 125 | 派出去的活记在任务中心（dispatch/state 只记派活回执，没有交回正文）。 query_task 走的是任务中心的旧队列 tasks，这里直接读同一份 state 的 center.tasks。 |
-| `lookupCommandOf(taskIds)` | 函数 | 147 | 取已结束的件用的一条命令：广播里只有未结束的件，回执按 requestId 认。 |
-| `lookedUpTasks(reply, requestId)` | 函数 | 166 | lookup 的回执里按请求编号认这次的结果；没认到回 null，不拿别人的回执当自己的。 |
-| `activeOnlyCenter(center)` | 函数 | 176 | 在线载荷只带未结束的件、另带 finishedTotal；直写和离线回的本就是全量，不用再补取。 |
-| `activeOnlyPayload(reply)` | 函数 | 181 | 同一个判断，看整份回包。 |
-| `lookUpTask(sendCommand, taskId)` | 函数 | 188 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
-| `lastActivityOf(task, center, taskId)` | 函数 | 218 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
-| `returnedToQueue(task, center, taskId)` | 函数 | 253 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
-| `pollTask({…})` | 函数 | 319 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。 |
-| `openPipePushStream({…})` | 函数 | 442 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
-| `createStreamReporter()` | 函数 | 500 | 盯输出的记性：上次状态、看过哪些事件、10 秒内打过哪些、还没补的已结束件。 |
-| `streamLineAt(reporter, taskId, kind, text, at)` | 函数 | 515 | 一行只写一件事；同一件同一类 10 秒内压掉，不重复刷屏。 |
-| `streamLinesOfReply(reporter, reply, at)` | 函数 | 583 | 一拍回执里有哪些新动静：状态、新失败、中心事件、攒着的派活通知。 |
-| `watchStream({…})` | 函数 | 684 | 一直盯任务中心：推送来了或每拍兜底查一次，有新动静就打一行，断线自动重连。 sendCommand / openStream / sleep / now / write 都能注入，测试不碰真管道。 |
-| `openStreamWatch({…})` | 函数 | 755 | 订阅所有件的推送，顺手从订阅帧里捞 dispatch_notice 的正文（openTaskMcpPushStream 的 next() 只叫醒、不带载荷）。 |
-| `describeWait(result)` | 函数 | 859 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
-| `waitForTask({…})` | 函数 | 952 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
-| `run(argv)` | 函数 | 996 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。 |
+| `lookupCommandOf(taskIds)` | 函数 | 149 | 取已结束的件用的一条命令：广播里只有未结束的件，回执按 requestId 认。 |
+| `lookedUpTasks(reply, requestId)` | 函数 | 168 | lookup 的回执里按请求编号认这次的结果；没认到回 null，不拿别人的回执当自己的。 |
+| `activeOnlyCenter(center)` | 函数 | 178 | 在线载荷只带未结束的件、另带 finishedTotal；直写和离线回的本就是全量，不用再补取。 |
+| `activeOnlyPayload(reply)` | 函数 | 183 | 同一个判断，看整份回包。 |
+| `lookUpTask(sendCommand, taskId)` | 函数 | 190 | 单独取一件的全量字段：查不到、连不上、回执丢了都回 null，绝不抛。 |
+| `lastActivityOf(task, center, taskId)` | 函数 | 220 | 最近一次动静：进展（progress.at）、这件任务的最后一条事件、任务更新时间，取时间最晚那次。事件和进展都是查到什么报什么，不自己记轮次，所以离线/管道断了也不丢。 |
+| `returnedToQueue(task, center, taskId)` | 函数 | 255 | 放回队里：做过的任务又回到排队中（open），才算交回来；刚发布还没人领的不算。 |
+| `pollTask({…})` | 函数 | 321 | 按间隔查一件活，查到有结果就回来：交回/失败/久无动静/超时/编号编不出来。命令行和 MCP 的 task_wait 共用这一份；sendCommand 可注入（测试传假的），风没开、管道断了都只当还没交回，下一拍重连再查，绝不报错退出。 stopStatuses：看到这些状态就立刻回来（task_wait 用 WAIT_STOP_STATUSES，命令行只认交回/失败）。 pushes：订阅到的管道推送（{ next() }）；有推送就先醒，everyMs 那一拍只当兜底。 pushes 为 null、订阅不上或这条管道不支持推送时，行为和以前一样：照旧按 everyMs 查。 quietMs > 0 时，最近一次动静早于这么长时间就先回来报「可能卡住」；0 表示不查。排队中（open）的件带着 blocked 原因：从第一次看到这个原因起超过 quietMs 也先回来报「可能卡住」，文案里带原因；blocked 变了重新计时，不再被挡就清掉；quietMs 为 0 时不查。 missingIsError：编号在任务中心和派活那里都认不到时，直接回来报编号不存在。 shouldStop：给了就每拍问一次，说停就当场收手回 stopped——一批一起等的那种场景靠它撤掉还在等的件。 |
+| `openPipePushStream({…})` | 函数 | 445 | 等交回时订阅管道推送：连不上、这条管道不支持推送（老版本的风）都回 null， pollTask 收到 null 就照旧按间隔查。 |
+| `createStreamReporter()` | 函数 | 503 | 盯输出的记性：上次状态、看过哪些事件、10 秒内打过哪些、还没补的已结束件。 |
+| `streamLineAt(reporter, taskId, kind, text, at)` | 函数 | 518 | 一行只写一件事；同一件同一类 10 秒内压掉，不重复刷屏。 |
+| `streamLinesOfReply(reporter, reply, at)` | 函数 | 586 | 一拍回执里有哪些新动静：状态、新失败、中心事件、攒着的派活通知。 |
+| `watchStream({…})` | 函数 | 687 | 一直盯任务中心：推送来了或每拍兜底查一次，有新动静就打一行，断线自动重连。 sendCommand / openStream / sleep / now / write 都能注入，测试不碰真管道。 |
+| `openStreamWatch({…})` | 函数 | 758 | 订阅所有件的推送，顺手从订阅帧里捞 dispatch_notice 的正文（openTaskMcpPushStream 的 next() 只叫醒、不带载荷）。 |
+| `describeWait(result)` | 函数 | 862 | pollTask 的结果排版成给模型看的一段话：交回正文、超时、久无动静、编号不存在都在这。 |
+| `waitForTask({…})` | 函数 | 955 | 按间隔查一件派活的最终结果（命令行入口的判完成逻辑；task_wait 走 pollTask 更细的那份）。 sendCommand 可注入，便于用假管道或假回执测；风没开、管道断了都只当还没交回，接着按间隔重试，绝不报错退出。 quietMs 默认 10 分钟：排队件被挡这么久就先回来报「可能卡住」和挡着的原因；调用方传了的照用。 |
+| `run(argv)` | 函数 | 999 | 命令行入口；返回的就是进程退出码：0 交回，1 失败，2 超时或参数错。加 --batch 一批一起等，退出码见 batch-wait.mjs（0 全交回、1 失败到最终或重派不了、2 到上限、3 要拍板）。 |
 
 ### `member-fit.mjs`
 

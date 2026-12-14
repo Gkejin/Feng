@@ -46,7 +46,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { e2eOutputDir, outputDirFromLog } from '../tests/e2e/helpers/e2eOutputDir.mjs';
+import {
+  KEEP_OUTPUT_SINCE_ENV,
+  e2eOutputDir,
+  outputDirFromLog,
+} from '../tests/e2e/helpers/e2eOutputDir.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SMOKE_E2E, e2eUnitOf } from './affected-checks.mjs';
 import { ensureBuildDir, e2eDirOf } from './build-dir.mjs';
@@ -1883,6 +1887,9 @@ export async function runChuKa({
 async function main() {
   const [command, ...rest] = process.argv.slice(2);
   const root = ROOT;
+  // 测试结果只留最近一次运行的：这一趟分几轮起 Playwright 时，各轮的全局准备只清这一趟以前的，
+  // 同一趟里先跑完的几轮留着（见 tests/e2e/helpers/e2eOutputDir.mjs）。
+  process.env[KEEP_OUTPUT_SINCE_ENV] ??= String(Date.now());
   if (command === '出卡') {
     const listOnly = rest.includes('--只列');
     const dataAt = rest.indexOf('--数据');

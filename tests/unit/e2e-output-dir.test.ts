@@ -4,9 +4,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  KEEP_OUTPUT_SINCE_ENV,
   OUTPUT_DIR_MARKER,
   e2eOutputDir,
   isRunDir,
+  keepOutputSince,
   outputDirFromLog,
   outputRootOf,
   staleOutputDirs,
@@ -51,11 +53,12 @@ describe('端到端输出目录按轮分开', () => {
     expect(e2eOutputDir(root, 322, new Date(now))).not.toBe(got);
   });
 
-  it('只清 3 天前的轮次目录，三天内的和别处的都不碰', () => {
+  it('只留最近一次运行的：这一趟以前的轮次目录全清，本轮自己的、这一趟里先跑完的和别处的都不碰', () => {
     const dir = sandbox();
     const old = runDir(dir, '20261201000000-111', 4);
-    const edge = runDir(dir, '20261209000000-222', 3);
-    const fresh = runDir(dir, '20261211235959-333', 0.01);
+    const yesterday = runDir(dir, '20261211000000-222', 1);
+    const own = runDir(dir, '20261211235000-333', 0.02);
+    const sameTrip = runDir(dir, '20261211235959-777', 0);
     const file = join(outputRootOf(dir), '20261201000000-444');
     writeFileSync(file, '文件不是轮次目录');
     const outside = join(dir, '.cache', '20261201000000-555');
@@ -64,19 +67,35 @@ describe('端到端输出目录按轮分开', () => {
     mkdirSync(odd, { recursive: true });
     const nested = join(outputRootOf(dir), '20261201000000-666', '里面');
     mkdirSync(nested, { recursive: true });
+    utimesSync(join(outputRootOf(dir), '20261201000000-666'), new Date(now), new Date(now));
 
+    // 这一趟从 now 开始：本轮目录名单独留着，哪怕它的时间早于 now。
     expect(isRunDir(dir, old)).toBe(true);
-    expect(staleOutputDirs(dir, now)).toEqual(['20261201000000-111']);
-    expect(sweepStaleOutputDirs(dir, now)).toEqual(['20261201000000-111']);
+    expect(staleOutputDirs(dir, now, '20261211235000-333')).toEqual([
+      '20261201000000-111',
+      '20261211000000-222',
+    ]);
+    expect(sweepStaleOutputDirs(dir, now, '20261211235000-333')).toEqual([
+      '20261201000000-111',
+      '20261211000000-222',
+    ]);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(yesterday)).toBe(false);
+    expect(existsSync(join(own, 'error-context.md'))).toBe(true);
+    expect(existsSync(join(sameTrip, 'error-context.md'))).toBe(true);
     expect(isRunDir(dir, outside)).toBe(false);
     expect(isRunDir(dir, file)).toBe(false);
     expect(isRunDir(dir, outputRootOf(dir))).toBe(false);
     expect(isRunDir(dir, nested)).toBe(false);
-    expect(staleOutputDirs(dir, now)).toEqual([]);
-    expect(existsSync(join(fresh, 'error-context.md'))).toBe(true);
-    expect(existsSync(join(edge, 'error-context.md'))).toBe(true);
-    expect(outside).toBeTruthy();
-    expect(odd).toBeTruthy();
+    expect(existsSync(outside)).toBe(true);
+    expect(existsSync(odd)).toBe(true);
+  });
+
+  it('这一趟的开始时刻：台账跑写在环境变量里就用它，没写或写坏了就是现在', () => {
+    expect(keepOutputSince({}, now)).toBe(now);
+    expect(keepOutputSince({ [KEEP_OUTPUT_SINCE_ENV]: String(now - day) }, now)).toBe(now - day);
+    expect(keepOutputSince({ [KEEP_OUTPUT_SINCE_ENV]: '坏的' }, now)).toBe(now);
+    expect(keepOutputSince({ [KEEP_OUTPUT_SINCE_ENV]: String(now + day) }, now)).toBe(now);
   });
 
   it('台账跑从 reporter 输出里拿到真实目录', () => {
