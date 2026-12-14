@@ -12,6 +12,12 @@ export const STATUS = Object.freeze({
   cancelled: 'cancelled',
 });
 
+/**
+ * 排队的件还没人点名派时的说法：成员只在主会话（feng MCP 点名派）或用户点「派出」时开工，
+ * 任务中心不自动派。派活程序的跳过原因、MCP 摘要都认这一句，别各写各的（界面另有同句常量）。
+ */
+export const AWAIT_DISPATCH = '等主助手或你派';
+
 /** 占着写范围的状态：进行中和待验收的都占着，验收过了或退回放开前别人不能改同一批文件。 */
 export const HOLDING = new Set([STATUS.claimed, STATUS.submitted]);
 

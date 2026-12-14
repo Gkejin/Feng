@@ -455,6 +455,8 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     moreRounds: false,
     heavy: null,
     held: false,
+    // 发布只排队：主会话发布时明说「现在就派」（dispatchNow）才记上派出，否则等主会话或用户点名派。
+    dispatchRequested: !proposal && record.dispatchNow === true,
     status: STATUS.open,
     version: 1,
     versionNote: '',
@@ -662,7 +664,7 @@ export function edit(center, actor, input, now) {
   });
   const events = [event(task.id, actor, 'edited', `改成第 ${task.version} 版：${note}`, now)];
   if (holdChanged && wasHeld && task.held === false) {
-    events.push(event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now));
+    events.push(event(task.id, actor, 'released', '派出：清掉停住，照常排队', now));
   }
   if (
     task.status === STATUS.stuck ||

@@ -276,7 +276,7 @@ const FENG_PIN_SKIP = '交给派满风';
  */
 function pinnedSkipReason(task, takesFengPins = false) {
   const pinned = String(task?.pinnedMember ?? '').trim();
-  if (isMainBrainPin(pinned)) return '点名主助手这类自己领的件，自动派不接';
+  if (isMainBrainPin(pinned)) return '点名主助手这类自己领的件，派活程序不接';
   if (isFengPin(pinned)) return takesFengPins ? '' : FENG_PIN_SKIP;
   return '';
 }
@@ -1557,13 +1557,14 @@ export function createCenterDispatcher(deps) {
         if (reclaimLost(center, view)) view = center.view();
         if (deps.paused()) return;
         if (requeueOrphans(center, view)) view = center.view();
-        if (view.paused) return;
-        // 这一轮从这开始算：有能派的件（排队里待派的，不含要拆分的）；暂停（自动派关着、全部暂停）在前面直接退了，不进窗口。
+        // 这一轮从这开始算：有能派的件（排队里有人点名派过的，不含要拆分的）；全部暂停在前面直接退了，不进窗口。
         round = { hasWork: false, dispatched: 0, counts: new Map(), staggered: false };
         // 点名风交给派满风的件不算「有件却没派出」：这类有人管，不能把它算成停摆原因。
+        // 没人点名派的件（等主会话或你派）也不算：任务中心不自动派，它们本来就该停在队里。
         round.hasWork = view.tasks.some(
           (task) =>
             task.status === 'open' &&
+            task.dispatchRequested === true &&
             task.needsSplit !== true &&
             pinSkipReason(task) !== FENG_PIN_SKIP &&
             !waitingPinnedMissing(task),
@@ -1572,6 +1573,7 @@ export function createCenterDispatcher(deps) {
           // Magpie 连不上：这一轮一件也起不了，照实把没派的件和原因记下来。
           for (const task of view.tasks) {
             if (task.status !== 'open' || task.needsSplit === true) continue;
+            if (task.dispatchRequested !== true) continue;
             noteSkip(task.id, 'magpie_down');
           }
           flushSkips();
@@ -1593,6 +1595,7 @@ export function createCenterDispatcher(deps) {
         let starvingMs = 0;
         for (const task of view.tasks) {
           if (task.status !== 'open' || task.needsSplit === true) continue;
+          if (task.dispatchRequested !== true) continue;
           if (task.blocked !== '') continue;
           if (pinSkipReason(task) !== '') continue;
           if (runningModes.includes('独占')) continue;
@@ -1620,6 +1623,9 @@ export function createCenterDispatcher(deps) {
         for (const task of view.tasks) {
           if (task.status !== 'open') continue;
           if (task.needsSplit === true) continue;
+          // 任务中心不自动派：只挑有人点名派过的（主会话 dispatch_task / task_reassign / 发布时 dispatchNow，
+          // 或用户点「派出」）。没派过的停在队里等主会话或用户，不记跳过原因、不算停摆。
+          if (task.dispatchRequested !== true) continue;
           // 点名给了名单外的名字，已记过说明、没改过卡：不再进候选，不每拍预检、不刷日志。
           if (waitingPinnedMissing(task)) continue;
           // 冷却窗口内不碰：不领、不起会话，只把原因记一笔（同一件同一原因 10 分钟才写一行日志）。

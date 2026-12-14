@@ -44,6 +44,7 @@ function makeTask(overrides: Partial<CenterTaskItem> = {}): CenterTaskItem {
     blocked: '',
     needsSplit: false,
     held: false,
+    dispatchRequested: false,
     claimMemberId: '',
     claimBySelf: false,
     claimedAt: 0,
@@ -299,7 +300,6 @@ describe('卡在哪', () => {
 
 describe('排队的为什么还没开始', () => {
   const context = {
-    paused: false,
     nameOf: (id: string) => (id === 'm1' ? '阿蜂' : id === 'marvis' ? 'Marvis' : id),
   };
   const ref = { id: 't0', title: '后端' };
@@ -362,14 +362,17 @@ describe('排队的为什么还没开始', () => {
 
   it('老后端没给种类时用它的老句子，暂停的说法不当原因', () => {
     expect(queueReason(makeTask({ blocked: '上一件还没完' }), context)).toBe('上一件还没完');
-    expect(queueReason(makeTask({ blocked: '待恢复安排', pinnedMember: 'm1' }), context)).toBe(
-      '指定给阿蜂，等它空出来',
-    );
+    expect(
+      queueReason(
+        makeTask({ blocked: '待恢复安排', pinnedMember: 'm1', dispatchRequested: true }),
+        context,
+      ),
+    ).toBe('指定给阿蜂，等它空出来');
   });
 
-  it('什么原因都没有时看自动派活开没开', () => {
-    expect(queueReason(makeTask({}), { ...context, paused: true })).toBe('自动派给成员关着');
-    expect(queueReason(makeTask({}), context)).toBe('等空位');
+  it('什么原因都没有时看有没有人点名派过：没派过等主助手或你派，派过的等空位', () => {
+    expect(queueReason(makeTask({}), context)).toBe('等主助手或你派');
+    expect(queueReason(makeTask({ dispatchRequested: true }), context)).toBe('等空位');
   });
 });
 
@@ -390,16 +393,15 @@ describe('换组时原地标的那句', () => {
 });
 
 describe('点了「停下」的件', () => {
-  const context = { paused: false, nameOf: (id: string) => id };
+  const context = { nameOf: (id: string) => id };
 
   it('已回到排队的件在排队原因里写停下了，不在记号里的照旧', () => {
     expect(queueReason(makeTask({ id: 't1' }), { ...context, stopped: new Set(['t1']) })).toBe(
       STOPPED_TEXT,
     );
-    expect(queueReason(makeTask({ id: 't1' }), { ...context, stopped: new Set(['t2']) })).toBe(
-      '等空位',
-    );
-    expect(queueReason(makeTask({ id: 't1' }), context)).toBe('等空位');
+    const sent = makeTask({ id: 't1', dispatchRequested: true });
+    expect(queueReason(sent, { ...context, stopped: new Set(['t2']) })).toBe('等空位');
+    expect(queueReason(sent, context)).toBe('等空位');
     const waiting = makeTask({ id: 't1', blockedKind: 'dependency' });
     expect(queueReason(waiting, { ...context, stopped: new Set(['t1']) })).toBe(STOPPED_TEXT);
     expect(queueReason(waiting, context)).toBe('等前面的任务做完');

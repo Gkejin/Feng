@@ -193,11 +193,11 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `BATCH_STOP_STATUSES` | 常量 | 19 | 一拍的判定和单件那份一样：看到这些状态先回 pollTask，再由这一份决定要不要真退出。 |
 | `BATCH_EXIT` | 常量 | 32 | 退出码：0 全交回，1 失败到最终或重派不了，2 到上限或等待中断，3 要本人拍板。 |
 | `createBatchWatch(taskIds)` | 函数 | 48 | 这一批每件的记录：编号、最近一次看到的状态、提交号、改动落在哪个目录。 |
-| `watchBatchReply(watch, reply)` | 函数 | 80 | 同一条回执里再读一遍：这一批每件到哪了、自动派关没关、有没有未决决策门。 |
-| `batchAttentionOf(watch)` | 函数 | 106 | 这一拍要不要把人叫醒：未决决策门（要本人拍板），或自动派关着又有件等着重排、失联（没人可派、自动重派不了）。别的都不叫醒：派出、排队、进行中、待验收、卡住还没到最终，统统只记不退。 |
-| `describeBatch(watch, verdict, waitedMs)` | 函数 | 149 | 这一批的清单：每件的状态、提交号、交回路径，加上为什么叫醒。 |
-| `waitForBatch({…})` | 函数 | 212 | 一批一起等。sendCommand / pushes 由调用方给：一条管道、一条推送订阅共用给每件的 pollTask。回来的就是命令行要的 { code, output }：全交回 0，要拍板 3，失败到最终或重派不了 1，到上限 2。 |
-| `runBatch({…})` | 函数 | 328 | 命令行这一批：一条管道、一条推送订阅，进程被杀或管道断了先说明白再退。 |
+| `watchBatchReply(watch, reply)` | 函数 | 80 | 同一条回执里再读一遍：这一批每件到哪了、有没有未决决策门。 |
+| `batchAttentionOf(watch)` | 函数 | 105 | 这一拍要不要把人叫醒：未决决策门（要本人拍板），或有件等着重排、失联、被停下放回（任务中心不自动派，没人点名就一直停着）。别的都不叫醒：派出、排队、进行中、待验收、卡住还没到最终，统统只记不退。 |
+| `describeBatch(watch, verdict, waitedMs)` | 函数 | 153 | 这一批的清单：每件的状态、提交号、交回路径，加上为什么叫醒。 |
+| `waitForBatch({…})` | 函数 | 215 | 一批一起等。sendCommand / pushes 由调用方给：一条管道、一条推送订阅共用给每件的 pollTask。回来的就是命令行要的 { code, output }：全交回 0，要拍板 3，失败到最终或重派不了 1，到上限 2。 |
+| `runBatch({…})` | 函数 | 331 | 命令行这一批：一条管道、一条推送订阅，进程被杀或管道断了先说明白再退。 |
 
 ### `mcp/core.mjs`
 
@@ -209,17 +209,17 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `LEGACY_TOOL_NAMES` | 常量 | 29 | 主助手原有的三件：派活、查任务、发群消息。 |
 | `WAIT_TOOL_NAMES` | 常量 | 35 | 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 |
 | `WATCH_DECISIONS` | 常量 | 37 | 看门狗定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 |
-| `SCHEDULER_TOOL_NAMES` | 常量 | 44 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 |
-| `COMMANDER_TOOL_NAMES` | 常量 | 59 | 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 |
-| `KNOWLEDGE_TOOL_NAMES` | 常量 | 61 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
-| `EXECUTOR_TOOL_NAMES` | 常量 | 66 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
-| `BUTLER_TOOL_NAMES` | 常量 | 86 |  |
-| `TOOL_NAMES` | 常量 | 107 | 不给角色时（主助手）列出的全部工具。 |
-| `TOOLS` | 常量 | 158 |  |
-| `isWriteCenterTool(name)` | 函数 | 766 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
-| `checkToolArgs(name, args)` | 函数 | 1044 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1084 |  |
-| `createMcpServer(options)` | 函数 | 1480 |  |
+| `SCHEDULER_TOOL_NAMES` | 常量 | 48 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部。任务中心不自动派：成员只在点名派（dispatch_task、task_reassign、发布时 dispatchNow）时开工，原来开关自动派的 task_pause / task_resume 没东西可开关，已删掉。 |
+| `COMMANDER_TOOL_NAMES` | 常量 | 61 | 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 |
+| `KNOWLEDGE_TOOL_NAMES` | 常量 | 63 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
+| `EXECUTOR_TOOL_NAMES` | 常量 | 68 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
+| `BUTLER_TOOL_NAMES` | 常量 | 88 |  |
+| `TOOL_NAMES` | 常量 | 109 | 不给角色时（主助手）列出的全部工具。 |
+| `TOOLS` | 常量 | 160 |  |
+| `isWriteCenterTool(name)` | 函数 | 758 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
+| `checkToolArgs(name, args)` | 函数 | 1036 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1076 |  |
+| `createMcpServer(options)` | 函数 | 1482 |  |
 
 ### `mcp/direct.mjs`
 
@@ -238,9 +238,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `JOURNAL_ACTIONS` | 常量 | 89 | 离线时能记下、等风打开再补写的动作；查看走只读库，其余（领、交、报卡住）只有在跑的风能做。 |
-| `readTaskCenter(settingsDir)` | 函数 | 123 | 只读读出任务中心：库不在、表不在都当空。 |
-| `readJournal(settingsDir)` | 函数 | 156 | 还没补写进去的那几条（task_list 一起报，免得主会话以为没记上又记一遍）。 |
-| `createOfflineBridge(dataDir, now)` | 函数 | 190 | 回执照风在线时的形状造（states['task-board/state'].state.center），core.mjs 不用分两套读。 now 可注入，测试用。 |
+| `readTaskCenter(settingsDir)` | 函数 | 119 | 只读读出任务中心：库不在、表不在都当空。 |
+| `readJournal(settingsDir)` | 函数 | 143 | 还没补写进去的那几条（task_list 一起报，免得主会话以为没记上又记一遍）。 |
+| `createOfflineBridge(dataDir, now)` | 函数 | 177 | 回执照风在线时的形状造（states['task-board/state'].state.center），core.mjs 不用分两套读。 now 可注入，测试用。 |
 
 ### `mcp/replay-journal-direct.mjs`
 

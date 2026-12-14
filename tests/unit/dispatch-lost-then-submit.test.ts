@@ -48,6 +48,7 @@ type Env = ReturnType<typeof setup>;
 
 async function startOne(env: Env) {
   const published = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '交回核真',
     goal: '交回正文要落成待验收',
     repoPath: '',

@@ -28,7 +28,6 @@ import {
   requeue,
   recordUsage,
   sessionFailed,
-  setPaused,
   snapshotOf,
   STATUS,
   startBySelf,
@@ -109,10 +108,6 @@ function metaOf(center) {
   // 只读这七个字段，不为一条 meta 把所有任务深拷贝一遍；任务快照另有 snapshotOf 负责。
   return {
     seq: center.seq,
-    paused: center.paused,
-    // 谁关的、几点关的也进存档：重读或重启后界面还看得见，不用翻事件表。
-    pausedBy: center.pausedBy,
-    pausedAt: center.pausedAt,
     schedulerSeenAt: center.schedulerSeenAt,
     // 自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算。
     autoAcceptCount: Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0,
@@ -273,9 +268,9 @@ export function createCenterService({
   /** 排队原因（能不能领、为什么领不了、下级是谁）只跟这些字段有关：拼一份签名，签名没变、
    *  这件也没换对象的，视图项就照旧用；心跳只改租约的不算变动。 */
   function blockingSignatureOf() {
-    let text = center.paused ? '1' : '0';
+    let text = '';
     for (const task of center.tasks.values()) {
-      const flags = `${task.container === true ? 1 : 0}${task.held === true ? 1 : 0}${task.needsSplit === true ? 1 : 0}${task.proposal ? 1 : 0}`;
+      const flags = `${task.container === true ? 1 : 0}${task.held === true ? 1 : 0}${task.needsSplit === true ? 1 : 0}${task.proposal ? 1 : 0}${task.dispatchRequested === true ? 1 : 0}`;
       text += `|${task.id}:${task.status}:${task.parentId}:${task.title}:${task.taskType}:${task.pinnedMember}:${flags}:${task.merge?.status ?? ''}:${(task.dependsOn ?? []).join(',')}:${(task.writeScope ?? []).join(',')}`;
     }
     return text;
@@ -343,14 +338,11 @@ export function createCenterService({
       }
     }
     for (const id of changed) center.tasks.set(id, normalizeTask(byId.get(id)));
-    // 读出来的 meta（暂停、序号、露面时间、在岗）跟着换：这几样不重建任务表。
+    // 读出来的 meta（序号、露面时间、在岗）跟着换：这几样不重建任务表。
     const meta = isRecord(nextLoaded.meta) ? nextLoaded.meta : {};
     let highest = 0;
     for (const id of center.tasks.keys()) highest = Math.max(highest, seqOfId(id));
     center.seq = Math.max(Number.isFinite(meta.seq) ? meta.seq : 0, highest);
-    center.paused = nextLoaded.metaBroken === true || meta.paused === true;
-    center.pausedBy = typeof meta.pausedBy === 'string' ? meta.pausedBy : '';
-    center.pausedAt = Number.isFinite(meta.pausedAt) ? meta.pausedAt : 0;
     center.schedulerSeenAt = Number.isFinite(meta.schedulerSeenAt) ? meta.schedulerSeenAt : 0;
     center.autoAcceptCount =
       Number.isFinite(meta.autoAcceptCount) && meta.autoAcceptCount > 0
@@ -497,10 +489,8 @@ export function createCenterService({
       problems.push(`存档里有 ${skipped.length} 件读不出来（${skipped.join('、')}），原样留着没动`);
     }
     if (loaded.metaBroken === true) {
-      // 暂停没暂停读不出来：先按暂停算，免得你按过暂停、重启后自己开工。
-      problems.push(
-        '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
-      );
+      // 序号那一行读不出来：序号按已有任务最大的往下排，不撞号。
+      problems.push('存档里记序号的那一行读不出来，序号按已有任务接着排');
     }
     if (problems.length > 0) storeProblem = problems.join('；');
     // 库变了：能按件接上就只换变了的任务，已通过、已作废的件不跟着重建；接不上才整份重建。
@@ -530,9 +520,7 @@ export function createCenterService({
         );
       }
       if (loaded.metaBroken === true) {
-        problems.push(
-          '存档里记暂停和序号的那一行读不出来，先按暂停算；看过没问题再打开「自动派给成员」',
-        );
+        problems.push('存档里记序号的那一行读不出来，序号按已有任务接着排');
       }
       if (problems.length > 0) storeProblem = problems.join('；');
     }
@@ -540,7 +528,6 @@ export function createCenterService({
     if (!incremental) {
       center = createCenter({
         ...(isRecord(loaded.meta) ? loaded.meta : {}),
-        ...(loaded.metaBroken === true ? { paused: true } : {}),
         tasks: loaded.tasks,
         reservedIds: skipped,
       });
@@ -989,10 +976,6 @@ export function createCenterService({
     /** 刚通过的这件之后接着在同一会话里做的那件的编号；没有就是空串，派活关掉会话。 */
     followUp(taskId, memberId) {
       return followUpOf(center, taskId, memberId)?.id ?? '';
-    },
-    setPaused(actor, paused, requestId) {
-      if (storeBroken) return { ok: false, error: storeProblem, events: [], changed: [] };
-      return commit(requestId, () => setPaused(center, actor, paused, now()));
     },
     /** 只记一条事件、不改任务：派活记下并没并回去这类结果。 */
     note(actor, input, requestId) {

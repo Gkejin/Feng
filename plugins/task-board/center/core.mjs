@@ -127,7 +127,16 @@ export function normalizeTask(task) {
     : [];
   // doneBySelf：主会话自己做完直接打勾的（没经成员领和交），报表靠它单独统计，不拉低成员耗时。
   // held：右栏「停下」放回的件停在队里，等人点「接着派」；正常放回是 false。
-  for (const field of ['readOnly', 'moreRounds', 'container', 'needsSplit', 'doneBySelf', 'held']) {
+  // dispatchRequested：有人点名派过（主会话或用户点「派出」），派活程序才领它；老存档没有按 false，只排队。
+  for (const field of [
+    'readOnly',
+    'moreRounds',
+    'container',
+    'needsSplit',
+    'doneBySelf',
+    'held',
+    'dispatchRequested',
+  ]) {
     if (typeof loaded[field] !== 'boolean') loaded[field] = false;
   }
   // 重活标记：老存档没有按 null（不表态，派活照文字认）；只认 true/false。
@@ -207,9 +216,6 @@ export function createCenter(snapshot = {}) {
     seq: Math.max(Number.isFinite(snapshot.seq) ? snapshot.seq : 0, highest),
     reservedIds: new Set(reserved),
     tasks,
-    paused: snapshot.paused === true,
-    pausedBy: typeof snapshot.pausedBy === 'string' ? snapshot.pausedBy : '',
-    pausedAt: Number.isFinite(snapshot.pausedAt) ? snapshot.pausedAt : 0,
     schedulerSeenAt: Number.isFinite(snapshot.schedulerSeenAt) ? snapshot.schedulerSeenAt : 0,
     // 机器自动通过的抽样计数：每五件抽一件留给主会话，重启后接着算（存进 meta 那一行）。
     autoAcceptCount:
@@ -223,14 +229,11 @@ export function createCenter(snapshot = {}) {
   };
 }
 
-/** 存盘用的整份快照：任务、序号、暂停、调度最后一次露面。 */
+/** 存盘用的整份快照：任务、序号、调度最后一次露面。 */
 export function snapshotOf(center) {
   return {
     seq: center.seq,
     tasks: [...center.tasks.values()].map(clone),
-    paused: center.paused,
-    pausedBy: center.pausedBy,
-    pausedAt: center.pausedAt,
     schedulerSeenAt: center.schedulerSeenAt,
     autoAcceptCount: Number.isFinite(center.autoAcceptCount) ? center.autoAcceptCount : 0,
     commander: center.commander === null ? null : { ...center.commander },

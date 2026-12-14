@@ -84,7 +84,7 @@ test('插件中心：关掉手上还有活的成员先就地问，先不关就�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await center(electronApp, 'pause', {});
+    // 发布只排队：任务中心不自动派，派活程序不会抢在 marvis 自己标在做之前把它派走。
     await center(electronApp, 'publish', {
       title: '整理桌面截图',
       goal: '把桌面截图按日期放进文件夹',

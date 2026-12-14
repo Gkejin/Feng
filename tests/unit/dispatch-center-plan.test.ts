@@ -188,6 +188,7 @@ describe('自动派跳过写范围撞车的件', () => {
 
   function publish(env: ReturnType<typeof setup>, title: string, writeScope: string[]): string {
     const result = env.center.publish(CENTER_SCHEDULER, {
+      dispatchNow: true,
       title,
       goal: '能用',
       repoPath: 'D:/仓库',

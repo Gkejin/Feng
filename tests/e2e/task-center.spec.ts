@@ -10,7 +10,8 @@ import {
 
 /**
  * 任务中心走一遍：调度发布 → 派活替假成员领走、起对话 → 成员说完自动交 → 调度验收通过；
- * 关掉自动派给成员后发布的不派，打开后才派。改任务只有调度能做，界面只有这个开关。
+ * 任务中心不自动派：发布不带 dispatchNow 的只排队，写「等主助手或你派」，用户点「派出」才派。
+ * 改任务只有调度能做，界面只能发、派出、取消这几样。
  */
 
 interface CenterTaskProbe {
@@ -48,6 +49,8 @@ function readOnlyTask(title: string, extra: Record<string, unknown> = {}) {
     steps: ['看一眼', '说一句看到了什么'],
     verify: '回复里说了看到什么',
     pinnedMember: 'fake-member',
+    // 测试里调度发布就是点名派：带上 dispatchNow，派活程序有空位就派；要只排队的传 dispatchNow: false。
+    dispatchNow: true,
     ...extra,
   };
 }
@@ -161,7 +164,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
   }
 });
 
-test('任务中心：界面关掉自动派给成员后发布的不派，打开后才派；界面改不了任务', async () => {
+test('任务中心：发布不点名派的只排队，界面点「派出」才派；界面改不了任务', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -171,14 +174,12 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
     await expect.poll(() => statusOf(electronApp, '先等着'), { timeout: 60_000 }).toBe('submitted');
     await setWindowWidth(electronApp, 1440);
     const region = await board(page);
-    // 栏顶那句写着开关状态，按钮按状态写「关掉」「打开」，点了就改，不再弹确认
-    await region.getByRole('button', { name: '关掉', exact: true }).click();
-    await expect.poll(async () => (await center(electronApp)).paused).toBe(true);
-    await expect(region.getByText('自动派给成员：关')).toBeVisible();
+    // 「自动派给成员」开关去掉了：栏顶只剩全部暂停。
+    await expect(region.getByText('自动派给成员')).toHaveCount(0);
 
-    await schedule(electronApp, 'publish', readOnlyTask('暂停时发的'));
+    await schedule(electronApp, 'publish', readOnlyTask('没点名派的', { dispatchNow: false }));
     await page.waitForTimeout(3_000);
-    expect(await statusOf(electronApp, '暂停时发的')).toBe('open');
+    expect(await statusOf(electronApp, '没点名派的')).toBe('open');
 
     // 界面那条路只认用户：冒充调度验收被主进程挡在动作白名单外。
     const forged = await page.evaluate(async () => {
@@ -202,10 +203,14 @@ test('任务中心：界面关掉自动派给成员后发布的不派，打开�
       '任务中心里界面能做的只有：state、pause、resume、publish、cancel、reassign、reopen、finishedPage、watchDecision、report、release、lookup',
     );
 
-    await region.getByRole('button', { name: '打开', exact: true }).click();
-    await expect(region.getByText('自动派给成员：开')).toBeVisible();
+    // 排队那一行写在等谁派；点开有「派出」，点了才派。
+    const queued = region.locator('section[aria-label="排队中"]');
+    const row = queued.locator('.tc-item', { hasText: '没点名派的' });
+    await expect(row).toContainText('等主助手或你派');
+    await row.locator('.tc-row').click();
+    await region.getByRole('button', { name: '派出', exact: true }).click();
     await expect
-      .poll(() => statusOf(electronApp, '暂停时发的'), { timeout: 60_000 })
+      .poll(() => statusOf(electronApp, '没点名派的'), { timeout: 60_000 })
       .toBe('submitted');
   } finally {
     await electronApp.close();
@@ -374,6 +379,8 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
       readOnly: true,
       steps: ['看现状', '写出做法'],
       verify: '方案写清了改什么、验收标准',
+      // 调度发布就是点名派：任务中心不自动派。
+      dispatchNow: true,
     });
     await expect
       .poll(() => statusOf(electronApp, '出一份整理说明的方案'), { timeout: 150_000 })
@@ -449,11 +456,14 @@ test('任务中心：宽屏铺开；「已结束」一页 20 件，上一页、�
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await setWindowWidth(electronApp, 1920);
-    // 先关掉自动派给成员，发出去的不派；再一件件取消，攒 45 件已结束。
-    await schedule(electronApp, 'pause', {});
+    // 发布不点名派的只排队，不会被派走；再一件件取消，攒 45 件已结束。
     for (let index = 1; index <= 45; index += 1) {
       const id = `jieshu${String(index)}`;
-      await schedule(electronApp, 'publish', readOnlyTask(`结束的第 ${String(index)} 件`, { id }));
+      await schedule(
+        electronApp,
+        'publish',
+        readOnlyTask(`结束的第 ${String(index)} 件`, { id, dispatchNow: false }),
+      );
       await schedule(electronApp, 'cancel', { taskId: id, reason: '测翻页' });
     }
     const region = await board(page);

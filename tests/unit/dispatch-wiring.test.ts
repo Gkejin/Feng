@@ -74,6 +74,7 @@ describe('内置派活生产接线', () => {
   it('交回摘要用成员最后一条回复的「状态：」行，不再截整段回复', async () => {
     const env = setupSummary();
     const published = env.center.publish(scheduler, {
+      dispatchNow: true,
       title: '改甲',
       goal: '甲能用',
       repoPath: 'D:/仓库',
@@ -98,6 +99,7 @@ describe('内置派活生产接线', () => {
   it('一轮没派成：跳过原因进派活状态，新的在前', async () => {
     const env = setupSkipped();
     const published = env.center.publish(scheduler, {
+      dispatchNow: true,
       title: '改甲',
       goal: '甲能用',
       repoPath: 'D:/仓库',

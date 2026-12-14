@@ -189,15 +189,17 @@ describe('派活按任务中心里已有的编号派', () => {
     expect(h.task('ex-2').status).toBe('claimed');
   });
 
-  it('自动派关着也照领：点名派的那件变成进行中并记下成员会话', async () => {
+  it('没派出过的件按编号点名派照领：变成进行中并记下成员会话', async () => {
     const h = await makeHarness();
     h.prepublish('off-1', '事先建好的这件');
-    h.center.setPaused(SCHEDULER, true);
-    expect(h.center.view().paused).toBe(true);
+    // 任务中心不自动派：事先建好的件没有派出记号，按编号点名派才开工。
+    expect(h.center.view().tasks.find((task) => task.id === 'off-1')?.dispatchRequested).toBe(
+      false,
+    );
 
     await h.dispatch(dispatchPayload('off-1'));
 
-    // 暂停只挡自动派，不挡点名派：中心那件领下来、会话记进 claim，交回才写得回中心。
+    // 点名派不用先有派出记号：中心那件领下来、会话记进 claim，交回才写得回中心。
     const claimed = h.task('off-1');
     expect(claimed.status).toBe('claimed');
     expect(claimed.claim).toMatchObject({ memberId: 'marvis', sessionId: 'm9-off-1' });

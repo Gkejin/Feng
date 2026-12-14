@@ -20,13 +20,10 @@ import {
 import { clone, indexForView, str } from './core.mjs';
 import { blockedDetail, blockedReason } from './blocking.mjs';
 import { machineEligible } from './submit.mjs';
-import { touchScheduler } from './publish.mjs';
 import {
   closeSegment,
   mergeAttemptsOf,
   event,
-  fail,
-  checkRole,
   COMMANDER_IDLE_MS,
   MAX_MERGE_ATTEMPTS,
 } from '../center.mjs';
@@ -423,34 +420,6 @@ export function nextWatchDeadline(center, now) {
   return earliest;
 }
 
-export function setPaused(center, actor, paused, now) {
-  const denied = checkRole(center, actor, ['user', 'scheduler']);
-  if (denied !== '') return fail(denied);
-  touchScheduler(center, actor, now);
-  center.paused = paused === true;
-  if (center.paused) {
-    center.pausedBy = actor.role === 'user' || actor.role === 'scheduler' ? actor.role : '';
-    center.pausedAt = now;
-  } else {
-    center.pausedBy = '';
-    center.pausedAt = 0;
-  }
-  return {
-    ok: true,
-    error: '',
-    events: [
-      event(
-        '',
-        actor,
-        paused ? 'paused' : 'resumed',
-        paused ? '关闭自动派给成员：进行中的照常做完，排队中的不再派' : '打开自动派给成员',
-        now,
-      ),
-    ],
-    changed: [],
-  };
-}
-
 /**
  * 一件活算不算已结束：作废的算；验收通过但改动还没并回去（正在并、没并成）的，界面还要看，算没结束。
  * 和界面 TaskCenter 的 isFinished 同一套判断，状态只带未结束件时两端才对得上。
@@ -494,8 +463,10 @@ export function viewCenter(center, now, options = {}) {
       const entry = {
         ...base,
         needsSplit: task.needsSplit === true,
-        // 停下放回的件：右栏这一行给「接着派」，别处不领。
+        // 停下放回的件：右栏这一行给「派出」，别处不领。
         held: task.held === true,
+        // 有人点名派过：派活程序有空位就领；没有的停在队里「等主会话或你派」。
+        dispatchRequested: task.dispatchRequested === true,
         moreRounds: task.moreRounds === true,
         // 重活标记：true/false 是派活发布的表态，null 是没写、派活照文字认。
         heavy: typeof task.heavy === 'boolean' ? task.heavy : null,
@@ -503,7 +474,7 @@ export function viewCenter(center, now, options = {}) {
         statusLabel: STATUS_LABELS[task.status],
         children: (viewIndex.children.get(task.id) ?? []).map((child) => child.id),
         blocked: open ? blockedReason(center, task, '', viewIndex) : '',
-        // 排队为什么还没开始，按种类给：暂停不盖住真原因，右栏照种类配短句。
+        // 排队为什么还没开始，按种类给：右栏照种类配短句。
         blockedKind: detail.kind,
         blockedRefs: detail.refs,
         // 老存档里没有 claim 字段时是 undefined，也得当成没领：不然取 leaseUntil 会报错。
@@ -514,9 +485,6 @@ export function viewCenter(center, now, options = {}) {
     });
   return {
     tasks,
-    paused: center.paused,
-    pausedBy: center.pausedBy,
-    pausedAt: center.pausedAt,
     schedulerAway: now - center.schedulerSeenAt > SCHEDULER_AWAY_MS,
     counts: viewIndex.counts,
     // 在岗记录：给界面和 MCP 看现在谁当指挥、多久没动静。

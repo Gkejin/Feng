@@ -78,6 +78,7 @@ function setup(options: { takeFengPins?: () => boolean; slots?: number } = {}) {
     },
     publish() {
       const published = center.publish(scheduler, {
+        dispatchNow: true,
         title: '改甲',
         goal: '甲能用',
         repoPath: 'D:/仓库',
@@ -124,6 +125,7 @@ function setupWiring(on: boolean) {
     log: noop,
   });
   const published = center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: 'D:/仓库',

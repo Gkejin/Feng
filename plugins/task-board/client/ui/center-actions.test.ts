@@ -1,6 +1,6 @@
 /**
  * 右栏的「停下」：走派活命令 stopTask，发出去算发成功；没发出去要带回原话并记日志。
- * 停住的件「接着做」走 center 命令 release，认同一 requestId 的回执。
+ * 排队的件「派出」走 center 命令 release，认同一 requestId 的回执。
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginHost } from '@host';
@@ -14,7 +14,6 @@ import {
   reportMemberName,
   sendFailureReason,
   withNextStep,
-  setAutoDispatch,
   stopTask,
 } from './center-actions';
 
@@ -64,7 +63,7 @@ describe('停下在跑的', () => {
   });
 });
 
-describe('停下的件接着做', () => {
+describe('排队的件派出', () => {
   it('发的是 center 命令 release，带上件；同 requestId 的回执认下来', async () => {
     const { host, command, receive } = fakeCenterHost();
     const pending = releaseTask(host, 't1');
@@ -88,28 +87,6 @@ describe('停下的件接着做', () => {
       ok: true,
       reply: { requestId, ok: true, done: true },
     });
-  });
-});
-
-describe('「自动派给成员」开关', () => {
-  it('关掉发 center 的 pause 带 requestId；后端拒了把原因带回来，不当成办成了', async () => {
-    const { host, command, receive } = fakeCenterHost();
-    const pending = setAutoDispatch(host, false);
-    const payload = command.mock.calls[0]?.[0];
-    expect(payload).toMatchObject({ op: 'center', action: 'pause' });
-    const requestId = payload?.['requestId'];
-    expect(typeof requestId).toBe('string');
-    (receive() as (event: unknown) => void)({
-      type: 'task-board/state',
-      state: { center: { lastResult: { requestId, ok: false, error: '只有指挥能关' } } },
-    });
-    await expect(pending).resolves.toEqual({ ok: false, reason: '只有指挥能关' });
-  });
-
-  it('打开发的是 resume', () => {
-    const { host, command } = fakeCenterHost();
-    void setAutoDispatch(host, true);
-    expect(command.mock.calls[0]?.[0]).toMatchObject({ op: 'center', action: 'resume' });
   });
 });
 
@@ -273,7 +250,7 @@ describe('命令发不出去时写的原因', () => {
         "Error invoking remote method 'host:plugin-command': Error: 任务中心里界面能做的只有：state、pause\n    at handler",
       ),
     );
-    await expect(setAutoDispatch(host, true)).resolves.toEqual({
+    await expect(releaseTask(host, 't1')).resolves.toEqual({
       ok: false,
       reason: '任务中心里界面能做的只有：state、pause',
     });
@@ -282,7 +259,7 @@ describe('命令发不出去时写的原因', () => {
   it('什么消息都没带：才写「任务中心没连上」', async () => {
     const { host, command } = fakeCenterHost();
     command.mockRejectedValue(new Error(''));
-    await expect(setAutoDispatch(host, true)).resolves.toEqual({
+    await expect(releaseTask(host, 't1')).resolves.toEqual({
       ok: false,
       reason: '任务中心没连上',
     });

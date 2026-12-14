@@ -218,6 +218,7 @@ async function makeHarness(dataDirOverride?: string) {
         'publish',
         { role: 'scheduler' },
         {
+          dispatchNow: true,
           id: taskId,
           title: '复审',
           goal: '复审改动',
@@ -373,6 +374,7 @@ async function makeWiredPicker(env: { now: number }, state: Rpc) {
     const result = center.publish(
       { role: 'scheduler' },
       {
+        dispatchNow: true,
         title: '复审',
         goal: '复审改动',
         repoPath: '',

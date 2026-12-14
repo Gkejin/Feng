@@ -76,6 +76,7 @@ function setup() {
     },
     publish(pinnedMember: string) {
       const result = center.publish(scheduler, {
+        dispatchNow: true,
         title: '改甲',
         goal: '甲能用',
         repoPath: '',

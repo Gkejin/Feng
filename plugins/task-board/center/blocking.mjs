@@ -66,7 +66,7 @@ export function unmetDependencies(center, task) {
 /**
  * 排队为什么还没开始，按种类给：kind 和 blockedReason 的拦截顺序一致，
  * refs 是卡住它的那几件（依赖没做完的、作废的依赖、占着文件的那件）。
- * 不看 paused：暂停是整个任务中心的状态，不是某一件自己的原因，右栏另说。
+ * 不看有没有人点名派（dispatchRequested）：那是派活程序挑件时的事，界面按件上的记号另说「等主助手或你派」。
  * viewIndex 是 viewCenter 一次建好的上级索引；别处单件调用不传，照旧现扫全表。
  */
 export function blockedDetail(center, task, memberId = '', viewIndex = null) {
@@ -91,7 +91,9 @@ function refsOf(center, ids) {
 }
 
 /**
- * 依赖都做完了、写范围没被占、没暂停、点名点的是它，才轮得到它领。
+ * 依赖都做完了、写范围没被占、点名点的是它，才轮得到它领。
+ * 有没有人点名派过不在这里挡：领是派活程序（按空位挑件时先看 dispatchRequested）和点名派那几条路的事，
+ * 派满风这类主会话拉起的会话按编号领，也不该被挡。
  * viewIndex 同 blockedDetail：viewCenter 传建好的索引，别处不传就现扫。
  */
 export function blockedReason(center, task, memberId = '', viewIndex = null) {
@@ -110,8 +112,8 @@ function needsUser(task) {
 export function blockedReasonOf(center, task, memberId, viewIndex, manual) {
   if (task.proposal) return '成员提出的，等主助手同意后才能接手';
   if (task.status !== STATUS.open) return STATUS_LABELS[task.status];
-  // 停下放回的件停在队里等人点「接着派」：自动派活的选件和领件都跳过它。
-  if (task.held) return '已停下，点接着派再派';
+  // 停下放回的件停在队里等人点「派出」：派活程序的选件和领件都跳过它。
+  if (task.held) return '已停下，点「派出」再派';
   if (needsUser(task) && !manual) return '等本人处理';
   if (task.container || !leafIn(center, task, viewIndex)) return '有下级，领下级';
   if (task.needsSplit) return '等主助手补步骤';
@@ -124,8 +126,7 @@ export function blockedReasonOf(center, task, memberId, viewIndex, manual) {
   }
   if (waiting.length > 0) return `等前面的 ${waiting.join('、')} 通过并把改动并回去`;
   if (clash !== undefined) return `文件被「${clash.title}」占着`;
-  // 依赖、写范围、点名都查过没有原因，暂停开着才说「待恢复安排」。
-  return center.paused ? '待恢复安排' : '';
+  return '';
 }
 
 export function sortedOpen(center) {
@@ -153,6 +154,8 @@ export function followUpOf(center, taskId, memberId) {
     sortedOpen(center).find(
       (task) =>
         task.dependsOn.includes(taskId) &&
+        // 任务中心不自动派：后面那件也得有人点名派过，才在同一会话里接着做。
+        task.dispatchRequested === true &&
         task.sessionPolicy !== 'new' &&
         blockedReason(center, task, memberId) === '' &&
         !task.failures.some((failure) => failure.memberId === memberId && failure.final) &&

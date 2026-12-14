@@ -44,6 +44,7 @@ function makeEnv(staggerMs?: number) {
   });
   const publish = (title: string, file: string): string => {
     const result = center.publish(scheduler, {
+      dispatchNow: true,
       title,
       goal: '能用',
       repoPath: 'D:/仓库',

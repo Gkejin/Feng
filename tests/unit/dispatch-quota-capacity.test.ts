@@ -143,6 +143,7 @@ function setup() {
 
   const publish = (title: string) => {
     const result = center.publish(scheduler, {
+      dispatchNow: true,
       title,
       goal: '能照常派下去',
       repoPath: '',

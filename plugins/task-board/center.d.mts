@@ -102,8 +102,10 @@ export interface CenterTask {
   container?: boolean;
   /** 界面发得粗、等主助手补全步骤和写范围的：待领但不自动派。 */
   needsSplit?: boolean;
-  /** 右栏「停下」放回的件停在队里等人点「接着派」：自动派活不领它。 */
+  /** 右栏「停下」放回的件停在队里等人点「派出」：派活程序不领它。 */
   held?: boolean;
+  /** 有人点名派过（主会话 dispatch_task / task_reassign、发布时 dispatchNow，或用户点「派出」）：派活程序有空位才领它。 */
+  dispatchRequested?: boolean;
   status: TaskStatus;
   version: number;
   versionNote: string;
@@ -199,9 +201,6 @@ export interface Center {
   seq: number;
   reservedIds: Set<string>;
   tasks: Map<string, CenterTask>;
-  paused: boolean;
-  pausedBy: string;
-  pausedAt: number;
   schedulerSeenAt: number;
   commander: CommanderRecord | null;
 }
@@ -210,9 +209,6 @@ export interface CenterSnapshot {
   seq?: number;
   reservedIds?: string[];
   tasks?: CenterTask[];
-  paused?: boolean;
-  pausedBy?: string;
-  pausedAt?: number;
   schedulerSeenAt?: number;
   commander?: CommanderRecord | null;
 }
@@ -227,7 +223,7 @@ export interface ActionResult {
   empty?: boolean;
 }
 
-/** 排队为什么还没开始：暂停是整个任务中心的状态，不在这里。 */
+/** 排队为什么还没开始；「等主会话或你派」没有种类，只在 blocked 那句里。 */
 export type BlockedKind =
   '' | 'proposal' | 'container' | 'pinned' | 'voidedDependency' | 'dependency' | 'scope';
 
@@ -255,9 +251,6 @@ export interface CenterTaskView extends CenterTask {
 
 export interface CenterView {
   tasks: CenterTaskView[];
-  paused: boolean;
-  pausedBy: string;
-  pausedAt: number;
   schedulerAway: boolean;
   counts: Record<TaskStatus, number>;
   /** 在岗记录；idle 是视图里算好的「超过 5 分钟没动静」。 */
@@ -266,6 +259,8 @@ export interface CenterView {
 
 export const STATUS: Readonly<Record<TaskStatus, TaskStatus>>;
 export const STATUS_LABELS: Readonly<Record<TaskStatus, string>>;
+/** 排队的件还没人点名派时的排队原因。 */
+export const AWAIT_DISPATCH: string;
 export const LEASE_MS: number;
 export const SELF_LEASE_MS: number;
 export const HUNG_AFTER_MS: number;
@@ -293,6 +288,7 @@ export function snapshotOf(center: Center): Required<Omit<CenterSnapshot, 'reser
 export function blockedDetail(center: Center, task: CenterTask, memberId?: string): BlockedDetail;
 export function blockedReason(center: Center, task: CenterTask, memberId?: string): string;
 export function publish(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
+export function propose(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function edit(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function cancel(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function claim(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
@@ -347,7 +343,6 @@ export function processExited(
   now: number,
 ): ActionResult;
 export function sweep(center: Center, now: number): ActionResult;
-export function setPaused(center: Center, actor: Actor, paused: boolean, now: number): ActionResult;
 export function current(center: Center, actor: Actor, input: unknown): ActionResult;
 export function requeue(center: Center, actor: Actor, input: unknown, now: number): ActionResult;
 export function release(center: Center, actor: Actor, input: unknown, now: number): ActionResult;

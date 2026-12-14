@@ -94,8 +94,6 @@ export const JOURNAL_ACTIONS = Object.freeze([
   'accept',
   'reject',
   'reassign',
-  'pause',
-  'resume',
   'propose',
   'approveProposal',
 ]);
@@ -109,8 +107,6 @@ const JOURNAL_TOOL_NAMES = Object.freeze({
   accept: 'task_accept',
   reject: 'task_reject',
   reassign: 'task_reassign',
-  pause: 'task_pause',
-  resume: 'task_resume',
   propose: 'task_propose',
   approveProposal: 'task_approve',
 });
@@ -122,7 +118,7 @@ function isRecord(value) {
 /** 只读读出任务中心：库不在、表不在都当空。 */
 export function readTaskCenter(settingsDir) {
   const file = join(settingsDir, 'settings.db');
-  if (!existsSync(file)) return { tasks: [], paused: false };
+  if (!existsSync(file)) return { tasks: [] };
   let db;
   try {
     db = new DatabaseSync(file, { readOnly: true });
@@ -135,18 +131,9 @@ export function readTaskCenter(settingsDir) {
         // 读不出的那一行跳过，和风自己读库时一样
       }
     }
-    let paused = false;
-    const meta = db.prepare('SELECT data FROM task_center_meta WHERE slot = 1').get();
-    if (meta !== undefined) {
-      try {
-        paused = JSON.parse(String(meta.data))?.paused === true;
-      } catch {
-        paused = false;
-      }
-    }
-    return { tasks, paused };
+    return { tasks };
   } catch {
-    return { tasks: [], paused: false };
+    return { tasks: [] };
   } finally {
     db?.close();
   }
@@ -196,18 +183,17 @@ export function createOfflineBridge(dataDir, now = Date.now) {
       if (command?.pluginId !== 'task-board' || (op !== 'center' && op !== 'state')) {
         return Promise.reject(
           new Error(
-            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、取消、验收、退回、换人、关闭自动派给成员、打开自动派给成员风关着也能记）',
+            '风没开：这件只有风开着才能做（任务中心的查看和发布、改、取消、验收、退回、换人风关着也能记）',
           ),
         );
       }
       // query_task 发的是 op 'state'：和看任务中心一样只读回中心快照，不记待写。
       const action = op === 'state' ? 'state' : String(payload['action'] ?? '');
       const requestId = String(payload['requestId'] ?? '');
-      const { tasks, paused } = readTaskCenter(settingsDir);
+      const { tasks } = readTaskCenter(settingsDir);
       const pending = readJournal(settingsDir);
       const center = {
         tasks,
-        paused,
         offline: true,
         pendingCount: pending.length,
         pending: pending.map(pendingSummary),

@@ -61,10 +61,15 @@ function leadOf(
 
 type ActionKind = 'stop' | 'release' | 'cancel' | 'requeue' | 'reopen';
 
-/** 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。停下的件停在队里，先给「接着做」。 */
+/**
+ * 按状态最多两个动作；改动没合进去的、等本人的这里不给动作。
+ * 任务中心不自动派：排队的没人点名派过（或停下了）先给「派出」，派过的在等空位，只留「取消」。
+ */
 function actionsOf(task: CenterTaskItem, section: SectionKey): readonly ActionKind[] {
   if (section === 'running') return ['stop'];
-  if (section === 'queued') return task.held ? ['release', 'cancel'] : ['cancel'];
+  if (section === 'queued') {
+    return task.held || !task.dispatchRequested ? ['release', 'cancel'] : ['cancel'];
+  }
   if (section === 'stuck' && task.mergeStatus !== 'blocked') return ['requeue', 'cancel'];
   if (section === 'finished' && task.status === 'cancelled') return ['reopen'];
   return [];
@@ -79,9 +84,9 @@ const WATCH_FAILED: Readonly<Record<WatchDecision, string>> = {
 
 const ACTION_TEXT: Readonly<Record<ActionKind, string>> = {
   stop: '停下',
-  release: '接着做',
+  release: '派出',
   cancel: '取消',
-  requeue: '重新排队',
+  requeue: '重新派出',
   reopen: '重新打开',
 };
 

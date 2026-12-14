@@ -375,15 +375,19 @@ function paired() {
 }
 
 describe('任务中心服务层写冲突重读重算', () => {
-  it('A 暂停后 B 做动作，暂停不被 B 的旧内存冲掉', () => {
+  it('A 发布并派出后 B 做动作，派出记号不被 B 的旧内存冲掉', () => {
     const p = paired();
     try {
-      expect(p.a.setPaused(scheduler, true).ok).toBe(true);
-      expect(p.b.view().paused).toBe(false); // B 内存还是旧的
+      const sent = p.a.publish(scheduler, { ...validInput('A 派出的活'), dispatchNow: true });
+      expect(sent.ok).toBe(true);
+      const id = String(sent.task?.id);
       const res = p.b.publish(scheduler, validInput('B 发的活'));
       expect(res.ok).toBe(true);
-      expect(p.b.view().paused).toBe(true); // B 重读后看见了 A 的暂停
-      expect((p.sa.load().meta as Record<string, unknown>)?.['paused']).toBe(true); // 库里保住了
+      // B 重读后看见了 A 那件和它的派出记号，库里也保住了。
+      expect(p.b.view().tasks.find((task) => task.id === id)?.dispatchRequested).toBe(true);
+      const stored = p.sa.load().tasks.find((task) => (task as { id?: string }).id === id) as
+        { dispatchRequested?: boolean } | undefined;
+      expect(stored?.dispatchRequested).toBe(true);
     } finally {
       p.close();
     }

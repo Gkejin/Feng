@@ -191,17 +191,7 @@ describe('任务中心状态增量重读与缓存（t2195）', () => {
     const service = createCenterService({ store, now: () => NOW });
     const view = service.view();
     expect(Object.keys(view).sort()).toEqual(
-      [
-        'commander',
-        'counts',
-        'events',
-        'paused',
-        'pausedAt',
-        'pausedBy',
-        'schedulerAway',
-        'storeProblem',
-        'tasks',
-      ].sort(),
+      ['commander', 'counts', 'events', 'schedulerAway', 'storeProblem', 'tasks'].sort(),
     );
     const task = view.tasks.find((item) => item.id === 't300');
     for (const key of [

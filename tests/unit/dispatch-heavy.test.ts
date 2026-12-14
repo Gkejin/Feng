@@ -130,6 +130,7 @@ describe('派活重活互斥（端到端行为）', () => {
     extra: Record<string, unknown> = {},
   ) {
     const result = env.center.publish(scheduler, {
+      dispatchNow: true,
       title,
       goal: '能用',
       repoPath: FENG,

@@ -40,7 +40,11 @@ export const WATCH_DECISIONS = Object.freeze([
   'stop_session',
   'retry_request',
 ]);
-/** 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部、暂停领活、接着领活。 */
+/**
+ * 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部。
+ * 任务中心不自动派：成员只在点名派（dispatch_task、task_reassign、发布时 dispatchNow）时开工，
+ * 原来开关自动派的 task_pause / task_resume 没东西可开关，已删掉。
+ */
 export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_publish',
   'task_start',
@@ -50,8 +54,6 @@ export const SCHEDULER_TOOL_NAMES = Object.freeze([
   'task_reject',
   'task_reassign',
   'task_list',
-  'task_pause',
-  'task_resume',
   'task_watch_decision',
   'task_approve',
 ]);
@@ -237,7 +239,7 @@ export const TOOLS = [
     name: 'task_wait_batch',
     title: '一批一起等',
     description:
-      '一批在做的活一起等：把几件派出去的活一次挂上，不用一件件调 task_wait，也不用另起等待命令。只在三种时候回来：这一批在做的全交回了；有未决决策门要你本人拍板；有件处理不了的失败（失败到最终，或自动派关着没人再派）。派出、排队、进行中、单件交回、卡住还没到最终都只记不退，不叫醒你；超过 maxMinutes（默认 20）到点也会回来报这一批到哪了。回来带的是和 wait.mjs --batch 一样的清单：每件的状态、提交号、交回路径，以及为什么叫醒你。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你。',
+      '一批在做的活一起等：把几件派出去的活一次挂上，不用一件件调 task_wait，也不用另起等待命令。只在三种时候回来：这一批在做的全交回了；有未决决策门要你本人拍板；有件处理不了的失败（失败到最终）。派出、排队、进行中、单件交回、卡住还没到最终都只记不退，不叫醒你；超过 maxMinutes（默认 20）到点也会回来报这一批到哪了。回来带的是和 wait.mjs --batch 一样的清单：每件的状态、提交号、交回路径，以及为什么叫醒你。主助手里一次调用超过两分钟会被转成后台任务，结束时自动叫醒你。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -281,13 +283,18 @@ export const TOOLS = [
     name: 'task_publish',
     title: '发布任务',
     description:
-      '在任务中心发布一件任务；给 parentId 就是拆成它的下级。有下级的上级写 container: true，只当分组。',
+      '在任务中心发布一件任务；给 parentId 就是拆成它的下级。有下级的上级写 container: true，只当分组。任务中心不自动派：发布的只排队，用户让现在就做时写 dispatchNow: true，或之后用 dispatch_task 带编号点名派；用户也能在任务中心点「派出」。',
     inputSchema: {
       type: 'object',
       properties: {
         ...TASK_FIELDS,
         parentId: { type: 'string', description: '上级任务编号' },
         container: { type: 'boolean', description: '只当分组、下面再拆，不领不做' },
+        dispatchNow: {
+          type: 'boolean',
+          description:
+            '发布后就派出：用户让现在就做时写 true，派活按空位派给成员；不写只排队，等你或用户点名派',
+        },
       },
       required: ['title'],
     },
@@ -396,19 +403,6 @@ export const TOOLS = [
         },
       },
     },
-  },
-  {
-    name: 'task_pause',
-    title: '关闭自动派给成员',
-    description:
-      '关闭自动派给成员：关闭后成员不再自动领新活，在做的照做；要恢复用打开自动派给成员。',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'task_resume',
-    title: '打开自动派给成员',
-    description: '打开自动派给成员：关闭后成员不再自动领新活，在做的照做；调这个恢复自动派给成员。',
-    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'task_watch_decision',
@@ -738,8 +732,6 @@ const CENTER_ACTIONS = {
   task_renew: 'renew',
   task_heartbeat: 'heartbeat',
   task_process_exited: 'processExited',
-  task_pause: 'pause',
-  task_resume: 'resume',
   task_watch_decision: 'watchDecision',
   task_propose: 'propose',
   task_approve: 'approveProposal',
@@ -1223,6 +1215,16 @@ function taskStatusKey(naming, raw) {
   return naming.keyOf === null ? raw.trim() : String(naming.keyOf(raw) ?? raw.trim());
 }
 
+/**
+ * 排队原因：任务中心不自动派，排队里没别的原因又没人点名派过的，说清在等谁派；
+ * 停下放回、有依赖、写范围撞这些照任务中心给的原句。
+ */
+function blockedOf(task) {
+  const blocked = typeof task.blocked === 'string' ? task.blocked : '';
+  if (blocked !== '' || task.status !== 'open' || task.dispatchRequested === true) return blocked;
+  return '等点名派：dispatch_task 带编号派出，或用户在任务中心点「派出」';
+}
+
 /** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */
 function summarize(task) {
   return {
@@ -1233,7 +1235,7 @@ function summarize(task) {
     status: task.status,
     statusLabel: task.statusLabel,
     version: task.version,
-    blocked: task.blocked,
+    blocked: blockedOf(task),
     claimedBy: task.claim?.memberId ?? '',
     writeScope: task.writeScope,
     attempt: task.attempt,
@@ -1252,7 +1254,7 @@ function summarizeBrief(task) {
     statusLabel: task.statusLabel,
     version: task.version,
     claimedBy: task.claim?.memberId ?? '',
-    blocked: task.blocked,
+    blocked: blockedOf(task),
   };
 }
 
@@ -1737,7 +1739,6 @@ export function createMcpServer(options = {}) {
             : new Map();
         return {
           value: {
-            paused: center?.paused === true,
             commander: duty.commander,
             commanderNote: duty.note,
             tasks: page.map((task) =>
@@ -1775,9 +1776,6 @@ export function createMcpServer(options = {}) {
         ...(result.returned === true ? { returned: true } : {}),
         ...(result.queued === true
           ? { queued: true, note: '风没开，已记下；风下次打开时自动补写进任务中心' }
-          : {}),
-        ...(name === 'task_pause' || name === 'task_resume'
-          ? { paused: result.queued === true ? name === 'task_pause' : center?.paused === true }
           : {}),
         ...(isRecord(result.task)
           ? { task: summarize({ ...result.task, statusLabel: '', blocked: '' }) }
@@ -2542,7 +2540,7 @@ export function createMcpServer(options = {}) {
         instructions: [
           role === 'executor'
             ? '任务中心辅助蜂群：一次领一件，做完交，做不下去报卡住；要查用户的规矩和资料，用搜索笔记、读原文。'
-            : '派活、查任务、发群消息，加上任务中心的发布、改、取消、验收、退回、换人、关闭自动派给成员、打开自动派给成员；要查用户的规矩和资料，用搜索笔记、读原文。',
+            : '派活、查任务、发群消息，加上任务中心的发布、改、取消、验收、退回、换人；任务中心不自动派，成员只在你点名派（dispatch_task、task_reassign、发布时 dispatchNow）时开工；要查用户的规矩和资料，用搜索笔记、读原文。',
           ...(options.butler === true
             ? [
                 '你现在是风的管家：只管风这个软件里的事。先用 butler_read_logs、butler_health_check、butler_acp_traffic 查清楚，再说怎么修；要改设置或开关插件，用 butler_change_setting、butler_toggle_plugin 放确认卡，等用户批了才算改好；不碰各家命令行的登录文件和用户的项目文件。',

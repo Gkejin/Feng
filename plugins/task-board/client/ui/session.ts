@@ -95,8 +95,10 @@ export interface CenterTaskItem {
   readonly blocked: string;
   /** 界面发的粗任务：只写了标题，等主助手补全步骤和验收再派。 */
   readonly needsSplit: boolean;
-  /** 在右栏点过「停下」放回排队的：停在队里不自动再派，点「接着做」才派。 */
+  /** 在右栏点过「停下」放回排队的：停在队里不再派，点「派出」才派。 */
   readonly held: boolean;
+  /** 有人点名派过（主助手派的，或你点了「派出」）：有空位就派；没有的停在队里等派。 */
+  readonly dispatchRequested: boolean;
   readonly claimMemberId: string;
   /** 主会话（Claude、Antigravity 这类）自己接的，不是成员经派活领的。 */
   readonly claimBySelf: boolean;
@@ -189,10 +191,6 @@ export interface CenterEventItem {
 export interface CenterData {
   readonly tasks: readonly CenterTaskItem[];
   readonly events: readonly CenterEventItem[];
-  readonly paused: boolean;
-  /** 谁关的自动派给成员（user 或 scheduler）、几点关的；老后端没有时为空和 0。 */
-  readonly pausedBy: string;
-  readonly pausedAt: number;
   /** 已结束的件一共多少；后端只发未结束的件时靠它显示件数，没给时为 -1。 */
   readonly finishedTotal: number;
   readonly schedulerAway: boolean;
@@ -240,9 +238,6 @@ export interface TaskBoardData {
 const EMPTY_CENTER: CenterData = {
   tasks: [],
   events: [],
-  paused: false,
-  pausedBy: '',
-  pausedAt: 0,
   finishedTotal: -1,
   schedulerAway: false,
   storeProblem: '',
@@ -415,6 +410,7 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     blocked: str(record['blocked']),
     needsSplit: record['needsSplit'] === true,
     held: record['held'] === true,
+    dispatchRequested: record['dispatchRequested'] === true,
     claimMemberId: str(claim['memberId']),
     claimBySelf: claim['bySelf'] === true,
     claimedAt: num(claim['claimedAt']),
@@ -513,9 +509,6 @@ function parseCenter(value: unknown, reportsValue: unknown): CenterData {
         at: num(event['at']),
       };
     }),
-    paused: record['paused'] === true,
-    pausedBy: str(record['pausedBy']),
-    pausedAt: num(record['pausedAt']),
     finishedTotal:
       typeof record['finishedTotal'] === 'number' && Number.isFinite(record['finishedTotal'])
         ? record['finishedTotal']

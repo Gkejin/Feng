@@ -24,7 +24,8 @@ import {
 
 /**
  * 领一件：派活程序替成员领。同一个会话手上有活就不能再领。
- * 入参带 manual:true 的是点名派（用户或主助手按编号点名要它做），暂停只挡自动派，不挡这一种。
+ * 入参带 manual:true 的是点名派（用户或主助手按编号点名要它做）：不用件上先有「派出」记号。
+ * 不带的（派活程序按空位挑件）只领有人点名派过（dispatchRequested）的件，任务中心不自动派。
  */
 export function claim(center, actor, input, now) {
   const denied = checkRole(center, actor, ['dispatcher']);
@@ -34,9 +35,6 @@ export function claim(center, actor, input, now) {
   const sessionId = str(record.sessionId);
   if (memberId === '') return fail('领任务要说是谁');
   const manual = record.manual === true;
-  if (center.paused && !manual) return fail('自动派给成员关着，先不领');
-  // 手动派的按「没暂停」查原因：依赖没做完、写范围撞车这些照旧挡，只是不再盖成「待恢复安排」。
-  const gate = manual && center.paused ? { ...center, paused: false } : center;
   // 同一件已经被这个人这个会话领下了（回执丢了重发、管道重放、命令重试）：照成功回并续上租约。
   // 回「手上还有别的活」会让调用方以为没领上，再把活放回队里，那件就永远挂在排队中、谁也看不到是谁领的。
   const again = str(record.taskId) === '' ? undefined : center.tasks.get(str(record.taskId));
@@ -67,13 +65,13 @@ export function claim(center, actor, input, now) {
   const task = candidates.find(
     (item) =>
       !avoid.has(item.id) &&
-      blockedReasonOf(gate, item, memberId, null, manual) === '' &&
+      blockedReasonOf(center, item, memberId, null, manual) === '' &&
       !item.failures.some((failure) => failure.memberId === memberId && failure.final === true),
   );
   if (task === undefined) {
     if (wanted !== '' && candidates[0] !== undefined) {
       return fail(
-        `领不了：${blockedReasonOf(gate, candidates[0], memberId, null, manual) || '这个成员在这件上失败过'}`,
+        `领不了：${blockedReasonOf(center, candidates[0], memberId, null, manual) || '这个成员在这件上失败过'}`,
       );
     }
     return fail('没有能领的', { empty: true });
@@ -223,16 +221,18 @@ export function requeue(center, actor, input, now) {
   // 放回也算一次真动静：写在这一刻，领取记录随后清掉，不留给下一段领的人。
   markRealActivity(task.claim, now);
   task.claim = null;
-  // 右栏「停下」放回的带 hold：记 held 停在队里，派活不领，等人点「接着派」；别的放回照常排队。
+  // 右栏「停下」放回的带 hold：记 held 停在队里，派活不领，等人点「派出」；别的放回照常排队。
+  // 停下的连「派出」记号一起清掉：再开工要有人重新点名派。派活自己放回的（会话没了、起不来）照旧留着，空位一到接着派。
   task.held = record.hold === true;
+  if (task.held) task.dispatchRequested = false;
   task.updatedAt = now;
   const reason = str(record.reason) || '放回队里重派';
   return done(task, [event(task.id, actor, 'requeued', reason, now)]);
 }
 
 /**
- * 接着派：清掉「停下」留在件上的停住记号，重新照常排队等派。
- * 只给界面用户：停下是用户在右栏点的，放行也由用户点；调度和派活不从这里放行。
+ * 派出：用户在右栏点「派出」，排队的这件交给派活程序按空位派；停下的顺带清掉停住记号。
+ * 只给界面用户：主会话点名派走 dispatch_task / task_reassign，派活程序自己不从这里放行。
  */
 export function release(center, actor, input, now) {
   const denied = checkRole(center, actor, ['user']);
@@ -240,11 +240,14 @@ export function release(center, actor, input, now) {
   const record = isRecord(input) ? input : {};
   const task = center.tasks.get(str(record.taskId));
   if (task === undefined) return fail(`找不到任务 ${str(record.taskId)}`);
-  if (task.held !== true) return fail('这件没有停下，不用接着派');
+  if (task.status !== STATUS.open) return fail(`这件是「${STATUS_LABELS[task.status]}」，不用派出`);
+  if (task.held !== true && task.dispatchRequested === true)
+    return fail('这件已经派出了，在等空位');
   task.held = false;
+  task.dispatchRequested = true;
   markRealActivity(task.claim, now);
   task.updatedAt = now;
-  return done(task, [event(task.id, actor, 'released', '接着派：清掉停住，照常排队', now)]);
+  return done(task, [event(task.id, actor, 'released', '派出：交给派活程序按空位派', now)]);
 }
 
 export function renew(center, actor, input, now) {

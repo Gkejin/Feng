@@ -65,7 +65,9 @@ describe('停下的件停在队里：held 不被自动派，点「接着派」�
     expect(task?.held).toBe(true);
     // 右栏那一行照 blocked 配短句：停着的原因就是这句，别的系统也按它跳过。
     const row = viewCenter(center, NOW + 3).tasks.find((item) => item.id === 'hold-1');
-    expect(row?.blocked).toBe('已停下，点接着派再派');
+    expect(row?.blocked).toBe('已停下，点「派出」再派');
+    // 停下顺带清掉派出记号：再开工要有人重新点名派。
+    expect(task?.dispatchRequested).toBe(false);
 
     const again = claim(
       center,
@@ -88,6 +90,7 @@ describe('停下的件停在队里：held 不被自动派，点「接着派」�
     const released = release(center, USER, { taskId: 'hold-2' }, NOW + 5);
     expect(released.ok).toBe(true);
     expect(center.tasks.get('hold-2')?.held).toBe(false);
+    expect(center.tasks.get('hold-2')?.dispatchRequested).toBe(true);
     expect(viewCenter(center, NOW + 6).tasks.find((item) => item.id === 'hold-2')?.blocked).toBe(
       '',
     );

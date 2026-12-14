@@ -20,8 +20,6 @@ type CenterAction =
   | 'release'
   | 'finishedPage'
   | 'lookup'
-  | 'pause'
-  | 'resume'
   | 'report'
   | 'watchDecision';
 
@@ -121,7 +119,7 @@ export function cancelTask(host: PluginHost, taskId: string): Promise<CenterActi
   return sendCenterAction(host, 'cancel', { taskId, reason: '在任务中心点了取消' });
 }
 
-/** 卡住的放回排队，不换人。 */
+/** 卡住的放回排队并派出（任务中心记上「派出」，有空位就派），不换人。 */
 export function requeueTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'reassign', { taskId });
 }
@@ -129,14 +127,6 @@ export function requeueTask(host: PluginHost, taskId: string): Promise<CenterAct
 /** 取消的重新打开，回到排队中。 */
 export function reopenTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'reopen', { taskId });
-}
-
-/**
- * 「自动派给成员」开关：on 为 true 打开（resume），false 关掉（pause）。
- * 带 requestId 等回执：后端拒了（不是没连上）也要把原因带回来，不能当成办成了。
- */
-export function setAutoDispatch(host: PluginHost, on: boolean): Promise<CenterActionResult> {
-  return sendCenterAction(host, on ? 'resume' : 'pause', {});
 }
 
 /**
@@ -151,7 +141,7 @@ export function decideWatch(
   return sendCenterAction(host, 'watchDecision', { taskId, decision });
 }
 
-/** 点过停下、停在队里的接着做：清掉停住，照常排队等派。 */
+/** 排队的这件派出：交给派活程序按空位派，停下的顺带清掉停住。任务中心不自动派，这是界面上开工的那一下。 */
 export function releaseTask(host: PluginHost, taskId: string): Promise<CenterActionResult> {
   return sendCenterAction(host, 'release', { taskId });
 }

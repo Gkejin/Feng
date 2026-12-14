@@ -69,6 +69,7 @@ function harness({
 async function whoTakes(input) {
   const env = harness(input.env);
   env.center.publish(SCHEDULER, {
+    dispatchNow: true,
     title: input.title,
     goal: input.goal,
     steps: ['做完'],

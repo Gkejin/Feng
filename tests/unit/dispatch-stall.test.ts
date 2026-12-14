@@ -90,6 +90,7 @@ function setup(options: { members?: string[]; slots?: number } = {}) {
 
 function publish(env: ReturnType<typeof setup>, extra: Record<string, unknown> = {}) {
   const result = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: 'D:/仓库',

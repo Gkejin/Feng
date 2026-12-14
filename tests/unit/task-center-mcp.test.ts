@@ -190,29 +190,26 @@ describe('任务中心的 MCP 工具', () => {
     });
   });
 
-  it('调度能开关自动派给成员：按调度身份发动作，结果带上当前是否暂停', async () => {
-    const pausedBridge = bridge(() => ({ action: 'pause', ok: true, error: '' }), { paused: true });
-    const server = await ready({ sendCommand: pausedBridge.sendCommand });
-    const pauseReply = await call(server, 'task_pause');
-    expect(pausedBridge.sent[0]).toMatchObject({
-      payload: { action: 'pause', actor: { role: 'scheduler', memberId: 'main-brain' } },
+  it('任务中心不自动派：没有开关自动派的工具，task_publish 声明 dispatchNow', async () => {
+    const schedulerTools = await listed(await ready({ sendCommand: () => Promise.resolve({}) }));
+    expect(schedulerTools).not.toContain('task_pause');
+    expect(schedulerTools).not.toContain('task_resume');
+    const fake = bridge(() => ({ action: 'publish', ok: true, error: '' }));
+    const server = await ready({ sendCommand: fake.sendCommand });
+    await call(server, 'task_publish', {
+      title: '改登录页',
+      goal: '按钮能点',
+      steps: ['改'],
+      verify: '跑单测',
+      writeScope: ['src/a.ts'],
+      dispatchNow: true,
     });
-    const pauseValue = JSON.parse(pauseReply.result!.content[0]!.text) as Rpc;
-    expect(pauseValue).toMatchObject({ ok: true, paused: true });
-    expect(pauseReply.result?.isError).toBe(false);
-
-    const resumeBridge = bridge(() => ({ action: 'resume', ok: true, error: '' }), {
-      paused: false,
+    expect(fake.sent[0]).toMatchObject({
+      payload: { action: 'publish', input: { dispatchNow: true } },
     });
-    const resumed = await ready({ sendCommand: resumeBridge.sendCommand });
-    const resumeReply = await call(resumed, 'task_resume');
-    expect(resumeBridge.sent[0]).toMatchObject({ payload: { action: 'resume' } });
-    const resumeValue = JSON.parse(resumeReply.result!.content[0]!.text) as Rpc;
-    expect(resumeValue).toMatchObject({ ok: true, paused: false });
-    expect(resumeReply.result?.isError).toBe(false);
   });
 
-  it('辅助蜂群看不到自动派给成员开关', async () => {
+  it('辅助蜂群也没有开关派活的工具', async () => {
     const executor = await listed(
       await ready({ sendCommand: () => Promise.resolve({}), role: 'executor' }),
     );
@@ -259,7 +256,7 @@ describe('任务中心的 MCP 工具', () => {
     expect(reply.result?.isError).toBe(false);
   });
 
-  it('开关的名字统一叫关闭／打开自动派给成员', async () => {
+  it('工具说明里不再有开关自动派的旧叫法', async () => {
     const server = await ready({ sendCommand: () => Promise.resolve({}) });
     const result = (await server.handleMessage({
       jsonrpc: '2.0',
@@ -267,25 +264,9 @@ describe('任务中心的 MCP 工具', () => {
       method: 'tools/list',
     })) as { result: { tools: { name: string; title: string; description: string }[] } };
     const tools = JSON.stringify(result.result.tools);
-    const pause = result.result.tools.find((tool) => tool.name === 'task_pause')!;
-    const resume = result.result.tools.find((tool) => tool.name === 'task_resume')!;
-    expect(pause.title).toBe('关闭自动派给成员');
-    expect(resume.title).toBe('打开自动派给成员');
-    expect(pause.description).toContain('关闭自动派给成员');
-    expect(resume.description).toContain('打开自动派给成员');
+    expect(tools).not.toContain('自动派给成员');
     expect(tools).not.toContain('暂停领活');
     expect(tools).not.toContain('接着领活');
-  });
-
-  it('风没开时暂停也按记下处理，回执带着记下后的暂停状态', async () => {
-    const fake = bridge(() => ({ action: 'pause', ok: true, error: '', queued: true }), {
-      paused: false,
-    });
-    const server = await ready({ sendCommand: fake.sendCommand });
-    const reply = await call(server, 'task_pause');
-    const value = JSON.parse(reply.result!.content[0]!.text) as Rpc;
-    expect(value).toMatchObject({ ok: true, queued: true, paused: true });
-    expect(reply.result?.isError).toBe(false);
   });
 
   it('发布和改任务的工具都声明 moreRounds，调度能把它带进任务中心', async () => {

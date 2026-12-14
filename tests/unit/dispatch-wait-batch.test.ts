@@ -205,9 +205,9 @@ describe('一批一起等：wait.mjs --batch', () => {
     expect(result.output).toContain('t1：排队中');
   });
 
-  it('关自动派但没件等重派：只记不退', async () => {
+  it('在做的件不叫醒：只记不退', async () => {
     const clock = fakeClock();
-    const reply = boardReply({ tasks: [taskOf('t1', 'claimed')], paused: true });
+    const reply = boardReply({ tasks: [taskOf('t1', 'claimed')] });
     const result = await waitForBatch({
       taskIds: ['t1'],
       timeoutMs: HALF_HOUR,
@@ -217,12 +217,28 @@ describe('一批一起等：wait.mjs --batch', () => {
       now: clock.now,
     });
     expect(result.code).toBe(2);
-    expect(result.output).toContain('自动派给成员关着');
+    expect(result.output).not.toContain('自动派给成员');
   });
 
-  it('关自动派又有件等重排：没人可派，退出 1', async () => {
+  it('被停下放回排队的件：没人会再派，退出 1', async () => {
     const clock = fakeClock();
-    const reply = boardReply({ tasks: [taskOf('t1', 'replan')], paused: true });
+    const reply = boardReply({ tasks: [taskOf('t1', 'open', { held: true })] });
+    const result = await waitForBatch({
+      taskIds: ['t1'],
+      timeoutMs: HALF_HOUR,
+      everyMs: 60_000,
+      sendCommand: () => Promise.resolve(reply),
+      sleep: clock.sleep,
+      now: clock.now,
+    });
+    expect(result.code).toBe(1);
+    expect(result.verdict.kind).toBe('no_redispatch');
+    expect(result.output).toContain('停下');
+  });
+
+  it('有件等重排：任务中心不自动派，没人可派，退出 1', async () => {
+    const clock = fakeClock();
+    const reply = boardReply({ tasks: [taskOf('t1', 'replan')] });
     const result = await waitForBatch({
       taskIds: ['t1'],
       timeoutMs: HALF_HOUR,

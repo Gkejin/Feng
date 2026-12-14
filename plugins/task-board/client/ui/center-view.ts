@@ -178,9 +178,10 @@ export function stuckMeta(task: CenterTaskItem, now: number, name: string): stri
   return join(span === '' ? '刚卡住' : `卡住 ${span}`, stuckReason(task, name));
 }
 
+/** 排队的件没人点名派时那一句：和后端 AWAIT_DISPATCH 同一句，老后端没给 blocked 时界面自己说。 */
+export const AWAIT_DISPATCH_TEXT = '等主助手或你派';
+
 export interface QueueContext {
-  /** 任务中心的自动派给成员关着。 */
-  readonly paused: boolean;
   readonly nameOf: (memberId: string) => string;
   /** 刚在这里点了「停下」、已回到排队的件。 */
   readonly stopped?: ReadonlySet<string>;
@@ -211,10 +212,12 @@ export function queueReason(task: CenterTaskItem, context: QueueContext): string
     default:
       break;
   }
-  // 「待恢复安排」是暂停盖住真原因时的说法，不当原因；别的老句子照用。
+  // 「待恢复安排」是老后端暂停盖住真原因时的说法，不当原因；别的句子（含「等主助手或你派」）照用。
   if (task.blocked !== '' && task.blocked !== '待恢复安排') return task.blocked;
+  // 没人点名派过：点名给谁也是等派，先说在等谁派。
+  if (!task.dispatchRequested) return AWAIT_DISPATCH_TEXT;
   if (task.pinnedMember !== '') return pinned;
-  return context.paused ? '自动派给成员关着' : '等空位';
+  return '等空位';
 }
 
 /**

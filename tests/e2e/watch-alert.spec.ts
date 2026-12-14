@@ -61,8 +61,7 @@ test('任务详情：看门狗预警条、一屏一个停下，停掉这条命�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    // 先关掉自动派给成员，这件由主助手自己标在做：没有成员会话，派活程序不会把它当孤儿放回队里。
-    await center(electronApp, 'pause', SCHEDULER, {});
+    // 发布只排队（任务中心不自动派），这件由主助手自己标在做：没有成员会话，派活程序不会把它当孤儿放回队里。
     await center(electronApp, 'publish', SCHEDULER, {
       title: TITLE,
       goal: '首页三个按钮的文字照文案表改',

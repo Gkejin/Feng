@@ -188,6 +188,7 @@ describe('派活给成员和主会话挂 Gemini 连接器 MCP', () => {
     h.center.publish(
       { role: 'scheduler' },
       {
+        dispatchNow: true,
         id: 'ex-gemini',
         title: '读一下现状',
         goal: '说清现状',

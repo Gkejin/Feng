@@ -39,6 +39,7 @@ function publish(
   extra: Record<string, unknown> = {},
 ) {
   const result = env.center.publish(scheduler, {
+    dispatchNow: true,
     title,
     goal: '能用',
     repoPath: FENG,

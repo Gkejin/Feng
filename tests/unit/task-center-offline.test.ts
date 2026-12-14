@@ -86,7 +86,8 @@ describe('风没开时的任务中心', () => {
     const { isError, value } = await call(server, 'task_list', {});
     expect(isError).toBe(false);
     expect(value['offline']).toBe(true);
-    expect(value['paused']).toBe(true);
+    // 自动派开关去掉了：离线快照不再带 paused。
+    expect('paused' in value).toBe(false);
     expect(value['pendingCount']).toBe(0);
     expect((value['tasks'] as { id: string }[]).map((task) => task.id)).toEqual(['t1']);
   });
@@ -218,7 +219,7 @@ describe('风没开时的任务中心', () => {
     };
     const center = reply.states['task-board/state'].state.center;
     expect(center['offline']).toBe(true);
-    expect(center['paused']).toBe(true);
+    expect('paused' in center).toBe(false);
     expect((center['tasks'] as { id: string }[]).map((task) => task.id)).toEqual(['t1']);
     expect(existsSync(join(settings, TASK_CENTER_JOURNAL_FILE))).toBe(false);
   });

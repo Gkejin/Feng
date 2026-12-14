@@ -53,6 +53,7 @@ function makeDispatcher({ tasks, free = 3 }: { tasks: Task[]; free?: number }) {
 const blocked = (id: string, blocked: string): Task => ({
   id,
   status: 'open',
+  dispatchRequested: true,
   failures: [],
   version: 1,
   blocked,
@@ -104,7 +105,15 @@ describe('队列见底：有空位却一件也派不出时叫醒派活方', () =
 
     const dispatched = makeDispatcher({
       tasks: [
-        { id: 't1', status: 'open', failures: [], version: 1, blocked: '', title: '能派的活' },
+        {
+          id: 't1',
+          status: 'open',
+          dispatchRequested: true,
+          failures: [],
+          version: 1,
+          blocked: '',
+          title: '能派的活',
+        },
       ],
       free: 3,
     });

@@ -705,7 +705,13 @@ export default async function apply(ctx, resources) {
     center.reload();
     let result;
     if (action === 'pause' || action === 'resume') {
-      result = center.setPaused(actor, action === 'pause');
+      // 「自动派给成员」开关已去掉：任务中心不自动派，排队的活只在主会话点名派或你点「派出」时开工。
+      result = {
+        ok: false,
+        error: '任务中心不再自动派，没有这个开关了：排队的活由主助手点名派，或在任务中心点「派出」',
+        events: [],
+        changed: [],
+      };
     } else if (action === 'state') {
       // 只查不写也算主脑在场：界面「主脑不在」看的是最后一次露面时间。
       center.touchScheduler(actor);
@@ -794,7 +800,7 @@ export default async function apply(ctx, resources) {
       if (report !== undefined) reportReceiptsToSlim.add(lastResult);
       return;
     } else if (action === 'release') {
-      // 界面「接着派」：清掉停下留的停住记号；状态机的 release 只放用户角色，经放回排队那条路进来。
+      // 界面「派出」：排队的这件交给派活程序按空位派，停下的顺带清掉停住记号；状态机的 release 只放用户角色，经放回排队那条路进来。
       result = center.act('requeue', actor, { ...input, hold: false });
     } else {
       result = center.act(action, actor, input);

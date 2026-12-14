@@ -12,7 +12,7 @@ import { openPipePushStream, pollTask, statusText } from './wait.mjs';
 const DONE_STATUSES = new Set(['submitted', 'accepted', 'completed', 'done']);
 /** 最终没了的：作废、派活失败。 */
 const FINAL_STATUSES = new Set(['cancelled', 'failed']);
-/** 等重排、失联：自动派关着就没人再派，这才算「没人可派、自动重派不了」。 */
+/** 等重排、失联：任务中心不自动派，这两种没人点名就一直停着，算「没人可派、自动重派不了」。 */
 const NEED_REDISPATCH_STATUSES = new Set(['replan', 'lost']);
 
 /** 一拍的判定和单件那份一样：看到这些状态先回 pollTask，再由这一份决定要不要真退出。 */
@@ -61,7 +61,7 @@ export function createBatchWatch(taskIds) {
       task: null,
     });
   }
-  return { items, paused: false, decisions: [], center: null };
+  return { items, decisions: [], center: null };
 }
 
 /** 把一帧任务记进这件：状态、标题、提交号、交回路径。 */
@@ -76,7 +76,7 @@ function applyTask(item, task) {
   if (path !== '') item.path = path;
 }
 
-/** 同一条回执里再读一遍：这一批每件到哪了、自动派关没关、有没有未决决策门。 */
+/** 同一条回执里再读一遍：这一批每件到哪了、有没有未决决策门。 */
 export function watchBatchReply(watch, reply) {
   const states = isRecord(reply?.states) ? reply.states : {};
   const board = states['task-board/state'];
@@ -84,7 +84,6 @@ export function watchBatchReply(watch, reply) {
   const center = isRecord(state.center) ? state.center : null;
   if (center !== null) {
     watch.center = center;
-    watch.paused = center.paused === true;
     const tasks = Array.isArray(center.tasks) ? center.tasks : [];
     for (const task of tasks) {
       const item = isRecord(task) ? watch.items.get(textOf(task.id)) : undefined;
@@ -100,7 +99,7 @@ export function watchBatchReply(watch, reply) {
 }
 
 /**
- * 这一拍要不要把人叫醒：未决决策门（要本人拍板），或自动派关着又有件等着重排、失联（没人可派、自动重派不了）。
+ * 这一拍要不要把人叫醒：未决决策门（要本人拍板），或有件等着重排、失联、被停下放回（任务中心不自动派，没人点名就一直停着）。
  * 别的都不叫醒：派出、排队、进行中、待验收、卡住还没到最终，统统只记不退。
  */
 export function batchAttentionOf(watch) {
@@ -113,15 +112,20 @@ export function batchAttentionOf(watch) {
       question: textOf(decision.question),
     };
   }
-  if (watch.paused) {
-    for (const item of watch.items.values()) {
-      if (NEED_REDISPATCH_STATUSES.has(item.status)) {
-        return {
-          kind: 'no_redispatch',
-          taskId: item.taskId,
-          reason: '自动派给成员关着，' + statusText(item.status) + '的件没人再派',
-        };
-      }
+  for (const item of watch.items.values()) {
+    if (NEED_REDISPATCH_STATUSES.has(item.status)) {
+      return {
+        kind: 'no_redispatch',
+        taskId: item.taskId,
+        reason: statusText(item.status) + '的件不会自己重派，等你点名换人或放回',
+      };
+    }
+    if (item.status === 'open' && isRecord(item.task) && item.task.held === true) {
+      return {
+        kind: 'no_redispatch',
+        taskId: item.taskId,
+        reason: '这件被停下放回排队，等你点名派或取消',
+      };
     }
   }
   return null;
@@ -171,7 +175,6 @@ export function describeBatch(watch, verdict, waitedMs) {
       ' 件）';
   }
   const lines = [head];
-  if (watch.paused) lines.push('自动派给成员关着：进行中的照做，排队中的不再派');
   lines.push('');
   for (const item of items) {
     lines.push(item.taskId + '：' + labelOf(item, watch));

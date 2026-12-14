@@ -29,7 +29,6 @@ import {
   scopesOverlap,
   sessionFailed,
   SELF_LEASE_MS,
-  setPaused,
   SCHEDULER_AWAY_MS,
   startBySelf,
   snapshotOf,
@@ -329,17 +328,28 @@ describe('任务中心：领', () => {
   it('接着同一个会话：排在后面的、调度说接着或读写同一批文件的才接；要新会话、点名别人的不接', () => {
     const center = createCenter();
     const first = published(center, { writeScope: ['src/login'] });
-    const same = published(center, { writeScope: ['src/login/Form.tsx'], dependsOn: [first] });
-    const other = published(center, { writeScope: ['docs/说明.md'], dependsOn: [first] });
+    // 接着做也只接有人点名派过的（dispatchNow）：任务中心不自动派。
+    const same = published(center, {
+      writeScope: ['src/login/Form.tsx'],
+      dependsOn: [first],
+      dispatchNow: true,
+    });
+    const other = published(center, {
+      writeScope: ['docs/说明.md'],
+      dependsOn: [first],
+      dispatchNow: true,
+    });
     const told = published(center, {
       writeScope: ['docs/b'],
       dependsOn: [first],
       sessionPolicy: 'continue',
+      dispatchNow: true,
     });
     const fresh = published(center, {
       writeScope: ['src/login/x'],
       dependsOn: [first],
       sessionPolicy: 'new',
+      dispatchNow: true,
     });
     expect(followUpOf(center, first, 'feng')).toBeNull();
     claimFor(center, 'feng');
@@ -380,56 +390,31 @@ describe('任务中心：领', () => {
     });
   });
 
-  it('一个会话手上有活就不能再领；点名的只给点名的人；暂停时谁都不领', () => {
+  it('接着同一个会话：后面那件没人点名派过就不接', () => {
+    const center = createCenter();
+    const first = published(center, { writeScope: ['src/login'] });
+    published(center, { writeScope: ['src/login/Form.tsx'], dependsOn: [first] });
+    claimFor(center, 'feng');
+    submit(center, dispatcher, { taskId: first, changedFiles: ['src/login/a.ts'] }, NOW);
+    accept(center, scheduler, { taskId: first }, NOW);
+    expect(followUpOf(center, first, 'feng')).toBeNull();
+  });
+
+  it('一个会话手上有活就不能再领；点名的只给点名的人', () => {
     const center = createCenter();
     published(center, { writeScope: ['a'] });
     const pinned = published(center, { writeScope: ['b'], pinnedMember: 'marvis' });
     expect(claimFor(center, 'feng', 's1').ok).toBe(true);
     expect(claimFor(center, 'feng', 's1').error).toContain('先交了再领');
     expect(claimFor(center, 'feng', 's2').empty).toBe(true);
-    expect(setPaused(center, user, true, NOW).ok).toBe(true);
-    expect(claimFor(center, 'marvis', 'm1').error).toContain('自动派给成员关着');
-    setPaused(center, user, false, NOW);
     expect(claimFor(center, 'marvis', 'm1').task?.id).toBe(pinned);
   });
 
-  it('暂停记下谁关的、几点：user 关的 viewCenter 带出 pausedBy/pausedAt', () => {
-    const center = createCenter();
-    setPaused(center, user, true, NOW);
-    expect(center.pausedBy).toBe('user');
-    expect(center.pausedAt).toBe(NOW);
-    expect(viewCenter(center, NOW).pausedBy).toBe('user');
-    expect(viewCenter(center, NOW).pausedAt).toBe(NOW);
-  });
-
-  it('暂停记下谁关的、几点：scheduler 关的记 scheduler', () => {
-    const center = createCenter();
-    setPaused(center, scheduler, true, NOW);
-    expect(center.pausedBy).toBe('scheduler');
-    expect(center.pausedAt).toBe(NOW);
-    expect(viewCenter(center, NOW).pausedBy).toBe('scheduler');
-  });
-
-  it('打开时清空谁关的、几点', () => {
-    const center = createCenter();
-    setPaused(center, user, true, NOW);
-    setPaused(center, user, false, NOW + 1);
-    expect(center.pausedBy).toBe('');
-    expect(center.pausedAt).toBe(0);
-    expect(viewCenter(center, NOW + 1).pausedBy).toBe('');
-    expect(viewCenter(center, NOW + 1).pausedAt).toBe(0);
-  });
-
-  it('存库重载后保留；老快照缺字段按空串和 0', () => {
-    const center = createCenter();
-    setPaused(center, scheduler, true, NOW);
-    const again = createCenter(JSON.parse(JSON.stringify(snapshotOf(center))) as CenterSnapshot);
-    expect(again.pausedBy).toBe('scheduler');
-    expect(again.pausedAt).toBe(NOW);
-    expect(viewCenter(again, NOW).pausedBy).toBe('scheduler');
-    const old = createCenter({ paused: true });
-    expect(old.pausedBy).toBe('');
-    expect(old.pausedAt).toBe(0);
+  it('老快照里的自动派暂停记号读进来不起作用：照常能领，存回去也不带', () => {
+    const old = createCenter({ paused: true, pausedBy: 'user', pausedAt: NOW } as CenterSnapshot);
+    published(old, { writeScope: ['a'] });
+    expect(claimFor(old, 'feng', 's1').ok).toBe(true);
+    expect('paused' in snapshotOf(old)).toBe(false);
   });
 });
 
@@ -614,7 +599,6 @@ describe('任务中心：交、验收、退回', () => {
 
   it('主会话自己接：标在做写明是谁，成员领不到它和撞范围的；报进展续上，做完打勾，做不下去放回', () => {
     const center = createCenter();
-    setPaused(center, user, true, NOW);
     const mine = published(center, { writeScope: ['src'] });
     const clash = published(center, { writeScope: ['src/a'] });
     const claude = { taskId: mine, who: 'Claude 主会话' };
@@ -625,7 +609,6 @@ describe('任务中心：交、验收、退回', () => {
     });
     const agy = { taskId: clash, who: 'Antigravity' };
     expect(startBySelf(center, scheduler, agy, NOW).error).toContain('Claude 主会话');
-    setPaused(center, user, false, NOW);
     expect(claimFor(center, 'feng').error).toBe('没有能领的');
     const wrong = { taskId: mine, who: 'Antigravity' };
     expect(startBySelf(center, scheduler, wrong, NOW).error).toContain('不是 Antigravity');
@@ -1930,7 +1913,6 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     expect(blocked.error).toContain(first);
     expect(center.tasks.get(second)?.status).toBe('open');
     // 暂停不该挡主会话自接：自接不套 blockedReason，暂停、有下级都不挡自接。
-    setPaused(center, user, true, NOW);
     const pausedOk = startBySelf(
       center,
       scheduler,
@@ -1938,7 +1920,6 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
       NOW + 1,
     );
     expect(pausedOk.error).toBe('');
-    setPaused(center, user, false, NOW + 2);
     // 前面这件做完、验收过：依赖才算满足。
     claimFor(center, 'feng', 'feng-s1');
     submit(center, dispatcher, { taskId: first, changedFiles: ['a/x'] }, NOW + 3);
@@ -1956,7 +1937,6 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     const center = createCenter();
     const first = published(center, { writeScope: ['a'] });
     const second = published(center, { writeScope: ['b'], dependsOn: [first] });
-    setPaused(center, user, true, NOW);
     // 依赖没做完就打勾：挡住（不是因为暂停——暂停本身不挡主会话打勾）。
     const blocked = accept(
       center,
@@ -1967,7 +1947,6 @@ describe('任务中心：依赖与超时（Z4/Z6/Z11）', () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.error).toContain(first);
     expect(center.tasks.get(second)?.status).toBe('open');
-    setPaused(center, user, false, NOW + 1);
     // 无依赖的照常打勾过。
     const noDeps = published(center, { writeScope: ['c'] });
     // 依赖这件还没做完：带依赖的分组也打勾不过。
@@ -2434,7 +2413,6 @@ describe('任务中心：排队原因按种类给', () => {
       writeScope: ['b'],
       dependsOn: [first],
     });
-    expect(setPaused(center, user, true, NOW).ok).toBe(true);
     const view = viewCenter(center, NOW).tasks.find((task) => task.id === second);
     // 暂停压不住真实的等依赖。
     expect(view?.blockedKind).toBe('dependency');

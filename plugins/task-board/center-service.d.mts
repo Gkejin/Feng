@@ -22,7 +22,6 @@ export interface CenterService {
   card(taskId: string, session?: { kind?: string } | string): string;
   act(name: string, actor: Actor, input: unknown): ActionResult;
   followUp(taskId: string, memberId: string): string;
-  setPaused(actor: Actor, paused: boolean): ActionResult;
   note(actor: Actor, input: unknown): ActionResult;
   sweep(): ActionResult;
   touchScheduler(actor: Actor): void;

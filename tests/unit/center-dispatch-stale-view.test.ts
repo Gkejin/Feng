@@ -46,6 +46,7 @@ function openTask(id: string): Record<string, unknown> {
     id,
     title: '任务',
     status: 'open',
+    dispatchRequested: true,
     version: 1,
     attempt: 0,
     failures: [],
@@ -67,11 +68,10 @@ function openTask(id: string): Record<string, unknown> {
 /** 起会话悬在 await 上：期间外部暂停并重入 tick，随后这次起会话失败返回 false。 */
 function staleEnv() {
   const tasks = [openTask('t1'), openTask('t2')];
-  let pausedInView = false;
   let rejectStart: ((error: Error) => void) | null = null;
   const starts: string[] = [];
   const center = {
-    view: () => ({ tasks, paused: pausedInView }),
+    view: () => ({ tasks }),
     card: (id: string) => `任务卡 ${id}`,
     claim: (_actor: unknown, input: { taskId: string }) => ({
       ok: true,
@@ -113,27 +113,28 @@ function staleEnv() {
     dispatcher,
     starts,
     entered: () => rejectStart !== null,
+    // 外部把第二件停下放回（派出记号清掉）：只改任务中心那份视图。
     pause: () => {
-      pausedInView = true;
+      tasks[1] = { ...tasks[1], held: true, dispatchRequested: false };
     },
     failStart: () => rejectStart?.(new Error('起不来')),
   };
 }
 
 describe('派活续轮的旧视图', () => {
-  it('起会话等待期间外部暂停重入、这次失败返回 false，下一轮不再接着派', async () => {
+  it('起会话等待期间外部停下一件重入、这次失败返回 false，下一轮不再接着派', async () => {
     const env = staleEnv();
     const running = env.dispatcher.tick();
     for (let i = 0; i < 20 && !env.entered(); i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
     }
     expect(env.entered()).toBe(true);
-    // 外部暂停只改任务中心那份视图，派活总开关没动；重入 tick 把 again 置上。
+    // 外部停下第二件只改任务中心那份视图，派活总开关没动；重入 tick 把 again 置上。
     env.pause();
     await env.dispatcher.tick();
     env.failStart();
     await running;
-    // 旧代码第二轮复用 await 前的快照，仍看不见 paused，会把第二件也派出去。
+    // 旧代码第二轮复用 await 前的快照，仍看不见第二件已停下，会把它也派出去。
     expect(env.starts).toEqual(['s-t1']);
   });
 

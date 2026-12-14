@@ -257,6 +257,7 @@ describe('任务中心续聊发话', () => {
     const published = center.publish(
       { role: 'scheduler', memberId: 'main-brain' },
       {
+        dispatchNow: true,
         title: '改甲',
         goal: '甲能用',
         repoPath: 'D:/仓库',

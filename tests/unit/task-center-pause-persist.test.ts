@@ -16,17 +16,18 @@ interface MemoryLoad {
 }
 
 /** 内存存档：照 task-center:store 的形状，存进去的 meta 换成新对象，读的时候交出新副本。 */
-function memoryStore() {
-  let meta: MetaShape | null = null;
-  const tasks: unknown[] = [];
+function memoryStore(seed: MetaShape | null = null) {
+  let meta: MetaShape | null = seed === null ? null : { ...seed };
+  const tasks = new Map<string, unknown>();
   return {
     load: (): MemoryLoad => ({
       meta: meta === null ? null : { ...meta },
-      tasks: [...tasks],
+      tasks: [...tasks.values()],
       skipped: [],
     }),
     recentEvents: () => [],
-    save: (_tasks: unknown[], nextMeta: MetaShape) => {
+    save: (changed: { id: string }[], nextMeta: MetaShape) => {
+      for (const task of changed) tasks.set(task.id, JSON.parse(JSON.stringify(task)));
       meta = { ...nextMeta };
       return undefined;
     },
@@ -34,58 +35,49 @@ function memoryStore() {
   };
 }
 
-interface ViewLike {
-  paused: boolean;
-  pausedBy: string;
-  pausedAt: number;
-  storeProblem: string;
-}
-
 interface ServiceLike {
-  view(): ViewLike;
-  setPaused(actor: unknown, paused: boolean): { ok: boolean; error: string };
+  view(): Record<string, unknown> & { tasks: { id: string; dispatchRequested?: boolean }[] };
+  act(
+    action: string,
+    actor: unknown,
+    input: unknown,
+  ): { ok: boolean; error: string; task?: { id: string } };
 }
 
-const user = { role: 'user', memberId: 'user' } as const;
+const scheduler = { role: 'scheduler', memberId: 'main-brain' } as const;
 
-describe('任务中心：谁关的自动派、几点关的跟着存档', () => {
-  it('user 关自动派后从同一存档新建服务，pausedBy 是 user、pausedAt 是关的时刻', () => {
-    const store = memoryStore();
-    const closedAt = 1_764_000_000_000;
-    const first = createCenterService({ store, now: () => closedAt }) as ServiceLike;
-
-    const closed = first.setPaused(user, true);
-    expect(closed.ok).toBe(true);
-    // 存档的 meta 行里就带着这两项，不是只记在事件表里。
-    expect(store.storedMeta()?.paused).toBe(true);
-    expect(store.storedMeta()?.pausedBy).toBe('user');
-    expect(store.storedMeta()?.pausedAt).toBe(closedAt);
-
-    // 新起一个服务（相当于 10 秒重读或重启后）从同一份存档载入。
-    const second = createCenterService({ store, now: () => closedAt + 10_000 }) as ServiceLike;
-    const view = second.view();
-    expect(view.paused).toBe(true);
-    expect(view.pausedBy).toBe('user');
-    expect(view.pausedAt).toBe(closedAt);
-  });
-
-  it('重新打开自动派后再从存档载入，pausedBy、pausedAt 清空', () => {
-    const store = memoryStore();
-    const closedAt = 1_764_000_100_000;
-    const reopenedAt = closedAt + 60_000;
-    const first = createCenterService({ store, now: () => closedAt }) as ServiceLike;
-    expect(first.setPaused(user, true).ok).toBe(true);
-
-    const second = createCenterService({ store, now: () => reopenedAt }) as ServiceLike;
-    expect(second.view().pausedBy).toBe('user');
-    const reopened = second.setPaused(user, false);
-    expect(reopened.ok).toBe(true);
-    expect(store.storedMeta()?.paused).toBe(false);
-
-    const third = createCenterService({ store, now: () => reopenedAt + 10_000 }) as ServiceLike;
-    const view = third.view();
-    expect(view.paused).toBe(false);
-    expect(view.pausedBy).toBe('');
-    expect(view.pausedAt).toBe(0);
+/**
+ * 「自动派给成员」开关去掉了（2026-12-14，任务中心不自动派）：老版本存档 meta 里留着的
+ * paused / pausedBy / pausedAt 读进来不再起作用，新存档也不再写这几项。
+ */
+describe('任务中心：老存档里的自动派暂停记号不再起作用', () => {
+  it('老存档 meta 带 paused:true：照常载入，视图不带暂停，存回去也不再写这几项', () => {
+    const store = memoryStore({ seq: 3, paused: true, pausedBy: 'user', pausedAt: 1 });
+    const service = createCenterService({
+      store,
+      now: () => 1_764_000_000_000,
+    }) as unknown as ServiceLike;
+    const view = service.view();
+    expect('paused' in view).toBe(false);
+    expect('pausedBy' in view).toBe(false);
+    const published = service.act('publish', scheduler, {
+      title: '改登录页',
+      goal: '登录按钮点了有反应',
+      repoPath: 'D:/仓库',
+      writeScope: ['src/login'],
+      steps: ['改按钮'],
+      verify: 'npx vitest run src/login',
+      dispatchNow: true,
+    });
+    expect(published.error).toBe('');
+    expect(store.storedMeta()?.paused).toBeUndefined();
+    expect(store.storedMeta()?.pausedBy).toBeUndefined();
+    // 序号照老存档接着排，派出记号随件存下。
+    expect(published.task?.id).toBe('t4');
+    const reloaded = createCenterService({
+      store,
+      now: () => 1_764_000_010_000,
+    }) as unknown as ServiceLike;
+    expect(reloaded.view().tasks.find((task) => task.id === 't4')?.dispatchRequested).toBe(true);
   });
 });

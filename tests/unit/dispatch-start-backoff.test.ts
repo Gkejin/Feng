@@ -113,6 +113,7 @@ function setup(options: SetupOptions = {}) {
 
 function publish(env: ReturnType<typeof setup>): string {
   const result = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: '',

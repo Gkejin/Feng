@@ -183,7 +183,7 @@ export function createPlanStart(shared) {
             : '';
         noteQueuedReason(
           config,
-          `${label} 的额度有问题，这件先排队没起会话${when}：等额度重置后自动派，或现在用 task_edit 换人派`,
+          `${label} 的额度有问题，这件先排队没起会话${when}：等额度重置后接着派，或现在用 task_edit 换人派`,
           'quota_blocked',
         );
       }

@@ -60,7 +60,7 @@ function manyTasks(count: number): CenterTask[] {
 
 /** 假中心：view() 走真实的 viewCenter，并数一拍里取了多少次整份视图。 */
 function setup(paused: boolean) {
-  const state = createCenter({ tasks: manyTasks(2_500), seq: 2_500, paused: false });
+  const state = createCenter({ tasks: manyTasks(2_500), seq: 2_500 });
   let viewCalls = 0;
   const center = {
     view: () => {
@@ -119,7 +119,7 @@ describe('派活一拍的整份视图开销', () => {
   });
 
   it('viewCenter 已结束件浅拷贝：2500 件全通过时零次逐件 JSON 深拷贝，字段仍齐全', () => {
-    const state = createCenter({ tasks: manyTasks(2_500), seq: 2_500, paused: false });
+    const state = createCenter({ tasks: manyTasks(2_500), seq: 2_500 });
     const spy = vi.spyOn(JSON, 'stringify');
     const view = viewCenter(state, NOW);
     const deepCopies = spy.mock.calls.filter(([value]) => {

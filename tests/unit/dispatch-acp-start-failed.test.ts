@@ -376,6 +376,7 @@ describe('起会话超时（120 秒）', () => {
       },
     });
     const published = center.publish(scheduler, {
+      dispatchNow: true,
       title: '起会话挂住的活',
       goal: '能用',
       repoPath: 'D:/repo',

@@ -39,6 +39,7 @@ describe('派活名额：每个在跑会话只扣一次', () => {
     });
     const publish = (title: string, file: string): string => {
       const result = center.publish(scheduler, {
+        dispatchNow: true,
         title,
         goal: '能用',
         repoPath: 'D:/仓库',

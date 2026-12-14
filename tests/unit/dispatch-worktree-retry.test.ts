@@ -72,6 +72,7 @@ function setup(results: Removed[]) {
 /** 派一件活、让它拿到工作副本，再作废：从这以后只剩作废清理在动 removeWorktree。 */
 async function cancelTask(env: ReturnType<typeof setup>) {
   const published = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: 'D:/仓库',

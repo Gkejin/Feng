@@ -357,6 +357,8 @@ export function reassign(center, actor, input, now) {
   task.claim = null;
   // 放回队里（换人或不换）就不再是停下等人接着派：停住记号清掉。
   task.held = false;
+  // 换人、放回排队都是点名要它接着做：记上「派出」，派活程序有空位就派。
+  task.dispatchRequested = true;
   task.pinnedMember = memberId !== '' ? memberId : watchdogAlerted ? originalMember : '';
   if (memberId !== '' && memberId !== task.lastMemberId) task.attempt = 0;
   // 主脑点名给谁，就是认为他现在能做了（比如重新登录过）：他在这件上的失败不再拦着。
@@ -385,6 +387,8 @@ export function reopen(center, actor, input, now) {
   }
   task.status = STATUS.open;
   task.claim = null;
+  // 重新打开只回到排队：要开工得有人再点名派。
+  task.dispatchRequested = false;
   task.submission = null;
   task.review = null;
   task.workspace = null;

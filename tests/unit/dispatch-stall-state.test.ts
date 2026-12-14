@@ -118,6 +118,7 @@ async function harness() {
 
 function publish(env: Awaited<ReturnType<typeof harness>>, extra: Record<string, unknown> = {}) {
   const result = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: '',

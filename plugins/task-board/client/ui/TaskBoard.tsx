@@ -234,12 +234,13 @@ export function TaskBoard() {
       ? ''
       : workspace.allPaused
         ? '没开动：全部暂停开着'
-        : center.paused
-          ? '没开动：自动派给成员关着'
-          : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
-            ? '没开动：排队的都在等主助手补步骤'
-            : lists.queued.length > 0 && lists.queued.every((task) => task.held)
-              ? '没开动：排队的都停下了，点开一件选「接着做」'
+        : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
+          ? '没开动：排队的都在等主助手补步骤'
+          : lists.queued.length > 0 && lists.queued.every((task) => task.held)
+            ? '没开动：排队的都停下了，点开一件选「派出」'
+            : lists.queued.length > 0 &&
+                lists.queued.every((task) => task.held || !task.dispatchRequested)
+              ? '没开动：排队的等主助手或你派，点开一件选「派出」'
               : stalled !== ''
                 ? `没开动：${stalled}`
                 : blocked !== ''
@@ -362,11 +363,7 @@ export function TaskBoard() {
 
   function onCreated(id: string, title: string): void {
     setComposing(false);
-    setSent(
-      center.paused
-        ? `已记下《${title}》，打开自动派给成员才会开始`
-        : `已发《${title}》，主助手补全步骤后派出`,
-    );
+    setSent(`已记下《${title}》，主助手补全步骤后由它派，或你点开选「派出」`);
     window.clearTimeout(sentTimer.current);
     sentTimer.current = window.setTimeout(() => setSent(''), SENT_NOTE_MS);
     if (id === '') return;
@@ -448,15 +445,7 @@ export function TaskBoard() {
             </button>
           )}
         </div>
-        <CenterSwitches
-          autoPaused={center.paused}
-          pausedBy={center.pausedBy}
-          pausedAt={center.pausedAt}
-          allPaused={workspace.allPaused}
-          ready={board.loaded}
-          now={now}
-          onFail={setNote}
-        />
+        <CenterSwitches allPaused={workspace.allPaused} onFail={setNote} />
         {center.schedulerAway && (
           <p className="tc-note">主助手不在：在做的照做，交回的等它回来验收</p>
         )}
@@ -557,7 +546,7 @@ export function TaskBoard() {
                   tasks={lists.queued}
                   oldTasks={oldQueued}
                   kit={kit}
-                  context={{ paused: center.paused, nameOf, stopped: stoppedIds }}
+                  context={{ nameOf, stopped: stoppedIds }}
                   onJump={jumpSession}
                 />
               </div>

@@ -166,6 +166,7 @@ function setup(
 
 function publish(env: ReturnType<typeof setup>, extra: Record<string, unknown> = {}) {
   const result = env.center.publish(scheduler, {
+    dispatchNow: true,
     title: '改甲',
     goal: '甲能用',
     repoPath: 'D:/仓库',
@@ -245,6 +246,10 @@ describe('任务中心派活', () => {
       note: '界面发得粗，拆细了',
     });
     expect(filled.error).toBe('');
+    // 补全了也只排队：任务中心不自动派，用户点「派出」（界面走 release，经放回那条路进来）才派。
+    await env.dispatcher.tick();
+    expect(env.started).toHaveLength(0);
+    expect(env.center.act('requeue', { role: 'user' }, { taskId: rough.task!.id }).ok).toBe(true);
     await env.dispatcher.tick();
     expect(env.started).toHaveLength(1);
     expect(env.center.view().tasks[0]).toMatchObject({ status: 'claimed', needsSplit: false });
@@ -895,7 +900,9 @@ describe('任务中心派活的小判断', () => {
       },
     });
     expect(broken.view().storeProblem).toContain('库被占着');
-    expect(broken.publish(scheduler, { title: '甲' }).error).toContain('先不接任何改动');
+    expect(broken.publish(scheduler, { dispatchNow: true, title: '甲' }).error).toContain(
+      '先不接任何改动',
+    );
     const partial = createCenterService({
       store: {
         load: () => ({ meta: null, tasks: [], skipped: ['t3'] }),
@@ -913,9 +920,9 @@ describe('任务中心派活的小判断', () => {
         appendEvents: () => undefined,
       },
     });
-    expect(metaBroken.view().paused).toBe(true);
-    expect(metaBroken.view().storeProblem).toContain('先按暂停算');
+    expect(metaBroken.view().storeProblem).toContain('序号按已有任务接着排');
     const result = partial.publish(scheduler, {
+      dispatchNow: true,
       title: '甲',
       goal: '甲能用',
       readOnly: true,
@@ -1013,6 +1020,7 @@ describe('任务中心派活：方案并行稿', () => {
 
     const again = setup({ proposal });
     again.center.publish(scheduler, {
+      dispatchNow: true,
       title: '改乙',
       goal: '乙能用',
       repoPath: 'D:/仓库',
