@@ -19,6 +19,45 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
   );
 }
 
+/* 页面报错的说法（纯函数，顶层定义好让单测直接拿到）：命中就当场判失败、写明原因，不再干等。
+ * Gemini 页面脚本 content.js 里有同名同内容的一份：两个脚本各自单独装进页面、互相看不见，
+ * 改说法两处一起改，单测 content.test.js 会比对两份认得是否一致。
+ * 按顺序认：服务器负载 → 限流 → 网络中断 → 笼统的出错。inAnswer 为真表示这段字在回答气泡里，
+ * 回答里不认限流那类泛泛的「请稍后再试」，免得回答正文里提到就误判。 */
+const PAGE_PROBLEM_RULES = [
+  {
+    re: /(已达负载上限|负载上限|服务器(目前|现在)?(太|很|过于)?(繁忙|忙碌|过载|超载)|服务器容量不足|servers?\s+(are|is)\s+(busy|overloaded|at\s+capacity)|at\s+(full\s+)?capacity|overloaded)/i,
+    reason: 'server-busy：页面提示服务器已达负载上限，这件没在跑，请稍后再交',
+    inAnswer: true,
+  },
+  {
+    re: /(额度(已)?用完|配额(已)?用完|用量(已)?用完|超出(了)?额度|额度不足|已达上限|达到(了)?上限|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i,
+    reason: 'rate-limited',
+    inAnswer: false,
+  },
+  {
+    re: /(网络(连接)?(已)?(中断|断开|错误|异常)|连接(已)?(中断|断开)|无法连接到(网络|服务器)|network\s+error|connection\s+(lost|error|interrupted)|you(?:'|’)?re\s+offline|check\s+your\s+(internet\s+)?connection)/i,
+    reason: 'network-error：页面提示网络中断，这件没在跑',
+    inAnswer: true,
+  },
+  {
+    re: /(出了点问题|出了点状况|出错了|发生(了)?错误|something\s+went\s+wrong|an\s+error\s+occurred|unexpected\s+error)/i,
+    reason: 'page-error：页面提示出错了（出了点问题），这件没在跑',
+    inAnswer: true,
+  },
+];
+
+/** 一段页面文字是不是报错：是就回失败原因（rate-limited 或「代码：中文说明」），不是回空串。 */
+function pageProblemReason(text, inAnswer) {
+  const t = String(text || '');
+  if (t === '') return '';
+  for (const rule of PAGE_PROBLEM_RULES) {
+    if (inAnswer && !rule.inAnswer) continue;
+    if (rule.re.test(t)) return rule.reason;
+  }
+  return '';
+}
+
 (function () {
   'use strict';
 
@@ -66,6 +105,8 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
     ],
     // 来源栏：点开引用角标后，右侧列出网页来源
     sources: ['[data-container-id="rhs-col"]'],
+    // 不是报错的地方：来源栏里的网页标题和摘要（可能正好叫「服务器繁忙怎么办」）、导航，扫报错时跳过
+    notProblem: ['[data-container-id="rhs-col"]', 'nav', '[role="navigation"]'],
     // 写完标志：底部出现点赞/反馈按钮
     feedback: [
       'button svg[viewBox="3 3 18 18"]',
@@ -81,9 +122,10 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
   const ACCEPT_TIMEOUT_MS = 15000;
   const CITATION_WAIT_MS = 300;
   const MAX_CITATIONS = 30;
-  // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
-  const RATE_LIMIT_RE =
-    /(额度(已)?用完|配额(已)?用完|用量(已)?用完|超出(了)?额度|额度不足|达到(了)?上限|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
+  // 报错要么是单独的提示条，要么是回答里只有一句报错；回答超过这么多字就是正经回答，里面提到也不算。
+  const ERROR_BUBBLE_MAX = 200;
+  // 页面不动了：停止键不在、回答一个字也没涨这么久，就判失败，不等满 5 分钟总时限。
+  const IDLE_FAIL_MS = 90 * 1000;
   // 账号或地区用不了 AI 模式时页面上的提示；早点报清楚，别干等五分钟。
   const UNAVAILABLE_RE =
     /(您的设备或账号目前无法使用\s*AI\s*模式|无法使用\s*AI\s*模式|AI\s*模式.*不可用|AI\s*Mode\s*(is\s*)?not\s*available|isn't\s*available\s*in\s*your\s*country)/i;
@@ -192,19 +234,53 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
     return list.length > 0 ? list[list.length - 1] : null;
   }
 
-  /** 页面上出现额度用完/请稍后再试这类提示就算限流。 */
-  function findRateLimit() {
+  const PROBLEM_SKIP_TAG_RE = /^(script|style|template|noscript|svg|path)$/i;
+  // 扫报错要读整页每个元素的字，每隔这么久才扫一次，中间沿用上次的结果。
+  const PROBLEM_SCAN_MS = 1000;
+  let problemAt = 0;
+  let problemLast = '';
+
+  /** 等待循环里查报错：隔 PROBLEM_SCAN_MS 才真扫一次，中间回上次的结果。 */
+  function pageProblem() {
+    const now = Date.now();
+    if (problemAt !== 0 && now - problemAt < PROBLEM_SCAN_MS) return problemLast;
+    problemAt = now;
+    problemLast = findPageProblem();
+    return problemLast;
+  }
+
+  /**
+   * 扫一遍页面找报错：服务器负载上限、限流、网络中断、出错了。回失败原因，没有回空串。
+   * 每种元素都看，只认短文字，跳过输入框；回答里只认整条回答就是一句报错的。
+   */
+  function findPageProblem() {
     const body = document.body;
-    if (!body) return false;
+    if (!body) return '';
     const respSel = SELECTORS.response.join(',');
-    const nodes = body.querySelectorAll('[role="alert"], [role="status"], div, span, p, li');
-    for (const el of nodes) {
-      if (respSel && el.closest && el.closest(respSel)) continue;
-      const text = norm(el.innerText || el.textContent || '');
+    const skipSel = SELECTORS.notProblem.join(',');
+    for (const el of body.querySelectorAll('*')) {
+      if (PROBLEM_SKIP_TAG_RE.test(String(el.tagName || ''))) continue;
+      if (el.tagName && /^textarea$/i.test(el.tagName)) continue;
+      const raw = String(el.textContent || el.innerText || '');
+      if (raw === '' || raw.length > 1000) continue;
+      const text = norm(raw);
       if (text === '' || text.length > 300) continue;
-      if (RATE_LIMIT_RE.test(text)) return true;
+      if (pageProblemReason(text, false) === '' && pageProblemReason(text, true) === '') continue;
+      if (el.closest && (el.closest('[contenteditable="true"]') || el.closest(skipSel))) continue;
+      const turn = el.closest ? el.closest(respSel) : null;
+      let reason;
+      if (turn) {
+        if (answerText(turn).length > ERROR_BUBBLE_MAX) continue;
+        reason = pageProblemReason(text, true);
+      } else {
+        reason = pageProblemReason(text, false);
+      }
+      if (reason === '') continue;
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      if (!isVisible(el)) continue;
+      return reason;
     }
-    return false;
+    return '';
   }
 
   /** 账号/地区用不了 AI 模式时，页面会直接说；别当成输入框没加载。 */
@@ -447,6 +523,8 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
     const id = job.id;
     const prompt = typeof job.prompt === 'string' ? job.prompt : '';
     const deadline = Date.now() + NORMAL_TIMEOUT_MS;
+    problemAt = 0;
+    problemLast = '';
 
     progress(id, '等输入框出现');
     let editor = null;
@@ -459,8 +537,9 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
         fail(id, 'ai-mode-unavailable');
         return;
       }
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       editor = findEditor();
@@ -494,8 +573,9 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
         fail(id, 'ai-mode-unavailable');
         return;
       }
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       if (stopVisible()) break;
@@ -507,6 +587,9 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
     let lastText = '';
     let stableSince = Date.now();
     let container = null;
+    // 页面动没动：停止键在或正文（空串也算）变了就算动；停止键不在、正文久不变就是卡住了。
+    let seenText = null;
+    let idleSince = Date.now();
     while (Date.now() < deadline) {
       if (!onAiModePage()) {
         fail(id, 'page-changed');
@@ -516,8 +599,9 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
         fail(id, 'ai-mode-unavailable');
         return;
       }
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       container = lastResponse();
@@ -540,6 +624,20 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
         const links = container ? await collectLinks(container) : [];
         post({ type: 'answer', id: id, text: lastText, links: links });
         reset(id);
+        return;
+      }
+      const now = Date.now();
+      if (text !== seenText || stopping) {
+        seenText = text;
+        idleSince = now;
+      }
+      if (now - idleSince >= IDLE_FAIL_MS) {
+        fail(
+          id,
+          'stalled：页面不动了（停止键不在、回答 ' +
+            Math.round(IDLE_FAIL_MS / 1000) +
+            ' 秒没有任何变化），这件没在跑',
+        );
         return;
       }
       await sleep(150);

@@ -10,6 +10,17 @@ import { describe, expect, it } from 'vitest';
 
 const CODE = readFileSync(new URL('./ai-mode-content.js', import.meta.url), 'utf8');
 
+function loadContext() {
+  const context = {
+    window: { addEventListener: () => undefined },
+    location: { href: 'https://www.example.com/' },
+    URL,
+    Date,
+  };
+  runInNewContext(CODE, context);
+  return context;
+}
+
 function loadAnswerReady() {
   const context = {
     window: { addEventListener: () => undefined },
@@ -64,5 +75,31 @@ describe('Gemini 助手 ai-mode-content.js · answerReady', () => {
     expect(answerReady({ textLength: 9, stopping: false, stableMs: 9999, complete: false })).toBe(
       false,
     );
+  });
+});
+
+describe('Gemini 助手 ai-mode-content.js · pageProblemReason', () => {
+  const { pageProblemReason } = loadContext();
+
+  it('服务器负载上限：哪怕带着「请稍后再试」也先认成服务器负载，不当限流', () => {
+    expect(pageProblemReason('我们的服务器已达负载上限。请稍后再试。', false)).toMatch(
+      /^server-busy：.*负载上限/,
+    );
+    expect(pageProblemReason('Our servers are at capacity right now.', false)).toMatch(
+      /^server-busy：/,
+    );
+  });
+
+  it('限流、网络中断、出错了各有各的原因；平常的话不算报错', () => {
+    expect(pageProblemReason('请求过于频繁，请稍后再试', false)).toBe('rate-limited');
+    expect(pageProblemReason('网络连接已中断', false)).toMatch(/^network-error：/);
+    expect(pageProblemReason('Something went wrong', false)).toMatch(/^page-error：/);
+    expect(pageProblemReason('出了点问题', false)).toMatch(/^page-error：/);
+    expect(pageProblemReason('这是一段普通的回答。', false)).toBe('');
+  });
+
+  it('回答里不认泛泛的「请稍后再试」，只认明确的报错', () => {
+    expect(pageProblemReason('高峰期请稍后再试即可', true)).toBe('');
+    expect(pageProblemReason('出了点问题', true)).toMatch(/^page-error：/);
   });
 });

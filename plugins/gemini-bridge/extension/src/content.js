@@ -5,6 +5,47 @@
  * 收到 plan-action 的 start 才点「开始研究」等最终报告，revise 则把意见发回同一会话等新方案。
  * 所有页面选择器集中在下面的 SELECTORS，Gemini 改版只改这一处。
  */
+
+/* 页面报错的说法（纯函数，顶层定义好让单测直接拿到）：命中就当场判失败、写明原因，不再干等。
+ * 2026-12-14 深度研究页面报「我们的服务器已达负载上限。请稍后再试。」，连接器却一直报在写。
+ * 谷歌搜索 AI 模式脚本 ai-mode-content.js 里有同名同内容的一份：两个脚本各自单独装进页面、互相看不见，
+ * 改说法两处一起改，单测 content.test.js 会比对两份认得是否一致。
+ * 按顺序认：服务器负载 → 限流 → 网络中断 → 笼统的出错。inAnswer 为真表示这段字在回答气泡里，
+ * 回答里不认限流那类泛泛的「请稍后再试」，免得回答正文里提到就误判。 */
+const PAGE_PROBLEM_RULES = [
+  {
+    re: /(已达负载上限|负载上限|服务器(目前|现在)?(太|很|过于)?(繁忙|忙碌|过载|超载)|服务器容量不足|servers?\s+(are|is)\s+(busy|overloaded|at\s+capacity)|at\s+(full\s+)?capacity|overloaded)/i,
+    reason: 'server-busy：页面提示服务器已达负载上限，这件没在跑，请稍后再交',
+    inAnswer: true,
+  },
+  {
+    re: /(额度(已)?用完|配额(已)?用完|用量(已)?用完|超出(了)?额度|额度不足|已达上限|达到(了)?上限|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i,
+    reason: 'rate-limited',
+    inAnswer: false,
+  },
+  {
+    re: /(网络(连接)?(已)?(中断|断开|错误|异常)|连接(已)?(中断|断开)|无法连接到(网络|服务器)|network\s+error|connection\s+(lost|error|interrupted)|you(?:'|’)?re\s+offline|check\s+your\s+(internet\s+)?connection)/i,
+    reason: 'network-error：页面提示网络中断，这件没在跑',
+    inAnswer: true,
+  },
+  {
+    re: /(出了点问题|出了点状况|出错了|发生(了)?错误|something\s+went\s+wrong|an\s+error\s+occurred|unexpected\s+error)/i,
+    reason: 'page-error：页面提示出错了（出了点问题），这件没在跑',
+    inAnswer: true,
+  },
+];
+
+/** 一段页面文字是不是报错：是就回失败原因（rate-limited 或「代码：中文说明」），不是回空串。 */
+function pageProblemReason(text, inAnswer) {
+  const t = String(text || '');
+  if (t === '') return '';
+  for (const rule of PAGE_PROBLEM_RULES) {
+    if (inAnswer && !rule.inAnswer) continue;
+    if (rule.re.test(t)) return rule.reason;
+  }
+  return '';
+}
+
 (function () {
   'use strict';
 
@@ -107,6 +148,17 @@
     ],
     // 回答里的外链：回复容器内指向外部站点的超链接
     links: ['a[href^="http"]'],
+    // 不是报错的地方：左侧栏的历史会话标题（用户自己起的、可能叫「服务器繁忙排查」）、导航，扫报错时跳过
+    notProblem: [
+      'nav',
+      '[role="navigation"]',
+      'bard-sidenav',
+      'side-navigation-v2',
+      'mat-sidenav',
+      'conversations-list',
+      '.conversation-title',
+      '[data-test-id="conversation"]',
+    ],
   };
 
   const NORMAL_TIMEOUT_MS = 5 * 60 * 1000;
@@ -135,9 +187,16 @@
   const PLAN_CARD_GRACE_MS = 5 * 1000;
   // 深度研究在「+」→「更多工具」子菜单里，每展开一步最多等 5 秒。
   const MENU_STEP_TIMEOUT_MS = 5 * 1000;
-  // 页面上出现这些字样就算额度用完/被限流，交给连接器把并发退回 1 件。
-  const RATE_LIMIT_RE =
-    /(额度(已)?用完|配额(已)?用完|超出(了)?额度|额度不足|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|已达上限|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i;
+  // 页面报错扫一遍要读整页每个元素的字，每隔这么久才扫一次，中间沿用上次的结果。
+  const PROBLEM_SCAN_MS = 1000;
+  // 报错要么是单独的提示条，要么是回答气泡里只有一句报错；回答超过这么多字就是正经回答，里面提到也不算。
+  const ERROR_BUBBLE_MAX = 200;
+  // 页面不动了：停止键不在、回答一个字也没涨，过了这么久就判失败，不等满总时限。
+  // 正常收尾（文字静止 3 秒到 60 秒）都远短于它，不会把写完的回答误判成卡住。
+  const IDLE_FAIL_MS = 2 * 60 * 1000;
+  const DEEP_IDLE_FAIL_MS = 5 * 60 * 1000;
+  // 普通问答停止键一直在、回答却一个字不涨这么久，也算卡住。深度研究的研究阶段正文本来就会长时间不动，只靠总时限。
+  const STOP_STUCK_FAIL_MS = 3 * 60 * 1000;
 
   let busy = false;
   let currentId = null;
@@ -239,20 +298,61 @@
     return findAny(SELECTORS.editor) || findVisible(SELECTORS.editor);
   }
 
-  /** 页面上出现额度用完/请稍后再试这类提示就算限流。 */
-  function findRateLimit() {
+  // 扫报错时跳过的标签：脚本、样式、模板里的字不显示在页面上。
+  const PROBLEM_SKIP_TAG_RE = /^(script|style|template|noscript|svg|path)$/i;
+
+  /**
+   * 扫一遍页面找报错：没登录、服务器负载上限、限流、网络中断、出错了。回失败原因，没有回空串。
+   * 每种元素都看（Gemini 的报错常在自定义标签里，2026-12-14 只看 div/span/p/li 时漏过「服务器已达负载上限」）；
+   * 只认短文字，跳过用户自己的提问气泡和输入框；回答气泡里只认整条回答就是一句报错的。
+   */
+  function scanPageProblem() {
     const body = document.body;
-    if (!body) return false;
-    // 只看回答容器之外的短提示条，免得回答正文里出现「请稍后再试」被误判。
+    if (!body) return '';
+    if (findLogin()) return 'not-logged-in';
     const respSel = SELECTORS.response.join(',');
-    const nodes = body.querySelectorAll('[role="alert"], [role="status"], div, span, p, li');
-    for (const el of nodes) {
-      if (respSel && el.closest && el.closest(respSel)) continue;
-      const text = norm(el.innerText || el.textContent || '');
+    const userSel = SELECTORS.userQuery.join(',');
+    const skipSel = SELECTORS.notProblem.join(',');
+    for (const el of body.querySelectorAll('*')) {
+      if (PROBLEM_SKIP_TAG_RE.test(String(el.tagName || ''))) continue;
+      const raw = String(el.textContent || el.innerText || '');
+      if (raw === '' || raw.length > 1000) continue;
+      const text = norm(raw);
       if (text === '' || text.length > 300) continue;
-      if (RATE_LIMIT_RE.test(text)) return true;
+      if (pageProblemReason(text, false) === '' && pageProblemReason(text, true) === '') continue;
+      if (
+        el.closest &&
+        (el.closest(userSel) || el.closest('[contenteditable="true"]') || el.closest(skipSel))
+      )
+        continue;
+      const turn = el.closest ? el.closest(respSel) : null;
+      let reason;
+      if (turn) {
+        if (answerText(turn).length > ERROR_BUBBLE_MAX) continue;
+        reason = pageProblemReason(text, true);
+      } else {
+        reason = pageProblemReason(text, false);
+      }
+      if (reason === '') continue;
+      // 挂在隐藏容器里的字（折叠的提示模板）不算；不支持 checkVisibility 的老浏览器只看自身。
+      if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+      if (!isVisible(el)) continue;
+      return reason;
     }
-    return false;
+    return '';
+  }
+
+  // 上次扫报错的时刻和结果：等待循环每 150ms 一轮，扫整页不必这么勤。
+  let problemAt = 0;
+  let problemLast = '';
+
+  /** 等待循环里查报错：隔 PROBLEM_SCAN_MS 才真扫一次，中间回上次的结果。 */
+  function pageProblem() {
+    const now = Date.now();
+    if (problemAt !== 0 && now - problemAt < PROBLEM_SCAN_MS) return problemLast;
+    problemAt = now;
+    problemLast = scanPageProblem();
+    return problemLast;
   }
 
   /** 按元素中心派发一套真实鼠标事件再 click()，比直接 el.click() 更容易被 Angular 接住。 */
@@ -301,8 +401,11 @@
   }
 
   function findLogin() {
+    const respSel = SELECTORS.response.join(',');
     for (const el of document.querySelectorAll(SELECTORS.login.join(','))) {
       if (!isVisible(el)) continue;
+      // 回答里的链接（报告引用了某站的「登录」页）不是 Gemini 自己的登录入口。
+      if (el.closest && el.closest(respSel)) continue;
       const label =
         norm(el.getAttribute('aria-label') || '') || norm(el.innerText || el.textContent || '');
       if (/^(sign\s*in|log\s*in|登录|登陆)/i.test(label)) return el;
@@ -910,6 +1013,8 @@
   async function waitPlanAction(deadline) {
     while (Date.now() < deadline) {
       if (!onGeminiPage()) return null;
+      // 等人审方案期间页面报了错（服务器负载、掉线）：不再等，交给 planFailReason 报原因。
+      if (pageProblem() !== '') return null;
       if (pendingPlanAction) {
         const action = pendingPlanAction;
         pendingPlanAction = null;
@@ -926,6 +1031,7 @@
     let goneAt = 0;
     while (Date.now() < until) {
       if (!onGeminiPage()) return null;
+      if (pageProblem() !== '') return null;
       const card = findPlanCard();
       if (card) {
         const text = planTextOf(card);
@@ -1125,7 +1231,8 @@
 
   /** 等方案这一段的失败原因：限流、页面真走了还是到点。 */
   function planFailReason() {
-    if (findRateLimit()) return 'rate-limited';
+    const problem = scanPageProblem();
+    if (problem !== '') return problem;
     return onGeminiPage() ? 'timeout' : 'page-changed';
   }
 
@@ -1173,6 +1280,8 @@
     const deep = job.deepResearch === true;
     // 写回答的时限；深度研究审完方案点了开始，从那一刻重新起算（审核时间不算在里面）。
     let deadline = Date.now() + (deep ? DEEP_TIMEOUT_MS : NORMAL_TIMEOUT_MS);
+    problemAt = 0;
+    problemLast = '';
 
     progress(id, '等输入框出现');
     let editor = null;
@@ -1181,12 +1290,9 @@
         fail(id, 'page-changed');
         return;
       }
-      if (findLogin()) {
-        fail(id, 'not-logged-in');
-        return;
-      }
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       editor = findEditor();
@@ -1330,8 +1436,9 @@
           fail(id, 'page-changed');
           return;
         }
-        if (findRateLimit()) {
-          fail(id, 'rate-limited');
+        const problem = pageProblem();
+        if (problem !== '') {
+          fail(id, problem);
           return;
         }
         card = findPlanCard();
@@ -1362,8 +1469,9 @@
     progress(id, '等回答开始');
     const acceptDeadline = Math.min(deadline, Date.now() + 15000);
     while (Date.now() < acceptDeadline) {
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       if (answerStarted()) {
@@ -1403,13 +1511,19 @@
     let sawCompleteMark = false;
     let container = null;
     let lastBeat = Date.now();
+    // 页面动没动：seenText 是上一轮看到的正文（空串也算），changedAt 是它最后一次变的时刻，
+    // idleSince 是停止键最后一次在或正文最后一次变的时刻；两者都久不动就是页面卡住了。
+    let seenText = null;
+    let changedAt = Date.now();
+    let idleSince = Date.now();
     while (Date.now() < deadline) {
       if (!onGeminiPage()) {
         fail(id, 'page-changed');
         return;
       }
-      if (findRateLimit()) {
-        fail(id, 'rate-limited');
+      const problem = pageProblem();
+      if (problem !== '') {
+        fail(id, problem);
         return;
       }
       const list = Array.prototype.filter.call(document.querySelectorAll(respSel), function (el) {
@@ -1497,9 +1611,56 @@
         // busy 留到收尾结束：这期间同一件被回执兜底重投，也不会在同一页上再跑一遍、再删一次。
         return;
       }
+      const now = Date.now();
+      if (text !== seenText) {
+        seenText = text;
+        changedAt = now;
+        idleSince = now;
+      }
+      if (stopping) idleSince = now;
+      const stalled = stalledReason(deep, now - idleSince, stopping, now - changedAt);
+      if (stalled !== '') {
+        trace(
+          id,
+          '页面不动了',
+          '正文长度=' +
+            text.length +
+            ' 停止键=' +
+            (stopping ? '在' : '无') +
+            ' 回答块=' +
+            list.length +
+            ' 没动秒=' +
+            Math.round((stopping ? now - changedAt : now - idleSince) / 1000),
+        );
+        fail(id, stalled);
+        return;
+      }
       await sleep(150);
     }
     fail(id, 'timeout');
+  }
+
+  /**
+   * 页面卡住了没有：停止键不在、正文久不涨（普通 2 分钟、深度研究 5 分钟），
+   * 或普通问答停止键一直在、正文 3 分钟一个字不涨，回失败原因；没卡住回空串。
+   */
+  function stalledReason(deep, idleMs, stopping, unchangedMs) {
+    const idleLimit = deep ? DEEP_IDLE_FAIL_MS : IDLE_FAIL_MS;
+    if (!stopping && idleMs >= idleLimit) {
+      return (
+        'stalled：页面不动了（停止键不在、回答 ' +
+        Math.round(idleLimit / 60000) +
+        ' 分钟没有任何变化），这件没在跑'
+      );
+    }
+    if (!deep && stopping && unchangedMs >= STOP_STUCK_FAIL_MS) {
+      return (
+        'stalled：页面不动了（一直显示在写、回答 ' +
+        Math.round(STOP_STUCK_FAIL_MS / 60000) +
+        ' 分钟一个字没涨），这件没在跑'
+      );
+    }
+    return '';
   }
 
   // 页面卸载时告诉 service worker，别让这一件挂着；但还在 Gemini 上就只是站内跳址或后台冻结

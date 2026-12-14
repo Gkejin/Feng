@@ -550,7 +550,8 @@ describe('Gemini 助手 content.js', () => {
   });
 
   it('普通提问：一个回复里多个正文块（多节长文）都取回，不只取第一句', async () => {
-    const h = loadContent();
+    // 每读一次时钟走 5 秒：默认 30 秒一步时，等待循环里多读几次时钟就把 5 分钟总时限耗光了。
+    const h = loadContent({ autoStepMs: 5_000 });
     h.send.onClick = () => {
       const resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
       resp.append(
@@ -873,7 +874,8 @@ describe('Gemini 助手 content.js：后台页里发送不生效时重发', () =
   it('页面提示只记类别、长度和命中的关键词；对话框里的账号名、会话标题一个字都不进流水', async () => {
     const h = loadContent({ autoStepMs: 0, typeText: true });
     h.send.onClick = () => undefined;
-    h.root.append(new El('div', { attrs: { role: 'alert' }, text: '出了点问题，请重试' }));
+    // 提示条用不算报错的说法：「出了点问题」这类报错现在一出现就当场判失败，走不到重发。
+    h.root.append(new El('div', { attrs: { role: 'alert' }, text: '上传未完成，请重试' }));
     // 弹窗里放的是账号显示名、会话标题、回答片段这类正文：dialog、alertdialog 整类都不读。
     h.root.append(
       new El('div', { attrs: { role: 'dialog' }, text: 'Google 账号：某人 (someone@example.com)' }),
@@ -887,7 +889,7 @@ describe('Gemini 助手 content.js：后台页里发送不生效时重发', () =
     await until(() => h.posted.some((m) => m.type === 'trace' && m.phase === '重发'));
     const detail = h.posted.find((m) => m.type === 'trace' && m.phase === '重发').detail;
     expect(detail).toContain('页面提示=alert 长度=9 关键词=重试');
-    expect(detail).not.toContain('出了点问题');
+    expect(detail).not.toContain('上传未完成');
     expect(detail).not.toContain('example.com');
     expect(detail).not.toContain('某人');
     expect(detail).not.toContain('会话标题');
@@ -1007,5 +1009,156 @@ describe('Gemini 助手 content.js：后台页里发送不生效时重发', () =
     h.advance(30_000);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(h.posted.filter((m) => m.type === 'trace' && m.phase === '重发')).toHaveLength(1);
+  });
+});
+
+/** 等到这一件报出「等回答写完」：之后的等待循环才会查报错、查页面动没动。 */
+async function untilWaiting(h) {
+  await until(() => h.posted.some((m) => m.type === 'progress' && /等回答写完/.test(m.step)));
+}
+
+/** 深度研究的现场：输入框里已有标签，点发送后停止键出现、回答块是空的（还没出方案就在跑）。 */
+function deepScene(h) {
+  h.inputArea.append(new El('span', { attrs: { role: 'chip' }, text: 'Deep Research' }));
+  const scene = { stop: null, resp: null };
+  h.send.onClick = () => {
+    scene.stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+    scene.resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
+  };
+  return scene;
+}
+
+/** 深度研究过了方案那一段（停止键在、等方案卡片宽限 5 秒），走到等回答写完。 */
+async function deepToWaiting(h, id) {
+  h.fire({ type: 'ask', id, prompt: '研究一下', deepResearch: true });
+  await until(() => h.posted.some((m) => m.type === 'progress' && /拟定方案/.test(m.step)));
+  h.advance(6_000);
+  await untilWaiting(h);
+}
+
+function errorsOf(h) {
+  return h.posted.filter((m) => m.type === 'error');
+}
+
+describe('Gemini 助手 content.js：网页报错和页面不动了要当场判失败', () => {
+  it('深度研究等待中页面出现「我们的服务器已达负载上限。请稍后再试。」：判失败，原因写明服务器负载上限', async () => {
+    // 2026-12-14 真机：停止键消失、回答块没了，页面只剩这句报错，连接器却一直报「等回答写完」。
+    const h = loadContent({ autoStepMs: 0 });
+    const scene = deepScene(h);
+    await deepToWaiting(h, 'busy-1');
+    expect(errorsOf(h)).toEqual([]);
+
+    scene.stop.isConnected = false;
+    scene.resp.isConnected = false;
+    // 报错放在自定义标签里：老代码只看 div/span/p/li，正是这样漏过去的。
+    h.root.append(new El('error-banner', { text: '我们的服务器已达负载上限。请稍后再试。' }));
+    h.advance(1_100);
+    await until(() => errorsOf(h).length > 0);
+
+    const errors = errorsOf(h);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].reason).toMatch(/^server-busy：/);
+    expect(errors[0].reason).toContain('负载上限');
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+  });
+
+  it('回答气泡里只有一句报错：判失败，不当成回答交回', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    h.send.onClick = () => h.addResponse('我们的服务器已达负载上限。请稍后再试。');
+    h.fire({ type: 'ask', id: 'busy-2', prompt: '问一句', deepResearch: false });
+    await untilWaiting(h);
+    h.advance(1_100);
+    await until(() => errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer'));
+
+    expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
+    expect(errorsOf(h)[0].reason).toMatch(/^server-busy：/);
+  });
+
+  it('长回答里提到「服务器繁忙」「出了点问题」：照常交回，不误判成报错', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    const long =
+      '排查思路：高峰期服务器繁忙时，接口常回 503，页面上会显示出了点问题。' +
+      '这时先看监控里的连接数和排队长度，再看上游依赖有没有超时；'.repeat(8);
+    h.send.onClick = () => {
+      const resp = h.addResponse(long);
+      resp.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+    };
+    h.fire({ type: 'ask', id: 'long-1', prompt: '怎么排查', deepResearch: false });
+    await untilWaiting(h);
+    await until(() => {
+      h.advance(500);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+
+    expect(errorsOf(h)).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer')[0].text).toBe(long);
+  });
+
+  it('左侧栏的历史会话标题叫「服务器繁忙排查」：不算页面报错，照常交回', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    const side = h.root.append(new El('conversations-list', { w: 260, h: 600 }));
+    side.append(new El('div', { cls: 'conversation-title', text: '服务器繁忙排查' }));
+    h.send.onClick = () => {
+      const resp = h.addResponse('好的。');
+      resp.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+    };
+    h.fire({ type: 'ask', id: 'side-1', prompt: '问一句', deepResearch: false });
+    await untilWaiting(h);
+    await until(() => {
+      h.advance(500);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+
+    expect(errorsOf(h)).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer')[0].text).toBe('好的。');
+  });
+
+  it('深度研究停止键消失后页面什么都没有、一直不动：5 分钟后判失败，原因写明页面不动了', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    const scene = deepScene(h);
+    await deepToWaiting(h, 'stall-1');
+
+    scene.stop.isConnected = false;
+    scene.resp.isConnected = false;
+    h.advance(4 * 60 * 1000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(errorsOf(h)).toEqual([]);
+
+    h.advance(61_000);
+    await until(() => errorsOf(h).length > 0);
+    const errors = errorsOf(h);
+    expect(errors).toHaveLength(1);
+    expect(errors[0].reason).toMatch(/^stalled：/);
+    expect(errors[0].reason).toContain('页面不动了');
+    expect(h.posted.some((m) => m.type === 'trace' && m.phase === '页面不动了')).toBe(true);
+  });
+
+  it('普通问答停止键一直在、回答 3 分钟一个字不涨：判失败，不干等到 5 分钟总时限', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    h.send.onClick = () => {
+      h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+      h.addResponse('正在');
+    };
+    h.fire({ type: 'ask', id: 'stall-2', prompt: '问一句', deepResearch: false });
+    await untilWaiting(h);
+    h.advance(2 * 60 * 1000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(errorsOf(h)).toEqual([]);
+
+    h.advance(61_000);
+    await until(() => errorsOf(h).length > 0);
+    expect(errorsOf(h)[0].reason).toMatch(/^stalled：/);
+    expect(errorsOf(h)[0].reason).toContain('一个字没涨');
+  });
+
+  it('谷歌搜索 AI 模式脚本认报错的说法和这里一字不差', () => {
+    const block = (src) => {
+      const start = src.indexOf('const PAGE_PROBLEM_RULES');
+      const end = src.indexOf('(function () {', start);
+      return src.slice(start, end);
+    };
+    const aiMode = readFileSync(new URL('./ai-mode-content.js', import.meta.url), 'utf8');
+    expect(block(CODE).length).toBeGreaterThan(100);
+    expect(block(aiMode)).toBe(block(CODE));
   });
 });
