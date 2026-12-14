@@ -56,6 +56,45 @@
   font-family: var(--font-mono);
 }
 
+/* 什么时候：「多久一次」下拉和「几点」并排，窄了折行。 */
+.schedule-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.schedule-when select {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.schedule-time-input {
+  flex: 0 0 auto;
+  width: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 高级写法收起来，点开才露 cron 输入框。 */
+.schedule-advanced {
+  margin-top: var(--space-2);
+}
+
+.schedule-advanced > summary {
+  cursor: pointer;
+  color: var(--c-fg-muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+}
+
+.schedule-advanced > summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.schedule-advanced > .schedule-cron-input {
+  margin-top: var(--space-2);
+}
+
 .schedule-presets {
   display: flex;
   flex-wrap: wrap;

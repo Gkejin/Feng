@@ -34,7 +34,14 @@ import {
   type CatchUp,
   type CatchUpCommand,
 } from './catch-up-switch';
-import { CRON_PRESETS, cronText, nextRunLabel } from './cron-text';
+import {
+  cronOfSimple,
+  cronText,
+  DEFAULT_CRON,
+  nextRunLabel,
+  REPEAT_OPTIONS,
+  simpleWhenOf,
+} from './cron-text';
 import { lastRunTaskId, lastRunText, resultTaskOf } from './last-run';
 import './schedule-center.css';
 
@@ -80,7 +87,7 @@ const DEFAULT_MEMBER = REGISTRY_MEMBERS.find((member) => member.id === 'feng')?.
 const EMPTY_DRAFT: Draft = {
   text: '',
   memberId: DEFAULT_MEMBER,
-  cron: CRON_PRESETS[0]?.cron ?? '0 9 * * *',
+  cron: DEFAULT_CRON,
   catchUp: 'latest',
 };
 
@@ -133,6 +140,8 @@ export function ScheduleCenter() {
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** 新建表单里「高级：自己写定时写法」展没展开。 */
+  const [advanced, setAdvanced] = useState(false);
   /** 保存没成的那句，写在表单里；表单不关、刚填的字都留着。 */
   const [formProblem, setFormProblem] = useState('');
   /** 暂停、继续、删除没成的那句，写在那一条下面。 */
@@ -291,6 +300,8 @@ export function ScheduleCenter() {
   function openDraft(next: Draft): void {
     setDraft(next);
     setFormProblem('');
+    // 「多久一次 + 几点」说不清的时间（例子或以后带进来的）才一开始就展开「高级」。
+    setAdvanced(simpleWhenOf(next.cron) === null);
   }
 
   function save(event: FormEvent): void {
@@ -312,6 +323,7 @@ export function ScheduleCenter() {
   }
 
   const human = draft === null ? '' : cronText(draft.cron);
+  const simple = draft === null ? null : simpleWhenOf(draft.cron);
   const understood = draft !== null && human !== draft.cron.trim();
 
   return (
@@ -360,32 +372,63 @@ export function ScheduleCenter() {
           </label>
           <fieldset className="field">
             <legend className="field-label">什么时候</legend>
-            <div className="schedule-presets">
-              {CRON_PRESETS.map((preset) => (
-                <button
-                  key={preset.cron}
-                  type="button"
-                  className={
-                    'schedule-segment' + (draft.cron === preset.cron ? ' is-selected' : '')
+            {/* 平常只选「多久一次」和「几点」；cron 写法收在「高级」里（2026-12-14 真机走查：一般人看不懂 0 9 * * *）。 */}
+            <div className="schedule-when">
+              <select
+                className="field-input"
+                aria-label="多久一次"
+                value={simple?.repeat ?? ''}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    cron: cronOfSimple({
+                      repeat: event.target.value,
+                      time: simple === null || simple.time === '' ? '09:00' : simple.time,
+                    }),
+                  })
+                }
+              >
+                {simple === null ? <option value="">按高级里写的时间</option> : null}
+                {REPEAT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              {simple !== null && simple.repeat !== 'hourly' ? (
+                <input
+                  type="time"
+                  className="field-input schedule-time-input"
+                  aria-label="几点"
+                  required
+                  value={simple.time}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      cron: cronOfSimple({ repeat: simple.repeat, time: event.target.value }),
+                    })
                   }
-                  aria-pressed={draft.cron === preset.cron}
-                  onClick={() => setDraft({ ...draft, cron: preset.cron })}
-                >
-                  {preset.label}
-                </button>
-              ))}
+                />
+              ) : null}
             </div>
-            <input
-              className="field-input schedule-cron-input"
-              aria-label="自定义时间（高级写法）"
-              spellCheck={false}
-              value={draft.cron}
-              onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
-            />
+            <details
+              className="schedule-advanced"
+              open={advanced}
+              onToggle={(event) => setAdvanced(event.currentTarget.open)}
+            >
+              <summary>高级：自己写定时写法</summary>
+              <input
+                className="field-input schedule-cron-input"
+                aria-label="自定义时间（高级写法）"
+                spellCheck={false}
+                value={draft.cron}
+                onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
+              />
+            </details>
             <p className="field-hint" aria-live="polite">
               {understood
                 ? `${human}，按这台电脑的时间（${LOCAL_TIMEZONE_LABEL}）`
-                : `高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 08:30；保存时会核对写法，按这台电脑的时间（${LOCAL_TIMEZONE_LABEL}）`}
+                : `高级写法：依次写分、时、日、月、星期，比如「30 8 * * 1-5」是工作日 8:30；保存时会核对写法，按这台电脑的时间（${LOCAL_TIMEZONE_LABEL}）`}
             </p>
           </fieldset>
           <fieldset className="field">
