@@ -140,9 +140,8 @@
       "result": "过",
       "ownFingerprint": "7a7ef104ca76d21e",
       "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T10:57:06Z",
-      "commit": "9a127c5fd64e",
-      "来源": "云端"
+      "at": "2026-12-14T12:09:43.470Z",
+      "commit": "e4580a5fa218"
     },
     "tests/e2e/layout.spec.ts": {
       "result": "过",
@@ -892,9 +891,8 @@
       "result": "过",
       "ownFingerprint": "deb544ca1dd7a098",
       "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T10:57:06Z",
-      "commit": "9a127c5fd64e",
-      "来源": "云端"
+      "at": "2026-12-14T12:07:46.132Z",
+      "commit": "82d7e29dc78e"
     },
     "tests/e2e/memory-sync.spec.ts": {
       "result": "过",
@@ -930,10 +928,10 @@
     },
     "tests/e2e/real-data-open.spec.ts": {
       "result": "过",
-      "ownFingerprint": "59d815ca39fda1ff",
+      "ownFingerprint": "219759d18a253970",
       "coreFingerprint": "5e6d9a9e0275fcb1",
-      "at": "2026-12-14T12:00:47.984Z",
-      "commit": "696537770540"
+      "at": "2026-12-14T12:09:43.470Z",
+      "commit": "e4580a5fa218"
     }
   },
   "manual": {
