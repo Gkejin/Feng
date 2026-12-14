@@ -1174,36 +1174,37 @@
 | `ActivityState` | 接口 | 164 |  |
 | `memberSessionKey(conversationId, memberId)` | 函数 | 234 | 群后端给每个成员在每段对话里开一条会话，会话号写成「群对话号~成员编号」（groups/timeline.mjs memberSessionKey）。 |
 | `ofConversation(bySession, conversationId)` | 函数 | 239 | 一段对话里各成员的那一份：成员编号 → 这段对话的值；没有对话号（临时新对话）时一份都没有。 |
-| `applyActivityEvent(type, event)` | 函数 | 295 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
-| `startActivity(host)` | 函数 | 417 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
-| `kindOf(value)` | 函数 | 435 |  |
-| `useActivityItems()` | 函数 | 442 |  |
-| `useActivityUndo()` | 函数 | 446 |  |
-| `useActivityOpenRequest()` | 函数 | 450 |  |
-| `UsageScope` | 常量 | 458 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
-| `usageRowIn(state, memberId, scope)` | 函数 | 461 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
-| `noUsageIn(state, memberId, scope)` | 函数 | 472 | 这个成员报过用量却没报 token 数没有，范围同上。 |
-| `compactCountIn(state, memberId, scope)` | 函数 | 479 | 这个成员压缩过几次，范围同上。 |
-| `useUsageRow(memberId)` | 函数 | 489 |  |
-| `useNoUsage(memberId)` | 函数 | 494 |  |
-| `useCompactCount(memberId)` | 函数 | 499 |  |
-| `useUsageByMember()` | 函数 | 505 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
-| `useConversationUsage(conversationId)` | 函数 | 510 | 这段对话里各成员的用量。 |
-| `useMemberEnv()` | 函数 | 516 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
-| `useConversationEnv(conversationId)` | 函数 | 521 | 这段对话里各成员的环境。 |
-| `useNoUsageMembers()` | 函数 | 527 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
-| `useConversationNoUsage(conversationId)` | 函数 | 532 | 这段对话里报过用量却没报 token 数的成员。 |
-| `noUsageMembersOf(sessions, conversationId)` | 函数 | 538 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
-| `useQuotaRows()` | 函数 | 547 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
-| `useGroupNames()` | 函数 | 551 |  |
-| `activityState()` | 函数 | 555 |  |
-| `markRead(ids)` | 函数 | 560 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
-| `undoRead()` | 函数 | 568 |  |
-| `discardUndo()` | 函数 | 576 |  |
-| `requestOpenInbox()` | 函数 | 581 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
-| `formatCount(value)` | 函数 | 586 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
-| `percent(row)` | 函数 | 593 |  |
-| `formatCost(row)` | 函数 | 599 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
+| `pointsToLive(item, groups, sessions)` | 函数 | 310 | 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 |
+| `applyActivityEvent(type, event)` | 函数 | 323 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
+| `startActivity(host)` | 函数 | 452 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
+| `kindOf(value)` | 函数 | 470 |  |
+| `useActivityItems()` | 函数 | 477 |  |
+| `useActivityUndo()` | 函数 | 481 |  |
+| `useActivityOpenRequest()` | 函数 | 485 |  |
+| `UsageScope` | 常量 | 493 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
+| `usageRowIn(state, memberId, scope)` | 函数 | 496 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
+| `noUsageIn(state, memberId, scope)` | 函数 | 507 | 这个成员报过用量却没报 token 数没有，范围同上。 |
+| `compactCountIn(state, memberId, scope)` | 函数 | 514 | 这个成员压缩过几次，范围同上。 |
+| `useUsageRow(memberId)` | 函数 | 524 |  |
+| `useNoUsage(memberId)` | 函数 | 529 |  |
+| `useCompactCount(memberId)` | 函数 | 534 |  |
+| `useUsageByMember()` | 函数 | 540 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
+| `useConversationUsage(conversationId)` | 函数 | 545 | 这段对话里各成员的用量。 |
+| `useMemberEnv()` | 函数 | 551 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
+| `useConversationEnv(conversationId)` | 函数 | 556 | 这段对话里各成员的环境。 |
+| `useNoUsageMembers()` | 函数 | 562 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
+| `useConversationNoUsage(conversationId)` | 函数 | 567 | 这段对话里报过用量却没报 token 数的成员。 |
+| `noUsageMembersOf(sessions, conversationId)` | 函数 | 573 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
+| `useQuotaRows()` | 函数 | 582 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
+| `useGroupNames()` | 函数 | 586 |  |
+| `activityState()` | 函数 | 590 |  |
+| `markRead(ids)` | 函数 | 595 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
+| `undoRead()` | 函数 | 603 |  |
+| `discardUndo()` | 函数 | 611 |  |
+| `requestOpenInbox()` | 函数 | 616 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
+| `formatCount(value)` | 函数 | 621 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
+| `percent(row)` | 函数 | 628 |  |
+| `formatCost(row)` | 函数 | 634 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
 
 ### `src/host/kit/attachments.ts`
 
