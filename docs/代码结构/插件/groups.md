@@ -31,24 +31,24 @@
 - `dispatch/command`（`server/index.mjs:424`）
 - `groups/preview`（`server/index.mjs:599`）
 - `groups/session-deleted`（`server/index.mjs:664`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:734`）
-- `avatar/updated`（`server/index.mjs:1136`）
-- `member-registry/command`（`server/index.mjs:1392`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/running-stale-alert`（`server/index.mjs:746`）
+- `avatar/updated`（`server/index.mjs:1172`）
+- `member-registry/command`（`server/index.mjs:1428`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`server/index.mjs:400`）
-- `groups/command`（`server/index.mjs:750`）
-- `member/update`（`server/index.mjs:1162`）
-- `approvals/decision`（`server/index.mjs:1190`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1220`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1244`）
-- `member/attention`（`server/index.mjs:1265`）
-- `usage/updated`（`server/index.mjs:1336`）
-- `session/env`（`server/index.mjs:1353`）
-- `context/compacted`（`server/index.mjs:1359`）
-- `render-run/state`（`server/index.mjs:1371`）
-- `member-registry/state`（`server/index.mjs:1386`）
+- `groups/command`（`server/index.mjs:762`）
+- `member/update`（`server/index.mjs:1198`）
+- `approvals/decision`（`server/index.mjs:1226`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1256`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1280`）
+- `member/attention`（`server/index.mjs:1301`）
+- `usage/updated`（`server/index.mjs:1372`）
+- `session/env`（`server/index.mjs:1389`）
+- `context/compacted`（`server/index.mjs:1395`）
+- `render-run/state`（`server/index.mjs:1407`）
+- `member-registry/state`（`server/index.mjs:1422`）
 
 ## 文件
 
@@ -82,7 +82,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GroupList()` | 函数 | 129 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
+| `GroupList()` | 函数 | 133 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
 
 ### `client/ui/GroupSettingsDialog.tsx`
 
@@ -160,13 +160,16 @@
 | `startNewSession()` | 函数 | 532 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
 | `renameSession(sessionId, title)` | 函数 | 541 |  |
 | `restoreSession(sessionId)` | 函数 | 545 |  |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 563 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
-| `untrashSession(sessionId)` | 函数 | 570 | 从「最近删除」拿回来。 |
-| `purgeSession(sessionId)` | 函数 | 575 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
-| `emptyTrash()` | 函数 | 580 | 清空「最近删除」。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 589 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
-| `searchSessions(keyword)` | 函数 | 612 |  |
-| `clearSearch()` | 函数 | 621 |  |
+| `trashSessionsAndSwitch(sessionIds)` | 函数 | 578 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。 |
+| `trashGroupSessionsAndSwitch(groupId)` | 函数 | 585 | 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。 |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 595 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 602 | 从「最近删除」拿回来。 |
+| `untrashSessions(sessionIds)` | 函数 | 607 | 一次删的那批整批从「最近删除」拿回来。 |
+| `purgeSession(sessionId)` | 函数 | 613 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash(groupId)` | 函数 | 618 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 628 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `searchSessions(keyword)` | 函数 | 651 |  |
+| `clearSearch()` | 函数 | 660 |  |
 
 ### `client/ui/stale-alert.ts`
 

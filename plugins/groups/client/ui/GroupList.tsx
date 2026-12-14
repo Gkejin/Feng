@@ -21,8 +21,11 @@ import {
   archiveSessionAndSwitch,
   emptyTrash,
   purgeSession,
+  trashGroupSessionsAndSwitch,
   trashSessionAndSwitch,
+  trashSessionsAndSwitch,
   untrashSession,
+  untrashSessions,
   jumpToSession,
   openSession,
   renameSession,
@@ -121,6 +124,7 @@ function renderNoticeText(text: string): ReactNode[] {
 type Notice =
   | { readonly kind: 'archived'; readonly text: string; readonly undoId: string }
   | { readonly kind: 'deleted'; readonly text: string; readonly undoId: string }
+  | { readonly kind: 'deletedMany'; readonly text: string; readonly undoIds: readonly string[] }
   | { readonly kind: 'resumed'; readonly text: string }
   | { readonly kind: 'error'; readonly text: string; readonly retry: () => void }
   | null;
@@ -140,6 +144,9 @@ export function GroupList() {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
+  /** 勾选删除：开着时每行前面一个勾选框，不再点开对话。 */
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   /** 右键打开时菜单出在鼠标处；点「⋯」按钮打开时为 null，菜单贴着按钮。 */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
@@ -196,6 +203,95 @@ export function GroupList() {
       .filter((card) => activeSessions.has(card.conversationId))
       .map((card) => card.memberId),
   );
+
+  // 换了群就退出勾选，免得勾着上一个群的对话。
+  const activeId = active?.id ?? '';
+  useEffect(() => {
+    setSelecting(false);
+    setPicked(new Set());
+  }, [activeId]);
+
+  /** 这个群里还能删的：没删、也没有成员在回话。 */
+  const deletable = [...liveSessions, ...archivedSessions].filter(
+    (session) => (data.running[session.id] ?? []).length === 0,
+  );
+  const pickedHere = deletable.filter((session) => picked.has(session.id));
+
+  function togglePick(sessionId: string): void {
+    setPicked((before) => {
+      const next = new Set(before);
+      if (next.has(sessionId)) next.delete(sessionId);
+      else next.add(sessionId);
+      return next;
+    });
+  }
+
+  function stopSelecting(): void {
+    setSelecting(false);
+    setPicked(new Set());
+  }
+
+  /** 删勾选的几条：一起进「最近删除」，提示条一个「撤销」整批拿回来。 */
+  function doDeletePicked(): void {
+    const ids = pickedHere.map((session) => session.id);
+    if (ids.length === 0) return;
+    void trashSessionsAndSwitch(ids)
+      .then(() => {
+        stopSelecting();
+        setNotice({
+          kind: 'deletedMany',
+          text: `已把 ${ids.length} 个对话移到最近删除，7 天内可以恢复`,
+          undoIds: ids,
+        });
+      })
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没能删除选中的 ${ids.length} 个对话：${failureReason(error).text}`,
+          retry: () => doDeletePicked(),
+        });
+      });
+  }
+
+  /** 删这个小组的全部对话（连归档的）：小组本身留着；一次删很多，先问一次。 */
+  function doDeleteAll(group: { readonly id: string; readonly name: string }): void {
+    const ids = deletable.map((session) => session.id);
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `把「${group.name}」里的 ${ids.length} 个对话都移到最近删除？7 天内可以恢复，小组本身留着。`,
+      )
+    ) {
+      return;
+    }
+    void trashGroupSessionsAndSwitch(group.id)
+      .then(() => {
+        stopSelecting();
+        setNotice({
+          kind: 'deletedMany',
+          text: `已把「${group.name}」的 ${ids.length} 个对话移到最近删除，7 天内可以恢复`,
+          undoIds: ids,
+        });
+      })
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没能删除「${group.name}」的对话：${failureReason(error).text}`,
+          retry: () => doDeleteAll(group),
+        });
+      });
+  }
+
+  function undoDeleteMany(sessionIds: readonly string[]): void {
+    setNotice(null);
+    void untrashSessions(sessionIds).catch((error: unknown) => {
+      setNotice({
+        kind: 'error',
+        text: `没能撤销删除：${failureReason(error).text}`,
+        retry: () => undoDeleteMany(sessionIds),
+      });
+    });
+  }
 
   function onKeyword(value: string): void {
     setKeyword(value);
@@ -304,7 +400,8 @@ export function GroupList() {
     if (!window.confirm(`清空「最近删除」里的 ${count} 个对话？连同消息一起删，删了找不回。`)) {
       return;
     }
-    void emptyTrash().catch((error: unknown) => {
+    // 只清这个小组的：这里列的、数的都是这个小组的。
+    void emptyTrash(active?.id).catch((error: unknown) => {
       setNotice({
         kind: 'error',
         text: `没能清空「最近删除」：${failureReason(error).text}`,
@@ -388,6 +485,32 @@ export function GroupList() {
     const title = session.title;
     const runningHere = data.running[session.id] ?? [];
     const isRenaming = renaming?.id === session.id;
+    if (selecting) {
+      const locked = runningHere.length > 0;
+      return (
+        <li key={session.id} data-session-id={session.id}>
+          <div className="session-row">
+            <label className="session-item session-pick" title={session.fullTitle ?? title}>
+              <input
+                type="checkbox"
+                aria-label={`选中「${title}」`}
+                checked={!locked && picked.has(session.id)}
+                disabled={locked}
+                onChange={() => togglePick(session.id)}
+              />
+              <span className="session-title">{title}</span>
+              {locked ? (
+                <span className="session-live">在回话</span>
+              ) : archived ? (
+                <span className="session-tag">已归档</span>
+              ) : (
+                <span className="session-day">{dayLabel(session.updatedAt, now)}</span>
+              )}
+            </label>
+          </div>
+        </li>
+      );
+    }
     return (
       <li key={session.id} data-session-id={session.id}>
         <div className="session-row">
@@ -702,6 +825,57 @@ export function GroupList() {
                   </button>
                   {group.id === active?.id && (
                     <ul className="session-list" aria-label={`「${active.name}」的对话`}>
+                      {deletable.length > 0 && !selecting && (
+                        <li className="session-tools">
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => {
+                              setSelecting(true);
+                              setPicked(new Set());
+                            }}
+                          >
+                            选择
+                          </button>
+                          <button
+                            type="button"
+                            className="link-btn menu-danger"
+                            aria-label={`删除「${active.name}」的全部 ${deletable.length} 个对话`}
+                            onClick={() => doDeleteAll(active)}
+                          >
+                            全部删除
+                          </button>
+                        </li>
+                      )}
+                      {selecting && (
+                        <li className="session-tools" aria-label="勾选删除">
+                          <span className="session-tools-count">已选 {pickedHere.length} 个</span>
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() =>
+                              setPicked(
+                                pickedHere.length === deletable.length
+                                  ? new Set()
+                                  : new Set(deletable.map((session) => session.id)),
+                              )
+                            }
+                          >
+                            {pickedHere.length === deletable.length ? '全不选' : '全选'}
+                          </button>
+                          <button
+                            type="button"
+                            className="link-btn menu-danger"
+                            disabled={pickedHere.length === 0}
+                            onClick={doDeletePicked}
+                          >
+                            删除选中的
+                          </button>
+                          <button type="button" className="link-btn" onClick={stopSelecting}>
+                            取消
+                          </button>
+                        </li>
+                      )}
                       {data.newSessionPending && (
                         <li>
                           <div className="session-item is-new" aria-current="true">
@@ -710,9 +884,9 @@ export function GroupList() {
                         </li>
                       )}
                       {liveSessions
-                        .slice(0, expanded ? undefined : 5)
+                        .slice(0, expanded || selecting ? undefined : 5)
                         .map((session) => sessionRow(session, false))}
-                      {!expanded && liveSessions.length > 5 && (
+                      {!expanded && !selecting && liveSessions.length > 5 && (
                         <li>
                           <button
                             type="button"
@@ -723,7 +897,7 @@ export function GroupList() {
                           </button>
                         </li>
                       )}
-                      {expanded && liveSessions.length > 5 && (
+                      {expanded && !selecting && liveSessions.length > 5 && (
                         <li>
                           <button
                             type="button"
@@ -809,14 +983,18 @@ export function GroupList() {
           {notice !== null && notice.kind !== 'resumed' ? (
             <div className="notice-bar" role="status">
               <span className="notice-bar-text">{renderNoticeText(notice.text)}</span>
-              {notice.kind === 'archived' || notice.kind === 'deleted' ? (
+              {notice.kind === 'archived' ||
+              notice.kind === 'deleted' ||
+              notice.kind === 'deletedMany' ? (
                 <button
                   type="button"
                   className="link-btn"
                   onClick={() =>
                     notice.kind === 'archived'
                       ? undoArchive(notice.undoId)
-                      : undoDelete(notice.undoId)
+                      : notice.kind === 'deleted'
+                        ? undoDelete(notice.undoId)
+                        : undoDeleteMany(notice.undoIds)
                   }
                 >
                   撤销

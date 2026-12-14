@@ -548,15 +548,47 @@ export async function restoreSession(sessionId: string): Promise<void> {
 
 /** 当前对话要被拿走时挑下一条：本群最近更新、没归档、不是它自己；一个不剩就进新对话。 */
 function leaveSession(sessionId: string): () => void {
+  return leaveSessions(new Set([sessionId]));
+}
+
+/**
+ * 要删的几条里有当前对话：先挑同群里最近更新、没归档、没删、也不在这批里的那条换过去，
+ * 一条不剩就进新对话。当前对话不在这批里就什么都不做。
+ */
+function leaveSessions(sessionIds: ReadonlySet<string>): () => void {
   const data = live().store.getState();
-  if (shownSessionId(data) !== sessionId) return () => undefined;
-  const session = data.sessions.find((item) => item.id === sessionId);
+  const shown = shownSessionId(data);
+  if (!sessionIds.has(shown)) return () => undefined;
+  const session = data.sessions.find((item) => item.id === shown);
   const groupId = session?.groupId ?? data.activeGroupId;
   const next =
     data.sessions
-      .filter((item) => item.groupId === groupId && !item.archived && item.id !== sessionId)
+      .filter(
+        (item) =>
+          item.groupId === groupId &&
+          !item.archived &&
+          item.deletedAt === undefined &&
+          !sessionIds.has(item.id),
+      )
       .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? '';
   return () => (next !== '' ? openSession(next) : startNewSession());
+}
+
+/** 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。 */
+export async function trashSessionsAndSwitch(sessionIds: readonly string[]): Promise<void> {
+  if (sessionIds.length === 0) return;
+  leaveSessions(new Set(sessionIds))();
+  await live().command({ op: 'trashSessions', sessionIds: [...sessionIds] });
+}
+
+/** 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。 */
+export async function trashGroupSessionsAndSwitch(groupId: string): Promise<void> {
+  const data = live().store.getState();
+  const ids = data.sessions
+    .filter((item) => item.groupId === groupId && item.deletedAt === undefined)
+    .map((item) => item.id);
+  leaveSessions(new Set(ids))();
+  await live().command({ op: 'trashGroupSessions', groupId });
 }
 
 /** 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 */
@@ -571,14 +603,21 @@ export async function untrashSession(sessionId: string): Promise<void> {
   await live().command({ op: 'untrashSession', sessionId });
 }
 
+/** 一次删的那批整批从「最近删除」拿回来。 */
+export async function untrashSessions(sessionIds: readonly string[]): Promise<void> {
+  if (sessionIds.length === 0) return;
+  await live().command({ op: 'untrashSessions', sessionIds: [...sessionIds] });
+}
+
 /** 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 */
 export async function purgeSession(sessionId: string): Promise<void> {
   await live().command({ op: 'purgeSession', sessionId });
 }
 
-/** 清空「最近删除」。 */
-export async function emptyTrash(): Promise<void> {
-  await live().command({ op: 'emptyTrash' });
+/** 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 */
+export async function emptyTrash(groupId?: string): Promise<void> {
+  // 空串在后端当「不带小组」，清全部小组的。
+  await live().command({ op: 'emptyTrash', groupId: groupId ?? '' });
 }
 
 /**

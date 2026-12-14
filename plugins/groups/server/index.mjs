@@ -675,6 +675,18 @@ export default async function apply(ctx, resources) {
     state.memberNotice = { id: state.noticeSeq, text };
   }
 
+  /** 一批会话进「最近删除」；还有成员在回话的跳过，跳过几个说一句。 */
+  function trashMany(ids) {
+    const now = Date.now();
+    let busy = 0;
+    for (const id of new Set(ids)) {
+      if (trashSession(state, id, now) === null && state.sessions.some((item) => item.id === id)) {
+        busy += 1;
+      }
+    }
+    if (busy > 0) busyNotice(`有 ${busy} 个对话还有成员在回话，没删；等它们说完再删`);
+  }
+
   /** 群管理命令没办成时说给人听的话：错误码在 state.mjs，文案在这里。 */
   function groupErrorText(code) {
     if (code === 'group-busy' || code === 'member-running') return '群里还有在跑的会话';
@@ -843,13 +855,37 @@ export default async function apply(ctx, resources) {
         }
       } else if (op === 'trashSession') {
         if (trashSession(state, str(record['sessionId'])) === null) busyNotice();
+      } else if (op === 'trashSessions') {
+        // 一次删多个（勾选的那几个）：一起进「最近删除」，只落一次盘、推一次状态。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        trashMany(ids);
+      } else if (op === 'trashGroupSessions') {
+        // 一个群里的全部对话（连归档的）进「最近删除」；群本身留着。
+        const groupId = str(record['groupId'], state.activeGroupId);
+        trashMany(
+          state.sessions
+            .filter((item) => item.groupId === groupId && item.deletedAt === undefined)
+            .map((item) => item.id),
+        );
       } else if (op === 'untrashSession') {
         untrashSession(state, str(record['sessionId']));
+      } else if (op === 'untrashSessions') {
+        // 一次删的那批整批撤销：都从「最近删除」拿回来。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        for (const id of new Set(ids)) untrashSession(state, id);
       } else if (op === 'purgeSession') {
         if (!purge(str(record['sessionId']))) busyNotice();
       } else if (op === 'emptyTrash') {
+        // 带 groupId 只清这个群的「最近删除」（界面上按群列、按群数），不带清全部群的。
+        const groupId = str(record['groupId']);
         for (const id of state.sessions
-          .filter((s) => typeof s.deletedAt === 'number')
+          .filter(
+            (s) => typeof s.deletedAt === 'number' && (groupId === '' || s.groupId === groupId),
+          )
           .map((s) => s.id))
           purge(id);
       } else if (op === 'restoreSession') {
