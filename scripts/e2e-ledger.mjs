@@ -553,10 +553,10 @@ export function featureCoverage(feature, prints, manualPrints, ledger, smokeOk =
 
 /**
  * 功能测到哪一档：自动测试只说明「按脚本走一遍没报错」，不等于能用。
- * 没测过 → 自动过（端到端都过且代码没变）→ 真机过（在真应用里用真实数据手测过且代码没变）→ 你认可（用户用过点头，功能条目写了「认可」日期）。
+ * 没测过或要重测 → 自动过（端到端都过且代码没变）→ 真机过（在真应用里用真实数据手测过且代码没变）→ 你认可（用户用过点头，功能条目写了「认可」日期）。
  * 真机过才算能用；手测单列的就是没到真机过的。
  */
-export const FEATURE_TIERS = ['没测过', '自动过', '真机过', '你认可'];
+export const FEATURE_TIERS = ['没测过或要重测', '自动过', '真机过', '你认可'];
 
 export function featureTier(feature, prints, manualPrints, ledger, smokeOk = false) {
   const specs = (Array.isArray(feature.端到端) ? feature.端到端 : []).map(specKeyOf);
@@ -574,7 +574,7 @@ export function featureTier(feature, prints, manualPrints, ledger, smokeOk = fal
     specs.every(
       (spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk) === '过且代码没变',
     );
-  return specsOk ? '自动过' : '没测过';
+  return specsOk ? '自动过' : '没测过或要重测';
 }
 
 /** 查关键词：端到端文件名和覆盖、手测说明和覆盖、功能清单的每一项都找，列状态。 */

@@ -309,7 +309,7 @@ export function manualChecklist(input: {
   smokeOk: boolean;
   touched: readonly string[] | null;
 }): { 功能: string; 入口: string; 单元: string; 手测: string[]; 档: FeatureTier }[];
-export type FeatureTier = '没测过' | '自动过' | '真机过' | '你认可';
+export type FeatureTier = '没测过或要重测' | '自动过' | '真机过' | '你认可';
 export const FEATURE_TIERS: readonly FeatureTier[];
 export function featureTier(
   feature: Feature,

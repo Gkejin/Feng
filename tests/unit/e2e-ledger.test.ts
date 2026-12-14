@@ -1277,7 +1277,7 @@ describe('云端并入与手测单', () => {
     };
     expect(
       manualChecklist({ ...args, touched: null }).map((item) => `${item.档}:${item.功能}`),
-    ).toEqual(['自动过:派活', '没测过:定时']);
+    ).toEqual(['自动过:派活', '没测过或要重测:定时']);
     expect(
       manualChecklist({ ...args, touched: ['plugins/schedule/server/index.mjs'] }).map(
         (item) => item.功能,
@@ -1306,7 +1306,7 @@ describe('功能分档', () => {
   };
   it('端到端过只算自动过，真机手测过才算真机过，写了认可才算你认可', () => {
     const tier = (feature: Feature) => featureTier(feature, split, manualPrints, ledger, true);
-    expect(tier({ 功能: 'x', 入口: 'y', 端到端: [], 手测: [] })).toBe('没测过');
+    expect(tier({ 功能: 'x', 入口: 'y', 端到端: [], 手测: [] })).toBe('没测过或要重测');
     expect(tier({ 功能: 'x', 入口: 'y', 端到端: ['a.spec.ts'], 手测: [] })).toBe('自动过');
     expect(tier({ 功能: 'x', 入口: 'y', 端到端: ['a.spec.ts'], 手测: ['M-1'] })).toBe('真机过');
     expect(tier({ 功能: 'x', 入口: 'y', 端到端: [], 手测: ['M-1'], 认可: '2026-12-14' })).toBe(
