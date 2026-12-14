@@ -54,7 +54,8 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
     const first = await openKnowledge(page);
     await first.getByRole('button', { name: '选择文件夹' }).click();
     await expect(first.locator('.knowledge-node')).toHaveCount(30);
-    await page.keyboard.press('Escape');
+    // 资料库是整页（Esc 不关页）：点页头「← 回到对话」收起。
+    await page.getByTestId('plugin-page-back').click();
     await expect(first).toBeHidden();
     // 第二次：像用户隔天再来一样直接打开，什么都不点。
     const again = await openKnowledge(page);
