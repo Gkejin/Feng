@@ -357,6 +357,11 @@ test('记忆管理页：改了才能提交、回到上一版、冲突不覆盖�
     await expect(skill).toContainText('周报');
     await expect(skill).toContainText('每周五把做完的事列成周报');
     await skill.getByRole('button').click();
+    // SKILL.md 是 Markdown：先按排好版的样子读，点「编辑原文」才是原文。
+    await expect(
+      memoryPage.getByTestId('memory-doc-read').getByRole('heading', { name: '周报' }),
+    ).toBeVisible();
+    await memoryPage.getByTestId('memory-edit').click();
     await expect(content).toHaveValue(/# 周报/u);
     // 每份技能都叫 SKILL.md：标题写技能名，位置从记忆文件夹算起。
     await expect(memoryPage.locator('.memory-sheet-head h2')).toHaveText('周报');
