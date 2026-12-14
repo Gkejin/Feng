@@ -12,11 +12,11 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 写小说：在风里写长篇，按章节管理并调用成员协作 | 左栏插件组「写小说」 | 无 | M-写小说新建 |
+| 写小说：在风里写长篇，按章节管理并调用成员协作 | 左栏插件组「写小说」 | `novel-page.spec.ts` | M-写小说新建 |
 
 ## 要点
 
-- 页面入口：`client/ui/index.ts` 用 `definePlugin` 挂到 `app.page`，图标 `pencil`；`client/ui/NovelPage.tsx` 经 `useHost()` 拿宿主，整页是 `client/ui/NovelApp.tsx`。界面只引 `react` 和 `@host`，颜色全用风的主题变量，跟着护眼、纸、墨几套主题走。
+- 页面入口：`client/ui/index.ts` 用 `definePlugin` 挂到 `app.page`，图标 `pencil`；`client/ui/NovelPage.tsx` 经 `useHost()` 拿宿主，整页是 `client/ui/NovelApp.tsx`。界面只引 `react` 和 `@host`，颜色全用风的主题变量，跟着护眼、纸、墨几套主题走；字号取风的字号令牌（说明 14、正文 15 起），弹窗用风的 Dialog（遮罩、焦点围栏、Esc 关，普通 640 宽、作品设定和模型与用量 1080 宽）。
 - 命令和回执：`client/ui/client.ts` 经 `host.backend.command` 发 `novel.call`（带 method、params、requestId），后端 `src/feng/server.ts` 收 `novel/command`，按 `src/service/channels.ts` 的白名单分发，结果经 `novel/state` 按 requestId 回。普通调用 60 秒不回算超时，写作、审稿这类长调用 30 分钟。
 - 64 KB 上限：基座 ws 单条消息不能超过 64 KB。请求和回执超过 32 KB 就切段（`novel.part` / `state.part`），`src/feng/protocol.ts` 按 requestId 拼回，切段不拆开汉字和表情；写作中的流式片段太大也切开发。
 - 流式出字：后端用 `ctx.emit('novel/event', …)` 推片段、保存、分段进度、完成和出错，界面 `host.events.on('novel/event')` 收。
@@ -85,24 +85,24 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 5 | 写小说：左栏底部一个入口，打开是一整页写作台（大纲与设定 · 正文 · 场景卡与检查）。 |
+| `default` | 默认导出 | 6 | 写小说：左栏底部一个入口，打开是一整页写作台（大纲与设定 · 正文 · 场景卡与检查）。 |
 
 ### `client/ui/kit.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ClientContext` | 常量 | 5 |  |
-| `useClient()` | 函数 | 7 |  |
-| `useAction()` | 函数 | 14 | 统一处理异步操作的加载态与错误提示。 |
-| `Button({…})` | 函数 | 42 |  |
-| `Field({…})` | 函数 | 63 |  |
-| `TextInput(props)` | 函数 | 83 |  |
-| `TextArea(props)` | 函数 | 103 |  |
-| `Select(props)` | 函数 | 122 |  |
-| `ErrorLine({…})` | 函数 | 142 |  |
-| `Tabs({…})` | 函数 | 148 |  |
-| `Modal({…})` | 函数 | 173 |  |
-| `lines(v)` | 函数 | 202 | 列表字段：每行一项。 |
+| `ClientContext` | 常量 | 6 |  |
+| `useClient()` | 函数 | 8 |  |
+| `useAction()` | 函数 | 15 | 统一处理异步操作的加载态与错误提示。 |
+| `Button({…})` | 函数 | 43 |  |
+| `Field({…})` | 函数 | 66 |  |
+| `TextInput(props)` | 函数 | 93 |  |
+| `TextArea(props)` | 函数 | 113 |  |
+| `Select(props)` | 函数 | 132 |  |
+| `ErrorLine({…})` | 函数 | 152 |  |
+| `Tabs({…})` | 函数 | 160 |  |
+| `Modal({…})` | 函数 | 189 | 弹窗：用风统一的对话框（暗色遮罩、焦点围栏、Esc 和右上角 × 关），默认 640 宽，wide 摊开看的 1080 宽。 2026-12-14 真机走查：原来自画的弹窗很小、看不出遮罩。 |
+| `lines(v)` | 函数 | 223 | 列表字段：每行一项。 |
 
 ### `client/ui/NovelApp.tsx`
 

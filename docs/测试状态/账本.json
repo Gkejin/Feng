@@ -918,6 +918,13 @@
       "coreFingerprint": "7b35ede6ce6f9506",
       "at": "2026-12-14T13:16:15.742Z",
       "commit": "66b88f06a08c"
+    },
+    "tests/e2e/novel-page.spec.ts": {
+      "result": "过",
+      "ownFingerprint": "bc2cfd5e4d49e227",
+      "coreFingerprint": "7b35ede6ce6f9506",
+      "at": "2026-12-14T13:31:10.573Z",
+      "commit": "7897dc42743a"
     }
   },
   "manual": {
