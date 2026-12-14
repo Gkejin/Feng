@@ -502,4 +502,57 @@ describe('再多找仍走按意思找', () => {
       plugin.dispose();
     }
   }, 45_000);
+
+  it('同向的两路命中段挤满前排时，红果子专属留位不被语义名单误锁并挤出（不依赖排序语言）', async () => {
+    const plugin = setup();
+    // 全部 12 篇猫文件（ascii/en-US localeCompare 也会排在前）和红果子都跟问句向量同向：
+    // 修复前 semantic.passages 把两路都中的猫段也当「语义键」锁死，造成 10 个位置全不可换，红果子被 push 到第 11 位后遭 slice 裁丢。
+    const 同向 = (text: string) =>
+      text.includes('猫在窗边') || text.includes('红果子') || text.includes('西红柿');
+    globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.endsWith('/embeddings')) return Promise.resolve(new Response('{}', { status: 500 }));
+      const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        input?: string[] | string;
+      };
+      const texts = Array.isArray(parsed.input) ? parsed.input : [String(parsed.input ?? '')];
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            data: texts.map((text, index) => ({
+              index,
+              embedding: 同向(text) ? [1, 0] : [0, 1],
+            })),
+          }),
+          { status: 200 },
+        ),
+      );
+    };
+    const 红果子文件 = plugin.红果子;
+    try {
+      const first = await searchReady(plugin.service, plugin.notes, 5);
+      expect(first?.semantic.state).toBe('ready');
+
+      let found: Passage | undefined;
+      let latest = await plugin.service.search(plugin.notes, '猫在窗边', 10);
+      for (let attempt = 0; attempt < 240; attempt += 1) {
+        found = latest.passages.find(
+          (passage) =>
+            sameFile(passage.path, 红果子文件) && passage.text.includes('西红柿喜欢阳光'),
+        );
+        if (found !== undefined) break;
+        await sleep(100);
+        latest = await plugin.service.search(plugin.notes, '猫在窗边', 10);
+      }
+      expect(found).toBeDefined();
+      expect(latest.passages).toHaveLength(10);
+      // 最多换进 floor(10/5)=2 个语义专属留位；原本满席的双向猫段仍占大头。
+      const semanticOnlyCount = latest.passages.filter(
+        (passage) => (passage.matched ?? []).length === 0,
+      ).length;
+      expect(semanticOnlyCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      plugin.dispose();
+    }
+  }, 45_000);
 });

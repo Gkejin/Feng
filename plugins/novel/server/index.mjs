@@ -24,8 +24,8 @@ export default function apply(ctx, resources) {
   // 空服务占位，供外壳识别插件提供的能力；界面走事件，不靠 service 调用。
   const stopProvide = typeof res['provide'] === 'function' ? res['provide']('service', {}) : null;
 
-  return () => {
+  return async () => {
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') stopProvide.dispose();
-    void attached.dispose();
+    await attached.dispose();
   };
 }

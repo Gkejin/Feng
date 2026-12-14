@@ -43,10 +43,12 @@ vi.mock('electron', () => ({
 import {
   createPreviewController,
   installPreviewIsolation,
+  isAllowedPreviewFrameNavigation,
   isPreviewTestMode,
   parseByteRange,
   registerPreviewIpc,
 } from './preview-view';
+import { CHROMIUM_PDF_VIEWER_EXTENSION_ID } from './preview-scheme';
 import type { PreviewStateView } from './preview-state';
 import type { PreviewViewLike } from './preview-view';
 
@@ -455,6 +457,63 @@ describe('本机应用与文件共用一个预览实例', () => {
       preventDefault: prevent,
     });
     expect(prevent).toHaveBeenCalled();
+    expect(controller.state().failure?.reason).toBe('external-address');
+  });
+
+  it('PDF 预览：放行 Chromium PDF 查看器扩展子帧，藏起再放回后仍不断授权；其他扩展与 HTML 子帧仍拦', async () => {
+    const pdfViewerFrameUrl = `chrome-extension://${CHROMIUM_PDF_VIEWER_EXTENSION_ID}/index.html`;
+    const otherExtensionFrameUrl = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html';
+    const { views, controller } = setup();
+    await controller.openFile('C:\\work\\doc.pdf');
+    views[0]?.emit('did-finish-load');
+
+    // 先藏起来再放回：主帧加载完成约百毫秒后 PDF 查看器导航内部扩展子帧，必须放行不失败。
+    controller.hide();
+    await controller.openFile('C:\\work\\doc.pdf');
+    views[0]?.emit('did-finish-load');
+
+    const allowPdfSubframe = vi.fn();
+    views[0]?.emit('will-frame-navigate', {
+      url: pdfViewerFrameUrl,
+      isMainFrame: false,
+      preventDefault: allowPdfSubframe,
+    });
+    expect(allowPdfSubframe).not.toHaveBeenCalled();
+    expect(controller.state().status).toBe('ready');
+    expect(isAllowedPreviewFrameNavigation(pdfViewerFrameUrl, false)).toBe(true);
+    expect(isAllowedPreviewFrameNavigation(pdfViewerFrameUrl, true)).toBe(false);
+    expect(isAllowedPreviewFrameNavigation(otherExtensionFrameUrl, false)).toBe(false);
+
+    // 顶层切过去或别的扩展子帧仍然拦。
+    const preventTop = vi.fn();
+    views[0]?.emit('will-navigate', { preventDefault: preventTop }, pdfViewerFrameUrl);
+    expect(preventTop).toHaveBeenCalled();
+    expect(controller.state().status).toBe('failed');
+    expect(controller.state().failure?.reason).toBe('external-address');
+
+    // 换回 PDF 后，别的扩展仍拦。
+    await controller.openFile('C:\\work\\doc.pdf');
+    views[0]?.emit('did-finish-load');
+    const preventOther = vi.fn();
+    views[0]?.emit('will-frame-navigate', {
+      url: otherExtensionFrameUrl,
+      isMainFrame: false,
+      preventDefault: preventOther,
+    });
+    expect(preventOther).toHaveBeenCalled();
+    expect(controller.state().failure?.reason).toBe('external-address');
+
+    // 非 PDF（HTML 预览）即使地址是 PDF 查看器扩展子帧也照样拦。
+    await controller.openFile('C:\\work\\a.html');
+    views[0]?.emit('did-finish-load');
+    expect(isAllowedPreviewFrameNavigation(pdfViewerFrameUrl, false)).toBe(false);
+    const preventInHtml = vi.fn();
+    views[0]?.emit('will-frame-navigate', {
+      url: pdfViewerFrameUrl,
+      isMainFrame: false,
+      preventDefault: preventInHtml,
+    });
+    expect(preventInHtml).toHaveBeenCalled();
     expect(controller.state().failure?.reason).toBe('external-address');
   });
 

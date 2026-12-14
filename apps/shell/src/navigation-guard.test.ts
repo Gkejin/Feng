@@ -82,3 +82,41 @@ it('预览只放当前本机应用的 origin，外网与别的端口仍拦', () 
   top({ preventDefault: prevent }, 'https://example.com/');
   expect(prevent).toHaveBeenCalledTimes(2);
 });
+
+it('预览子帧按回调放行 PDF 扩展子帧，主帧和别的协议仍拦', () => {
+  const listeners = new Map<string, Listener>();
+  const contents = {
+    on: (name: string, listener: Listener) => listeners.set(name, listener),
+    setWindowOpenHandler: () => undefined,
+  };
+  installNavigationGuards({
+    isPreviewContents: () => true,
+    isAllowedPreviewFrameNavigation: (raw, isMainFrame) =>
+      isMainFrame === false &&
+      raw === 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html',
+  });
+  const created = appListeners.get('web-contents-created');
+  (created as (event: unknown, webContents: unknown) => void)(undefined, contents);
+  const frame = listeners.get('will-frame-navigate') as (details: {
+    url: string;
+    isMainFrame?: boolean;
+    preventDefault: () => void;
+  }) => void;
+  const prevent = vi.fn();
+  frame({
+    url: 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html',
+    isMainFrame: false,
+    preventDefault: prevent,
+  });
+  frame({
+    url: 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html',
+    isMainFrame: true,
+    preventDefault: prevent,
+  });
+  frame({
+    url: 'file:///C:/Windows/win.ini',
+    isMainFrame: false,
+    preventDefault: prevent,
+  });
+  expect(prevent).toHaveBeenCalledTimes(2);
+});

@@ -239,6 +239,7 @@ import {
   attachPreviewProtocol,
   createPreviewController,
   installPreviewIsolation,
+  isAllowedPreviewFrameNavigation,
   isAllowedPreviewNavigation,
   isPreviewTestMode,
   previewSession,
@@ -941,6 +942,7 @@ app.enableSandbox();
 installNavigationGuards({
   isPreviewContents: (contents) => contents.session === previewSession(),
   isAllowedPreviewNavigation,
+  isAllowedPreviewFrameNavigation,
 });
 app.setName('风');
 // 运行数据跟着应用走：打包后落在便携根目录的 数据\（和「程序」并排），开发时落在仓库根目录的 运行数据\；

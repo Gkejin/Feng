@@ -49,6 +49,8 @@ export interface NavigationGuardOptions {
   readonly isPreviewContents?: (contents: WebContents) => boolean;
   /** 预览里的本次来源还允许哪些导航：本机应用只放当前 origin，文件预览不放别的地址。 */
   readonly isAllowedPreviewNavigation?: (raw: string) => boolean;
+  /** 预览视图里内部子帧的窄白名单（如 PDF 预览时放 Chromium 内置查看器扩展子帧）。 */
+  readonly isAllowedPreviewFrameNavigation?: (raw: string, isMainFrame?: boolean) => boolean;
 }
 
 /** 预览里点到别的网站不在窗格里跳，http/https 交系统浏览器，别的协议只拦。 */
@@ -89,7 +91,8 @@ export function installNavigationGuards(options: NavigationGuardOptions = {}): v
         isAllowedFrameUrl(details.url) ||
         (isPreview &&
           (isAllowedPreviewUrl(details.url) ||
-            (options.isAllowedPreviewNavigation?.(details.url) ?? false)))
+            (options.isAllowedPreviewNavigation?.(details.url) ?? false) ||
+            (options.isAllowedPreviewFrameNavigation?.(details.url, details.isMainFrame) ?? false)))
       ) {
         return;
       }

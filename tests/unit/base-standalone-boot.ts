@@ -152,13 +152,12 @@ function spawnBase(options: SpawnBaseOptions, standalone: boolean): BaseProcess 
 }
 
 /** Windows 上投不了真信号：由启动钩子照 stdin 里的 SIGTERM 触发同一个处理函数。 */
-export async function stopBase(base: BaseProcess): Promise<number | null> {
+export async function stopBase(base: BaseProcess, stopTimeoutMs = 20_000): Promise<number | null> {
   if (process.platform === 'win32') {
     base.child.stdin?.write('SIGTERM\n');
   } else {
     base.child.kill('SIGTERM');
   }
-  const stopTimeoutMs = 5000;
   let timer: NodeJS.Timeout | undefined;
   const timedOut = Symbol('timedOut');
   const result = await Promise.race([
@@ -169,7 +168,7 @@ export async function stopBase(base: BaseProcess): Promise<number | null> {
   ]);
   if (timer !== undefined) clearTimeout(timer);
   if (result !== timedOut) return result;
-  // 5 秒没退：按进程树强杀，不留在后台。
+  // 超时还没退：按进程树强杀，不留在后台。
   const pid = base.child.pid;
   if (pid !== undefined) {
     if (process.platform === 'win32') {

@@ -254,5 +254,20 @@ export function isPreviewSchemeUrl(raw: string): boolean {
   }
 }
 
+/** Chromium 内置 PDF 查看器扩展：PDF 预览加载后会在扩展子帧里渲染工具栏和按段读取。 */
+export const CHROMIUM_PDF_VIEWER_EXTENSION_ID = 'mhjfbmdgcfjbbpaeojofohoefgiehjai';
+
+/** 只认 Chromium 内置 PDF 查看器自己的扩展地址，别的扩展和协议一律不认。 */
+export function isPdfViewerExtensionUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'chrome-extension:' && parsed.host === CHROMIUM_PDF_VIEWER_EXTENSION_ID
+    );
+  } catch {
+    return false;
+  }
+}
+
 // 本机地址判断和界面共用一份（contracts/local-address）：界面入口先挡，主进程这里再守一道。
 export { parseLocalAppUrl, parseWebUrl } from '@feng/contracts';

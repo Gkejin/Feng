@@ -1752,21 +1752,24 @@ export default function apply(ctx, resources) {
     if (补进来.length > 0) {
       const 已有 = new Set(merged.map(段键));
       const 要插 = 补进来.filter((item) => !已有.has(段键(item)));
-      // 从末尾换：只动名次最低、且不属于语义专属的段；已进结果的语义段不动，留位才真留住。
-      const 语义键 = new Set(semantic.passages.map(段键));
+      // 从末尾换：只动名次最低、且不属于「只靠按意思找到」专属段的位；已带问句词的双向命中仍让位给留位，
+      // 不把 semantic.passages 里全部向量结果都锁死，免得英语等排序把双向段挤满前几名时留位换不进去、反被 slice 截丢。
+      const 语义键 = new Set(semanticOnly.map(段键));
       const 可换 = [];
       for (let index = merged.length - 1; index >= 0 && 可换.length < 要插.length; index -= 1) {
         if (!语义键.has(段键(merged[index]))) 可换.push(index);
       }
-      if (要插.length > 0 && 可换.length === 要插.length) {
+      if (要插.length > 0 && 可换.length > 0) {
         const 换位 = 可换.sort((left, right) => left - right);
         const 起点 = 换位[0];
         const 保留 = merged.filter((_item, index) => !换位.includes(index));
-        merged.splice(0, merged.length, ...保留.slice(0, 起点), ...要插, ...保留.slice(起点));
-      } else if (要插.length > 0) {
-        // 尾部全是语义专属段、换不出位置：补到末尾再截回要的段数，但语义段仍排在前面。
-        merged.push(...要插);
-        merged = merged.slice(0, wanted);
+        merged.splice(
+          0,
+          merged.length,
+          ...保留.slice(0, 起点),
+          ...要插.slice(0, 换位.length),
+          ...保留.slice(起点),
+        );
       }
     }
     return {

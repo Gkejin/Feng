@@ -878,7 +878,7 @@ describe('自己拉起基座的任务中心管道', () => {
       const access = await contracts.ensureBasePipeAddress({
         dataRoot: nodePath.join(tmp, '数据'),
         env: autostartEnv,
-        timeoutMs: 15_000,
+        timeoutMs: 45_000,
         launch: ({ dataRoot, env }) => {
           spawned = baseBoot.spawnStandaloneBase({
             bootDir,

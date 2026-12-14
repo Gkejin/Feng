@@ -169,30 +169,41 @@ function migrationFailure(migration: Migration, error: unknown): AppError {
 
 function runMigrations(db: DatabaseSync, dir: string): void {
   const current = Number(pragmaValue(db, 'user_version') || '0');
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
   for (const migration of readMigrations(dir)) {
     if (migration.version <= current) {
       continue;
     }
-    try {
-      // node:sqlite 没有 better-sqlite3 的 .transaction()，事务边界只能手写。
-      db.exec('BEGIN IMMEDIATE');
-      // 拿到写锁后再读一次版本：另一个实例可能在这期间已经执行并提交了同一份迁移。
-      // 只按循环外读到的版本判断，会让第二者重复执行 007，撞上 duplicate column name。
-      const lockedCurrent = Number(pragmaValue(db, 'user_version') || '0');
-      if (migration.version <= lockedCurrent) {
-        db.exec('COMMIT');
-        continue;
-      }
-      db.exec(migration.sql);
-      db.exec(`PRAGMA user_version = ${migration.version}`);
-      db.exec('COMMIT');
-    } catch (error: unknown) {
+    for (;;) {
       try {
-        db.exec('ROLLBACK');
-      } catch {
-        // 事务可能已经被 SQLite 自己回滚。
+        // node:sqlite 没有 better-sqlite3 的 .transaction()，事务边界只能手写。
+        db.exec('BEGIN IMMEDIATE');
+        // 拿到写锁后再读一次版本：另一个实例可能在这期间已经执行并提交了同一份迁移。
+        // 只按循环外读到的版本判断，会让第二者重复执行 007，撞上 duplicate column name。
+        const lockedCurrent = Number(pragmaValue(db, 'user_version') || '0');
+        if (migration.version <= lockedCurrent) {
+          db.exec('COMMIT');
+          break;
+        }
+        db.exec(migration.sql);
+        db.exec(`PRAGMA user_version = ${migration.version}`);
+        db.exec('COMMIT');
+        break;
+      } catch (error: unknown) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // 事务可能已经被 SQLite 自己回滚。
+        }
+        // 多个进程同一瞬间第一次开库时，显式 BEGIN IMMEDIATE 可能在写锁切换间隙立刻碰到 SQLITE_BUSY；
+        // 在总等待时限内短暂停顿后重试，避免把正常建表并发误报成迁移失败。
+        if (isLockError(error) && Date.now() < deadline) {
+          Atomics.wait(pause, 0, 0, 10);
+          continue;
+        }
+        throw migrationFailure(migration, error);
       }
-      throw migrationFailure(migration, error);
     }
   }
 }

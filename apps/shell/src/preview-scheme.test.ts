@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHROMIUM_PDF_VIEWER_EXTENSION_ID,
   contentTypeOf,
   isAbsoluteLocalPath,
   isAllowedPreviewUrl,
+  isPdfViewerExtensionUrl,
   isPreviewResourcePath,
   openableWithDefaultApp,
   parsePreviewFilePath,
@@ -159,5 +161,26 @@ describe('本机网页失败文案', () => {
     expect(failure.filePath).toBe('http://127.0.0.1:3000/login');
     expect(JSON.stringify(failure)).not.toContain('secret');
     expect(JSON.stringify(failure)).not.toContain('user:');
+  });
+});
+
+describe('Chromium PDF 查看器扩展子帧地址校验', () => {
+  it('只认内置 PDF 查看器扩展 origin，其他扩展、伪造路径和别的协议一概拒', () => {
+    expect(
+      isPdfViewerExtensionUrl(`chrome-extension://${CHROMIUM_PDF_VIEWER_EXTENSION_ID}/index.html`),
+    ).toBe(true);
+    expect(
+      isPdfViewerExtensionUrl(`chrome-extension://${CHROMIUM_PDF_VIEWER_EXTENSION_ID}/a-b-c`),
+    ).toBe(true);
+    expect(
+      isPdfViewerExtensionUrl('chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/index.html'),
+    ).toBe(false);
+    expect(isPdfViewerExtensionUrl(`https://${CHROMIUM_PDF_VIEWER_EXTENSION_ID}/index.html`)).toBe(
+      false,
+    );
+    expect(
+      isPdfViewerExtensionUrl(`preview://local/${CHROMIUM_PDF_VIEWER_EXTENSION_ID}/index.html`),
+    ).toBe(false);
+    expect(isPdfViewerExtensionUrl('not-a-url')).toBe(false);
   });
 });

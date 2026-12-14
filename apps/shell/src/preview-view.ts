@@ -15,6 +15,7 @@ import {
   contentTypeOf,
   isAbsoluteLocalPath,
   isAllowedPreviewUrl,
+  isPdfViewerExtensionUrl,
   isPreviewResourcePath,
   isPreviewSchemeUrl,
   parsePreviewFilePath,
@@ -23,6 +24,7 @@ import {
   parseWebUrl,
   previewKindOf,
   previewUrlForFile,
+  type PreviewKind,
 } from './preview-scheme';
 import {
   failedPreview,
@@ -189,6 +191,8 @@ export function parseByteRange(header: string, size: number): ByteRangeResult {
 
 /** 当前这一份预览的路径：协议只给它与同目录静态资源读盘。 */
 let activePreviewPath = '';
+/** 当前预览的种类：用来收紧内置扩展子帧放行范围（仅 PDF 预览才放行）。 */
+let activePreviewKind: PreviewKind | null = null;
 /** 当前本机应用的 origin：页面内只准在同 origin 里跳，不准跑去别的端口或外网。 */
 let activeAppOrigin = '';
 /** 服务器重定向去外站：只拦并出失败页，不替用户点外链开浏览器。 */
@@ -209,6 +213,19 @@ export function isAllowedPreviewNavigation(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Chromium 内置 PDF 查看器在主帧加载完 preview:// PDF 后，会起一个内部扩展子帧来渲染页面与按段读；
+ * 只在当前确为 PDF 预览且确为子帧（isMainFrame === false）时放行，绝不放行顶层或 HTML 里的扩展帧。
+ */
+export function isAllowedPreviewFrameNavigation(raw: string, isMainFrame?: boolean): boolean {
+  return (
+    activePreviewPath !== '' &&
+    activePreviewKind === 'pdf' &&
+    isMainFrame === false &&
+    isPdfViewerExtensionUrl(raw)
+  );
 }
 
 function streamResponse(
@@ -363,6 +380,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
     }
     failedLoadSeq = seq;
     activePreviewPath = '';
+    activePreviewKind = null;
     // 拦外站失败不清应用 origin：本机预览还在这份应用上，同源请求不能跟着失效。
     if (!redirectingOutside) {
       activeAppOrigin = '';
@@ -395,8 +413,17 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       }
     });
     created.webContents.on('will-frame-navigate', (...args: unknown[]) => {
-      const details = args[0] as { url?: unknown; preventDefault?: () => void } | null;
+      const details = args[0] as {
+        url?: unknown;
+        isMainFrame?: unknown;
+        preventDefault?: () => void;
+      } | null;
       const url = typeof details?.url === 'string' ? details.url : '';
+      const isMainFrame =
+        typeof details?.isMainFrame === 'boolean' ? details.isMainFrame : undefined;
+      if (isAllowedPreviewFrameNavigation(url, isMainFrame)) {
+        return;
+      }
       if (activePreviewPath !== '' && !isPreviewSchemeUrl(url)) {
         details?.preventDefault?.();
         reportBlockedNavigation?.(url);
@@ -527,6 +554,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       created.webContents.setZoomFactor(1);
     }
     activePreviewPath = target;
+    activePreviewKind = source.kind;
     activeAppOrigin = '';
     redirectingOutside = false;
     const url = previewUrlForFile(target);
@@ -582,6 +610,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
         created.webContents.setZoomFactor(1);
       }
       activePreviewPath = '';
+      activePreviewKind = source.kind;
       activeAppOrigin = new URL(local).origin;
       redirectingOutside = false;
       publish(loadingPreview(source, local));
@@ -712,6 +741,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
 
     dispose() {
       activePreviewPath = '';
+      activePreviewKind = null;
       activeAppOrigin = '';
       redirectingOutside = false;
       reportBlockedNavigation = null;

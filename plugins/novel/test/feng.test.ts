@@ -30,7 +30,7 @@ let dir: string;
 let ctx: FakeCtx;
 let asks: { op: string; args: Record<string, unknown> }[];
 let replyText: string;
-let dispose: () => void;
+let dispose: (() => void | Promise<void>) | undefined;
 
 function start(service: DevService = SERVICE) {
   asks = [];
@@ -85,9 +85,8 @@ beforeEach(async () => {
   replyText = '雾很重。林舟推开门。';
 });
 afterEach(async () => {
-  dispose?.();
-  await new Promise((r) => setTimeout(r, 20));
-  await rm(dir, { recursive: true, force: true });
+  await dispose?.();
+  await rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 50 });
 });
 
 describe('风的接入层', () => {
@@ -178,8 +177,7 @@ describe('风的接入层', () => {
   it('稿子存在数据文件夹的「写小说」下，卸载后重新装载还在', async () => {
     start();
     const novel = await ok<{ id: string }>('createNovel', { data: { title: '留得住' } });
-    dispose();
-    await new Promise((r) => setTimeout(r, 50));
+    await dispose?.();
     expect(await readdir(join(dir, '写小说', 'novels'))).toContain(`${novel.id}.json`);
     start();
     const list = await ok<{ title: string }[]>('listNovels');
