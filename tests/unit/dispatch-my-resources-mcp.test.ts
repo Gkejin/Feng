@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
@@ -25,7 +26,7 @@ const myResources = (await import(
 )) as { default: (ctx: unknown, resources: Record<string, unknown>) => () => void };
 
 const MY_RESOURCES_SERVICE = 'my-resources:service';
-const PLUGIN_DIR = new URL('../../plugins/my-resources', import.meta.url).pathname;
+const PLUGIN_DIR = fileURLToPath(new URL('../../plugins/my-resources', import.meta.url));
 const temps: string[] = [];
 
 afterAll(() => {

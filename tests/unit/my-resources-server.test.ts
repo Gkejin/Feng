@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 
@@ -87,7 +88,10 @@ const mcpCore = (await import(
   };
 };
 
-const MCP_ENTRY = new URL('../../plugins/my-resources/mcp/server.mjs', import.meta.url).pathname;
+// 用 fileURLToPath 而不是 URL.pathname：Windows 上 pathname 是 /D:/… 这种起不了进程的路径。
+const MCP_ENTRY = fileURLToPath(
+  new URL('../../plugins/my-resources/mcp/server.mjs', import.meta.url),
+);
 const PLUGIN_DIR = join(MCP_ENTRY, '..', '..');
 
 /** 测试里的「现在」固定注入，日子都按它往前往后推，不看真实时钟。 */
