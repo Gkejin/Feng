@@ -17,7 +17,7 @@
 | 换成员接手提示：展开交接提要并跨群跳回上一位成员的对话 | 中栏时间线接手提示卡 | `m9-handoff.spec.ts`、`m9-handoff-shots.spec.ts`、`m9-session-jump.spec.ts` | 无 |
 | 左栏单独暂停与恢复某位成员接话并提示暂停时长 | 左栏成员暂停/恢复控制 | `m9-member-pause.spec.ts`、`m9-member-pause-shots.spec.ts` | 无 |
 | 群聊停滞提醒：成员回话长时间无新事件时弹出停滞条并可一键停止 | 中栏时间线末尾停滞提醒条 | `watch-alert.spec.ts` | 无 |
-| 通知收件箱：顶栏查看未读提醒与审批通知、按页签切换，点一条一键跳到目标对话并支持返回原处 | 顶栏「通知」按钮、命令面板「通知」 | `m8-s25.spec.ts`、`m9-command-palette.spec.ts`、`m8-groups.spec.ts` | 无 |
+| 通知收件箱：顶栏查看未读提醒与审批通知、按页签切换，点一条一键跳到目标对话并支持返回原处 | 顶栏「通知」按钮、命令面板「通知」 | `m8-s25.spec.ts`、`m9-command-palette.spec.ts`、`m8-groups.spec.ts` | M-通知收件箱 |
 | 小组设置改名、移出成员 | 中栏顶栏「小组设置」 | `groups-bulk-delete.spec.ts` | M-小组改名移出 |
 | 删除整个小组：连同里面的对话一起彻底删，管家小组不能删，原地二次确认 | 小组设置「删除小组」 | `groups-bulk-delete.spec.ts` | M-删小组 |
 | 删除单个对话：先进「最近删除」，7 天内能恢复；提示条出在窗口底部提示栈、不夹在小组列表里，点撤销拿回来并在中栏跳回这条对话 | 左栏对话行「⋯」或右键菜单「删除」 | `groups-bulk-delete.spec.ts` | M-单删撤销 |
