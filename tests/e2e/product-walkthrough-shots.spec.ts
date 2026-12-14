@@ -99,9 +99,9 @@ test('走查截图：普通用户一路会看到的页面', async () => {
     await shot(page, '记忆管理');
     await page.keyboard.press('Escape');
 
-    await page.getByTestId('open-knowledge-center').click();
+    await page.getByTestId('open-page-knowledge-main').click();
     await shot(page, '资料库');
-    await page.keyboard.press('Escape');
+    await page.getByTestId('plugin-page-back').click();
 
     await page.getByTestId('open-schedule-center').click();
     await shot(page, '定时任务');

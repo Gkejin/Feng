@@ -40,6 +40,9 @@ test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作�
     await page.getByRole('option', { name: '打开资料库' }).click();
     const panel = page.getByTestId('knowledge-center');
     await expect(panel).toBeVisible();
+    // 资料库开成占主区域的整页，不是小弹窗（2026-12-14 真机走查：弹窗里卡片挤）。
+    await expect(page.getByTestId('plugin-page-knowledge-main')).toContainText('资料库');
+    await expect(page.getByRole('dialog', { name: '资料库' })).toHaveCount(0);
     await panel.getByRole('button', { name: '选择文件夹' }).click();
     const folder = panel.locator('.knowledge-directory-name');
     await expect(folder).toHaveAttribute('data-path', directory);
@@ -85,10 +88,9 @@ test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作�
     await shot('资料库-图片');
     await panel.getByRole('button', { name: '复制位置' }).first().click();
     await expect(panel.getByRole('status')).toContainText('位置已复制');
-    await page
-      .getByRole('dialog', { name: '资料库' })
-      .getByRole('button', { name: '关闭' })
-      .click();
+    // 资料库是整页：点页头「← 回到对话」收起。
+    await page.getByTestId('plugin-page-back').click();
+    await expect(panel).toBeHidden();
 
     await page.keyboard.press('Control+k');
     await page.getByRole('combobox', { name: '搜你想做的事' }).fill('撤回中心');
@@ -112,7 +114,7 @@ test('资料库关联笔记、按颜色搜图，缩略图与受控文件动作�
       .getByRole('article', { name: '甲笔记' })
       .getByRole('button', { name: '存进记忆' })
       .click();
-    await expect(page.getByRole('dialog', { name: '资料库' })).toBeHidden();
+    await expect(page.getByTestId('knowledge-center')).toBeHidden();
     const memoryPage = page.getByTestId('memory-page');
     await expect(memoryPage).toBeVisible();
     await expect(memoryPage.getByTestId('memory-label')).toHaveValue('甲笔记');

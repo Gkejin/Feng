@@ -564,16 +564,19 @@ export function App() {
           submit: (value) => openPreviewUrl(value),
         },
       },
-      ...pages.map((page) => ({
-        id: `shell.openPage:${page.key}`,
-        label: `打开${page.meta.label}`,
-        keywords: page.meta.keywords ?? [],
-        run: () => {
-          setSettingsOpen(false);
-          setDeepLinkId(null);
-          setPageKey(page.key);
-        },
-      })),
+      // 插件自己登记了同名的「打开…」命令（资料库要给设置搜索、插件中心用）就不再列一条重名的。
+      ...pages
+        .filter((page) => !registered.some((item) => item.label === `打开${page.meta.label}`))
+        .map((page) => ({
+          id: `shell.openPage:${page.key}`,
+          label: `打开${page.meta.label}`,
+          keywords: page.meta.keywords ?? [],
+          run: () => {
+            setSettingsOpen(false);
+            setDeepLinkId(null);
+            setPageKey(page.key);
+          },
+        })),
       {
         id: 'shell.openPluginCenter',
         label: '打开插件中心',

@@ -12,12 +12,13 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 资料库：浏览笔记关系网与相关笔记跳转、按颜色和风格搜图、看缩略图及打开/定位/复制路径/拖出文件 | 左栏插件组「资料库」、命令面板「打开资料库」 | `knowledge-center.spec.ts`、`real-data-open.spec.ts` | M-资料库打开即有资料 |
+| 资料库：浏览笔记关系网与相关笔记跳转、按颜色和风格搜图、看缩略图及打开/定位/复制路径/拖出文件 | 左栏插件组「资料库」、命令面板「打开资料库」，开成占主区域的整页（页头「← 回到对话」收起） | `knowledge-center.spec.ts`、`real-data-open.spec.ts` | M-资料库打开即有资料 |
 | 资料库问答：按问题做字面与向量语义两路检索找原文段落，支持排除段落、翻页找更多、转交管家回答或一键存进记忆 | 资料库页「问答」分区 | `knowledge-ask.spec.ts` | 无 |
 | 资料库给 AI 的 MCP 只读工具：按问题并支持目录/标题/标签筛选混合检索笔记段落，以及按行号分段读打码原文 | feng MCP 工具（knowledge_search、knowledge_read） | 无 | M-资料库搜索 |
 
 ## 要点
 
+- 整页：资料库和任务中心、画布一样是占满主区域的整页（`client/ui/KnowledgePage.tsx` 贡献 `app.page`），卡片按宽屏铺开、整页滚动；「打开资料库」命令留给命令面板、设置搜索「在资料库 › 设置」和插件中心「去看看」，跳去对话、设置、记忆前先收起整页。交给风回答后的轻提示挂在 `app.overlay`。出处：`client/ui/KnowledgePage.tsx`、`client/ui/session.ts`（startKnowledge）
 - 资料文件夹：在资料库里选一个文件夹（设置项 `knowledge.directory`），换文件夹走系统选择窗口、不手敲路径，选好当场扫一遍。出处：`client/ui/KnowledgeCenter.tsx`（pickDirectory）、`server/index.mjs`、`packages/contracts/src/settings.ts`
 - 建库与扫描图：只读扫描文件夹里的 .md（最多 1000 份、单份 1 MB 上限），抽出标题、frontmatter 标签、[[链接]] 和图片链接，建成笔记、连接、段落的图；扫描图只给浏览和相关笔记用，后台按修改时间和大小增量更新、只重读改过的文件，同一份目录 30 秒内只扫一次；笔记改了最多半分钟后资料库和各家 AI 就查得到新内容。出处：`server/knowledge-search.mjs`（scanKnowledgeGraph、refreshKnowledgeGraph）、`server/index.mjs`（getKnowledgeGraph 与缓存清理定时器）
 - 笔记浏览与查找：全部资料页按标题或正文搜，点开看摘要、在资料文件夹里的位置（整条路径悬停看）、链接了几处、被链接几处；打开原文、在文件夹中显示走外壳的受控文件命令，只放行资料文件夹里登记过、确实在目录里且不是符号链接的文件；「存进记忆」把正文填进记忆管理的一条新便签、确认后才保存，记忆管理插件关着时就地说怎么打开；「复制为任务」把正文连出处复制成任务卡。出处：`client/ui/KnowledgeCenter.tsx`、`server/knowledge-search.mjs`（createKnowledgeFileValidator）
@@ -133,7 +134,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 7 | 资料库：笔记、问答和图片搜索都在一个对话框里，命令面板和左栏共用一个打开入口。 |
+| `default` | 默认导出 | 7 | 资料库：笔记、问答和图片搜索在一张整页里；左栏入口、命令面板和设置搜索都开这一页。 |
 
 ### `client/ui/knowledge-failure.ts`
 
@@ -170,31 +171,31 @@
 | `fileActionFailure(what, raw)` | 函数 | 36 | 打开、定位、复制路径、拖出文件没成的那句；外壳回的原因里已经说了怎么办，就不再补下一步。 |
 | `KnowledgeCenter({…})` | 函数 | 161 | onNavigate：从资料库跳去别处（比如和风的对话）时，由外面关掉资料库。 |
 
-### `client/ui/KnowledgeDialog.tsx`
+### `client/ui/KnowledgePage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `KnowledgeDialog()` | 函数 | 44 | 资料库对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 |
+| `ButlerFilledHint()` | 函数 | 13 | 交给风回答以后的轻提示：资料库整页已经收起，这层挂在 app.overlay 里，在提示条的位置说一句「已填进输入框，核对后点发送」，读屏读得到；约 4 秒后自己收起，鼠标停在上面时不收，移开再等 4 秒。 |
+| `KnowledgePage()` | 函数 | 47 | 资料库整页：和任务中心、画布一样占满主区域，页头「← 回到对话」由宿主外框给。跳去对话、设置、记忆前先收起整页（layout.show 会先收整页），不然整页盖着看不见跳去的地方。 |
 
 ### `client/ui/session.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useKnowledgeUi(selector)` | 函数 | 15 |  |
-| `LastAsk` | 接口 | 20 | 问答页上一次问的：问句、找到的段、按意思找的状态、这次上限。 |
-| `rememberAsk(ask)` | 函数 | 35 |  |
-| `lastAsk()` | 函数 | 39 |  |
-| `clearLastAsk()` | 函数 | 43 |  |
-| `askBelongsTo(ask, directory, previous)` | 函数 | 51 | 记下的这次问答是不是这个文件夹的：存了文件夹的照文件夹比；旧版没存的，只在文件夹没换过（刚打开时从空读到设置值，或者就是这个）时算数。 |
-| `useLastAsk()` | 函数 | 56 |  |
-| `BUTLER_FILLED` | 常量 | 61 | 交给风回答以后的那句：只填进输入框，不替人发。 |
-| `announceButlerFilled()` | 函数 | 68 |  |
-| `useButlerHint()` | 函数 | 72 |  |
-| `KnowledgeTab` | 类型 | 77 | 资料库的页签：全部资料、问答、图片搜索、设置。 |
-| `rememberTab(tab)` | 函数 | 86 |  |
-| `initialTab()` | 函数 | 90 |  |
-| `forgetTab()` | 函数 | 95 | 重开读过那一页就清掉（放在挂载后做：严格模式下初值会算两次）。 |
-| `startKnowledge(host)` | 函数 | 100 | 装上：登记「打开资料库」命令；左栏入口（写「资料库」）和命令面板都读这一条。 |
+| `LastAsk` | 接口 | 5 | 问答页上一次问的：问句、找到的段、按意思找的状态、这次上限。 |
+| `rememberAsk(ask)` | 函数 | 20 |  |
+| `lastAsk()` | 函数 | 24 |  |
+| `clearLastAsk()` | 函数 | 28 |  |
+| `askBelongsTo(ask, directory, previous)` | 函数 | 36 | 记下的这次问答是不是这个文件夹的：存了文件夹的照文件夹比；旧版没存的，只在文件夹没换过（刚打开时从空读到设置值，或者就是这个）时算数。 |
+| `useLastAsk()` | 函数 | 41 |  |
+| `BUTLER_FILLED` | 常量 | 46 | 交给风回答以后的那句：只填进输入框，不替人发。 |
+| `announceButlerFilled()` | 函数 | 53 |  |
+| `useButlerHint()` | 函数 | 57 |  |
+| `KnowledgeTab` | 类型 | 62 | 资料库的页签：全部资料、问答、图片搜索、设置。 |
+| `rememberTab(tab)` | 函数 | 71 |  |
+| `initialTab()` | 函数 | 75 |  |
+| `forgetTab()` | 函数 | 80 | 重开读过那一页就清掉（放在挂载后做：严格模式下初值会算两次）。 |
+| `startKnowledge(host)` | 函数 | 88 | 装上：登记「打开资料库」命令，开的是资料库整页；命令面板、设置搜索「在资料库 › 设置」、插件中心「去看看」都走它。左栏入口由整页贡献自己出，命令不再另挂左栏入口。 |
 
 ### `server/commands.mjs`
 

@@ -1,21 +1,6 @@
 import { createStore, useStore, type Disposer, type PluginHost } from '@host';
 import type { Passage, SemanticStatus } from './KnowledgeAsk';
 
-/** 资料库对话框的开关：命令面板和左栏入口都调这里，卸下插件时收回去。 */
-interface UiState {
-  readonly open: boolean;
-  readonly setOpen: (open: boolean) => void;
-}
-
-const ui = createStore<UiState>((set) => ({
-  open: false,
-  setOpen: (open) => set({ open }),
-}));
-
-export function useKnowledgeUi<T>(selector: (state: UiState) => T): T {
-  return useStore(ui, selector);
-}
-
 /** 问答页上一次问的：问句、找到的段、按意思找的状态、这次上限。 */
 export interface LastAsk {
   /** 在哪个资料文件夹里问的：换了文件夹这份就不算数。旧版存的没有这一项。 */
@@ -96,7 +81,10 @@ export function forgetTab(): void {
   tabs.setState({ tab: null });
 }
 
-/** 装上：登记「打开资料库」命令；左栏入口（写「资料库」）和命令面板都读这一条。 */
+/**
+ * 装上：登记「打开资料库」命令，开的是资料库整页；命令面板、设置搜索「在资料库 › 设置」、插件中心「去看看」都走它。
+ * 左栏入口由整页贡献自己出，命令不再另挂左栏入口。
+ */
 export function startKnowledge(host: PluginHost): Disposer {
   const stopCommand = host.commands.register('knowledge.open', {
     label: '打开资料库',
@@ -113,12 +101,12 @@ export function startKnowledge(host: PluginHost): Disposer {
       '找原文',
       '查资料',
     ],
-    sideShortcut: { icon: 'books', testId: 'open-knowledge-center', sideLabel: '资料库' },
-    run: () => ui.getState().setOpen(true),
+    run: () => {
+      host.layout.openPage('main');
+    },
   });
   return () => {
     stopCommand();
-    ui.getState().setOpen(false);
     clearLastAsk();
     tabs.setState({ tab: null });
     butlerHints.setState({ seq: 0 });

@@ -1,3 +1,28 @@
+/* 整页：和任务中心一样整页滚动，内容按宽屏铺开；页里的卡片网格、正文不再自己限高、各滚各的。 */
+.knowledge-page {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.knowledge-page-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8) var(--space-12);
+}
+
+.knowledge-page .knowledge-nodes,
+.knowledge-page .knowledge-images,
+.knowledge-page .knowledge-detail,
+.knowledge-page .knowledge-passages {
+  max-height: none;
+  overflow: visible;
+}
+
+.knowledge-page .knowledge-nodes,
+.knowledge-page .knowledge-images {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+
 .knowledge-center {
   display: grid;
   gap: var(--space-3);

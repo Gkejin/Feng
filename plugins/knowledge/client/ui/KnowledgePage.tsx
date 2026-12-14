@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogCloseX, NoticeBar } from '@host';
+import { NoticeBar, useHost } from '@host';
 import { KnowledgeCenter } from './KnowledgeCenter';
-import { BUTLER_FILLED, useButlerHint, useKnowledgeUi } from './session';
+import { BUTLER_FILLED, useButlerHint } from './session';
 
 /** 交给风回答以后那条轻提示露多久；鼠标停在上面时不走。 */
 const HINT_MS = 4000;
 
 /**
- * 交给风回答以后的轻提示：资料库已经关了，这层还挂着，在提示条的位置说一句「已填进输入框，核对后点发送」，
- * 读屏读得到；约 4 秒后自己收起，鼠标停在上面时不收，移开再等 4 秒。
+ * 交给风回答以后的轻提示：资料库整页已经收起，这层挂在 app.overlay 里，在提示条的位置说一句
+ * 「已填进输入框，核对后点发送」，读屏读得到；约 4 秒后自己收起，鼠标停在上面时不收，移开再等 4 秒。
  */
-function ButlerFilledHint() {
+export function ButlerFilledHint() {
   const seq = useButlerHint();
   const [shown, setShown] = useState(0);
   const [hover, setHover] = useState(false);
@@ -40,21 +40,17 @@ function ButlerFilledHint() {
   );
 }
 
-/** 资料库对话框：外壳原来在 App 里画的那层挪到插件自己的 app.overlay 贡献里。 */
-export function KnowledgeDialog() {
-  const open = useKnowledgeUi((state) => state.open);
-  const setOpen = useKnowledgeUi((state) => state.setOpen);
+/**
+ * 资料库整页：和任务中心、画布一样占满主区域，页头「← 回到对话」由宿主外框给。
+ * 跳去对话、设置、记忆前先收起整页（layout.show 会先收整页），不然整页盖着看不见跳去的地方。
+ */
+export function KnowledgePage() {
+  const host = useHost();
   return (
-    <>
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <Dialog.Overlay className="dialog-overlay" />
-        <Dialog.Content className="dialog dialog-wide" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">资料库</Dialog.Title>
-          <DialogCloseX />
-          <KnowledgeCenter onNavigate={() => setOpen(false)} />
-        </Dialog.Content>
-      </Dialog.Root>
-      <ButlerFilledHint />
-    </>
+    <div className="knowledge-page">
+      <div className="knowledge-page-inner">
+        <KnowledgeCenter onNavigate={() => host.layout.show('center')} />
+      </div>
+    </div>
   );
 }

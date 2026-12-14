@@ -219,7 +219,8 @@ async function openAsk(page: Page) {
 }
 
 async function closeKnowledge(page: Page): Promise<void> {
-  await page.getByRole('dialog', { name: '资料库' }).getByRole('button', { name: '关闭' }).click();
+  // 资料库是整页：点页头「← 回到对话」收起。
+  await page.getByTestId('plugin-page-back').click();
   await expect(page.getByTestId('knowledge-center')).toBeHidden();
 }
 
