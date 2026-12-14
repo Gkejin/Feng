@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -142,7 +143,9 @@ function stopBasePids(pids: ReadonlySet<number>): void {
   for (const pid of pids) {
     if (!isPidAlive(pid)) continue;
     try {
-      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+      });
     } catch {
       // taskkill 失败多半是它刚好退了；留给下一次收尾再试。
     }
@@ -245,6 +248,43 @@ function tempDispatchConfig(dataDir: string | undefined): string {
   return file;
 }
 
+/** 同一个数据目录重起应用时共用一套空清理隔离目录，不读宿主真实 %TEMP% 与历史会话登记。 */
+const cleanEnvs = new Map<string, Record<string, string>>();
+
+function tempCleanEnv(dataDir: string | undefined): Record<string, string> {
+  const known = dataDir === undefined ? undefined : cleanEnvs.get(dataDir);
+  if (known !== undefined) return known;
+  const root = mkdtempSync(join(tmpdir(), 'pa-e2e-clean-'));
+  trackTempDataDir(root);
+  const home = join(root, 'home');
+  const fengDir = join(root, 'feng-sessions');
+  const ledgerRoot = join(root, 'ledger');
+  const tempDir = join(root, 'temp');
+  const receipts = join(root, 'receipts');
+  const marvisUser = join(root, 'marvis-user');
+  const registry = join(root, '派子代理会话目录.json');
+  const queue = join(root, 'queue.json');
+  const lock = join(root, '清理.lock');
+  for (const dir of [home, fengDir, ledgerRoot, tempDir, receipts, marvisUser]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  writeFileSync(registry, '{}');
+  writeFileSync(queue, '[]');
+  const env: Record<string, string> = {
+    PAI_CLEAN_HOME: home,
+    PAI_CLEAN_FENG: fengDir,
+    PAI_CLEAN_REGISTRY: registry,
+    PAI_CLEAN_LOCK: lock,
+    PAI_CLEAN_TEMP: tempDir,
+    PAI_CLEAN_QUEUE: queue,
+    PAI_CLEAN_RECEIPTS: receipts,
+    PAI_CLEAN_MARVIS_USER: marvisUser,
+    PAI_CLEAN_LEDGER_ROOT: ledgerRoot,
+  };
+  if (dataDir !== undefined) cleanEnvs.set(dataDir, env);
+  return env;
+}
+
 function ensureTempCleanupHooked(): void {
   if (tempDataDirCleanupHooked) return;
   tempDataDirCleanupHooked = true;
@@ -323,6 +363,10 @@ export async function launchApp(
   // 没给临时目录时不设 FENG_DATA_DIR：让 shell 按真实开发态布局把运行数据落在仓库根目录。
   if (options.env !== undefined) {
     Object.assign(launchEnv, options.env);
+  }
+  // e2e 一律隔离会话清理脚本的扫描目标：用例显式给了 PAI_CLEAN_* 时以用例的为准，否则指到空临时夹具。
+  for (const [key, value] of Object.entries(tempCleanEnv(launchEnv['FENG_DATA_DIR']))) {
+    launchEnv[key] ??= value;
   }
   // e2e 一律不碰风的真系统提示词：用例没指定就给一份临时夹具，设置页对风规矩的读写只落在临时目录。
   if (options.fengHome === 'app') {
@@ -416,8 +460,16 @@ export async function launchApp(
   try {
     const app = await electron.launch(
       productExe !== undefined
-        ? { executablePath: productExe, env: launchEnv, timeout: APP_COLD_START_LIMIT_MS }
-        : { args: [shellEntry], env: launchEnv, timeout: APP_COLD_START_LIMIT_MS },
+        ? {
+            executablePath: productExe,
+            env: launchEnv,
+            timeout: APP_COLD_START_LIMIT_MS,
+          }
+        : {
+            args: [shellEntry],
+            env: launchEnv,
+            timeout: APP_COLD_START_LIMIT_MS,
+          },
     );
     electronApp = app;
     // 打印这次到底起的是谁：产物态要能从输出里确认测的是那个 exe，不是源码态壳。
@@ -567,7 +619,10 @@ export async function setWindowWidth(
 ): Promise<void> {
   await electronApp.evaluate(
     ({ BrowserWindow }, size) => {
-      BrowserWindow.getAllWindows()[0]?.setBounds({ width: size.width, height: size.height });
+      BrowserWindow.getAllWindows()[0]?.setBounds({
+        width: size.width,
+        height: size.height,
+      });
     },
     { width, height: SHOT_HEIGHT },
   );
@@ -602,7 +657,10 @@ export async function prepareShot(options: {
 }): Promise<void> {
   await setTheme(options.page, options.theme);
   // setBounds 定的是窗口外框，含系统边框；基线要的是 Web 内容的 CSS 宽度。
-  await options.page.setViewportSize({ width: options.width, height: SHOT_HEIGHT });
+  await options.page.setViewportSize({
+    width: options.width,
+    height: SHOT_HEIGHT,
+  });
   await waitForFonts(options.page);
   await clearHover(options.page);
 }

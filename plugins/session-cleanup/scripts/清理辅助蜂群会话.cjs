@@ -114,6 +114,7 @@ function cfgFromEnv() {
         'Marvis',
         'User',
       ),
+    skipTemp: process.env.PAI_CLEAN_SKIP_TEMP === '1',
   };
 }
 
@@ -125,6 +126,7 @@ function parseArgs(argv) {
     plan: false,
     forget: false,
     listResearch: false,
+    noTemp: false,
     json: false,
     force: false,
     selftest: false,
@@ -136,6 +138,7 @@ function parseArgs(argv) {
     else if (a === '--plan') o.plan = true;
     else if (a === '--forget') o.forget = true;
     else if (a === '--list-research') o.listResearch = true;
+    else if (a === '--no-temp') o.noTemp = true;
     else if (a === '--json') o.json = true;
     else if (a === '--force') o.force = true;
     else if (a === '--selftest') o.selftest = true;
@@ -239,13 +242,15 @@ function antigravityPaths(cfg, id) {
   return [path.join(root, 'conversations', `${id}.db`), path.join(root, 'brain', id)];
 }
 
+// 不顺着符号链接或 Windows 目录联接（junction）往下走，防止钻进 pnpm node_modules 或联接环拖死统计。
 function sizeOf(p) {
   let st;
   try {
-    st = fs.statSync(p);
+    st = fs.lstatSync(p);
   } catch {
     return 0;
   }
+  if (st.isSymbolicLink()) return 0;
   if (!st.isDirectory()) return st.size;
   let total = 0;
   let names;
@@ -262,6 +267,17 @@ function sizeOf(p) {
 // 空目录退回目录自己的时间。读不到的路径记进 unreadable，交给上层决定留着。
 function pathStat(p) {
   const out = { bytes: 0, lastMs: 0, ok: true };
+  let lst;
+  try {
+    lst = fs.lstatSync(p);
+  } catch {
+    out.ok = false;
+    return out;
+  }
+  if (lst.isSymbolicLink()) {
+    out.lastMs = lst.mtimeMs;
+    return out;
+  }
   let st;
   try {
     st = fs.statSync(p);
@@ -284,6 +300,7 @@ function pathStat(p) {
       return;
     }
     for (const e of names) {
+      if (e.isSymbolicLink()) continue;
       const full = path.join(dir, e.name);
       let inner;
       try {
@@ -836,13 +853,29 @@ function plan(sessions, o, allHandbacks = new Map(), now = Date.now()) {
         });
       else if (s.marvis) {
         if (s.status === '在跑')
-          picked.push({ ...s, action: 'skip', reason: '侧栏显示还在跑或等确认，不删' });
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: '侧栏显示还在跑或等确认，不删',
+          });
         else if (s.status === '读不到界面')
-          picked.push({ ...s, action: 'skip', reason: 'Marvis 界面读不到，不猜它跑没跑' });
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: 'Marvis 界面读不到，不猜它跑没跑',
+          });
         else if (s.status === '已不在')
-          picked.push({ ...s, action: 'skip', reason: 'Marvis 侧栏里已经没有这个对话' });
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: 'Marvis 侧栏里已经没有这个对话',
+          });
         else if (s.queued)
-          picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: '待派队列里还要接着用，不删',
+          });
         else if (s.status === '在用' && !o.force)
           picked.push({
             ...s,
@@ -851,16 +884,36 @@ function plan(sessions, o, allHandbacks = new Map(), now = Date.now()) {
           });
         else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
         else if (!s.lastMs)
-          picked.push({ ...s, action: 'skip', reason: '拿不到这个 Marvis 对话的最后时间，留着' });
+          picked.push({
+            ...s,
+            action: 'skip',
+            reason: '拿不到这个 Marvis 对话的最后时间，留着',
+          });
         else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
       } else if (s.status === '用户自己删')
-        picked.push({ ...s, action: 'skip', reason: 'Claude 的会话由用户自己删' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: 'Claude 的会话由用户自己删',
+        });
       else if (s.status === '在跑')
-        picked.push({ ...s, action: 'skip', reason: '最近 15 分钟有改动，还在跑' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: '最近 15 分钟有改动，还在跑',
+        });
       else if (s.queued)
-        picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: '待派队列里还要接着用，不删',
+        });
       else if (s.status === '在用' && !o.force)
-        picked.push({ ...s, action: 'skip', reason: '台账或待派队列标着在用，要删就加 --force' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: '台账或待派队列标着在用，要删就加 --force',
+        });
       else if (!s.paths.length)
         picked.push({ ...s, action: 'skip', reason: '按名字找不到会话文件' });
       else if (!s.lastMs) picked.push({ ...s, action: 'skip', reason: '时间读不到，留着' });
@@ -874,7 +927,11 @@ function plan(sessions, o, allHandbacks = new Map(), now = Date.now()) {
       if (noTime) picked.push({ ...s, action: 'skip', reason: '时间读不到，留着' });
       // 队列要接着用的先写具体原因；Marvis 没有时间证据的排在「等回答」后面。
       else if (s.queued)
-        picked.push({ ...s, action: 'skip', reason: '待派队列里还要接着用，不删' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: '待派队列里还要接着用，不删',
+        });
       else if (!cleanable && !(s.marvis && !s.lastMs)) {
         const reason =
           s.status === '在跑'
@@ -889,7 +946,11 @@ function plan(sessions, o, allHandbacks = new Map(), now = Date.now()) {
         picked.push({ ...s, action: 'skip', reason });
       } else if (holdReason(s)) picked.push({ ...s, action: 'skip', reason: holdReason(s) });
       else if (s.marvis && !s.lastMs)
-        picked.push({ ...s, action: 'skip', reason: '拿不到这个 Marvis 对话的最后时间，留着' });
+        picked.push({
+          ...s,
+          action: 'skip',
+          reason: '拿不到这个 Marvis 对话的最后时间，留着',
+        });
       else picked.push({ ...s, action: 'delete', reason: deleteLog(s) });
     }
   }
@@ -1129,7 +1190,10 @@ function run(cfg, o, out, deps = {}) {
   const now = Date.now();
   if (o.list) {
     emitList(sessions, out, o.json);
-    const scanned = scanTemp(cfg);
+    // 插件后端只展示三家帮手对话，设了 PAI_CLEAN_SKIP_TEMP=1 或 --no-temp 时不扫系统临时目录，
+    // 防止系统临时目录里积攒上万个构建/克隆临时文件时 --list 卡满 30 秒超时。
+    const skipTemp = o.noTemp === true || cfg.skipTemp === true;
+    const scanned = skipTemp ? { hits: [], research: [], tmp: '' } : scanTemp(cfg);
     emitTemp(scanned.hits, out, o.json);
     return {
       sessions,
@@ -1221,7 +1285,13 @@ function selftest() {
         'f-clean': { cli: '风', cwd: '', at: 1, task: '', groupSessionId: '' },
         'f-run': { cli: '风', cwd: '', at: 2, task: '', groupSessionId: '' },
         'c-1': { cli: 'claude', cwd: '', at: 3, task: '', groupSessionId: '' },
-        'marvis-clean': { cli: 'Marvis', cwd: '', at: 4, task: '', groupSessionId: '' },
+        'marvis-clean': {
+          cli: 'Marvis',
+          cwd: '',
+          at: 4,
+          task: '',
+          groupSessionId: '',
+        },
       }),
     );
     fs.writeFileSync(path.join(root, '回执/等回答/简报.txt'), '状态：等回答；耗时 3 分\n');
@@ -1232,7 +1302,13 @@ function selftest() {
     const deps = {
       readMarvis: () => ({
         ok: true,
-        convs: [{ key: 'marvis-clean', status: 'completed', time: Date.now() - 86400000 }],
+        convs: [
+          {
+            key: 'marvis-clean',
+            status: 'completed',
+            time: Date.now() - 86400000,
+          },
+        ],
       }),
     };
     const sessions = collect(cfg, deps);

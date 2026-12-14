@@ -7,12 +7,34 @@ const {
   SCRIPT_NOT_SET_MESSAGE,
   SESSION_CLEANUP_COMMAND_EVENT,
   SESSION_CLEANUP_STATE_EVENT,
+  createProcessExecutor,
   default: applySessionCleanup,
 } = (await import(modulePath)) as unknown as {
   CLEANUP_TIMEOUT_MS: number;
   SCRIPT_NOT_SET_MESSAGE: string;
   SESSION_CLEANUP_COMMAND_EVENT: string;
   SESSION_CLEANUP_STATE_EVENT: string;
+  createProcessExecutor: (exec: {
+    run: (
+      program: string,
+      args: readonly string[],
+      options: { timeoutMs?: number; env?: Record<string, string | undefined> },
+    ) => Promise<{
+      stdout?: string;
+      stderr?: string;
+      code?: number;
+      timedOut?: boolean;
+    }>;
+  }) => (
+    program: string,
+    args: readonly string[],
+    options?: { timeoutMs?: number },
+  ) => Promise<{
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+    timedOut: boolean;
+  }>;
   default: (ctx: unknown, resources: unknown, deps: { executor: unknown }) => Promise<void> | void;
 };
 
@@ -139,7 +161,11 @@ describe('辅助蜂群会话清理插件后端', () => {
     expect((await broken.dispatch({ op: 'list' }))['message']).toBe(
       '自动清理没能完成（原因：Error: Cannot find module x）',
     );
-    const slow = makeHarness(() => '', { stderr: '', exitCode: -1, timedOut: true });
+    const slow = makeHarness(() => '', {
+      stderr: '',
+      exitCode: -1,
+      timedOut: true,
+    });
     expect((await slow.dispatch({ op: 'list' }))['message']).toBe(
       '自动清理没能完成（原因：30 秒没跑完）',
     );
@@ -172,14 +198,22 @@ describe('辅助蜂群会话清理插件后端', () => {
       {
         executor: (p: string, a: readonly string[], o: { timeoutMs: number }) => {
           calls.push({ program: p, args: [...a], options: o });
-          return Promise.resolve({ stdout: '', stderr: '', exitCode: 0, timedOut: false });
+          return Promise.resolve({
+            stdout: '',
+            stderr: '',
+            exitCode: 0,
+            timedOut: false,
+          });
         },
       },
     );
     await Promise.all(
       [...(listeners.get(SESSION_CLEANUP_COMMAND_EVENT) ?? [])].map((l) => l({ op: 'cleanAll' })),
     );
-    expect(states.at(-1)).toMatchObject({ ok: false, message: SCRIPT_NOT_SET_MESSAGE });
+    expect(states.at(-1)).toMatchObject({
+      ok: false,
+      message: SCRIPT_NOT_SET_MESSAGE,
+    });
     expect(calls).toEqual([]);
   });
 
@@ -258,12 +292,39 @@ describe('辅助蜂群会话清理插件后端', () => {
       },
     });
     await harness.dispatch({ op: 'cleanSome', sessionIds: ['s-7'] });
-    const state = await harness.dispatch({ op: 'cleanSome', sessionIds: ['s-7'], confirm: true });
+    const state = await harness.dispatch({
+      op: 'cleanSome',
+      sessionIds: ['s-7'],
+      confirm: true,
+    });
     expect(state['deleted']).toEqual([expect.objectContaining({ id: 's-7' })]);
     expect(harness.calls.map((c) => c.args)).toEqual([
       [SCRIPT, 's-7', '--json', '--plan'],
       [SCRIPT, 's-7', '--json', '--plan'],
       [SCRIPT, '--forget', 's-7'],
     ]);
+  });
+
+  it('真机执行器给子进程带上 ELECTRON_RUN_AS_NODE=1 与 PAI_CLEAN_SKIP_TEMP=1', async () => {
+    const received: {
+      program: string;
+      args: readonly string[];
+      env?: Record<string, string | undefined> | undefined;
+    }[] = [];
+    const executor = createProcessExecutor({
+      run: (program, args, options) => {
+        received.push({ program, args, env: options.env });
+        return Promise.resolve({
+          stdout: '',
+          stderr: '',
+          code: 0,
+          timedOut: false,
+        });
+      },
+    });
+    await executor(execPath, [SCRIPT, '--list', '--json']);
+    expect(received).toHaveLength(1);
+    expect(received[0]?.env?.['ELECTRON_RUN_AS_NODE']).toBe('1');
+    expect(received[0]?.env?.['PAI_CLEAN_SKIP_TEMP']).toBe('1');
   });
 });

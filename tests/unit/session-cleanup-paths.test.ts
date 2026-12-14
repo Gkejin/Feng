@@ -4,6 +4,7 @@ import fs, {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -25,23 +26,39 @@ interface CleanupCfg {
   receiptRoot: string;
   marvisUserRoot: string;
   handoffRoots: string[];
+  skipTemp?: boolean;
 }
 interface CleanupModule {
   collect(
     cfg: CleanupCfg,
     deps?: Record<string, unknown>,
-  ): { id: string; cli: string; paths: string[]; status: string; task?: string }[];
+  ): {
+    id: string;
+    cli: string;
+    paths: string[];
+    bytes: number;
+    status: string;
+    task?: string;
+  }[];
   run(
     cfg: CleanupCfg,
     options: Record<string, unknown>,
     out: (line: string) => void,
     deps?: Record<string, unknown>,
-  ): { items: { id: string; action: string; paths: string[] }[] };
+  ): {
+    items: { id: string; action: string; paths: string[] }[];
+    temp: { name: string }[];
+  };
 }
 const cleanup = requireCjs(
   '../../plugins/session-cleanup/scripts/清理辅助蜂群会话.cjs',
 ) as CleanupModule;
-const runOptions = { ids: [] as string[], list: false, json: true, force: false };
+const runOptions = {
+  ids: [] as string[],
+  list: false,
+  json: true,
+  force: false,
+};
 const roots: string[] = [];
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'session-cleanup-paths-'));
@@ -77,7 +94,12 @@ function fixture() {
     root,
     cfg,
     register: (id: string, extra: Record<string, unknown>) => {
-      registry[id] = { cli: 'codebuddy', cwd: '', at: '2026-01-01 00:00', ...extra };
+      registry[id] = {
+        cli: 'codebuddy',
+        cwd: '',
+        at: '2026-01-01 00:00',
+        ...extra,
+      };
       writeFileSync(cfg.registry, JSON.stringify(registry));
     },
   };
@@ -141,5 +163,42 @@ describe('清理辅助蜂群会话：计划里带清单的绝对路径', () => {
     const res = cleanup.run(cfg, runOptions, () => undefined, deps());
     expect(res.items.find((i) => i.id === 'sess-legacy')?.action).toBe('delete');
     expect(existsSync(legacy)).toBe(true);
+  });
+
+  it('目录联接/符号链接不跟进内部统计大小，skipTemp 时 --list 跳过扫描临时目录', () => {
+    const { root, cfg, register } = fixture();
+    const target = join(root, 'linked-big');
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, 'big.bin'), Buffer.alloc(4096, 1));
+    const outside = join(root, '外面', '带联接会话');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'small.txt'), 'ok');
+    symlinkSync(target, join(outside, 'node_modules'), 'junction');
+    old(outside);
+    register('sess-link', { paths: [outside] });
+
+    const entry = cleanup.collect(cfg, deps()).find((s) => s.id === 'sess-link');
+    expect(entry?.bytes).toBe(2);
+
+    const tempHitDir = join(cfg.tempDir, 'feng-linked-tmp');
+    mkdirSync(tempHitDir, { recursive: true });
+    symlinkSync(target, join(tempHitDir, 'node_modules'), 'junction');
+    old(tempHitDir);
+
+    const withTemp = cleanup.run(
+      cfg,
+      { ids: [], list: true, json: true, force: false },
+      () => undefined,
+      deps(),
+    );
+    expect(withTemp.temp.some((item) => item.name === 'feng-linked-tmp')).toBe(true);
+
+    const withoutTemp = cleanup.run(
+      { ...cfg, skipTemp: true },
+      { ids: [], list: true, json: true, force: false },
+      () => undefined,
+      deps(),
+    );
+    expect(withoutTemp.temp).toEqual([]);
   });
 });
