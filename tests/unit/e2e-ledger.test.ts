@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   cardsToPublish,
+  cloudResults,
+  manualChecklist,
   featureCoverage,
   fileHashes,
   fingerprints,
@@ -1226,5 +1228,57 @@ describe('账本普通锁的持有进程判活', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('云端并入与手测单', () => {
+  const split = splitFingerprints(base, declarations);
+  it('云端逐条结果按那次提交的指纹记账，没跑完的不记', () => {
+    const jsonl = [
+      JSON.stringify({ kind: 'plan', file: 'tests/e2e/a.spec.ts', planned: 1 }),
+      JSON.stringify({ file: 'tests/e2e/a.spec.ts', status: 'passed' }),
+      JSON.stringify({ kind: 'plan', file: 'tests/e2e/b.spec.ts', planned: 2 }),
+      JSON.stringify({ file: 'tests/e2e/b.spec.ts', status: 'failed' }),
+    ].join('\n');
+    const results = cloudResults({
+      jsonlTexts: [jsonl],
+      prints: split,
+      headSha: '0123456789abcdef',
+      at: '2026-12-14T00:00:00Z',
+    });
+    expect(Object.keys(results)).toEqual(['tests/e2e/a.spec.ts']);
+    expect(results['tests/e2e/a.spec.ts']).toMatchObject({
+      result: '过',
+      ownFingerprint: split.own.get('tests/e2e/a.spec.ts'),
+      coreFingerprint: split.core,
+      commit: '0123456789ab',
+      来源: '云端',
+    });
+  });
+
+  it('手测单列端到端和手测都不作数的功能，按改到的单元筛', () => {
+    const ownA = split.own.get('tests/e2e/a.spec.ts') ?? '';
+    const ledger: Ledger = {
+      specs: {
+        'tests/e2e/a.spec.ts': { result: '过', ownFingerprint: ownA, coreFingerprint: split.core },
+      },
+    };
+    const features = [
+      { 功能: '派活', 入口: '任务中心', 端到端: ['a.spec.ts'], 手测: [], 单元: 'plugins/dispatch' },
+      { 功能: '定时', 入口: '定时页', 端到端: [], 手测: [], 单元: 'plugins/schedule' },
+    ];
+    const args = {
+      features,
+      ledger,
+      prints: split,
+      manualPrints: manualFingerprints(base, {}),
+      smokeOk: true,
+    };
+    expect(manualChecklist({ ...args, touched: null }).map((item) => item.功能)).toEqual(['定时']);
+    expect(
+      manualChecklist({ ...args, touched: ['plugins/dispatch/server/index.mjs'] }).map(
+        (item) => item.功能,
+      ),
+    ).toEqual([]);
   });
 });

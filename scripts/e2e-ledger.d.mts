@@ -32,6 +32,7 @@ export interface Feature {
   入口: string;
   端到端?: string[];
   手测?: string[];
+  单元?: string;
 }
 export interface Coverage {
   状态: '过且代码没变' | '要重测' | '没过' | '没测过';
@@ -287,3 +288,22 @@ export function runChuKa(options: {
   listOnly?: boolean;
   log?: (message: string) => void;
 }): Promise<{ cards: RepairCard[]; published: string[]; blocked: number }>;
+
+/** 云端逐条结果 → 账本条目（按那次提交的指纹）。 */
+export function cloudResults(input: {
+  jsonlTexts: readonly string[];
+  prints: SplitFingerprints;
+  headSha: string;
+  at: string;
+}): Record<string, LedgerEntry & { 来源: string }>;
+/** 下载最近一次云端全量检查的逐条结果并进账本；返回记了几套。 */
+export function mergeCloudRun(root: string, runId?: string, log?: (line: string) => void): number;
+/** 这版要在界面上手测的功能。 */
+export function manualChecklist(input: {
+  features: readonly Feature[];
+  ledger: Ledger;
+  prints: SplitFingerprints;
+  manualPrints: SplitFingerprints;
+  smokeOk: boolean;
+  touched: readonly string[] | null;
+}): { 功能: string; 入口: string; 单元: string; 手测: string[] }[];

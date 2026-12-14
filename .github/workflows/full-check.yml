@@ -61,7 +61,17 @@ jobs:
           Push-Location plugins/acp-driver
           node -e "import('@feng/contracts').then(m=>{const need=['diffText','ACP_DRIVER_PLUGIN_ID'];const miss=need.filter(k=>!(k in m));if(miss.length){throw new Error('插件目录解析到缺导出的契约：'+import.meta.resolve('@feng/contracts'))}console.log('插件目录导出齐全：'+import.meta.resolve('@feng/contracts'))})"
           Pop-Location
+      # 逐条结果写进 jsonl 留作产物：本机「node scripts/e2e-ledger.mjs 云端并入」下载后按这次提交算指纹记进测过账本。
       - run: pnpm exec playwright test --config config/playwright.config.ts --shard=${{ matrix.shard }}/4
+        env:
+          FENG_E2E_LEDGER_JSONL: ${{ github.workspace }}/e2e-ledger/shard-${{ matrix.shard }}.jsonl
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-ledger-${{ matrix.shard }}
+          path: e2e-ledger/
+          if-no-files-found: ignore
+          retention-days: 30
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

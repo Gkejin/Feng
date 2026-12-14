@@ -21,6 +21,8 @@
  *   node scripts/e2e-ledger.mjs 查 <关键词>       在端到端文件名和覆盖、手测说明、功能清单里找，列状态
  *   node scripts/e2e-ledger.mjs 并入 <账本路径>   把副本账本里更新的条目（含手测）并进本仓账本、重写汇总
  *   node scripts/e2e-ledger.mjs 补并 <原始结果路径>  并回失败后，把当时留下的那组原始结果补并进本仓，不用重跑
+ *   node scripts/e2e-ledger.mjs 云端并入 [--运行 <编号>]  下载 GitHub 全量检查留下的逐条结果，按那次提交算指纹并进账本（并过的跳过）
+ *   node scripts/e2e-ledger.mjs 手测单 [--自 <提交>]  列这版要在界面上手测的功能（没有端到端或端到端不作数、手测也不作数的）
  *   node scripts/e2e-ledger.mjs 出卡 [--只列] [--数据 数据文件夹]
  *                                              给没过、又没在途修复卡的端到端发修复卡（--只列 只列不发）；
  *                                              在途按六种状态用 detail: full 翻页查全；
@@ -183,8 +185,8 @@ function failedWithPending(root, patch, error) {
 }
 
 /** HEAD 树里每个 blob 的路径 → 内容哈希：工作区/暂存区没提交的改动都不算。 */
-function headTree(root) {
-  const out = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-tree', '-r', '-z', 'HEAD'], {
+function headTree(root, rev = 'HEAD') {
+  const out = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-tree', '-r', '-z', rev], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
@@ -198,8 +200,8 @@ function headTree(root) {
 }
 
 /** 仓库里每个文件已提交的内容哈希：取 HEAD 的树，工作区/暂存区没提交的改动都不算。 */
-export function fileHashes(root = ROOT) {
-  return headTree(root);
+export function fileHashes(root = ROOT, rev = 'HEAD') {
+  return headTree(root, rev);
 }
 
 /**
@@ -208,8 +210,8 @@ export function fileHashes(root = ROOT) {
  * @param {string} root
  * @returns {{ declarations: Map<string, string[] | '全部'>, problems: string[], skipped: string[] }}
  */
-export function readCommittedDeclarations(root = ROOT) {
-  const tree = headTree(root);
+export function readCommittedDeclarations(root = ROOT, rev = 'HEAD') {
+  const tree = headTree(root, rev);
   const e2eDir = 'tests/e2e/';
   const committed = [...tree.keys()]
     .filter(
@@ -219,7 +221,8 @@ export function readCommittedDeclarations(root = ROOT) {
         !path.slice(e2eDir.length).includes('/'),
     )
     .sort();
-  const skipped = readdirSync(join(root, e2eDir))
+  // 别的提交（云端跑的那次）只认那次的树，工作区多出来的 spec 跟它无关。
+  const skipped = (rev === 'HEAD' ? readdirSync(join(root, e2eDir)) : [])
     .filter((name) => name.endsWith('.spec.ts'))
     .map((name) => e2eDir + name)
     .filter((spec) => !tree.has(spec))
@@ -1442,12 +1445,166 @@ function writeSummary(root, prints) {
   });
 }
 
-function currentPrints(root) {
-  const { declarations, problems, skipped } = readCommittedDeclarations(root);
+function currentPrints(root, rev = 'HEAD') {
+  const { declarations, problems, skipped } = readCommittedDeclarations(root, rev);
   if (skipped.length > 0)
     console.log('跳过工作区未提交的 spec ' + skipped.length + ' 份：' + skipped.join('、'));
   for (const problem of problems) console.log('登记有误：' + problem);
-  return splitFingerprints(fileHashes(root), declarations);
+  return splitFingerprints(fileHashes(root, rev), declarations);
+}
+
+/**
+ * 云端全量检查的逐条结果 → 账本条目：指纹按云端跑的那次提交（headSha）算，at 记云端跑的时间。
+ * 没跑完、一条没跑的套不记，跟本机「跑」一个口径。
+ */
+export function cloudResults({ jsonlTexts, prints, headSha, at }) {
+  const byFile = resultsFromJsonl(jsonlTexts.join('\n'));
+  const results = {};
+  for (const [spec, got] of byFile) {
+    if (got.count === 0 || got.incomplete === true) continue;
+    const own = prints.own.get(spec);
+    if (own === undefined) continue;
+    results[spec] = {
+      result: got.failed ? '没过' : '过',
+      ownFingerprint: own,
+      coreFingerprint: prints.core,
+      at,
+      commit: String(headSha).slice(0, 12),
+      来源: '云端',
+    };
+  }
+  return results;
+}
+
+function ghJson(root, args) {
+  return JSON.parse(
+    execFileSync('gh', args, { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }),
+  );
+}
+
+/** 找最近一次跑完的云端全量检查（main 分支），或按 --运行 给的编号。 */
+function cloudRunOf(root, runId) {
+  const fields = 'databaseId,headSha,status,conclusion,createdAt';
+  if (runId !== '') return ghJson(root, ['run', 'view', runId, '--json', fields]);
+  const runs = ghJson(root, [
+    'run',
+    'list',
+    '--workflow',
+    'full-check.yml',
+    '--branch',
+    'main',
+    '--status',
+    'completed',
+    '--limit',
+    '1',
+    '--json',
+    fields,
+  ]);
+  return Array.isArray(runs) ? (runs[0] ?? null) : null;
+}
+
+/** 云端并入：下载云端全量检查留下的逐条结果，按那次提交算指纹记进账本。并过的编号记在 .cache 里，不重复并。 */
+export function mergeCloudRun(root, runId = '', log = console.log) {
+  const run = cloudRunOf(root, runId);
+  if (run === null) {
+    log('云端还没有跑完的全量检查，账本不动');
+    return 0;
+  }
+  const id = String(run.databaseId);
+  const doneFile = join(root, '.cache', '云端结果', '已并入.json');
+  let done;
+  try {
+    done = JSON.parse(readFileSync(doneFile, 'utf8'));
+  } catch {
+    done = [];
+  }
+  if (!Array.isArray(done)) done = [];
+  if (runId === '' && done.includes(id)) {
+    log('云端全量检查 ' + id + ' 已经并过，账本不动');
+    return 0;
+  }
+  try {
+    execFileSync('git', ['cat-file', '-e', run.headSha + '^{commit}'], { cwd: root });
+  } catch {
+    log('本机没有云端跑的那次提交 ' + String(run.headSha).slice(0, 12) + '，先 git fetch 再并');
+    return 0;
+  }
+  const dir = join(root, '.cache', '云端结果', id);
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    execFileSync('gh', ['run', 'download', id, '--pattern', 'e2e-ledger-*', '--dir', dir], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    log('下载云端结果没成（这次可能没留逐条结果）：' + messageOf(error));
+    return 0;
+  }
+  const texts = [];
+  const walk = (folder) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith('.jsonl')) texts.push(readFileSync(path, 'utf8'));
+    }
+  };
+  walk(dir);
+  const results = cloudResults({
+    jsonlTexts: texts,
+    prints: currentPrints(root, run.headSha),
+    headSha: run.headSha,
+    at: String(run.createdAt ?? new Date().toISOString()),
+  });
+  record(root, results);
+  writeSummary(root, currentPrints(root));
+  mkdirSync(dirname(doneFile), { recursive: true });
+  atomicWriteFileSync(doneFile, JSON.stringify([...done, id].slice(-50)) + '\n', 'utf8');
+  const failed = Object.entries(results).filter(([, entry]) => entry.result !== '过');
+  log(
+    '云端全量检查 ' +
+      id +
+      '（提交 ' +
+      String(run.headSha).slice(0, 12) +
+      '）并进账本 ' +
+      Object.keys(results).length +
+      ' 套：过 ' +
+      (Object.keys(results).length - failed.length) +
+      '，没过 ' +
+      failed.length,
+  );
+  for (const [spec] of failed) log('没过：' + spec);
+  return Object.keys(results).length;
+}
+
+/**
+ * 手测单：这版要在界面上手测的功能。没有端到端、或端到端没过/要重测的功能，手测又没记过、没过或要重测的，列出来；
+ * 给了 since（上一版的提交）就只列这期间改到的单元。出测试版收尾打出来，测完用「记手测」记账。
+ */
+export function manualChecklist({ features, ledger, prints, manualPrints, smokeOk, touched }) {
+  const list = [];
+  for (const feature of features) {
+    if (
+      touched !== null &&
+      !touched.some((path) => path.startsWith(String(feature.单元 ?? '') + '/'))
+    ) {
+      continue;
+    }
+    const specs = (Array.isArray(feature.端到端) ? feature.端到端 : []).map(specKeyOf);
+    const specsOk =
+      specs.length > 0 &&
+      specs.every(
+        (spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk) === '过且代码没变',
+      );
+    const manualIds = Array.isArray(feature.手测) ? feature.手测 : [];
+    const manualOk =
+      manualIds.length > 0 &&
+      manualIds.every(
+        (id) => manualStateOf(id, ledger.manual?.[id], manualPrints, smokeOk) === '过且代码没变',
+      );
+    if (specsOk || manualOk) continue;
+    list.push({ 功能: feature.功能, 入口: feature.入口, 单元: feature.单元, 手测: manualIds });
+  }
+  return list;
 }
 
 function shardOf(list, arg) {
@@ -1840,6 +1997,62 @@ async function main() {
     mergeIntoMain(root, other, console.log);
     return;
   }
+  if (command === '云端并入') {
+    const at = rest.indexOf('--运行');
+    mergeCloudRun(root, at >= 0 ? String(rest[at + 1] ?? '').trim() : '', console.log);
+    return;
+  }
+  if (command === '手测单') {
+    const at = rest.indexOf('--自');
+    const since = at >= 0 ? String(rest[at + 1] ?? '').trim() : '';
+    let touched = null;
+    if (since !== '') {
+      touched = execFileSync(
+        'git',
+        ['-c', 'core.quotepath=false', 'diff', '--name-only', since, 'HEAD'],
+        {
+          cwd: root,
+          encoding: 'utf8',
+        },
+      )
+        .split(/\r?\n/u)
+        .filter((line) => line !== '');
+    }
+    const ledger = readLedger(root);
+    const prints = currentPrints(root);
+    const list = manualChecklist({
+      features: readFeatures(root),
+      ledger,
+      prints,
+      manualPrints: manualFingerprints(fileHashes(root), ledger.manual),
+      smokeOk: smokePassed(prints, ledger),
+      touched,
+    });
+    console.log(
+      '手测单' +
+        (since === '' ? '' : '（' + since.slice(0, 12) + ' 以来改到的单元）') +
+        '：' +
+        list.length +
+        ' 条',
+    );
+    for (const item of list) {
+      console.log(
+        '- ' +
+          item.功能 +
+          '｜入口 ' +
+          item.入口 +
+          '｜' +
+          item.单元 +
+          (item.手测.length > 0 ? '｜手测编号 ' + item.手测.join('、') : ''),
+      );
+    }
+    if (list.length > 0) {
+      console.log(
+        '测完逐条记：node scripts/e2e-ledger.mjs 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录> --结果 过|没过 --证据 <一句话>，并把编号写进 docs/功能/ 对应条目的「手测」',
+      );
+    }
+    return;
+  }
   if (command === '补并') {
     const path = (rest[0] ?? '').trim();
     if (path === '') throw new Error('补并要给出副本跑留下的原始结果路径：补并 <路径>');
@@ -2019,7 +2232,7 @@ async function main() {
     return;
   }
   console.error(
-    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 副本跑 [文件名…] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径> | 补并 <副本跑原始结果路径>',
+    '用法：node scripts/e2e-ledger.mjs 待测 | 跑 [--分片 序号/总数] | 副本跑 [文件名…] | 汇总 | 记手测 <编号> --说明 <测了什么> --覆盖 <文件或目录,…> --结果 过|没过 [--证据 <截图或一句话>] | 查 <关键词> | 出卡 [--只列] | 并入 <账本路径> | 补并 <副本跑原始结果路径> | 云端并入 [--运行 <编号>] | 手测单 [--自 <提交>]',
   );
   process.exitCode = 2;
 }

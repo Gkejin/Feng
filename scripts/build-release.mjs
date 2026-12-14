@@ -651,6 +651,24 @@ async function main() {
         : `  差量包 ${manifest.delta.name} ${mb(manifest.delta.size)}（从 ${manifest.delta.from} 来）`,
     );
     console.log(`  放在 ${publishDir}`);
+    if (testBuild) {
+      // 测试版出好后：先把云端全量检查的结果并进账本，再列这版要在界面上手测的功能。都只提示、不拦出包。
+      for (const args of [
+        ['云端并入'],
+        ['手测单', ...(previousCommit === '' ? [] : ['--自', previousCommit])],
+      ]) {
+        const result = spawnSync(
+          process.execPath,
+          [join(root, 'scripts', 'e2e-ledger.mjs'), ...args],
+          {
+            cwd: root,
+            stdio: 'inherit',
+          },
+        );
+        if (result.status !== 0)
+          console.warn(`  e2e-ledger ${args[0]} 没跑成（退出码 ${result.status}），不影响这版`);
+      }
+    }
   } catch (error) {
     console.error(`\n没出成：${error instanceof Error ? error.message : String(error)}`);
     failed = true;
