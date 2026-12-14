@@ -302,8 +302,10 @@
   outline-offset: var(--focus-ring-offset);
 }
 
+/* 和 React Flow 的 Panel 同一层（5）：不给层级就被底下的拖动层盖住，点按钮落到画布上没反应。 */
 .cv-empty-card {
   position: absolute;
+  z-index: calc(var(--z-base) + 5);
   top: 50%;
   left: 50%;
   display: flex;

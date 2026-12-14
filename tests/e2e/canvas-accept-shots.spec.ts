@@ -109,3 +109,30 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test('空画布正中的「文字」「图片」按钮点得到：点「文字」就出现文字块', async () => {
+  test.setTimeout(180_000);
+  let electronApp: ElectronApplication | undefined;
+  try {
+    const launched = await launchApp();
+    electronApp = launched.electronApp;
+    const { page } = launched;
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible({
+      timeout: 120_000,
+    });
+    await setWindowWidth(electronApp, WIDTH);
+    await page.getByTestId('open-page-canvas-main').click();
+    await page.locator('.cv-empty').getByRole('button', { name: '新建画布' }).click();
+    await page.getByRole('textbox', { name: '新画布的名字' }).fill('中间按钮');
+    await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
+    const card = page.locator('.cv-empty-card');
+    await expect(card).toBeVisible();
+    // 照真人点：不加 force，被画布底层盖住时 Playwright 会报「别的元素截了点击」。
+    await card.getByRole('button', { name: '文字' }).click({ timeout: 5_000 });
+    await expect(page.locator('.cv-node')).toHaveCount(1);
+    await expect(page.getByRole('textbox', { name: '文字内容' })).toBeVisible();
+    await expect(card).toHaveCount(0);
+  } finally {
+    await electronApp?.close();
+  }
+});
