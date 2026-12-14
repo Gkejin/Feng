@@ -1,5 +1,6 @@
-/** 界面小零件。只用 Tailwind 类名，不引入组件库，接入风后可换成风的 Radix 组件。 */
+/** 界面小零件。多用 Tailwind 类名，字号取风的字号令牌；弹窗用风的 Dialog。 */
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { Dialog, DialogCloseX } from '@host';
 import type { NovelClient } from './client';
 
 export const ClientContext = createContext<NovelClient | null>(null);
@@ -40,7 +41,9 @@ interface BtnProps {
 }
 
 export function Button({ children, onClick, disabled, kind = 'ghost', title, small }: BtnProps) {
-  const base = small ? 'px-2 py-0.5 text-xs' : 'px-3 py-1.5 text-sm';
+  const base = small
+    ? 'px-2 py-0.5 text-[length:var(--text-label)]'
+    : 'px-3 py-1.5 text-[length:var(--text-base)]';
   const tone =
     kind === 'primary'
       ? 'bg-primary text-primary-foreground hover:opacity-90'
@@ -71,14 +74,21 @@ export function Field({
 }) {
   return (
     <label className="mb-3 block">
-      <span className="mb-1 block text-xs font-medium text-muted-foreground">{label}</span>
+      <span className="mb-1 block text-[length:var(--text-label)] font-medium text-muted-foreground">
+        {label}
+      </span>
       {children}
-      {hint ? <span className="mt-1 block text-xs text-muted-foreground">{hint}</span> : null}
+      {hint ? (
+        <span className="mt-1 block text-[length:var(--text-label)] text-muted-foreground">
+          {hint}
+        </span>
+      ) : null}
     </label>
   );
 }
 
-const inputCls = 'w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-sm';
+const inputCls =
+  'w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-[length:var(--text-base)]';
 
 export function TextInput(props: {
   value: string;
@@ -141,7 +151,9 @@ export function Select<T extends string>(props: {
 
 export function ErrorLine({ error }: { error: string | null }) {
   return error ? (
-    <p className="my-2 rounded-md bg-destructive/10 px-2 py-1 text-xs text-destructive">{error}</p>
+    <p className="my-2 rounded-md bg-destructive/10 px-2 py-1 text-[length:var(--text-label)] text-destructive">
+      {error}
+    </p>
   ) : null;
 }
 
@@ -161,7 +173,7 @@ export function Tabs<T extends string>({
           key={t.value}
           type="button"
           onClick={() => onChange(t.value)}
-          className={`px-2 py-1.5 text-sm ${t.value === value ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}
+          className={`px-2 py-1.5 text-[length:var(--text-base)] ${t.value === value ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}
         >
           {t.label}
         </button>
@@ -170,31 +182,40 @@ export function Tabs<T extends string>({
   );
 }
 
+/**
+ * 弹窗：用风统一的对话框（暗色遮罩、焦点围栏、Esc 和右上角 × 关），默认 640 宽，wide 摊开看的 1080 宽。
+ * 2026-12-14 真机走查：原来自画的弹窗很小、看不出遮罩。
+ */
 export function Modal({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30"
-      role="dialog"
-      aria-label={title}
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
     >
-      <div className="max-h-[85vh] w-[640px] overflow-y-auto rounded-lg bg-popover p-4 text-popover-foreground shadow-xl">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold">{title}</h2>
-          <Button onClick={onClose} small>
-            关闭
-          </Button>
-        </div>
-        {children}
-      </div>
-    </div>
+      <Dialog.Portal>
+        <Dialog.Overlay className="dialog-overlay" />
+        <Dialog.Content
+          className={wide ? 'dialog dialog-wide novel-dialog' : 'dialog novel-dialog'}
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="dialog-title">{title}</Dialog.Title>
+          <DialogCloseX />
+          <div className="novel-dialog-body">{children}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

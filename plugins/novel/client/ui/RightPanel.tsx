@@ -53,7 +53,7 @@ export function RightPanel(props: {
           { value: 'versions', label: '版本' },
         ]}
       />
-      <div className="flex-1 overflow-y-auto p-3 text-sm">
+      <div className="flex-1 overflow-y-auto p-3 text-[length:var(--text-base)]">
         {!props.sceneId && props.tab !== 'proposals' ? (
           <p className="text-muted-foreground">在左边选一个场景。</p>
         ) : props.tab === 'card' ? (
@@ -115,7 +115,7 @@ function SceneCard({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-3 text-xs text-muted-foreground">
+      <p className="mb-3 text-[length:var(--text-label)] text-muted-foreground">
         场景卡是这一场的“合同”：模型只按这里写。目标、阻碍、结果越具体，写出来越不跑偏。
       </p>
       <div className="grid grid-cols-2 gap-2">
@@ -195,7 +195,7 @@ function SceneCard({
                     castIds: on ? s.castIds.filter((x) => x !== p.id) : [...s.castIds, p.id],
                   })
                 }
-                className={`rounded-full border px-2 py-0.5 text-xs ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
+                className={`rounded-full border px-2 py-0.5 text-[length:var(--text-label)] ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
               >
                 {p.name}
               </button>
@@ -220,7 +220,7 @@ function SceneCard({
                         : [...s.threadIds, t.id],
                     })
                   }
-                  className={`rounded-full border px-2 py-0.5 text-xs ${on ? 'border-amber-600 text-amber-700' : 'border-border'}`}
+                  className={`rounded-full border px-2 py-0.5 text-[length:var(--text-label)] ${on ? 'border-amber-600 text-amber-700' : 'border-border'}`}
                 >
                   {t.title}
                 </button>
@@ -295,7 +295,7 @@ function ContextPreview({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-1 text-xs text-muted-foreground">
+      <p className="mb-1 text-[length:var(--text-label)] text-muted-foreground">
         这一场发给模型的资料，约 {report.totalTokens} / {report.budget} token。
       </p>
       <div className="mb-3 h-1.5 rounded bg-muted">
@@ -307,12 +307,12 @@ function ContextPreview({
       {report.warnings.map((w, i) => (
         <p
           key={i}
-          className="mb-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          className="mb-2 rounded bg-amber-50 px-2 py-1 text-[length:var(--text-label)] text-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
           {w}
         </p>
       ))}
-      <table className="w-full text-xs">
+      <table className="w-full text-[length:var(--text-label)]">
         <tbody>
           {report.items.map((it) => (
             <tr
@@ -361,7 +361,7 @@ function ContextPreview({
           ? r.messages.map((m, i) => (
               <pre
                 key={i}
-                className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs"
+                className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-[length:var(--text-label)]"
               >
                 <b>{m.role}</b>
                 {'\n'}
@@ -472,11 +472,13 @@ function Checks({
         </Button>
       </div>
       {issues.length === 0 ? (
-        <p className="text-xs text-muted-foreground">没有发现问题。生成完会自动跑一次本地检查。</p>
+        <p className="text-[length:var(--text-label)] text-muted-foreground">
+          没有发现问题。生成完会自动跑一次本地检查。
+        </p>
       ) : null}
       {issues.map((it) => (
         <div key={it.id} className="mb-2 border-b border-border pb-2">
-          <div className="flex items-center gap-1 text-xs">
+          <div className="flex items-center gap-1 text-[length:var(--text-label)]">
             <span className={sev[it.severity]}>●</span>
             <span className="font-medium">{CATEGORY_LABEL[it.category] ?? it.category}</span>
             <span className="text-muted-foreground">{it.source === 'model' ? '审稿' : '本地'}</span>
@@ -489,19 +491,25 @@ function Checks({
             ) : null}
           </div>
           {it.quote ? (
-            <div className="mt-0.5 text-xs text-muted-foreground">“{it.quote}”</div>
+            <div className="mt-0.5 text-[length:var(--text-label)] text-muted-foreground">
+              “{it.quote}”
+            </div>
           ) : null}
-          <div className="text-xs">{it.message}</div>
+          <div className="text-[length:var(--text-label)]">{it.message}</div>
           {it.suggestion ? (
-            <div className="text-xs text-muted-foreground">建议：{it.suggestion}</div>
+            <div className="text-[length:var(--text-label)] text-muted-foreground">
+              建议：{it.suggestion}
+            </div>
           ) : null}
         </div>
       ))}
       {reps ? (
         <div className="mt-3 rounded border border-border p-2">
-          <div className="mb-2 text-xs font-medium">改写建议（{reps.length} 处）</div>
+          <div className="mb-2 text-[length:var(--text-label)] font-medium">
+            改写建议（{reps.length} 处）
+          </div>
           {reps.map((r, i) => (
-            <div key={i} className="mb-2 text-xs">
+            <div key={i} className="mb-2 text-[length:var(--text-label)]">
               <div className="text-muted-foreground line-through">{r.original}</div>
               <div>{r.replacement}</div>
             </div>
@@ -578,7 +586,7 @@ function Proposals({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-2 text-xs text-muted-foreground">
+      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
         一章写完后，让记录员读一遍，把这一章带来的变化（摘要、人物状态、新条目、伏笔）列出来。你确认过的才会写进设定集，后面的章节才会用到。
       </p>
       <Button small kind="primary" onClick={() => void extract()} disabled={busy || !chapter}>
@@ -586,7 +594,9 @@ function Proposals({
       </Button>
       <div className="mt-3">
         {list.length === 0 ? (
-          <p className="text-xs text-muted-foreground">没有待确认的变更。</p>
+          <p className="text-[length:var(--text-label)] text-muted-foreground">
+            没有待确认的变更。
+          </p>
         ) : null}
         {list.map((p) => (
           <ProposalRow
@@ -665,7 +675,7 @@ function ProposalRow({
       break;
   }
   return (
-    <div className="mb-2 rounded border border-border p-2 text-xs">
+    <div className="mb-2 rounded border border-border p-2 text-[length:var(--text-label)]">
       <div className="mb-1 text-muted-foreground">第 {chap?.idx} 章</div>
       <div className="mb-1">{body}</div>
       <Button
@@ -704,12 +714,15 @@ function Versions({ sceneId, onRestored }: { sceneId: Id; onRestored: () => void
     <div>
       <ErrorLine error={error} />
       {list.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[length:var(--text-label)] text-muted-foreground">
           还没有版本记录。每次生成、改写、恢复都会自动存一个。
         </p>
       ) : null}
       {list.map((v) => (
-        <div key={v.id} className="mb-2 border-b border-border pb-2 text-xs">
+        <div
+          key={v.id}
+          className="mb-2 border-b border-border pb-2 text-[length:var(--text-label)]"
+        >
           <div className="flex items-center gap-2">
             <span className="flex-1">
               {new Date(v.createdAt).toLocaleString()} · {label[v.origin]} ·{' '}

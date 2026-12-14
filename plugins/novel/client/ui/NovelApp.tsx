@@ -59,7 +59,7 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex items-center gap-2 border-b border-border px-3 py-1.5 text-sm">
+      <header className="flex items-center gap-2 border-b border-border px-4 py-2 text-[length:var(--text-base)]">
         <span className="font-semibold">写小说</span>
         {novelId ? (
           <Button
@@ -113,13 +113,13 @@ function NovelList({
     <div className="mx-auto w-full max-w-2xl p-6">
       <ErrorLine error={error} />
       <div className="mb-4 flex items-center">
-        <h1 className="flex-1 text-lg font-semibold">我的作品</h1>
+        <h1 className="flex-1 text-[length:var(--text-xl)] font-semibold">我的作品</h1>
         <Button kind="primary" onClick={() => setCreating(true)}>
           新建作品
         </Button>
       </div>
       {novels.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[length:var(--text-base)] text-muted-foreground">
           还没有作品。新建一部，先在“模型与用量”里接上你的 API。
         </p>
       ) : (
@@ -131,7 +131,7 @@ function NovelList({
             className="mb-2 block w-full rounded border border-border p-3 text-left hover:bg-muted"
           >
             <div className="font-medium">{n.title}</div>
-            <div className="text-xs text-muted-foreground">
+            <div className="text-[length:var(--text-label)] text-muted-foreground">
               {n.logline || '（还没写一句话故事）'}
             </div>
           </button>
@@ -181,7 +181,12 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
     if (data && sceneId && !data.scenes.some((s) => s.id === sceneId)) setSceneId(null);
   }, [data, sceneId]);
 
-  if (!data) return <div className="p-4 text-sm text-muted-foreground">{error ?? '打开中…'}</div>;
+  if (!data)
+    return (
+      <div className="p-4 text-[length:var(--text-base)] text-muted-foreground">
+        {error ?? '打开中…'}
+      </div>
+    );
   const select = (id: Id) => {
     setSceneId(id);
     setIssues([]);
@@ -192,12 +197,14 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
       <div className="flex w-72 shrink-0 flex-col border-r border-border">
         <button
           type="button"
-          className="border-b border-border px-3 py-2 text-left text-sm font-medium hover:bg-muted"
+          className="border-b border-border px-3 py-2 text-left text-[length:var(--text-base)] font-medium hover:bg-muted"
           onClick={() => setSetup(true)}
           title="书名、一句话故事、文风"
         >
           《{data.novel.title}》
-          <span className="ml-1 text-xs font-normal text-muted-foreground">设定</span>
+          <span className="ml-1 text-[length:var(--text-label)] font-normal text-muted-foreground">
+            设定
+          </span>
         </button>
         <div className="min-h-0 flex-1">
           <Sidebar data={data} sceneId={sceneId} onSelectScene={select} reload={reload} />
@@ -217,7 +224,7 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
             registerHandle={setEditor}
           />
         ) : (
-          <div className="p-6 text-sm text-muted-foreground">
+          <div className="p-6 text-[length:var(--text-base)] text-muted-foreground">
             <p className="mb-2">从左边选一个场景开始。推荐的顺序：</p>
             <ol className="list-decimal space-y-1 pl-5">
               <li>在“设定”里写一句话故事，贴两段文风样本。</li>

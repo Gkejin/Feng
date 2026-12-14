@@ -143,7 +143,10 @@ export function SceneEditor(props: {
       await generate('continue');
     });
 
-  if (!scene) return <div className="flex-1 p-6 text-sm text-muted-foreground">载入中…</div>;
+  if (!scene)
+    return (
+      <div className="flex-1 p-6 text-[length:var(--text-base)] text-muted-foreground">载入中…</div>
+    );
   const words = text.replace(/\s/gu, '').length;
   const generating = !!requestId;
 
@@ -151,7 +154,7 @@ export function SceneEditor(props: {
     <main className="flex min-w-0 flex-1 flex-col">
       <div className="flex items-center gap-2 border-b border-border px-4 py-2">
         <input
-          className="flex-1 bg-transparent text-base font-semibold outline-none"
+          className="flex-1 bg-transparent text-[length:var(--text-lg)] font-semibold outline-none"
           value={scene.title}
           placeholder="场景标题"
           onChange={(e) => setScene({ ...scene, title: e.target.value })}
@@ -161,7 +164,7 @@ export function SceneEditor(props: {
               .then(props.onChanged)
           }
         />
-        <span className="text-xs text-muted-foreground">
+        <span className="text-[length:var(--text-label)] text-muted-foreground">
           {words} / {scene.targetWords} 字
         </span>
         {generating ? (
@@ -184,7 +187,7 @@ export function SceneEditor(props: {
       </div>
       <ErrorLine error={error} />
       {note ? (
-        <p className="mx-4 mt-2 text-xs text-muted-foreground">
+        <p className="mx-4 mt-2 text-[length:var(--text-label)] text-muted-foreground">
           {note}{' '}
           <button type="button" className="underline" onClick={() => setNote(null)}>
             知道了
@@ -206,12 +209,14 @@ export function SceneEditor(props: {
       />
       {openings ? (
         <Modal title="挑一个开头" onClose={() => setOpenings(null)}>
-          <p className="mb-3 text-xs text-muted-foreground">
+          <p className="mb-3 text-[length:var(--text-label)] text-muted-foreground">
             挑中的开头会写进正文，然后接着往下写。
           </p>
           {openings.map((o, i) => (
             <div key={i} className="mb-3 rounded border border-border p-3">
-              <p className="mb-2 whitespace-pre-wrap font-serif text-sm leading-7">{o}</p>
+              <p className="mb-2 whitespace-pre-wrap font-serif text-[length:var(--text-base)] leading-7">
+                {o}
+              </p>
               <Button small kind="primary" onClick={() => void pickOpening(o)}>
                 用这个
               </Button>

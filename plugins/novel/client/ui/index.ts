@@ -1,5 +1,6 @@
 import { definePlugin } from '@host';
 import { NovelPage } from './NovelPage';
+import './novel.css';
 
 /** 写小说：左栏底部一个入口，打开是一整页写作台（大纲与设定 · 正文 · 场景卡与检查）。 */
 export default definePlugin({

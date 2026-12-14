@@ -1,0 +1,9 @@
+/* 弹窗是 fixed，百分比按窗口算。写小说的弹窗：普通的 640 宽（两三个输入框不挤），摊开看的用宿主的 .dialog-wide；正文用正常阅读字号。 */
+.dialog.novel-dialog:not(.dialog-wide) {
+  width: min(640px, calc(100% - 48px));
+}
+
+.novel-dialog-body {
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+}

@@ -65,28 +65,34 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   }, [refresh]);
 
   return (
-    <Modal title="模型与用量" onClose={onClose}>
+    <Modal title="模型与用量" onClose={onClose} wide>
       <ErrorLine error={error} />
-      <h3 className="mb-1 text-sm font-medium">用哪些模型</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
+      <h3 className="mb-1 text-[length:var(--text-base)] font-medium">用哪些模型</h3>
+      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
         接口地址和密钥在风的设置 → 模型服务里配（OpenAI 兼容和 Anthropic
         两种格式都行），这里只挑用哪项服务的哪个模型。写小说插件拿不到密钥。
       </p>
       {services.length === 0 ? (
-        <p className="mb-2 text-xs text-amber-600">
+        <p className="mb-2 text-[length:var(--text-label)] text-amber-600">
           风里还没有配模型服务。先到风的设置 → 模型服务里添加一项，再回来这里。
         </p>
       ) : null}
       {profiles.map((p) => (
-        <div key={p.id} className="mb-1 flex items-center gap-2 text-sm">
+        <div key={p.id} className="mb-1 flex items-center gap-2 text-[length:var(--text-base)]">
           <span className="flex-1">
             {p.name}{' '}
-            <span className="text-xs text-muted-foreground">
+            <span className="text-[length:var(--text-label)] text-muted-foreground">
               {p.serviceName ?? '（服务已删）'} · {p.model}
             </span>
-            {p.problem ? <span className="ml-1 text-xs text-amber-600">{p.problem}</span> : null}
+            {p.problem ? (
+              <span className="ml-1 text-[length:var(--text-label)] text-amber-600">
+                {p.problem}
+              </span>
+            ) : null}
             {!p.problem && p.viaHost ? (
-              <span className="ml-1 text-xs text-muted-foreground">长场景分段写</span>
+              <span className="ml-1 text-[length:var(--text-label)] text-muted-foreground">
+                长场景分段写
+              </span>
             ) : null}
           </span>
           <Button small onClick={() => setEditing(p)}>
@@ -105,12 +111,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
       {profiles.length > 0 ? (
         <>
-          <h3 className="mt-4 mb-1 text-sm font-medium">分工</h3>
-          <p className="mb-2 text-xs text-muted-foreground">
+          <h3 className="mt-4 mb-1 text-[length:var(--text-base)] font-medium">分工</h3>
+          <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
             写正文用文笔好的模型；回写、审稿可以用便宜快的模型省钱。
           </p>
           {ROLES.map((r) => (
-            <div key={r} className="mb-1 grid grid-cols-2 items-center gap-2 text-sm">
+            <div
+              key={r}
+              className="mb-1 grid grid-cols-2 items-center gap-2 text-[length:var(--text-base)]"
+            >
               <span>{ROLE_LABEL[r]}</span>
               <Select
                 value={roles[r] ?? ''}
@@ -133,7 +142,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </>
       ) : null}
 
-      <h3 className="mt-4 mb-1 text-sm font-medium">每日预算</h3>
+      <h3 className="mt-4 mb-1 text-[length:var(--text-base)] font-medium">每日预算</h3>
       <div className="flex items-end gap-2">
         <Field label="金额（留空不限）">
           <TextInput
@@ -165,12 +174,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-[length:var(--text-label)] text-muted-foreground">
         需要在接口里填价格才会算钱；超过预算后当天不再调用模型。
       </p>
 
       {usage ? (
-        <div className="mt-3 text-xs text-muted-foreground">
+        <div className="mt-3 text-[length:var(--text-label)] text-muted-foreground">
           <UsageLine title="今天" rows={usage.today} />
           <UsageLine title="近 30 天" rows={usage.last30Days} />
         </div>
@@ -383,7 +392,7 @@ function ProfileEditor({
           </Button>
         ) : null}
       </div>
-      {test ? <p className="mt-2 text-xs">{test}</p> : null}
+      {test ? <p className="mt-2 text-[length:var(--text-label)]">{test}</p> : null}
     </Modal>
   );
 }

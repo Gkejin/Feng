@@ -66,7 +66,7 @@ export function NovelSetup({
     setN({ ...n, styleSamples: n.styleSamples.map((x, j) => (j === i ? { ...x, ...s } : x)) });
 
   return (
-    <Modal title="作品设定" onClose={onClose}>
+    <Modal title="作品设定" onClose={onClose} wide>
       <ErrorLine error={error} />
       <Field label="书名">
         <TextInput value={n.title} onChange={(title) => setN({ ...n, title })} />
@@ -77,7 +77,7 @@ export function NovelSetup({
       >
         <TextArea rows={2} value={n.logline} onChange={(logline) => setN({ ...n, logline })} />
       </Field>
-      <details className="mb-3 text-xs">
+      <details className="mb-3 text-[length:var(--text-label)]">
         <summary className="cursor-pointer text-muted-foreground">
           还没想好？让策划给几个方向
         </summary>
@@ -145,8 +145,8 @@ export function NovelSetup({
         </Field>
       </div>
 
-      <h3 className="mt-2 mb-1 text-sm font-medium">文风</h3>
-      <p className="mb-2 text-xs text-muted-foreground">
+      <h3 className="mt-2 mb-1 text-[length:var(--text-base)] font-medium">文风</h3>
+      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
         贴两三段你喜欢的文字（自己的或喜欢的作者的，每段几百字）。最管用的不是形容词，而是样本：模型会照着节奏和用词写。勾选“放进执笔”的样本会作为参照（最多两段），不会被照抄。
       </p>
       {n.styleSamples.map((s, i) => (
@@ -157,7 +157,7 @@ export function NovelSetup({
               onChange={(title) => setSample(i, { title })}
               placeholder="出处或备注"
             />
-            <label className="flex shrink-0 items-center gap-1 text-xs">
+            <label className="flex shrink-0 items-center gap-1 text-[length:var(--text-label)]">
               <input
                 type="checkbox"
                 checked={s.useInContext}
@@ -235,10 +235,10 @@ export function NovelSetup({
         </Button>
       </div>
       {trial ? (
-        <div className="mb-3 rounded bg-muted p-2 text-sm">
+        <div className="mb-3 rounded bg-muted p-2 text-[length:var(--text-base)]">
           <p className="whitespace-pre-wrap font-serif">{trial.text}</p>
           {trial.issues.length ? (
-            <p className="mt-2 text-xs text-amber-700">
+            <p className="mt-2 text-[length:var(--text-label)] text-amber-700">
               检查发现 {trial.issues.length} 处 AI 腔：
               {trial.issues
                 .slice(0, 5)
@@ -246,7 +246,9 @@ export function NovelSetup({
                 .join('；')}
             </p>
           ) : (
-            <p className="mt-2 text-xs text-muted-foreground">本地检查没发现明显 AI 腔。</p>
+            <p className="mt-2 text-[length:var(--text-label)] text-muted-foreground">
+              本地检查没发现明显 AI 腔。
+            </p>
           )}
         </div>
       ) : null}

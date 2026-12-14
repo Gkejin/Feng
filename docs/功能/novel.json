@@ -6,12 +6,12 @@
     {
       "功能": "写小说：在风里写长篇，按章节管理并调用成员协作",
       "入口": "左栏插件组「写小说」",
-      "端到端": [],
+      "端到端": ["novel-page.spec.ts"],
       "手测": ["M-写小说新建"]
     }
   ],
   "要点": [
-    "页面入口：`client/ui/index.ts` 用 `definePlugin` 挂到 `app.page`，图标 `pencil`；`client/ui/NovelPage.tsx` 经 `useHost()` 拿宿主，整页是 `client/ui/NovelApp.tsx`。界面只引 `react` 和 `@host`，颜色全用风的主题变量，跟着护眼、纸、墨几套主题走。",
+    "页面入口：`client/ui/index.ts` 用 `definePlugin` 挂到 `app.page`，图标 `pencil`；`client/ui/NovelPage.tsx` 经 `useHost()` 拿宿主，整页是 `client/ui/NovelApp.tsx`。界面只引 `react` 和 `@host`，颜色全用风的主题变量，跟着护眼、纸、墨几套主题走；字号取风的字号令牌（说明 14、正文 15 起），弹窗用风的 Dialog（遮罩、焦点围栏、Esc 关，普通 640 宽、作品设定和模型与用量 1080 宽）。",
     "命令和回执：`client/ui/client.ts` 经 `host.backend.command` 发 `novel.call`（带 method、params、requestId），后端 `src/feng/server.ts` 收 `novel/command`，按 `src/service/channels.ts` 的白名单分发，结果经 `novel/state` 按 requestId 回。普通调用 60 秒不回算超时，写作、审稿这类长调用 30 分钟。",
     "64 KB 上限：基座 ws 单条消息不能超过 64 KB。请求和回执超过 32 KB 就切段（`novel.part` / `state.part`），`src/feng/protocol.ts` 按 requestId 拼回，切段不拆开汉字和表情；写作中的流式片段太大也切开发。",
     "流式出字：后端用 `ctx.emit('novel/event', …)` 推片段、保存、分段进度、完成和出错，界面 `host.events.on('novel/event')` 收。",
