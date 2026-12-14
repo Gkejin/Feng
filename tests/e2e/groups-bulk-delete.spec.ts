@@ -65,19 +65,27 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await expect(page.getByRole('button', { name: /^删除测试组/u })).toBeVisible();
 
     // 删单个对话：行菜单「删除」进最近删除，提示条撤销拿回来。
+    // 先打开它再删：撤销后中栏要跳回这条，不停在删时换过去的「新对话」（2026-12-14 真机走查）。
     await groups(page, 'createSession', { id: 'del-single', appTitle: '单删对话' });
     const single = list.locator('li[data-session-id="del-single"]');
+    await single.locator('.session-item').click();
+    await expect(single.locator('.session-item')).toHaveAttribute('aria-current', 'true');
     // 右键行出菜单（「⋯」按钮只在悬停时露出来）。
     await single.locator('.session-item').click({ button: 'right' });
     await page
       .getByRole('list', { name: '「单删对话」的操作' })
       .getByRole('button', { name: '删除' })
       .click();
-    await expect(page.getByText('已把「单删对话」移到最近删除，7 天内可以恢复')).toBeVisible();
+    const deletedNote = page.getByText('已把「单删对话」移到最近删除，7 天内可以恢复');
+    await expect(deletedNote).toBeVisible();
+    // 提示条在窗口底部的提示栈里，不夹在左栏小组列表中间。
+    await expect(page.getByTestId('notice-stack').getByText('移到最近删除')).toBeVisible();
+    await expect(page.getByText('移到最近删除')).toHaveCount(1);
     await page.getByRole('button', { name: '撤销' }).click();
     await expect(
       list.locator('li[data-session-id="del-single"] .session-item:not(.is-trashed)'),
     ).toHaveCount(1);
+    await expect(single.locator('.session-item')).toHaveAttribute('aria-current', 'true');
 
     // 小组设置：改名、移出成员，命令都要过外壳白名单（2026-12-14 真应用里被拦过）。
     await page.getByRole('button', { name: '小组设置' }).first().click();

@@ -5,6 +5,7 @@ import {
   Icon,
   isUserItem,
   NoticeBar,
+  NoticeFrame,
   Popover,
   runningInGroup,
   sealText,
@@ -25,6 +26,7 @@ import {
   trashSessionAndSwitch,
   trashSessionsAndSwitch,
   untrashSession,
+  untrashSessionAndOpen,
   untrashSessions,
   jumpToSession,
   openSession,
@@ -124,7 +126,13 @@ function renderNoticeText(text: string): ReactNode[] {
 type Notice =
   | { readonly kind: 'archived'; readonly text: string; readonly undoId: string }
   | { readonly kind: 'deleted'; readonly text: string; readonly undoId: string }
-  | { readonly kind: 'deletedMany'; readonly text: string; readonly undoIds: readonly string[] }
+  | {
+      readonly kind: 'deletedMany';
+      readonly text: string;
+      readonly undoIds: readonly string[];
+      /** 删时中栏正看着、被换走的那条；撤销后跳回它，没有是空串。 */
+      readonly reopenId: string;
+    }
   | { readonly kind: 'resumed'; readonly text: string }
   | { readonly kind: 'error'; readonly text: string; readonly retry: () => void }
   | null;
@@ -240,12 +248,13 @@ export function GroupList() {
     setBulkBusy(`正在删除 ${ids.length} 个对话…`);
     void trashSessionsAndSwitch(ids)
       .finally(() => setBulkBusy(''))
-      .then(() => {
+      .then((reopenId) => {
         stopSelecting();
         setNotice({
           kind: 'deletedMany',
           text: `已把 ${ids.length} 个对话移到最近删除，7 天内可以恢复`,
           undoIds: ids,
+          reopenId,
         });
       })
       .catch((error: unknown) => {
@@ -271,12 +280,13 @@ export function GroupList() {
     setBulkBusy(`正在删除 ${ids.length} 个对话…`);
     void trashGroupSessionsAndSwitch(group.id)
       .finally(() => setBulkBusy(''))
-      .then(() => {
+      .then((reopenId) => {
         stopSelecting();
         setNotice({
           kind: 'deletedMany',
           text: `已把「${group.name}」的 ${ids.length} 个对话移到最近删除，7 天内可以恢复`,
           undoIds: ids,
+          reopenId,
         });
       })
       .catch((error: unknown) => {
@@ -288,13 +298,13 @@ export function GroupList() {
       });
   }
 
-  function undoDeleteMany(sessionIds: readonly string[]): void {
+  function undoDeleteMany(sessionIds: readonly string[], reopenId: string): void {
     setNotice(null);
-    void untrashSessions(sessionIds).catch((error: unknown) => {
+    void untrashSessions(sessionIds, reopenId).catch((error: unknown) => {
       setNotice({
         kind: 'error',
         text: `没能撤销删除：${failureReason(error).text}`,
-        retry: () => undoDeleteMany(sessionIds),
+        retry: () => undoDeleteMany(sessionIds, reopenId),
       });
     });
   }
@@ -367,9 +377,10 @@ export function GroupList() {
       });
   }
 
+  /** 撤销删除：拿回来后中栏跳回这条对话。 */
   function undoDelete(sessionId: string): void {
     setNotice(null);
-    void untrashSession(sessionId).catch((error: unknown) => {
+    void untrashSessionAndOpen(sessionId).catch((error: unknown) => {
       setNotice({
         kind: 'error',
         text: `没能撤销删除：${failureReason(error).text}`,
@@ -996,9 +1007,13 @@ export function GroupList() {
             />
           ) : null}
 
+          {/* 删除、归档、出错的提示进窗口底部的提示栈，不夹在小组列表和成员中间（2026-12-14 真机走查）。 */}
           {notice !== null && notice.kind !== 'resumed' ? (
-            <div className="notice-bar" role="status">
-              <span className="notice-bar-text">{renderNoticeText(notice.text)}</span>
+            <NoticeFrame
+              className="app-notice side-undo-notice"
+              role={notice.kind === 'error' ? 'alert' : 'status'}
+            >
+              <span className="app-notice-text">{renderNoticeText(notice.text)}</span>
               {notice.kind === 'archived' ||
               notice.kind === 'deleted' ||
               notice.kind === 'deletedMany' ? (
@@ -1010,7 +1025,7 @@ export function GroupList() {
                       ? undoArchive(notice.undoId)
                       : notice.kind === 'deleted'
                         ? undoDelete(notice.undoId)
-                        : undoDeleteMany(notice.undoIds)
+                        : undoDeleteMany(notice.undoIds, notice.reopenId)
                   }
                 >
                   撤销
@@ -1020,7 +1035,14 @@ export function GroupList() {
                   重试
                 </button>
               )}
-            </div>
+              <button
+                type="button"
+                className="link-btn app-notice-close"
+                onClick={() => setNotice(null)}
+              >
+                关上
+              </button>
+            </NoticeFrame>
           ) : null}
 
           {active !== null && active.members.length > 0 && (

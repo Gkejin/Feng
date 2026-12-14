@@ -551,6 +551,12 @@ function leaveSession(sessionId: string): () => void {
   return leaveSessions(new Set([sessionId]));
 }
 
+/** 这几条里有没有中栏正看着的那条：有回它的编号，没有回空串（撤销删除时据此跳回去）。 */
+function shownAmong(sessionIds: ReadonlySet<string>): string {
+  const shown = shownSessionId(live().store.getState());
+  return sessionIds.has(shown) ? shown : '';
+}
+
 /**
  * 要删的几条里有当前对话：先挑同群里最近更新、没归档、没删、也不在这批里的那条换过去，
  * 一条不剩就进新对话。当前对话不在这批里就什么都不做。
@@ -574,21 +580,31 @@ function leaveSessions(sessionIds: ReadonlySet<string>): () => void {
   return () => (next !== '' ? openSession(next) : startNewSession());
 }
 
-/** 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。 */
-export async function trashSessionsAndSwitch(sessionIds: readonly string[]): Promise<void> {
-  if (sessionIds.length === 0) return;
-  leaveSessions(new Set(sessionIds))();
+/**
+ * 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。
+ * 回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。
+ */
+export async function trashSessionsAndSwitch(sessionIds: readonly string[]): Promise<string> {
+  if (sessionIds.length === 0) return '';
+  const batch = new Set(sessionIds);
+  const shown = shownAmong(batch);
+  leaveSessions(batch)();
   await live().command({ op: 'trashSessions', sessionIds: [...sessionIds] });
+  return shown;
 }
 
-/** 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。 */
-export async function trashGroupSessionsAndSwitch(groupId: string): Promise<void> {
+/** 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。回值同上。 */
+export async function trashGroupSessionsAndSwitch(groupId: string): Promise<string> {
   const data = live().store.getState();
-  const ids = data.sessions
-    .filter((item) => item.groupId === groupId && item.deletedAt === undefined)
-    .map((item) => item.id);
-  leaveSessions(new Set(ids))();
+  const ids = new Set(
+    data.sessions
+      .filter((item) => item.groupId === groupId && item.deletedAt === undefined)
+      .map((item) => item.id),
+  );
+  const shown = shownAmong(ids);
+  leaveSessions(ids)();
   await live().command({ op: 'trashGroupSessions', groupId });
+  return shown;
 }
 
 /** 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 */
@@ -603,10 +619,17 @@ export async function untrashSession(sessionId: string): Promise<void> {
   await live().command({ op: 'untrashSession', sessionId });
 }
 
-/** 一次删的那批整批从「最近删除」拿回来。 */
-export async function untrashSessions(sessionIds: readonly string[]): Promise<void> {
+/** 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 */
+export async function untrashSessionAndOpen(sessionId: string): Promise<void> {
+  await untrashSession(sessionId);
+  openSession(sessionId);
+}
+
+/** 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 */
+export async function untrashSessions(sessionIds: readonly string[], reopenId = ''): Promise<void> {
   if (sessionIds.length === 0) return;
   await live().command({ op: 'untrashSessions', sessionIds: [...sessionIds] });
+  if (reopenId !== '') openSession(reopenId);
 }
 
 /** 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 */
