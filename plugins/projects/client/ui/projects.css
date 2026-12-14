@@ -1,0 +1,368 @@
+/* 项目工作台整页：顶栏标题和「登记项目」，下面筛选条，再下面一列项目卡；颜色、间距、字号全用令牌，深浅主题跟着走。 */
+.pj-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) 0;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  overflow: hidden;
+}
+
+.pj-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.pj-head-title {
+  min-width: 0;
+}
+
+.pj-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  line-height: var(--leading-xl);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pj-subtitle {
+  margin: var(--space-1) 0 0;
+  color: var(--c-fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.pj-head .btn {
+  flex-shrink: 0;
+  gap: var(--space-1);
+}
+
+.pj-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 分类筛选：三个并排的按钮，选中的那个底色加深，文字照写分类名和个数，不只靠颜色。 */
+.pj-filters {
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: var(--space-0-5);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.pj-filter {
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  cursor: pointer;
+}
+
+.pj-filter:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.pj-filter[aria-pressed='true'] {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pj-search {
+  display: inline-flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 360px;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+}
+
+.pj-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-fg);
+  font-size: var(--text-label);
+}
+
+.pj-search-input::placeholder {
+  color: var(--c-fg-subtle);
+}
+
+/* 操作结果那一行：成功用成功色的浅底，出问题用警示色的浅底，文字说清楚，不只靠颜色。 */
+.pj-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.pj-notice.is-ok {
+  background: var(--c-success-soft);
+  color: var(--c-success-fg);
+}
+
+.pj-notice.is-warn {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.pj-notice-close {
+  display: inline-flex;
+  margin-left: auto;
+  padding: var(--space-0-5);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pj-body {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: var(--space-6);
+  overflow: hidden auto;
+}
+
+.pj-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-8) auto 0;
+  max-width: 420px;
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  text-align: center;
+}
+
+.pj-state p {
+  margin: 0;
+}
+
+.pj-state.is-error {
+  color: var(--c-danger-fg);
+}
+
+.pj-empty-title {
+  color: var(--c-fg);
+  font-size: var(--text-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pj-dialog .pj-state {
+  margin: var(--space-2) 0;
+  max-width: none;
+  text-align: left;
+  align-items: flex-start;
+}
+
+/* 项目卡：窄窗一列，宽窗按最小 320 自动排几列；长名字一行省略，长路径任意处折行。 */
+.pj-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pj-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+}
+
+.pj-card.is-broken {
+  border-color: var(--c-warning);
+}
+
+.pj-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pj-card-name {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 分类标签：写着「开源」「私人」，颜色只是辅助。 */
+.pj-tag {
+  flex-shrink: 0;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-medium);
+}
+
+.pj-tag.is-open {
+  background: var(--c-info-soft);
+  color: var(--c-info);
+}
+
+.pj-tag.is-private {
+  background: var(--c-surface-secondary);
+  color: var(--c-fg-muted);
+}
+
+.pj-tag.is-guard {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+.pj-path {
+  margin: 0;
+  color: var(--c-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  overflow-wrap: anywhere;
+}
+
+.pj-card-problem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--c-warning-fg);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.pj-card-note,
+.pj-card-meta {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.pj-card-meta {
+  color: var(--c-fg-muted);
+}
+
+.pj-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
+.pj-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.pj-gate-head {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+}
+
+.pj-gate-head.is-pass {
+  color: var(--c-success-fg);
+}
+
+.pj-gate-head.is-fail {
+  color: var(--c-danger-fg);
+}
+
+/* 体检问题列表：只写文件、行号和哪一类，不写命中的原文；多了在弹窗里滚。 */
+.pj-issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden auto;
+}
+
+.pj-issue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-sunken);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.pj-issue-where {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.pj-issue-what {
+  color: var(--c-fg-muted);
+}
+
+.pj-card,
+.pj-notice {
+  animation: pj-enter var(--duration-2) var(--ease-enter);
+}
+
+@keyframes pj-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-1));
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pj-card,
+  .pj-notice {
+    animation: none;
+  }
+}

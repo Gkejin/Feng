@@ -28,6 +28,7 @@ import {
   CANVAS_COMMAND_EVENT,
   CANVAS_STATE_EVENT,
   NOVEL_COMMAND_EVENT,
+  PROJECTS_COMMAND_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -331,6 +332,7 @@ const HOST_SESSION_CLEANUP_COMMAND_CHANNEL = 'host:session-cleanup-command';
 const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
 const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
 const HOST_NOVEL_COMMAND_CHANNEL = 'host:novel-command';
+const HOST_PROJECTS_COMMAND_CHANNEL = 'host:projects-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
@@ -2180,6 +2182,45 @@ ipcMain.handle(HOST_NOVEL_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
   try {
     return await sendM7PluginCommand('novel', NOVEL_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/** 项目工作台界面能发的命令：列清单、选文件夹看一眼、登记、改、重新定位、移出、查路径、公开体检、打开文件夹。 */
+const PROJECTS_COMMAND_OPS = [
+  'projects.list',
+  'projects.inspect',
+  'projects.add',
+  'projects.update',
+  'projects.relocate',
+  'projects.remove',
+  'projects.check',
+  'projects.gate',
+  'projects.reveal',
+] as const;
+
+function isProjectsCommandOp(value: unknown): value is string {
+  return typeof value === 'string' && (PROJECTS_COMMAND_OPS as readonly string[]).includes(value);
+}
+
+// 项目工作台：界面发命令，插件后端收 projects/command，回执经 projects/state 事件按 requestId 认领。
+ipcMain.handle(HOST_PROJECTS_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('项目命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isProjectsCommandOp(op)) {
+    throw new Error('项目命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand('projects', PROJECTS_COMMAND_EVENT, {
       ...payload,
       op,
     });

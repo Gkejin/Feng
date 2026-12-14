@@ -1,0 +1,175 @@
+# projects
+
+<!-- 本页由 scripts/gen-code-docs.mjs 从代码生成，别手改；改了代码跑 pnpm docs:gen。 -->
+
+位置：`plugins/projects`（包名 `@feng/projects`）
+
+左栏底部插件组一个「项目」入口，打开是一整页项目清单：登记电脑上任意位置的「开源项目」和「私人项目」，源码留在原处不搬动，风只记位置、分类和规矩；派活、工作副本这些插件按路径查分类，开源项目自动附加公开红线、并回前挡隐私。
+
+为什么这么做、怎么用：[README](../../../plugins/projects/README.md)
+
+## 插件清单
+
+| 项 | 值 |
+| --- | --- |
+| 名称 | 项目 |
+| 后端入口 | `server/index.mjs` |
+| 前端入口 | `client/index.mjs` |
+| 提供的服务 | `registry` |
+| 要用的服务 | 无 |
+| 权限 | `host:pickFolder`、`host:revealPath` |
+| 插槽 | 无 |
+| 派活命令 | 无 |
+
+## 事件
+
+发出的事件（`ctx.emit`）：
+
+- `plugin/log`（`server/index.mjs:35`）
+- `projects/state`（`server/index.mjs:246`）
+
+订阅的事件（`ctx.on`）：
+
+- `projects/command`（`server/index.mjs:405`）
+
+## 文件
+
+### `client/index.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `mount()` | 函数 | 2 |  |
+
+### `client/ui/api.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `STATE_EVENT` | 常量 | 7 |  |
+| `Reply` | 类型 | 15 |  |
+| `replyTimeoutOf(op, fields)` | 函数 | 24 | 一条命令最多等多久：要弹选文件夹的按人选的工夫算，体检按扫文件算，别的按读写清单算。 |
+| `TIMEOUT_TEXT` | 常量 | 30 |  |
+| `UNKNOWN_TEXT` | 常量 | 31 |  |
+| `replyOf(event, requestId)` | 函数 | 34 | 从 projects/state 事件里认出某个 requestId 的回执；不是这一条回 null。 |
+| `isChangeEvent(event)` | 函数 | 45 | 后端说清单变了（别的窗口登记、移出、体检完）：界面据此重读一次。 |
+| `ask(host, op, fields)` | 函数 | 54 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
+
+### `client/ui/Dialogs.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `RegisterInput` | 接口 | 81 |  |
+| `RegisterDialog({…})` | 函数 | 90 | 登记弹窗：文件夹已经选好，名字按文件夹名填好，只差点选开源或私人。 |
+| `EditInput` | 接口 | 177 |  |
+| `EditDialog({…})` | 函数 | 187 | 编辑弹窗：改名字、分类、说明、资料目录和两个开关；换文件夹走「重新定位」。 |
+| `RemoveDialog({…})` | 函数 | 295 | 移出确认：明说只从清单移出，不删电脑上的文件夹。 |
+| `GateDialog({…})` | 函数 | 332 | 公开体检：跑的时候显示正在查，跑完逐条列出文件和行号，不显示命中的原文。 |
+
+### `client/ui/index.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default` | 默认导出 | 6 | 项目工作台：左栏底部插件组一个「项目」入口，打开是一整页项目清单；关掉插件左栏不留东西。 |
+
+### `client/ui/model.ts`
+
+项目页的数据整理：把后端回执里的清单、文件夹信息和体检结果读成界面认得的样子，再做分类筛选、搜索和几句显示文案。全是纯函数，单测直接引，不碰宿主。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `Visibility` | 类型 | 6 | 项目页的数据整理：把后端回执里的清单、文件夹信息和体检结果读成界面认得的样子，再做分类筛选、搜索和几句显示文案。全是纯函数，单测直接引，不碰宿主。 |
+| `Filter` | 类型 | 7 |  |
+| `FolderStatus` | 类型 | 8 |  |
+| `GateSummary` | 接口 | 10 |  |
+| `ProjectView` | 接口 | 18 |  |
+| `FolderInfo` | 接口 | 32 |  |
+| `GateIssue` | 接口 | 43 |  |
+| `GateResult` | 接口 | 50 |  |
+| `gateSummaryOf(value)` | 函数 | 85 |  |
+| `projectOf(value)` | 函数 | 96 |  |
+| `projectsOf(value)` | 函数 | 119 | 清单按名字排（中文按拼音习惯排不了就按字符），同名按路径。 |
+| `folderInfoOf(value)` | 函数 | 131 |  |
+| `gateResultOf(value)` | 函数 | 147 |  |
+| `filterProjects(projects, filter, query)` | 函数 | 170 | 按分类和关键字筛：关键字不分大小写，查名字、一句话说明和路径。 |
+| `countsOf(projects)` | 函数 | 185 |  |
+| `FILTERS` | 常量 | 191 |  |
+| `visibilityLabel(visibility)` | 函数 | 197 |  |
+| `statusText(status)` | 函数 | 202 | 文件夹不能用时项目卡上那句；能用回空串。 |
+| `gateLine(summary, when)` | 函数 | 216 | 项目卡上「上次体检」那一句；时间文字由调用方给（用宿主的日期格式）。 |
+| `gateModeText(visibility, gateEnabled)` | 函数 | 224 | 门禁怎么查的一句话：开源默认查全套，私人默认只查密钥。 |
+| `issueLocation(issue)` | 函数 | 232 | 一条问题落在哪：文件和行号。 |
+| `gateHeadline(result)` | 函数 | 237 | 体检结果的标题句。 |
+| `folderFacts(info)` | 函数 | 246 | 登记前文件夹的情况，拼成几句短话。 |
+
+### `client/ui/ProjectsPage.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ProjectsPage()` | 函数 | 54 |  |
+
+### `server/gate.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `SKIP_DIRS` | 常量 | 13 | 全仓体检跳过的目录：依赖、构建产物、版本库自身和缓存。 |
+| `MAX_TEXT_BYTES` | 常量 | 17 | 单个文本文件超过这个大小就不读内容（和本仓库密钥扫描一致）。 |
+| `LARGE_FILE_BYTES` | 常量 | 19 | 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 |
+| `MAX_FILES` | 常量 | 21 | 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 |
+| `MAX_DEPTH` | 常量 | 22 |  |
+| `MAX_ISSUES` | 常量 | 24 | 一次最多回多少条问题；再多也只说总数，界面不至于被撑爆。 |
+| `ISSUE_TEXT` | 常量 | 67 | 问题类别的中文说明；界面直接显示这一句，后面跟文件和行号。 |
+| `lineHasLocalUserDir(line)` | 函数 | 92 | 一行里有没有不是占位的本机用户目录。 |
+| `parsePrivateWords(text)` | 函数 | 106 | 读私人词表的文本：一行一个，`#` 开头是注释，少于两个字的不算，统一转小写。 |
+| `globToRegExp(glob)` | 函数 | 115 | 和本仓库 scan-secrets 一样的 glob：`*` 不跨目录，`**` 跨目录，`?` 一个字。 |
+| `parseAllowList(text)` | 函数 | 137 | 项目根目录 `.secrets-allow`：一行一个 glob，`#` 开头是注释；命中的文件不做密钥检查。 |
+| `parseGitignore(text)` | 函数 | 150 | 根目录 `.gitignore` 的简化读法：只为全仓体检少看 Git 本来就不收的文件。规则里有 `!` 反选就整份不用（宁可多查也不漏查）；只认根目录这一份。 |
+| `ignoredByGitignore(rules, relative)` | 函数 | 170 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
+| `isUserDataPath(relative)` | 函数 | 184 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
+| `scanText(text, {…})` | 函数 | 222 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
+| `runGateScan(fs, root, options)` | 函数 | 402 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
+| `gateSummaryOf(result, at)` | 函数 | 464 | 体检结果的摘要，存进清单给项目卡显示。 |
+
+### `server/index.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `default(ctx, resources)` | 函数 | 62 |  |
+
+### `server/paths.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MAX_PATH_LENGTH` | 常量 | 8 | 一条路径最长多少字；再长多半是粘错了。 |
+| `normalizeRoot(value)` | 函数 | 19 | 把用户给的路径整理成登记用的样子：去掉首尾空白和结尾的分隔符，按本机规则解析成绝对路径。不是字符串、空串、相对路径、带控制字符、太长的一律回 null。 |
+| `pathKey(value, platform)` | 函数 | 37 | 比对用的键：分隔符统一成 /，盘符路径和 Windows 上一律转小写。 |
+| `isInsideRoot(root, target, platform)` | 函数 | 43 | target 是不是 root 本身或在 root 里面。 |
+| `relativeInRoot(root, target, platform)` | 函数 | 52 | target 相对 root 的路径，统一用 /；不在里面回 null。 |
+| `folderName(root)` | 函数 | 60 | 文件夹名当项目名的默认值。 |
+| `fengDataRootOf(pluginDataDir)` | 函数 | 69 | 从插件私有数据目录推出风的数据文件夹：插件数据放在「数据/设置/插件数据/<插件>」，往上三层就是「数据」。目录名对不上（测试、改过位置）就回 null，不瞎猜。 |
+| `defaultPrivateWordsFile(pluginDataDir)` | 函数 | 78 | 本机私人词表默认放在「数据/设置/私人词.txt」，不进任何 Git 仓库。 |
+| `memoryProjectsRoot(pluginDataDir)` | 函数 | 84 | 记忆仓库里各项目资料的上一层：「数据/我的/项目」。 |
+| `memoryProjectNameOf(value)` | 函数 | 90 | 记忆仓库里的项目子目录名：一层、不带路径符和 ..，最长 80 字；空串当没填。 |
+
+### `server/rules.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `OPEN_SOURCE_FIRST_LINE` | 常量 | 8 | 开源项目派活首句附加的公开仓库红线。 |
+| `PRIVATE_FIRST_LINE` | 常量 | 15 | 私人项目不加公开红线，只提醒按项目自己的规矩办。 |
+| `READONLY_GUARD_LINE` | 常量 | 20 | 打开只读保护后追加的一句。 |
+| `findProjectByPath(projects, target)` | 函数 | 27 | 找 target 落在哪个登记项目里：有嵌套登记时取最深（路径最长）的那个。找不到回 null。 |
+| `rulesOf(project)` | 函数 | 43 | 某个目录的派活规矩。找不到登记项目回 null（调用方照原样走，不附加任何规矩）。 gate：'full' 并回前跑全套防泄露检查；'secrets' 只查密钥。 |
+
+### `server/store.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `STORE_FILE` | 常量 | 9 |  |
+| `STORE_VERSION` | 常量 | 10 |  |
+| `VISIBILITIES` | 常量 | 11 |  |
+| `MAX_NAME_LENGTH` | 常量 | 12 |  |
+| `MAX_NOTE_LENGTH` | 常量 | 13 |  |
+| `MAX_PROJECTS` | 常量 | 14 |  |
+| `defaultGateEnabled(visibility)` | 函数 | 29 | 开源项目默认开门禁，私人项目默认只查密钥。 |
+| `reviveProject(value)` | 函数 | 76 | 从磁盘读来的一条记录整理成规矩的样子；缺了要紧字段的回 null，丢掉不用。 |
+| `validateFields(input, {…})` | 函数 | 121 | 校验一份要写进清单的字段；partial 为 true 时只校验给了的字段（改）。回 { ok: true, fields } 或 { ok: false, error }。 |
+| `createProjectStore({…})` | 函数 | 169 | 建一个清单存储。 - fs：插件默认作用域的 ScopedFs（能写私有数据目录）。 - dataDir：插件私有数据目录。 - now / random：测试可注入。 - log：(level, message) 留痕，可省。 |

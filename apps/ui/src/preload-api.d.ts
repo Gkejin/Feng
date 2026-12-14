@@ -191,6 +191,8 @@ declare global {
       canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 写小说：所有调用一个口子；结果经 novel/state 事件按 requestId 回。 */
       novelCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 项目工作台：登记、改、移出项目和公开体检；结果经 projects/state 事件按 requestId 回。 */
+      projectsCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 粘贴、拖入的图片字节直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
       canvasPutAsset(payload: {
         readonly canvas: string;

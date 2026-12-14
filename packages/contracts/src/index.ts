@@ -551,6 +551,9 @@ export const CANVAS_STATE_EVENT = 'canvas/state';
 export const NOVEL_COMMAND_EVENT = 'novel/command';
 export const NOVEL_STATE_EVENT = 'novel/state';
 export const NOVEL_STREAM_EVENT = 'novel/event';
+/** 项目工作台：界面经外壳发命令，回执和清单变化都走 projects/state，回执按 requestId 认领。 */
+export const PROJECTS_COMMAND_EVENT = 'projects/command';
+export const PROJECTS_STATE_EVENT = 'projects/state';
 
 /** 任务中心 MCP 的资料库命令与回执状态：外壳经基座转给 knowledge 插件。 */
 export const KNOWLEDGE_COMMAND_EVENT = 'knowledge/command';
@@ -586,6 +589,7 @@ export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
   CANVAS_STATE_EVENT,
   NOVEL_STATE_EVENT,
   NOVEL_STREAM_EVENT,
+  PROJECTS_STATE_EVENT,
   GEMINI_BRIDGE_STATE_EVENT,
   KNOWLEDGE_STATE_EVENT,
   MODEL_SERVICES_STATE_EVENT,
@@ -600,6 +604,7 @@ export interface PassThroughEvent {
     | typeof CANVAS_STATE_EVENT
     | typeof NOVEL_STATE_EVENT
     | typeof NOVEL_STREAM_EVENT
+    | typeof PROJECTS_STATE_EVENT
     | typeof GEMINI_BRIDGE_STATE_EVENT
     | typeof KNOWLEDGE_STATE_EVENT
     | typeof MODEL_SERVICES_STATE_EVENT
@@ -626,6 +631,7 @@ export type PluginEventCommandName =
   | typeof GEMINI_BRIDGE_COMMAND_EVENT
   | typeof CANVAS_COMMAND_EVENT
   | typeof NOVEL_COMMAND_EVENT
+  | typeof PROJECTS_COMMAND_EVENT
   | typeof KNOWLEDGE_COMMAND_EVENT
   | typeof MODEL_SERVICES_COMMAND_EVENT
   | typeof APPROVAL_COMMAND_EVENT
@@ -1121,7 +1127,8 @@ export function parsePluginCommand(value: unknown): AnyPluginCommand | null {
         event === UI_FRAME_COMMAND_EVENT ||
         event === SCHEDULE_COMMAND_EVENT ||
         event === CANVAS_COMMAND_EVENT ||
-        event === NOVEL_COMMAND_EVENT
+        event === NOVEL_COMMAND_EVENT ||
+        event === PROJECTS_COMMAND_EVENT
       ) ||
       !isRecord(payload)
     ) {
