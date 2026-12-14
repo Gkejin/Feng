@@ -12,7 +12,7 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 记忆管理：浏览和编辑核心记忆、规则、经验、项目资料与技能，支持版本回退、冲突保护、按正文搜索跳转和深链定位 | 左栏插件组「记忆管理」、命令面板「打开记忆管理」 | `m11-memory.spec.ts` | M-记忆管理打开 |
+| 记忆管理：浏览和编辑核心记忆、规则、经验、项目资料与技能，Markdown 文件打开先按排好版的样子读、点「编辑原文」才露原文（深链带行号时直接进原文选中那行），支持版本回退、冲突保护、按正文搜索跳转和深链定位 | 左栏插件组「记忆管理」、命令面板「打开记忆管理」 | `m11-memory.spec.ts` | M-记忆管理打开 |
 | 首次启动记忆文件夹引导：记忆为空时自动建空白记忆并提示选已有目录，自带数据时原样接管不改旧文件 | 首次打开时中栏顶部记忆选择引导卡 | `first-run-memory-choice.spec.ts`、`first-run-own-memory.spec.ts` | 无 |
 | 记忆检查：规则体检定位原文、对话复查反复结论按需记为便签或忽略、查看 Magpie 待确认建议 | 记忆管理页「检查」分区 | `m11-memory.spec.ts` | 无 |
 | 记忆与技能同步到外部客户端：将记忆规则与技能实际同步写入 Claude Code、Codex、Antigravity 等客户端 | 记忆管理页「同步」分区与「设置」分区（记忆同步、技能同步） | `memory-sync.spec.ts` | 无 |
@@ -104,6 +104,13 @@
 | `ProjectGroup` | 接口 | 44 |  |
 | `groupByProject(items, projectsFolder)` | 函数 | 52 | 项目资料按项目分组：「项目/风/方案/总体.md」归「风」，显示「方案/总体.md」。 |
 
+### `client/ui/front-matter.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FrontMatterSplit` | 接口 | 5 | 文件开头的信息头（--- 包起来的 name、description 这类）：按排版读时单独拿出来，不然 Markdown 会把信息头最后那行 --- 当成标题下划线，整段排成一个大标题（技能的 SKILL.md 都带）。 |
+| `splitFrontMatter(text)` | 函数 | 14 |  |
+
 ### `client/ui/index.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -166,9 +173,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 84 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 85 | 从 ./memory-hash |
-| `MemoryPage({…})` | 函数 | 334 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 86 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 87 | 从 ./memory-hash |
+| `isMarkdownPath(path)` | 函数 | 125 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
+| `MemoryPage({…})` | 函数 | 356 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 

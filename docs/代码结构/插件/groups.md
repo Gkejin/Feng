@@ -20,8 +20,8 @@
 | 通知收件箱：顶栏查看未读提醒与审批通知、按页签切换，点一条一键跳到目标对话并支持返回原处 | 顶栏「通知」按钮、命令面板「通知」 | `m8-s25.spec.ts`、`m9-command-palette.spec.ts`、`m8-groups.spec.ts` | 无 |
 | 小组设置改名、移出成员 | 中栏顶栏「小组设置」 | `groups-bulk-delete.spec.ts` | M-小组改名移出 |
 | 删除整个小组：连同里面的对话一起彻底删，管家小组不能删，原地二次确认 | 小组设置「删除小组」 | `groups-bulk-delete.spec.ts` | M-删小组 |
-| 删除单个对话：先进「最近删除」，7 天内能恢复，提示条可撤销 | 左栏对话行「⋯」或右键菜单「删除」 | `groups-bulk-delete.spec.ts` | M-单删撤销 |
-| 勾选删除：对话列表「选择」后勾选多个（可全选）一起删，提示条整批撤销 | 左栏对话列表顶上「选择」 | `groups-bulk-delete.spec.ts` | M-勾选删除撤销 |
+| 删除单个对话：先进「最近删除」，7 天内能恢复；提示条出在窗口底部提示栈、不夹在小组列表里，点撤销拿回来并在中栏跳回这条对话 | 左栏对话行「⋯」或右键菜单「删除」 | `groups-bulk-delete.spec.ts` | M-单删撤销 |
+| 勾选删除：对话列表「选择」后勾选多个（可全选）一起删，底部提示条整批撤销；删时正看着的那条在里面，撤销后中栏跳回它 | 左栏对话列表顶上「选择」 | `groups-bulk-delete.spec.ts` | M-勾选删除撤销 |
 | 全部删除：把当前小组的全部对话（连归档的）一次移到最近删除，小组留着，可整批撤销 | 左栏对话列表顶上「全部删除」 | `groups-bulk-delete.spec.ts`、`real-data-open.spec.ts` | M-全部删除 |
 | 最近删除：恢复、单个彻底删、清空当前小组的最近删除，放满 7 天自动彻底删 | 左栏对话列表底部「最近删除 N 个」 | `groups-bulk-delete.spec.ts` | M-清空最近删除 |
 
@@ -121,7 +121,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GroupList()` | 函数 | 133 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
+| `GroupList()` | 函数 | 141 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
 
 ### `client/ui/GroupSettingsDialog.tsx`
 
@@ -199,16 +199,17 @@
 | `startNewSession()` | 函数 | 532 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
 | `renameSession(sessionId, title)` | 函数 | 541 |  |
 | `restoreSession(sessionId)` | 函数 | 545 |  |
-| `trashSessionsAndSwitch(sessionIds)` | 函数 | 578 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。 |
-| `trashGroupSessionsAndSwitch(groupId)` | 函数 | 585 | 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。 |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 595 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
-| `untrashSession(sessionId)` | 函数 | 602 | 从「最近删除」拿回来。 |
-| `untrashSessions(sessionIds)` | 函数 | 607 | 一次删的那批整批从「最近删除」拿回来。 |
-| `purgeSession(sessionId)` | 函数 | 613 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
-| `emptyTrash(groupId)` | 函数 | 618 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 628 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
-| `searchSessions(keyword)` | 函数 | 651 |  |
-| `clearSearch()` | 函数 | 660 |  |
+| `trashSessionsAndSwitch(sessionIds)` | 函数 | 587 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。 |
+| `trashGroupSessionsAndSwitch(groupId)` | 函数 | 597 | 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。回值同上。 |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 611 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 618 | 从「最近删除」拿回来。 |
+| `untrashSessionAndOpen(sessionId)` | 函数 | 623 | 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 |
+| `untrashSessions(sessionIds, reopenId)` | 函数 | 629 | 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 |
+| `purgeSession(sessionId)` | 函数 | 636 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash(groupId)` | 函数 | 641 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 651 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `searchSessions(keyword)` | 函数 | 674 |  |
+| `clearSearch()` | 函数 | 683 |  |
 
 ### `client/ui/stale-alert.ts`
 
