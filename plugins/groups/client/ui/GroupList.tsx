@@ -147,6 +147,8 @@ export function GroupList() {
   /** 勾选删除：开着时每行前面一个勾选框，不再点开对话。 */
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  /** 一次删很多、清空最近删除时正在办的那句话；办完清空。几百条要等一会儿，别让人以为没点上。 */
+  const [bulkBusy, setBulkBusy] = useState('');
   /** 右键打开时菜单出在鼠标处；点「⋯」按钮打开时为 null，菜单贴着按钮。 */
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
@@ -234,8 +236,10 @@ export function GroupList() {
   /** 删勾选的几条：一起进「最近删除」，提示条一个「撤销」整批拿回来。 */
   function doDeletePicked(): void {
     const ids = pickedHere.map((session) => session.id);
-    if (ids.length === 0) return;
+    if (ids.length === 0 || bulkBusy !== '') return;
+    setBulkBusy(`正在删除 ${ids.length} 个对话…`);
     void trashSessionsAndSwitch(ids)
+      .finally(() => setBulkBusy(''))
       .then(() => {
         stopSelecting();
         setNotice({
@@ -256,7 +260,7 @@ export function GroupList() {
   /** 删这个小组的全部对话（连归档的）：小组本身留着；一次删很多，先问一次。 */
   function doDeleteAll(group: { readonly id: string; readonly name: string }): void {
     const ids = deletable.map((session) => session.id);
-    if (ids.length === 0) return;
+    if (ids.length === 0 || bulkBusy !== '') return;
     if (
       !window.confirm(
         `把「${group.name}」里的 ${ids.length} 个对话都移到最近删除？7 天内可以恢复，小组本身留着。`,
@@ -264,7 +268,9 @@ export function GroupList() {
     ) {
       return;
     }
+    setBulkBusy(`正在删除 ${ids.length} 个对话…`);
     void trashGroupSessionsAndSwitch(group.id)
+      .finally(() => setBulkBusy(''))
       .then(() => {
         stopSelecting();
         setNotice({
@@ -401,13 +407,16 @@ export function GroupList() {
       return;
     }
     // 只清这个小组的：这里列的、数的都是这个小组的。
-    void emptyTrash(active?.id).catch((error: unknown) => {
-      setNotice({
-        kind: 'error',
-        text: `没能清空「最近删除」：${failureReason(error).text}`,
-        retry: () => doEmptyTrash(count),
+    setBulkBusy(`正在彻底删除 ${count} 个对话…`);
+    void emptyTrash(active?.id)
+      .finally(() => setBulkBusy(''))
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没能清空「最近删除」：${failureReason(error).text}`,
+          retry: () => doEmptyTrash(count),
+        });
       });
-    });
   }
 
   function doRestore(session: SessionView): void {
@@ -825,7 +834,12 @@ export function GroupList() {
                   </button>
                   {group.id === active?.id && (
                     <ul className="session-list" aria-label={`「${active.name}」的对话`}>
-                      {deletable.length > 0 && !selecting && (
+                      {bulkBusy !== '' && (
+                        <li className="session-tools" role="status">
+                          {bulkBusy}
+                        </li>
+                      )}
+                      {bulkBusy === '' && deletable.length > 0 && !selecting && (
                         <li className="session-tools">
                           <button
                             type="button"
@@ -847,7 +861,7 @@ export function GroupList() {
                           </button>
                         </li>
                       )}
-                      {selecting && (
+                      {bulkBusy === '' && selecting && (
                         <li className="session-tools" aria-label="勾选删除">
                           <span className="session-tools-count">已选 {pickedHere.length} 个</span>
                           <button
@@ -941,16 +955,18 @@ export function GroupList() {
                           {trashOpen && (
                             <>
                               <p className="trash-hint">放满 7 天自动彻底删除</p>
-                              <ul className="session-list is-archived" aria-label="最近删除">
-                                {trashedSessions.map((session) => trashRow(session))}
-                              </ul>
+                              {/* 放在列表上面：几百条时不用翻到底才找得到。 */}
                               <button
                                 type="button"
-                                className="link-btn menu-danger"
+                                className="link-btn menu-danger trash-empty"
+                                disabled={bulkBusy !== ''}
                                 onClick={() => doEmptyTrash(trashedSessions.length)}
                               >
                                 清空最近删除
                               </button>
+                              <ul className="session-list is-archived" aria-label="最近删除">
+                                {trashedSessions.map((session) => trashRow(session))}
+                              </ul>
                             </>
                           )}
                         </li>

@@ -31,24 +31,24 @@
 - `dispatch/command`（`server/index.mjs:424`）
 - `groups/preview`（`server/index.mjs:599`）
 - `groups/session-deleted`（`server/index.mjs:664`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:746`）
-- `avatar/updated`（`server/index.mjs:1172`）
-- `member-registry/command`（`server/index.mjs:1428`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/running-stale-alert`（`server/index.mjs:748`）
+- `avatar/updated`（`server/index.mjs:1179`）
+- `member-registry/command`（`server/index.mjs:1435`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`server/index.mjs:400`）
-- `groups/command`（`server/index.mjs:762`）
-- `member/update`（`server/index.mjs:1198`）
-- `approvals/decision`（`server/index.mjs:1226`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1256`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1280`）
-- `member/attention`（`server/index.mjs:1301`）
-- `usage/updated`（`server/index.mjs:1372`）
-- `session/env`（`server/index.mjs:1389`）
-- `context/compacted`（`server/index.mjs:1395`）
-- `render-run/state`（`server/index.mjs:1407`）
-- `member-registry/state`（`server/index.mjs:1422`）
+- `groups/command`（`server/index.mjs:764`）
+- `member/update`（`server/index.mjs:1205`）
+- `approvals/decision`（`server/index.mjs:1233`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1263`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1287`）
+- `member/attention`（`server/index.mjs:1308`）
+- `usage/updated`（`server/index.mjs:1379`）
+- `session/env`（`server/index.mjs:1396`）
+- `context/compacted`（`server/index.mjs:1402`）
+- `render-run/state`（`server/index.mjs:1414`）
+- `member-registry/state`（`server/index.mjs:1429`）
 
 ## 文件
 
@@ -248,7 +248,7 @@ M18 组播点名解析（纯函数）。
 | --- | --- | --- | --- |
 | `GROUPS_STORE_SERVICE` | 常量 | 12 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
 | `EXPIRED_BY_RESTART` | 常量 | 15 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
-| `createGroupsPersistence(store)` | 函数 | 331 |  |
+| `createGroupsPersistence(store)` | 函数 | 334 |  |
 
 ### `queue.mjs`
 

@@ -75,6 +75,11 @@ export interface GroupsStore {
   readonly deleteSession: (sessionId: string) => void;
   /** 彻底删掉一个群；群里还有会话时不删、返回 false。群里的会话由删会话路径先删。 */
   readonly deleteGroup: (groupId: string) => boolean;
+  /**
+   * 一批写入放进同一个事务：一次删几百个对话时只落一次盘，不是每条各提交一次（各提交一次几百条要十来秒）。
+   * 可以套着用；里面出错整批退回。
+   */
+  readonly batch: <T>(work: () => T) => T;
 }
 
 interface GroupRow {
@@ -216,34 +221,35 @@ export function createGroupsStore(store: Store): GroupsStore {
     db.prepare('DELETE FROM schedules WHERE session_id = ?'),
     db.prepare('DELETE FROM sessions WHERE id = ?'),
   ];
-  /** node:sqlite 没有 .transaction()，事务边界手写：中途出错整次退回，不留半个会话。 */
-  function deleteSessionRows(sessionId: string): void {
-    db.exec('BEGIN IMMEDIATE');
+  /**
+   * node:sqlite 没有 .transaction()，事务边界手写，用保存点：在外层 batch 里也能套着用，
+   * 不在事务里时它自己就开一个。中途出错退回到保存点，不留半个会话。
+   */
+  function inSavepoint<T>(work: () => T): T {
+    db.exec('SAVEPOINT groups_write');
     try {
-      for (const statement of deleteSessionStatements) statement.run(sessionId);
-      db.exec('COMMIT');
+      const result = work();
+      db.exec('RELEASE groups_write');
+      return result;
     } catch (error: unknown) {
-      db.exec('ROLLBACK');
+      db.exec('ROLLBACK TO groups_write');
+      db.exec('RELEASE groups_write');
       throw error;
     }
+  }
+  function deleteSessionRows(sessionId: string): void {
+    inSavepoint(() => {
+      for (const statement of deleteSessionStatements) statement.run(sessionId);
+    });
   }
   const hasGroupSessions = db.prepare('SELECT 1 AS found FROM sessions WHERE group_id = ? LIMIT 1');
   const deleteGroupRow = db.prepare('DELETE FROM groups WHERE id = ?');
   /** 删群：群里还有会话就不删、回 false；会话由删会话路径先删干净，这里只摘群本身。 */
   function deleteGroupRows(groupId: string): boolean {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      if (hasGroupSessions.get(groupId) !== undefined) {
-        db.exec('ROLLBACK');
-        return false;
-      }
-      const result = deleteGroupRow.run(groupId);
-      db.exec('COMMIT');
-      return result.changes > 0;
-    } catch (error: unknown) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    return inSavepoint(() => {
+      if (hasGroupSessions.get(groupId) !== undefined) return false;
+      return deleteGroupRow.run(groupId).changes > 0;
+    });
   }
 
   return {
@@ -349,6 +355,9 @@ export function createGroupsStore(store: Store): GroupsStore {
     },
     deleteGroup(groupId) {
       return deleteGroupRows(groupId);
+    },
+    batch(work) {
+      return inSavepoint(work);
     },
   };
 }

@@ -66,7 +66,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `GroupExtraRecord` | 接口 | 50 | 群服务别的状态（排队等发、草稿、收件箱、用量、压缩记录、预览）：按类别和编号各存一份，形状由群服务定。 |
 | `GroupsSnapshot` | 接口 | 56 |  |
 | `GroupsStore` | 接口 | 67 | 写入一律按编号覆盖。会话所属的群、消息所属的会话还不在库里时不写，返回 false：没进群的临时会话（派活等老路子）只留在内存里，跟落盘之前一样。 |
-| `createGroupsStore(store)` | 函数 | 153 |  |
+| `createGroupsStore(store)` | 函数 | 158 |  |
 
 ### `src/index.ts`
 

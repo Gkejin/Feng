@@ -708,7 +708,9 @@ export default async function apply(ctx, resources) {
   /** 「最近删除」放满 7 天的到点彻底删：装好时清一次，之后每小时一次。 */
   function purgeExpired() {
     const ids = expiredTrash(state);
-    for (const id of ids) purge(id);
+    persistence.batch(() => {
+      for (const id of ids) purge(id);
+    });
     if (ids.length > 0) persistence.sync(state);
   }
   purgeExpired();
@@ -789,7 +791,9 @@ export default async function apply(ctx, resources) {
           });
           return;
         }
-        for (const purgedId of result.sessionIds) purge(purgedId);
+        persistence.batch(() => {
+          for (const purgedId of result.sessionIds) purge(purgedId);
+        });
         sessionId = newestSessionId(state.activeGroupId);
       } else if (op === 'updateGroup') {
         const result = updateGroup(
@@ -882,12 +886,15 @@ export default async function apply(ctx, resources) {
       } else if (op === 'emptyTrash') {
         // 带 groupId 只清这个群的「最近删除」（界面上按群列、按群数），不带清全部群的。
         const groupId = str(record['groupId']);
-        for (const id of state.sessions
+        const ids = state.sessions
           .filter(
             (s) => typeof s.deletedAt === 'number' && (groupId === '' || s.groupId === groupId),
           )
-          .map((s) => s.id))
-          purge(id);
+          .map((s) => s.id);
+        // 几百个一起彻底删：同一个事务里删，只提交一次。
+        persistence.batch(() => {
+          for (const id of ids) purge(id);
+        });
       } else if (op === 'restoreSession') {
         restoreSession(state, str(record['sessionId']));
       } else if (op === 'forkSession') {

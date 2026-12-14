@@ -138,3 +138,48 @@ describe('createGroupsStore', () => {
     }
   });
 });
+
+describe('createGroupsStore 整批写', () => {
+  function seeded() {
+    const store = openStore(join(tempDir(), 'settings.db'), migrationsDir);
+    const groups = createGroupsStore(store);
+    groups.putGroup({ id: 'g1', name: '群一', roles: [], roster: [], createdAt: 1, updatedAt: 1 });
+    const session = (id: string, deletedAt?: number) => ({
+      id,
+      groupId: 'g1',
+      title: id,
+      titleSource: 'user',
+      archived: false,
+      createdAt: 1,
+      updatedAt: 2,
+      ...(deletedAt === undefined ? {} : { deletedAt }),
+    });
+    return { store, groups, session };
+  }
+
+  it('batch 里几百条一起提交，里面套着删会话也行；出错整批退回', () => {
+    const { store, groups, session } = seeded();
+    try {
+      groups.batch(() => {
+        for (let index = 0; index < 400; index += 1) groups.putSession(session(`s${index}`));
+      });
+      groups.batch(() => {
+        for (let index = 0; index < 200; index += 1) groups.deleteSession(`s${index}`);
+      });
+      expect(groups.load().sessions).toHaveLength(200);
+      expect(() =>
+        groups.batch(() => {
+          groups.deleteSession('s300');
+          throw new Error('中途坏了');
+        }),
+      ).toThrow('中途坏了');
+      // 退回了：s300 还在，库也没留在事务里（下一次写照常成）。
+      expect(groups.load().sessions.some((item) => item.id === 's300')).toBe(true);
+      expect(groups.putSession(session('after'))).toBe(true);
+      // 群里还有会话时删群照旧拒绝，套在 batch 里也一样。
+      expect(groups.batch(() => groups.deleteGroup('g1'))).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
+});

@@ -326,6 +326,9 @@ const IN_MEMORY = Object.freeze({
   sync() {},
   saveItems() {},
   deleteSession() {},
+  batch(work) {
+    return work();
+  },
 });
 
 export function createGroupsPersistence(store) {
@@ -410,11 +413,18 @@ export function createGroupsPersistence(store) {
     }
   }
 
-  /** 推群状态前要写的三样：结构、还没写过的消息、别的状态。 */
+  /** 一批写入同一个事务；存储没给 batch（老版本、单测替身）就照旧一条条写。 */
+  function batch(work) {
+    return typeof store.batch === 'function' ? store.batch(work) : work();
+  }
+
+  /** 推群状态前要写的三样：结构、还没写过的消息、别的状态。一次删几百个对话也只提交一次。 */
   function syncAll(state) {
-    syncStructure(state);
-    syncNewMessages(state);
-    syncExtras(state);
+    batch(() => {
+      syncStructure(state);
+      syncNewMessages(state);
+      syncExtras(state);
+    });
   }
 
   return {
@@ -509,6 +519,7 @@ export function createGroupsPersistence(store) {
       syncExtras(state);
     },
     /** 删会话：库里连消息一起删，记过的写入痕迹也清掉，免得下次当成没变。 */
+    batch,
     deleteSession(sessionId, messageIds) {
       if (typeof store.deleteSession === 'function') store.deleteSession(sessionId);
       written.delete(`session:${sessionId}`);

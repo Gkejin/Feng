@@ -611,3 +611,7 @@
 .session-pick input {
   margin: 0;
 }
+
+.trash-empty {
+  margin: 0 var(--space-4) var(--space-1);
+}
