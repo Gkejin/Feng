@@ -17,7 +17,7 @@ export const SETTINGS_CATEGORIES: readonly {
 }[] = [
   { name: '成员与模型', sections: ['成员', '分工规则', '模型服务'] },
   { name: '界面与通知', sections: ['外观', '阅读', '通知'] },
-  { name: '安全与系统', sections: ['安全', '备份', '通用', '任务日记'] },
+  { name: '安全与系统', sections: ['安全', '备份', '通用', '随手记', '任务日记'] },
   { name: '维护与模板', sections: ['体检', '提示词模板', '恢复全部默认', '关于与更新'] },
 ];
 

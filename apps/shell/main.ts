@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   app,
@@ -29,6 +29,8 @@ import {
   CANVAS_STATE_EVENT,
   NOVEL_COMMAND_EVENT,
   PROJECTS_COMMAND_EVENT,
+  QUICK_MEMO_COMMAND_EVENT,
+  QUICK_MEMO_STATE_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
   GROUPS_COMMAND_EVENT,
   GROUPS_PREVIEW_EVENT,
@@ -123,11 +125,31 @@ import { extensionSourceDir, prepareExtensionDir } from './src/gemini-extension'
 import { getAppInfo } from './src/app-info';
 import {
   installGlobalShortcut,
+  installQuickMemoShortcut,
   updateQuickAskShortcut,
+  updateQuickMemoShortcut,
   lastShortcutStatus,
+  lastQuickMemoShortcutStatus,
   SHORTCUT_STATUS_GET_CHANNEL,
+  QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL,
 } from './src/global-shortcut';
-import { QUICK_ASK_SETTING_KEY, DEFAULT_QUICK_ASK_ACCELERATOR } from '@feng/contracts';
+import {
+  QUICK_ASK_SETTING_KEY,
+  DEFAULT_QUICK_ASK_ACCELERATOR,
+  QUICK_MEMO_SETTING_KEY,
+  DEFAULT_QUICK_MEMO_ACCELERATOR,
+  QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY,
+} from '@feng/contracts';
+import {
+  CAPTURE_SIZE,
+  createQuickMemoHost,
+  FLOAT_SIZE,
+  QUICK_MEMO_FLOAT_CHANNEL,
+  QUICK_MEMO_INVOKE_CHANNEL,
+  QUICK_MEMO_PLUGIN_ID,
+} from './src/quick-memo-window';
+import { captureHtml, floatButtonHtml, pageDataUrl } from './src/quick-memo-pages';
+import { handleToDecimal, probeForegroundWindow } from './src/foreground-window';
 import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
@@ -188,6 +210,7 @@ import {
   readFile as readFileAsync,
   readdir as readdirAsync,
   realpath as realpathAsync,
+  rm as rmAsync,
   stat as statAsync,
   writeFile as writeFileAsync,
 } from 'node:fs/promises';
@@ -333,6 +356,7 @@ const HOST_GEMINI_BRIDGE_COMMAND_CHANNEL = 'host:gemini-bridge-command';
 const HOST_CANVAS_COMMAND_CHANNEL = 'host:canvas-command';
 const HOST_NOVEL_COMMAND_CHANNEL = 'host:novel-command';
 const HOST_PROJECTS_COMMAND_CHANNEL = 'host:projects-command';
+const HOST_QUICK_MEMO_COMMAND_CHANNEL = 'host:quick-memo-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
@@ -915,6 +939,8 @@ function queueStartupUpdate(forwarded = false): void {
 
 function applyShellSettings(view: SettingsView): void {
   const previousHotkey = settingsValues[QUICK_ASK_SETTING_KEY];
+  const previousMemoHotkey = settingsValues[QUICK_MEMO_SETTING_KEY];
+  const previousFloat = settingsValues[QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY];
   settingsValues = view.values;
   settingsSourceReady = true;
   clearStartupUpdateTimeout();
@@ -933,6 +959,17 @@ function applyShellSettings(view: SettingsView): void {
   const hotkey = view.values[QUICK_ASK_SETTING_KEY];
   if (typeof hotkey === 'string' && hotkey !== '' && hotkey !== previousHotkey) {
     updateQuickAskShortcut(hotkey);
+  }
+  // 随手记快捷键：清空就是不要；改了就重新注册。悬浮按钮跟着开关显示或藏起。
+  const memoHotkey = view.values[QUICK_MEMO_SETTING_KEY];
+  if (typeof memoHotkey === 'string' && memoHotkey !== previousMemoHotkey) {
+    updateQuickMemoShortcut(memoHotkey);
+  }
+  const floatOn = view.values[QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY] === true;
+  if (floatOn !== (previousFloat === true) && app.isReady()) {
+    void quickMemoHost.setFloatingButton(floatOn).catch((error: unknown) => {
+      console.warn('随手记悬浮按钮没摆出来', error);
+    });
   }
   // 更新来源、怎么更新是设置里的：设置一到或一改，界面上「关于与更新」跟着换。
   sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, portableUpdate.state());
@@ -1400,6 +1437,75 @@ const canvasExportHost = createCanvasExportHost({
   openPath: (path) => shell.openPath(path),
 });
 
+/**
+ * 随手记的外壳底座：快捷键、托盘、悬浮按钮都调 quickMemoHost.open() 呼出速记小窗。
+ * 窗口参数、剪贴板、读前台窗口在这里接上 Electron，逻辑都在 src/quick-memo-window.ts。
+ */
+const QUICK_MEMO_OWN_PROCESS_NAMES = [basename(process.execPath), 'electron'];
+const quickMemoHost = createQuickMemoHost({
+  createWindow: (kind) =>
+    new BrowserWindow({
+      ...(kind === 'capture' ? CAPTURE_SIZE : FLOAT_SIZE),
+      title: kind === 'capture' ? '随手记' : '随手记按钮',
+      frame: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      show: false,
+      // 悬浮按钮不抢焦点：点它只是呼出速记框，用户手上那个窗口的焦点留着。
+      ...(kind === 'float' ? { focusable: false, transparent: true, hasShadow: false } : {}),
+      icon: APP_ICON_PATH,
+      webPreferences: {
+        preload: join(__dirname, 'quick-memo-preload.js'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        spellcheck: false,
+      },
+    }),
+  pageUrl: (kind) => pageDataUrl(kind === 'capture' ? captureHtml() : floatButtonHtml()),
+  readClipboardImage: async () => {
+    // 新版剪贴板接口是异步的：找出带 PNG 的那一项读出字节，缩略图另由 nativeImage 缩一张小的。
+    const items = await clipboard.read();
+    const item = items.find((entry) => entry.types.includes('image/png'));
+    if (item === undefined) return null;
+    const blob = await item.getType('image/png');
+    const png = Buffer.from(await blob.arrayBuffer());
+    const image = nativeImage.createFromBuffer(png);
+    if (image.isEmpty()) return null;
+    return { png, thumb: image.resize({ height: 96 }).toDataURL() };
+  },
+  cursorWorkArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+  workAreaAt: (x, y) =>
+    screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }).workArea,
+  pluginDataDir: join(dataDirs.pluginData, QUICK_MEMO_PLUGIN_ID),
+  fs: {
+    mkdir: (path) => mkdirAsync(path, { recursive: true }).then(() => undefined),
+    writeFile: (path, bytes) => writeFileAsync(path, bytes).then(() => undefined),
+    remove: (path) => rmAsync(path, { force: true }),
+  },
+  sendCommand: (payload) =>
+    sendM7PluginCommand(QUICK_MEMO_PLUGIN_ID, QUICK_MEMO_COMMAND_EVENT, payload),
+  probe: (skip) => probeForegroundWindow(skip, { ownProcessNames: QUICK_MEMO_OWN_PROCESS_NAMES }),
+  handleOf: (window) => handleToDecimal(window.getNativeWindowHandle()),
+});
+
+ipcMain.handle(QUICK_MEMO_INVOKE_CHANNEL, (event, payload: unknown) =>
+  quickMemoHost.handleInvoke(event.sender.id, payload),
+);
+ipcMain.on(QUICK_MEMO_FLOAT_CHANNEL, (event, payload: unknown) => {
+  quickMemoHost.handleFloat(event.sender.id, payload);
+});
+
+function openQuickMemo(): void {
+  void quickMemoHost.open().catch((error: unknown) => {
+    console.warn('随手记小窗没打开', error);
+  });
+}
+
 /** 插件请本体代办的几件事：弹另存为、选文件夹、在资源管理器里选中。 */
 const hostBridgeDeps: HostBridgeDeps = {
   saveDialog: async ({ title, defaultName, extensions }) => {
@@ -1476,6 +1582,8 @@ const hostBridgeDeps: HostBridgeDeps = {
 };
 
 function onShellEvent(event: PluginEvent): void {
+  // 速记小窗等着的那条回执先交给它；照样往界面转，开着的随手记整页据此刷新列表。
+  if (event.type === QUICK_MEMO_STATE_EVENT) quickMemoHost.acceptEvent(event);
   if (event.type === KNOWLEDGE_STATE_EVENT) {
     // 资料库命令的回执随后到，先交给转发处按 requestId 认领；认领了的事件不再往下走。
     if (knowledgeForward.acceptEvent(event)) return;
@@ -1815,6 +1923,7 @@ function shutdownShellUi(): void {
   tray?.destroy();
   tray = null;
   trayMenuHandlers = null;
+  quickMemoHost.dispose();
   baseEvents?.close();
   baseEvents = null;
   wakeLock.dispose();
@@ -2221,6 +2330,45 @@ ipcMain.handle(HOST_PROJECTS_COMMAND_CHANNEL, async (event, payload: unknown) =>
   }
   try {
     return await sendM7PluginCommand('projects', PROJECTS_COMMAND_EVENT, {
+      ...payload,
+      op,
+    });
+  } catch (error: unknown) {
+    throw toCommandError(error);
+  }
+});
+
+/** 随手记整页能发的命令；速记小窗不走这条，走自己的专属通道。 */
+const QUICK_MEMO_COMMAND_OPS = [
+  'memo.list',
+  'memo.add',
+  'memo.update',
+  'memo.setStatus',
+  'memo.purge',
+  'memo.asset',
+  'memo.projects',
+  'memo.summary',
+  'memo.taskDraft',
+] as const;
+
+function isQuickMemoCommandOp(value: unknown): value is string {
+  return typeof value === 'string' && (QUICK_MEMO_COMMAND_OPS as readonly string[]).includes(value);
+}
+
+// 随手记整页：界面发命令，插件后端收 quick-memo/command，回执经 quick-memo/state 事件按 requestId 认领。
+ipcMain.handle(HOST_QUICK_MEMO_COMMAND_CHANNEL, async (event, payload: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  if (!isRecord(payload)) {
+    throw new Error('随手记命令格式不对');
+  }
+  const op = payload['op'];
+  if (!isQuickMemoCommandOp(op)) {
+    throw new Error('随手记命令不在白名单里');
+  }
+  try {
+    return await sendM7PluginCommand(QUICK_MEMO_PLUGIN_ID, QUICK_MEMO_COMMAND_EVENT, {
       ...payload,
       op,
     });
@@ -3031,6 +3179,13 @@ ipcMain.handle(SHORTCUT_STATUS_GET_CHANNEL, (event) => {
     throw new Error('页面来源不被允许');
   }
   return lastShortcutStatus();
+});
+
+ipcMain.handle(QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  return lastQuickMemoShortcutStatus();
 });
 
 ipcMain.handle('wake-lock:get', (event) => {
@@ -4100,6 +4255,17 @@ async function start(): Promise<void> {
       ? savedHotkey
       : DEFAULT_QUICK_ASK_ACCELERATOR,
   );
+  // 随手记快捷键同样一就绪就注册；悬浮按钮按设置摆出来，设置晚到由 applyShellSettings 再摆。
+  const savedMemoHotkey = settingsValues[QUICK_MEMO_SETTING_KEY];
+  installQuickMemoShortcut(
+    { onPress: openQuickMemo, getWindow: () => mainWindow },
+    typeof savedMemoHotkey === 'string' ? savedMemoHotkey : DEFAULT_QUICK_MEMO_ACCELERATOR,
+  );
+  if (settingsValues[QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY] === true) {
+    void quickMemoHost.setFloatingButton(true).catch((error: unknown) => {
+      console.warn('随手记悬浮按钮没摆出来', error);
+    });
+  }
   powerMonitor.on('resume', () => {
     if (baseEvents === null) {
       return;
@@ -4188,6 +4354,7 @@ async function start(): Promise<void> {
         void createWindow({ show: true });
       }
     },
+    onQuickMemo: openQuickMemo,
     onCloseWindow: () => quitShell('close-window'),
     onQuit: () => quitApp('tray-quit'),
     onStartWith: (mode) => {

@@ -69,10 +69,12 @@ export interface TrayHandlers {
   onStartWith: (mode: StartMode) => void;
   /** 当前档位，用来给对应项打勾。 */
   currentMode?: StartMode;
+  /** 呼出随手记速记小窗；不给就不出这一项。 */
+  onQuickMemo?: () => void;
 }
 
 /**
- * 菜单只留普通用户用得上的：打开主窗口、关闭窗口、退出风（含后台）。
+ * 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、退出风（含后台）。
  * 「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；
  * 启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。
  */
@@ -80,6 +82,10 @@ export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstruct
   const currentMode = handlers.currentMode ?? 'normal';
   return [
     { label: '打开风', click: handlers.onShow },
+    // 随手记：不开主窗口，直接弹速记小窗记一笔。
+    ...(handlers.onQuickMemo === undefined
+      ? []
+      : [{ label: '随手记', click: handlers.onQuickMemo }]),
     ...(currentMode === 'normal'
       ? []
       : [{ label: '回到正常启动', click: () => handlers.onStartWith('normal') }]),

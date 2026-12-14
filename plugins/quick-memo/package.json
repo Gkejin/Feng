@@ -1,0 +1,34 @@
+{
+  "name": "@feng/plugin-quick-memo",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "quick-memo",
+    "title": "随手记",
+    "summary": "任何软件里按快捷键记一笔，回头在这里筛选、汇总、转成任务。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [],
+    "optional": [
+      "projects:registry",
+      "task-board:center"
+    ],
+    "slots": [],
+    "permissions": []
+  },
+  "dependencies": {
+    "@feng/contracts": "workspace:*",
+    "@feng/redact": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0"
+  }
+}

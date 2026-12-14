@@ -43,6 +43,7 @@ function harness(
     knowledgeCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     novelCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     projectsCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
+    quickMemoCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     memoryCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     scheduleCommand: vi.fn((payload: Record<string, unknown>) => Promise.resolve(payload)),
     onPluginEvent: (callback) => {

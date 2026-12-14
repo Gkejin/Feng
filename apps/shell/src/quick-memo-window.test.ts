@@ -1,0 +1,449 @@
+// 覆盖：随手记外壳底座（呼出、来源、截图落盘、交给插件、悬浮按钮拖动和贴边）
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import {
+  attachmentName,
+  capturePosition,
+  createQuickMemoHost,
+  EMPTY_TEXT,
+  FLOAT_SIZE,
+  floatDefaultPosition,
+  IMAGE_TOO_LARGE,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGES,
+  NO_IMAGE,
+  NOT_ENABLED,
+  QUICK_MEMO_OPEN_CHANNEL,
+  QUICK_MEMO_SOURCE_CHANNEL,
+  snapToEdge,
+  TEXT_TOO_LONG,
+  TIMED_OUT,
+  TOO_MANY_IMAGES,
+  type QuickMemoHostDeps,
+  type QuickMemoWindow,
+} from './quick-memo-window';
+
+const AREA = { x: 0, y: 0, width: 1920, height: 1040 };
+
+interface FakeWindow extends QuickMemoWindow {
+  show: Mock<() => void>;
+  showInactive: Mock<() => void>;
+  focus: Mock<() => void>;
+  destroy: Mock<() => void>;
+  loadURL: Mock<(url: string) => Promise<void>>;
+  visible: boolean;
+  destroyed: boolean;
+  position: number[];
+  sent: { channel: string; value: unknown }[];
+  closed: () => void;
+}
+
+let nextId = 1;
+function fakeWindow(): FakeWindow {
+  const id = nextId++;
+  const window: FakeWindow = {
+    visible: false,
+    destroyed: false,
+    position: [0, 0],
+    sent: [],
+    closed: () => undefined,
+    isDestroyed: () => window.destroyed,
+    isVisible: () => window.visible,
+    show: vi.fn(() => {
+      window.visible = true;
+    }),
+    showInactive: vi.fn(() => {
+      window.visible = true;
+    }),
+    hide: vi.fn(() => {
+      window.visible = false;
+    }),
+    focus: vi.fn(),
+    destroy: vi.fn(() => {
+      window.destroyed = true;
+      window.closed();
+    }),
+    setPosition: vi.fn((x: number, y: number) => {
+      window.position = [x, y];
+    }),
+    getPosition: () => window.position,
+    getNativeWindowHandle: () => Buffer.alloc(8, id),
+    loadURL: vi.fn(() => Promise.resolve()),
+    on: (_event: 'closed', listener: () => void) => {
+      window.closed = listener;
+      return window;
+    },
+    webContents: {
+      id,
+      isDestroyed: () => false,
+      send: (channel: string, value: unknown) => {
+        window.sent.push({ channel, value });
+      },
+    },
+  };
+  return window;
+}
+
+function setup(overrides: Partial<QuickMemoHostDeps> = {}) {
+  const windows: { capture: FakeWindow[]; float: FakeWindow[] } = { capture: [], float: [] };
+  const written: string[] = [];
+  const removed: string[] = [];
+  const commands: Record<string, unknown>[] = [];
+  let clipboard: { png: Buffer; thumb: string } | null = {
+    png: Buffer.from('png'),
+    thumb: 'data:image/png;base64,AA==',
+  };
+  let probeResult: { title: string; app: string } | null = { title: '周报', app: '某编辑器' };
+  let autoReply: Record<string, unknown> | null = { ok: true };
+  const deps: QuickMemoHostDeps = {
+    createWindow: (kind) => {
+      const window = fakeWindow();
+      windows[kind].push(window);
+      return window;
+    },
+    pageUrl: (kind) => `data:${kind}`,
+    readClipboardImage: () => Promise.resolve(clipboard),
+    cursorWorkArea: () => AREA,
+    workAreaAt: () => AREA,
+    pluginDataDir: join('数据', '插件数据', 'quick-memo'),
+    fs: {
+      mkdir: () => Promise.resolve(),
+      writeFile: (path) => {
+        written.push(path);
+        return Promise.resolve();
+      },
+      remove: (path) => {
+        removed.push(path);
+        return Promise.resolve();
+      },
+    },
+    sendCommand: (payload) => {
+      commands.push(payload);
+      if (autoReply !== null) {
+        const reply = autoReply;
+        queueMicrotask(() =>
+          host.acceptEvent({
+            type: 'quick-memo/state',
+            pluginId: 'quick-memo',
+            state: { requestId: payload['requestId'], op: payload['op'], ...reply },
+          }),
+        );
+      }
+      return Promise.resolve([]);
+    },
+    probe: () => Promise.resolve(probeResult),
+    handleOf: (window) => String(window.webContents.id),
+    now: () => new Date(2026, 11, 13, 9, 5, 7),
+    randomId: () => 'abc123',
+    replyTimeoutMs: 50,
+    warn: () => undefined,
+    ...overrides,
+  };
+  const host = createQuickMemoHost(deps);
+  return {
+    host,
+    windows,
+    written,
+    removed,
+    commands,
+    setClipboard: (value: typeof clipboard) => {
+      clipboard = value;
+    },
+    setProbe: (value: typeof probeResult) => {
+      probeResult = value;
+    },
+    setReply: (value: Record<string, unknown> | null) => {
+      autoReply = value;
+    },
+  };
+}
+
+async function flush(): Promise<void> {
+  for (let index = 0; index < 5; index += 1) await Promise.resolve();
+}
+
+beforeEach(() => {
+  nextId = 1;
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('随手记速记小窗', () => {
+  it('第一次呼出现建窗口、摆到屏幕上方偏中、显示并聚焦，再补上来源', async () => {
+    const t = setup();
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    expect(capture.loadURL).toHaveBeenCalledWith('data:capture');
+    expect(capture.position).toEqual([capturePosition(AREA).x, capturePosition(AREA).y]);
+    expect(capture.show).toHaveBeenCalled();
+    expect(capture.focus).toHaveBeenCalled();
+    expect(capture.sent[0]).toEqual({
+      channel: QUICK_MEMO_OPEN_CHANNEL,
+      value: { seq: 1, fresh: true },
+    });
+    await flush();
+    expect(capture.sent[1]).toEqual({
+      channel: QUICK_MEMO_SOURCE_CHANNEL,
+      value: { seq: 1, source: { title: '周报', app: '某编辑器' } },
+    });
+  });
+
+  it('已经开着再按一次：不重建、不清草稿，只聚焦', async () => {
+    const t = setup();
+    await t.host.open();
+    await t.host.open();
+    expect(t.windows.capture).toHaveLength(1);
+    expect(t.windows.capture[0]!.sent.at(-1)).toEqual({
+      channel: QUICK_MEMO_OPEN_CHANNEL,
+      value: { seq: 1, fresh: false },
+    });
+  });
+
+  it('来源读不到就不补', async () => {
+    const t = setup();
+    t.setProbe(null);
+    await t.host.open();
+    await flush();
+    expect(t.windows.capture[0]!.sent.map((item) => item.channel)).toEqual([
+      QUICK_MEMO_OPEN_CHANNEL,
+    ]);
+  });
+
+  it('读来源时跳过风自己的窗口句柄', async () => {
+    const probe = vi.fn(() => Promise.resolve(null));
+    const t = setup({ probe });
+    await t.host.open();
+    expect(probe).toHaveBeenCalledWith(['1']);
+  });
+
+  it('不是速记窗发来的命令一律拒', async () => {
+    const t = setup();
+    await t.host.open();
+    await expect(t.host.handleInvoke(999, { action: 'cancel' })).resolves.toEqual({
+      ok: false,
+      error: '页面来源不被允许',
+    });
+    const id = t.windows.capture[0]!.webContents.id;
+    await expect(t.host.handleInvoke(id, 'bad')).resolves.toMatchObject({ ok: false });
+    await expect(t.host.handleInvoke(id, { action: 'rm' })).resolves.toMatchObject({ ok: false });
+    await expect(t.host.handleInvoke(id, { action: 'ready' })).resolves.toEqual({ ok: true });
+  });
+
+  it('只有文字：发给插件，带上来源，回执成功就藏起', async () => {
+    const t = setup();
+    await t.host.open();
+    await flush();
+    const capture = t.windows.capture[0]!;
+    const result = await t.host.handleInvoke(capture.webContents.id, {
+      action: 'save',
+      text: '  明早跟某人对一下方案  ',
+      keepSource: true,
+    });
+    expect(result).toEqual({ ok: true });
+    expect(t.commands[0]).toMatchObject({
+      op: 'memo.add',
+      text: '明早跟某人对一下方案',
+      source: { title: '周报', app: '某编辑器' },
+      attachments: [],
+      via: 'capture',
+    });
+    expect(capture.visible).toBe(false);
+    expect(t.written).toEqual([]);
+  });
+
+  it('点掉来源就不记来源', async () => {
+    const t = setup();
+    await t.host.open();
+    await flush();
+    const id = t.windows.capture[0]!.webContents.id;
+    await t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: false });
+    expect(t.commands[0]).toMatchObject({ source: null });
+  });
+
+  it('空的不存、太长的不存', async () => {
+    const t = setup();
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await expect(t.host.handleInvoke(id, { action: 'save', text: '   ' })).resolves.toEqual({
+      ok: false,
+      error: EMPTY_TEXT,
+    });
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: 'a'.repeat(20_001) }),
+    ).resolves.toEqual({ ok: false, error: TEXT_TOO_LONG });
+    expect(t.commands).toEqual([]);
+  });
+
+  it('粘图先留在内存，保存时才写进随手记/附件/，条目里记相对路径', async () => {
+    const t = setup();
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    const pasted = await t.host.handleInvoke(id, { action: 'pasteImage' });
+    expect(pasted).toEqual({ ok: true, id: 'img-abc123', thumb: 'data:image/png;base64,AA==' });
+    expect(t.written).toEqual([]);
+    await t.host.handleInvoke(id, { action: 'save', text: '', keepSource: true });
+    const name = attachmentName(new Date(2026, 11, 13, 9, 5, 7), 'abc123');
+    expect(t.written).toEqual([join('数据', '插件数据', 'quick-memo', '随手记', '附件', name)]);
+    expect(t.commands[0]).toMatchObject({ attachments: [`附件/${name}`] });
+  });
+
+  it('去掉的图不写；取消就整份丢掉', async () => {
+    const t = setup();
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await t.host.handleInvoke(id, { action: 'pasteImage' });
+    await t.host.handleInvoke(id, { action: 'removeImage', id: 'img-abc123' });
+    await t.host.handleInvoke(id, { action: 'save', text: '只留文字', keepSource: true });
+    expect(t.written).toEqual([]);
+    await t.host.open();
+    await t.host.handleInvoke(id, { action: 'pasteImage' });
+    await t.host.handleInvoke(id, { action: 'cancel' });
+    expect(t.windows.capture[0]!.visible).toBe(false);
+    await t.host.open();
+    await t.host.handleInvoke(id, { action: 'save', text: '新的一条', keepSource: true });
+    expect(t.written).toEqual([]);
+  });
+
+  it('剪贴板没图、读图出错、图太大、张数超了都给中文原因', async () => {
+    const t = setup();
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    t.setClipboard(null);
+    await expect(t.host.handleInvoke(id, { action: 'pasteImage' })).resolves.toEqual({
+      ok: false,
+      error: NO_IMAGE,
+    });
+    t.setClipboard({ png: Buffer.alloc(MAX_IMAGE_BYTES + 1), thumb: '' });
+    await expect(t.host.handleInvoke(id, { action: 'pasteImage' })).resolves.toEqual({
+      ok: false,
+      error: IMAGE_TOO_LARGE,
+    });
+    t.setClipboard({ png: Buffer.from('x'), thumb: '' });
+    for (let index = 0; index < MAX_IMAGES; index += 1) {
+      await t.host.handleInvoke(id, { action: 'pasteImage' });
+    }
+    await expect(t.host.handleInvoke(id, { action: 'pasteImage' })).resolves.toEqual({
+      ok: false,
+      error: TOO_MANY_IMAGES,
+    });
+    const broken = setup({ readClipboardImage: () => Promise.reject(new Error('坏了')) });
+    await broken.host.open();
+    await expect(
+      broken.host.handleInvoke(broken.windows.capture[0]!.webContents.id, { action: 'pasteImage' }),
+    ).resolves.toEqual({ ok: false, error: NO_IMAGE });
+  });
+
+  it('插件没开：发不出去，刚写的图删掉，框留着', async () => {
+    const t = setup({ sendCommand: () => Promise.reject(new Error('插件没装')) });
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    await t.host.handleInvoke(capture.webContents.id, { action: 'pasteImage' });
+    const result = await t.host.handleInvoke(capture.webContents.id, {
+      action: 'save',
+      text: '记一笔',
+      keepSource: true,
+    });
+    expect(result).toEqual({ ok: false, error: NOT_ENABLED });
+    expect(t.removed).toEqual(t.written);
+    expect(capture.visible).toBe(true);
+  });
+
+  it('插件回了失败：带回它的原因，图删掉', async () => {
+    const t = setup();
+    t.setReply({ ok: false, error: '磁盘满了，没存上' });
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await t.host.handleInvoke(id, { action: 'pasteImage' });
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
+    ).resolves.toEqual({ ok: false, error: '磁盘满了，没存上' });
+    expect(t.removed).toHaveLength(1);
+  });
+
+  it('插件一直不回：到点报太慢', async () => {
+    const t = setup();
+    t.setReply(null);
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
+    ).resolves.toEqual({ ok: false, error: TIMED_OUT });
+  });
+
+  it('不认领别人的回执', () => {
+    const t = setup();
+    expect(t.host.acceptEvent({ type: 'canvas/state', state: { requestId: 'x' } })).toBe(false);
+    expect(t.host.acceptEvent({ type: 'quick-memo/state', state: { requestId: 'x' } })).toBe(false);
+    expect(t.host.acceptEvent({ type: 'quick-memo/state', state: 'x' })).toBe(false);
+    expect(t.host.acceptEvent(null)).toBe(false);
+  });
+
+  it('退出时收掉窗口', async () => {
+    const t = setup();
+    await t.host.open();
+    t.host.dispose();
+    expect(t.windows.capture[0]!.destroy).toHaveBeenCalled();
+    await t.host.open();
+    expect(t.windows.capture).toHaveLength(1);
+  });
+});
+
+describe('随手记悬浮按钮', () => {
+  it('打开就摆在主屏右边缘，不抢焦点；关掉只藏起来', async () => {
+    const t = setup();
+    await t.host.setFloatingButton(true);
+    const float = t.windows.float[0]!;
+    expect(float.loadURL).toHaveBeenCalledWith('data:float');
+    expect(float.position).toEqual([floatDefaultPosition(AREA).x, floatDefaultPosition(AREA).y]);
+    expect(float.showInactive).toHaveBeenCalled();
+    expect(float.show).not.toHaveBeenCalled();
+    await t.host.setFloatingButton(false);
+    expect(float.visible).toBe(false);
+    expect(float.destroy).not.toHaveBeenCalled();
+    await t.host.setFloatingButton(true);
+    expect(t.windows.float).toHaveLength(1);
+    expect(float.visible).toBe(true);
+  });
+
+  it('点一下呼出速记框', async () => {
+    const t = setup();
+    await t.host.setFloatingButton(true);
+    const float = t.windows.float[0]!;
+    t.host.handleFloat(float.webContents.id, { action: 'open' });
+    await flush();
+    expect(t.windows.capture).toHaveLength(1);
+  });
+
+  it('拖动跟着走，松手贴回最近的边；别的窗口发来的不理', async () => {
+    const t = setup();
+    await t.host.setFloatingButton(true);
+    const float = t.windows.float[0]!;
+    t.host.handleFloat(999, { action: 'open' });
+    t.host.handleFloat(float.webContents.id, { action: 'dragStart' });
+    t.host.handleFloat(float.webContents.id, { action: 'drag', dx: -1500, dy: -300 });
+    const [x, y] = float.position;
+    expect(x).toBe(floatDefaultPosition(AREA).x - 1500);
+    t.host.handleFloat(float.webContents.id, { action: 'drag', dx: Number.NaN, dy: 0 });
+    t.host.handleFloat(float.webContents.id, { action: 'dragEnd' });
+    expect(float.position).toEqual([2, y]);
+    expect(t.windows.capture).toHaveLength(0);
+  });
+});
+
+describe('随手记小工具', () => {
+  it('附件名只有时间戳和随机段', () => {
+    expect(attachmentName(new Date(2026, 0, 2, 3, 4, 5), 'a/b\\c..d')).toBe(
+      '20260102-030405-abcd.png',
+    );
+    expect(attachmentName(new Date(2026, 0, 2, 3, 4, 5), '///')).toBe('20260102-030405-0.png');
+  });
+
+  it('贴边：靠左贴左、靠右贴右，上下夹在工作区里', () => {
+    expect(snapToEdge({ x: 100, y: -50 }, AREA)).toEqual({ x: 2, y: 2 });
+    expect(snapToEdge({ x: 1500, y: 5000 }, AREA)).toEqual({
+      x: AREA.width - FLOAT_SIZE.width - 2,
+      y: AREA.height - FLOAT_SIZE.height - 2,
+    });
+  });
+});

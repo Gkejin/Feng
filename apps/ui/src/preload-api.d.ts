@@ -94,6 +94,16 @@ declare global {
         ok: boolean;
         skipped?: boolean;
       } | null>;
+      /** 随手记快捷键的注册结果推送；旧外壳没有这条。 */
+      onQuickMemoShortcutStatus?(
+        callback: (status: { accelerator: string; ok: boolean; skipped?: boolean }) => void,
+      ): () => void;
+      /** 随手记快捷键最近一次注册结果；还没注册过是 null。 */
+      getQuickMemoShortcutStatus?(): Promise<{
+        accelerator: string;
+        ok: boolean;
+        skipped?: boolean;
+      } | null>;
       onHostPluginsChange(callback: (plugins: readonly PluginClientEntry[]) => void): () => void;
       onPluginCommandError(
         callback: (error: {
@@ -193,6 +203,8 @@ declare global {
       novelCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 项目工作台：登记、改、移出项目和公开体检；结果经 projects/state 事件按 requestId 回。 */
       projectsCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 随手记整页：列表、编辑、归档、汇总；结果经 quick-memo/state 事件按 requestId 回。 */
+      quickMemoCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 粘贴、拖入的图片字节直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
       canvasPutAsset(payload: {
         readonly canvas: string;

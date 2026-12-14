@@ -164,6 +164,8 @@ const HOST_DISPATCH_NOTICE_CHANNEL = 'host:dispatch-notice';
 const HOST_FOCUS_COMPOSER_CHANNEL = 'host:focus-composer';
 const HOST_SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
 const HOST_SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
+const HOST_QUICK_MEMO_SHORTCUT_STATUS_CHANNEL = 'host:quick-memo-shortcut-status';
+const HOST_QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL = 'host:quick-memo-shortcut-status:get';
 const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
@@ -189,6 +191,7 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/state': 'novel',
   'novel/event': 'novel',
   'projects/state': 'projects',
+  'quick-memo/state': 'quick-memo',
   'knowledge/state': 'knowledge',
 };
 
@@ -250,6 +253,15 @@ contextBridge.exposeInMainWorld('fengApp', {
   /** 界面晚加载时主动取一次最近结果；还没注册过是 null。 */
   getShortcutStatus: (): Promise<{ accelerator: string; ok: boolean } | null> =>
     ipcRenderer.invoke(HOST_SHORTCUT_STATUS_GET_CHANNEL) as Promise<{
+      accelerator: string;
+      ok: boolean;
+    } | null>,
+  onQuickMemoShortcutStatus: (
+    callback: (status: { accelerator: string; ok: boolean }) => void,
+  ): (() => void) => onChannel(HOST_QUICK_MEMO_SHORTCUT_STATUS_CHANNEL, isShortcutStatus, callback),
+  /** 随手记快捷键最近一次注册结果；还没注册过是 null。 */
+  getQuickMemoShortcutStatus: (): Promise<{ accelerator: string; ok: boolean } | null> =>
+    ipcRenderer.invoke(HOST_QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL) as Promise<{
       accelerator: string;
       ok: boolean;
     } | null>,
@@ -492,6 +504,12 @@ contextBridge.exposeInMainWorld('fengApp', {
     return ipcRenderer.invoke('host:canvas-command', payload) as Promise<
       readonly PluginClientEntry[]
     >;
+  },
+  quickMemoCommand: (payload: Record<string, unknown>): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('随手记命令格式不合法');
+    }
+    return ipcRenderer.invoke('host:quick-memo-command', payload);
   },
   novelCommand: (payload: Record<string, unknown>): Promise<unknown> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {

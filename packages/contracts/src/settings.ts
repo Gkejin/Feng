@@ -29,6 +29,11 @@ export const BACKUP_SCHEDULE_SETTING_KEY = 'backup.schedule';
 /** 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 */
 export const QUICK_ASK_SETTING_KEY = 'hotkey.quickAsk';
 export const DEFAULT_QUICK_ASK_ACCELERATOR = 'CommandOrControl+Shift+Space';
+/** 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 */
+export const QUICK_MEMO_SETTING_KEY = 'hotkey.quickMemo';
+export const DEFAULT_QUICK_MEMO_ACCELERATOR = 'Alt+Shift+N';
+/** 随手记的桌面边缘悬浮按钮，默认不开。 */
+export const QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY = 'quickMemo.floatingButton';
 
 /**
  * 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。
@@ -277,6 +282,24 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     defaultValue: DEFAULT_QUICK_ASK_ACCELERATOR,
     aliases: ['随手问快捷键', '随手问', '随手问按键', '全局快捷键'],
     description: '任何软件里按它，直接跳到风的对话框',
+    requiresRestart: false,
+  },
+  {
+    key: QUICK_MEMO_SETTING_KEY,
+    group: '随手记',
+    kind: 'string',
+    defaultValue: DEFAULT_QUICK_MEMO_ACCELERATOR,
+    aliases: ['随手记快捷键', '随手记', '速记快捷键', '记一笔'],
+    description: '任何软件里按它，弹出随手记小框',
+    requiresRestart: false,
+  },
+  {
+    key: QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY,
+    group: '随手记',
+    kind: 'boolean',
+    defaultValue: false,
+    aliases: ['随手记悬浮按钮', '悬浮按钮', '桌面边缘按钮', '速记按钮'],
+    description: '屏幕边缘放一个随手记小按钮',
     requiresRestart: false,
   },
   {

@@ -31,6 +31,7 @@ export interface HostBridge {
   canvasCommand(payload: Record<string, unknown>): Promise<unknown>;
   novelCommand(payload: Record<string, unknown>): Promise<unknown>;
   projectsCommand(payload: Record<string, unknown>): Promise<unknown>;
+  quickMemoCommand(payload: Record<string, unknown>): Promise<unknown>;
   /** 粘贴、拖入的图片直交外壳落盘；旧外壳没有这条时画布只认按钮选图。 */
   canvasPutAsset?(payload: CanvasAssetPayload): Promise<unknown>;
   knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
@@ -159,6 +160,7 @@ const BACKEND_CHANNELS: Readonly<
     | 'canvasCommand'
     | 'novelCommand'
     | 'projectsCommand'
+    | 'quickMemoCommand'
     | 'knowledgeCommand'
     | 'memoryCommand'
     | 'scheduleCommand'
@@ -175,6 +177,7 @@ const BACKEND_CHANNELS: Readonly<
   canvas: 'canvasCommand',
   novel: 'novelCommand',
   projects: 'projectsCommand',
+  'quick-memo': 'quickMemoCommand',
   knowledge: 'knowledgeCommand',
   memory: 'memoryCommand',
   schedule: 'scheduleCommand',
