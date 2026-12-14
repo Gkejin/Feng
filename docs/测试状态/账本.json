@@ -1266,6 +1266,59 @@
       "证据": "记下了、列出 1 条；删后提示已移入回收站",
       "at": "2026-12-14T12:17:58.141Z",
       "commit": "658418f6455c"
+    },
+    "M-写小说新建": {
+      "说明": "真应用写小说新建作品「走查测试小说」",
+      "覆盖": [
+        "plugins/novel"
+      ],
+      "fingerprint": "1bf8d9a7641de43f",
+      "ownFingerprint": "9f765eed9d5cd377",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "建好后进入作品页，左边大纲、设定集、伏笔，右边场景卡等",
+      "at": "2026-12-14T12:26:38.477Z",
+      "commit": "9de30f8afb8c"
+    },
+    "M-项目页打开": {
+      "说明": "真应用打开项目页（没点登记，登记会弹系统选文件夹窗口）",
+      "覆盖": [
+        "plugins/projects"
+      ],
+      "fingerprint": "fc84ab7059dd23e0",
+      "ownFingerprint": "ae5996dace3718df",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "空状态和登记按钮正常显示",
+      "at": "2026-12-14T12:26:39.011Z",
+      "commit": "9de30f8afb8c"
+    },
+    "M-插件开关": {
+      "说明": "真应用插件中心关掉写小说再打开",
+      "覆盖": [
+        "plugins/plugin-host",
+        "apps/base/src"
+      ],
+      "fingerprint": "304fb0f4a569920e",
+      "ownFingerprint": "5871a680851ad6ff",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "开关即时生效，重新打开后左栏写小说入口还在",
+      "at": "2026-12-14T12:26:39.570Z",
+      "commit": "9de30f8afb8c"
+    },
+    "M-Gemini连接页": {
+      "说明": "真应用打开 Gemini 网页版页，点重新检查",
+      "覆盖": [
+        "plugins/gemini-bridge"
+      ],
+      "fingerprint": "abcaa83be30ba18c",
+      "ownFingerprint": "789bc95a0e31f22d",
+      "coreFingerprint": "5e6d9a9e0275fcb1",
+      "结果": "过",
+      "证据": "页面正常；当时 Chrome 扩展没连上，显示没连上和排查指引",
+      "at": "2026-12-14T12:26:40.102Z",
+      "commit": "9de30f8afb8c"
     }
   }
 }
