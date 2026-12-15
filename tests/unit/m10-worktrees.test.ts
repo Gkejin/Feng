@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -52,6 +53,7 @@ const {
   taskDirectory,
 } = await import('../../plugins/worktrees/paths.mjs');
 const { configureStateDeps, reconcileRecords } = await import('../../plugins/worktrees/state.mjs');
+const { IDLE_DIRECTORY, parkWorktree } = await import('../../plugins/worktrees/idle-pool.mjs');
 const { default: applyWorktreesPlugin } = await import('../../plugins/worktrees/server/index.mjs');
 
 const execFileAsync = promisify(execFile);
@@ -932,4 +934,50 @@ describe('M10 删副本不留半截', () => {
       configureStateDeps({ exists: controlledFs.exists });
     }
   });
+});
+
+describe('空闲工作副本走插件真接线', () => {
+  it('上一件的副本收进空闲后，下一件同仓库的活经插件「新建」挪过去用，不再新检出', async () => {
+    const { root: scratch, repoPath } = makeRepo();
+    const { worktrees } = makeStore();
+    const dataDir = join(scratch, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    // 插件判空闲池能不能用要列目录、读 .git 文件：给真文件系统的这两样。
+    const fsWithList = {
+      ...controlledFs,
+      list: (path: string) => Promise.resolve(readdirSync(path)),
+      readText: (path: string) => Promise.resolve(readFileSync(path, 'utf8')),
+    };
+    const harness = await makePluginHarness(worktrees, dataDir, fsWithList);
+    await harness.command({ op: 'create', taskId: 'idle-first', memberId: 'coder', repoPath });
+    const first = worktrees.getByTask('idle-first');
+    expect(first).not.toBeNull();
+    writeFileSync(join(first!.worktreePath, '没交的.txt'), '半成品\n');
+
+    // 做完、过了撤回期：收进空闲（插件里 parkExpiredWorktree 同一个函数），登记和分支清掉。
+    const idleRoot = join(dataDir, IDLE_DIRECTORY);
+    mkdirSync(idleRoot, { recursive: true });
+    const git = (args: string[], options: { cwd?: string } = {}) =>
+      Promise.resolve(execFileSync('git', args, { cwd: options.cwd, encoding: 'utf8' }));
+    const parked = await parkWorktree({ row: first!, idleRoot, runGit: git });
+    worktrees.remove(first!.id);
+    execFileSync('git', ['branch', '-D', first!.branch], { cwd: repoPath });
+
+    await harness.command({ op: 'create', taskId: 'idle-second', memberId: 'coder', repoPath });
+    expect(harness.stateEvents().at(-1)?.errors ?? []).toEqual([]);
+    const second = worktrees.getByTask('idle-second');
+    expect(second).not.toBeNull();
+    // 空闲那份被挪走了（插件读 .git 文件认出它属于这个仓库），新任务在自己的分支上、干净。
+    expect(existsSync(parked)).toBe(false);
+    expect(readdirSync(idleRoot)).toEqual([]);
+    expect(existsSync(join(second!.worktreePath, '没交的.txt'))).toBe(false);
+    expect(
+      execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: second!.worktreePath,
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe(second!.branch);
+    const copies = (await listWorktrees(repoPath)).filter((item) => item.branch.startsWith('pa/'));
+    expect(copies).toHaveLength(1);
+  }, 60_000);
 });
