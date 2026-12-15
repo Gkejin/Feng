@@ -371,6 +371,59 @@ describe('随手记速记小窗', () => {
     ).resolves.toEqual({ ok: false, error: TIMED_OUT });
   });
 
+  it('超时不删图；同一份草稿再按 Enter 沿用同一个请求号和图，不重写', async () => {
+    const t = setup();
+    t.setReply(null);
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await t.host.handleInvoke(id, { action: 'pasteImage' });
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
+    ).resolves.toEqual({ ok: false, error: TIMED_OUT });
+    expect(t.written).toHaveLength(1);
+    expect(t.removed).toEqual([]);
+    t.setReply({ ok: true });
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
+    ).resolves.toEqual({ ok: true });
+    expect(t.written).toHaveLength(1);
+    expect(t.commands).toHaveLength(2);
+    expect(t.commands[1]!['requestId']).toBe(t.commands[0]!['requestId']);
+    expect(t.commands[1]!['attachments']).toEqual(t.commands[0]!['attachments']);
+    expect(t.removed).toEqual([]);
+  });
+
+  it('超时后改了草稿就当新的一条；迟到的回话说没存成才删那次的图，存成了留着', async () => {
+    let counter = 0;
+    const t = setup({ randomId: () => `r${String((counter += 1))}` });
+    t.setReply(null);
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await t.host.handleInvoke(id, { action: 'pasteImage' });
+    await t.host.handleInvoke(id, { action: 'save', text: '甲', keepSource: true });
+    const firstId = t.commands[0]!['requestId'];
+    // 迟到的回话说存成了：图被条目用着，不删。
+    expect(
+      t.host.acceptEvent({
+        type: 'quick-memo/state',
+        state: { requestId: firstId, op: 'memo.add', ok: true },
+      }),
+    ).toBe(true);
+    expect(t.removed).toEqual([]);
+    // 再超时一次，这回改了正文：用新请求号。迟到的回话说没存成：删那次写的图。
+    await t.host.handleInvoke(id, { action: 'save', text: '乙', keepSource: true });
+    const secondId = t.commands[1]!['requestId'];
+    await t.host.handleInvoke(id, { action: 'save', text: '乙改', keepSource: true });
+    expect(t.commands[2]!['requestId']).not.toBe(secondId);
+    expect(
+      t.host.acceptEvent({
+        type: 'quick-memo/state',
+        state: { requestId: secondId, op: 'memo.add', ok: false, error: '磁盘满了' },
+      }),
+    ).toBe(true);
+    await vi.waitFor(() => expect(t.removed).toHaveLength(1));
+  });
+
   it('不认领别人的回执', () => {
     const t = setup();
     expect(t.host.acceptEvent({ type: 'canvas/state', state: { requestId: 'x' } })).toBe(false);

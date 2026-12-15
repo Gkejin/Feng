@@ -26,6 +26,8 @@ const ASSET_MIME = Object.freeze({
   webp: 'image/webp',
   gif: 'image/gif',
 });
+/** 新增条目按请求号去重时记住最近多少个：只为接住速记小框超时后同一份草稿的重发。 */
+const RECENT_ADD_LIMIT = 100;
 /** 项目清单最多取多少个名字进下拉。 */
 const MAX_REGISTRY_PROJECTS = 200;
 
@@ -144,6 +146,25 @@ export default function apply(ctx, resources) {
           log: (level, message) => log(ctx, level, message),
         });
   const attachmentRoot = dataDir === '' ? '' : join(dataDir, MEMO_DIR);
+  /** 最近新增的请求号和结果：速记小框等回话超时、同一份草稿再按 Enter 用的是同一个号，只存一条。 */
+  const recentAdds = new Map();
+
+  function addOnce(record) {
+    const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
+    if (requestId === '') return store.add(record);
+    const earlier = recentAdds.get(requestId);
+    if (earlier !== undefined) return earlier;
+    const result = store.add(record).then((reply) => {
+      // 没存成的不记：下次同一个号可以再试。
+      if (reply?.ok !== true) recentAdds.delete(requestId);
+      return reply;
+    });
+    recentAdds.set(requestId, result);
+    if (recentAdds.size > RECENT_ADD_LIMIT) {
+      recentAdds.delete(recentAdds.keys().next().value);
+    }
+    return result;
+  }
 
   /** 附件相对路径换成本插件数据文件夹里的绝对路径；不合规返回 null。 */
   function attachmentAbsolute(value) {
@@ -173,7 +194,7 @@ export default function apply(ctx, resources) {
       case 'memo.list':
         return store.list(record);
       case 'memo.add':
-        return store.add(record);
+        return addOnce(record);
       case 'memo.update':
         return store.update(record);
       case 'memo.setStatus':

@@ -132,6 +132,15 @@ interface PendingImage {
   readonly png: Buffer;
 }
 
+/** 等回话超时的那次保存：命令已送出，插件可能稍后照样存下，所以图先不删。 */
+interface TimedOutSave {
+  readonly requestId: string;
+  /** 正文、带不带来源、哪几张图拼成的指纹：同一份草稿再按 Enter 才沿用这次的请求号和图。 */
+  readonly key: string;
+  readonly names: readonly string[];
+  readonly written: readonly string[];
+}
+
 interface Waiter {
   readonly resolve: (state: Record<string, unknown>) => void;
   readonly reject: (error: Error) => void;
@@ -203,6 +212,10 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   let source: ForegroundSource | null = null;
   let saving = false;
   let disposed = false;
+  /** 刚超时的那次保存：同一份草稿再按 Enter 用同一个请求号重发，插件按它去重，不多存一条。 */
+  let timedOut: TimedOutSave | null = null;
+  /** 超时后还没等到回话的请求和它写的图：迟到的回话说没存成才删图，存成了图正好被条目用着。 */
+  const late = new Map<string, readonly string[]>();
 
   function alive(window: QuickMemoWindow | null): window is QuickMemoWindow {
     return window !== null && !window.isDestroyed();
@@ -246,6 +259,8 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   function clearDraft(): void {
     images = [];
     source = null;
+    // 草稿丢了就不再沿用；那次写的图仍留在 late 里，等迟到的回话决定删不删。
+    timedOut = null;
   }
 
   async function open(): Promise<void> {
@@ -311,11 +326,18 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     if (text.length > MAX_TEXT_LENGTH) return { ok: false, error: TEXT_TOO_LONG };
     const keepSource = payload['keepSource'] === true;
     saving = true;
-    const written: string[] = [];
-    const requestId = `quick-memo-${randomId()}`;
+    const key = JSON.stringify([text, keepSource, images.map((image) => image.id)]);
+    // 上次超时、这次还是同一份草稿：沿用那次的请求号和已写的图，插件那边只会有一条。
+    const retry = timedOut !== null && timedOut.key === key ? timedOut : null;
+    const written: string[] = retry === null ? [] : [...retry.written];
+    const names: string[] = retry === null ? [] : [...retry.names];
+    const requestId = retry?.requestId ?? `quick-memo-${randomId()}`;
+    /** 这次没存成时收尾：沿用的那批图之前的命令可能还会存下，不删；新写的才删。 */
+    const dropWritten = async (): Promise<void> => {
+      if (retry === null) await removeWritten(written);
+    };
     try {
-      const names: string[] = [];
-      if (images.length > 0) {
+      if (retry === null && images.length > 0) {
         const dir = join(deps.pluginDataDir, MEMO_FOLDER, ATTACHMENT_FOLDER);
         await deps.fs.mkdir(dir);
         for (const image of images) {
@@ -340,13 +362,16 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
         });
       } catch (error: unknown) {
         dropWaiter(requestId);
-        await removeWritten(written);
+        await dropWritten();
         // 内容太大没发出去（连接没断）就照实说；别的发不出去多半是插件没开。
         const message = error instanceof Error ? error.message : '';
         return { ok: false, error: message.includes('这条内容太大') ? message : NOT_ENABLED };
       }
       const state = await reply;
+      late.delete(requestId);
+      timedOut = null;
       if (state['ok'] !== true) {
+        // 插件明说没存成：这批图（含沿用的）都没人用了，删掉。
         await removeWritten(written);
         const reason = state['error'];
         return {
@@ -358,7 +383,13 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
       return { ok: true };
     } catch (error: unknown) {
       dropWaiter(requestId);
-      await removeWritten(written);
+      if (error instanceof Error && error.message === TIMED_OUT) {
+        // 命令已经送到，只是插件还没回话（写队列排着、磁盘慢）：图先留着，等迟到的回话或下一次 Enter。
+        timedOut = { requestId, key, names, written };
+        late.set(requestId, written);
+        return { ok: false, error: TIMED_OUT };
+      }
+      await dropWritten();
       return { ok: false, error: error instanceof Error ? error.message : NOT_ENABLED };
     } finally {
       saving = false;
@@ -475,7 +506,17 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     const requestId = state['requestId'];
     if (typeof requestId !== 'string') return false;
     const waiter = waiters.get(requestId);
-    if (waiter === undefined) return false;
+    if (waiter === undefined) {
+      // 超时后才到的回话：没存成就删那次写的图；存成了图正被条目用着，留着。
+      const paths = late.get(requestId);
+      if (paths === undefined) return false;
+      late.delete(requestId);
+      if (state['ok'] !== true) {
+        if (timedOut?.requestId === requestId) timedOut = null;
+        void removeWritten(paths);
+      }
+      return true;
+    }
     waiters.delete(requestId);
     clearTimeout(waiter.timer);
     waiter.resolve(state);

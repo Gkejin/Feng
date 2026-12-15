@@ -732,3 +732,32 @@ describe('发到任务中心不重复（复审 R21）', () => {
     app.dispose();
   });
 });
+
+describe('速记小框超时后重发不多存（复审 R22）', () => {
+  it('同一个请求号连发两次只存一条，两次回执一样', async () => {
+    const app = makeCtx();
+    const command = app.listeners.get('quick-memo/command')!;
+    const payload = {
+      op: 'memo.add',
+      requestId: 'quick-memo-same',
+      text: '记一笔',
+      via: 'capture',
+    };
+    command(payload);
+    command(payload);
+    await vi.waitFor(() => {
+      const replies = app.emitted.filter(
+        (item) => (item.payload as StateEvent).state?.requestId === 'quick-memo-same',
+      );
+      expect(replies).toHaveLength(2);
+    });
+    const replies = app.emitted
+      .filter((item) => (item.payload as StateEvent).state?.requestId === 'quick-memo-same')
+      .map((item) => (item.payload as StateEvent).state);
+    expect(replies[0]).toMatchObject({ ok: true });
+    expect(replies[1]).toEqual(replies[0]);
+    const listed = await app.send('memo.list', { status: 'pending' });
+    expect(listed['entries']).toHaveLength(1);
+    app.dispose();
+  });
+});
