@@ -3,7 +3,12 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TASK_MCP_PROTOCOL, taskMcpPipeName, type PluginManifest } from '@feng/contracts';
+import {
+  BASE_PLUGIN_EVENT_OWNERS,
+  TASK_MCP_PROTOCOL,
+  taskMcpPipeName,
+  type PluginManifest,
+} from '@feng/contracts';
 import { log } from './log';
 import { startTaskMcpPipe } from './task-mcp-pipe';
 
@@ -354,6 +359,44 @@ describe('基座管道的状态快照', () => {
       );
       expect(warns).toHaveLength(1);
       expect(String(warns[0]?.[1])).toContain('task-board/state');
+    } finally {
+      warnSpy.mockRestore();
+      await bridge.close();
+      await started.pipe.close();
+    }
+  });
+
+  it('所有插件都报过状态，任务中心那份也还在：不因为种类过了 20 被挤掉', async () => {
+    // 2026-12-15 加了「我的资源」后状态正好 21 种，上限 20、按进表先后挤，最早进表的任务中心状态
+    // 总被挤掉，派活确认读不到任务中心，风在做却报「20 秒内派活程序没留下任何记录」。
+    const names = Object.keys(BASE_PLUGIN_EVENT_OWNERS).filter((name) => name.endsWith('/state'));
+    expect(names.length).toBeGreaterThan(20);
+    const dir = mkdtempSync(join(tmpdir(), 'feng-pipe-many-'));
+    tempDirs.push(dir);
+    const bus = fakeBus();
+    const warnSpy = vi.spyOn(log, 'warn').mockImplementation(() => undefined);
+    const started = await startTaskMcpPipe({
+      path: taskMcpPipeName('pipe-many-' + Date.now() + '-' + Math.random()),
+      token: TOKEN,
+      platform: 'win32',
+      manifests: () => [{ id: 'task-board' } as unknown as PluginManifest],
+      emit: () => undefined,
+      events: bus,
+    });
+    expect(started.kind).toBe('started');
+    if (started.kind !== 'started') {
+      warnSpy.mockRestore();
+      return;
+    }
+    const bridge = await connectPipeBridge(started.pipe.path, null, TOKEN);
+    try {
+      bus.emit('task-board/state', STATE);
+      for (const name of names) {
+        if (name !== 'task-board/state') bus.emit(name, { type: name, pluginId: 'x', state: {} });
+      }
+      const result = (await bridge.send(COMMAND)) as { states: Record<string, unknown> };
+      expect(result.states['task-board/state']).toMatchObject(STATE);
+      expect(Object.keys(result.states)).toHaveLength(names.length);
     } finally {
       warnSpy.mockRestore();
       await bridge.close();

@@ -165,8 +165,10 @@ async function connectBaseBridge(port, token) {
       return;
     }
     if (typeof message['type'] === 'string' && message['type'].endsWith('/state')) {
+      // 先删再放：放到最后，超了上限挤掉的是最久没更新的那种（原先挤掉最早进表的，状态种类过 20 就总丢一种）。
+      recentStates.delete(message['type']);
       recentStates.set(message['type'], message);
-      if (recentStates.size > 20) {
+      if (recentStates.size > 100) {
         const oldest = recentStates.keys().next().value;
         if (oldest !== undefined) {
           recentStates.delete(oldest);
