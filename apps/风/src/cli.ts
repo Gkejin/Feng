@@ -194,6 +194,8 @@ export interface Settings {
     单次最多输出: number;
     /** 风自己用哪一档思考；缺省或认不出按自动（不发思考参数）。 */
     思考程度?: string;
+    /** 请求里写明允许联网，由模型或网关去搜；缺省按开，写 false 关掉。 */
+    联网搜索?: boolean;
   };
   /** ptc / classic；不设时用 DEFAULT_WORK_MODE（验收后是 ptc）。 */
   模式?: WorkMode;
@@ -939,6 +941,22 @@ const OPENAI_COMPATIBLE_APIS: ReadonlySet<string> = new Set([
   'azure-openai-responses',
   'openai-codex-responses',
 ]);
+
+/**
+ * 请求里写明「允许联网」：OpenAI 兼容接口带 web_search_options。风自己不带联网工具，
+ * 会自己搜的模型照它的搜，经网关转、自己不搜的由网关代搜（Magpie 设成「magpie 代搜」时）。
+ */
+export function withWebSearch(base: StreamFn, enabled: boolean): StreamFn {
+  if (!enabled) return base;
+  return (model, context, options) =>
+    base(
+      model,
+      context,
+      OPENAI_COMPATIBLE_APIS.has(model.api)
+        ? { ...options, samplingParams: { ...options?.samplingParams, web_search_options: {} } }
+        : options,
+    );
+}
 
 /** 每个请求都显式带会话标识；续会话时 sessionId 不变，头的值也就不变。 */
 function withSessionAffinity(base: StreamFn, sessionId: string): StreamFn {
@@ -1813,7 +1831,10 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       maxRetries: MODEL_MAX_RETRIES,
       maxRetryDelayMs: MODEL_MAX_RETRY_DELAY_MS,
     });
-  const sessionStream = withSessionAffinity(retryingStream, sessionId);
+  const sessionStream = withSessionAffinity(
+    withWebSearch(retryingStream, settings.模型.联网搜索 !== false),
+    sessionId,
+  );
   const sleepFn =
     deps.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const watchdoggedStream = withIdleWatchdog(sessionStream, {
