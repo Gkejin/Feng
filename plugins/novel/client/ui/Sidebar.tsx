@@ -42,7 +42,7 @@ export function Sidebar(props: {
           { value: 'threads', label: '伏笔' },
         ]}
       />
-      <div className="flex-1 overflow-y-auto p-2 text-[length:var(--text-base)]">
+      <div className="flex-1 overflow-y-auto p-[var(--space-2)] text-[length:var(--text-base)]">
         {tab === 'outline' ? (
           <Outline {...props} />
         ) : tab === 'bible' ? (
@@ -146,15 +146,15 @@ function Outline({
     <div>
       <ErrorLine error={error} />
       {data.chapters.map((c) => (
-        <div key={c.id} className="mb-2">
-          <div className="group flex items-center gap-1">
+        <div key={c.id} className="mb-[var(--space-2)]">
+          <div className="group flex items-center gap-[var(--space-1)]">
             <span className="flex-1 truncate font-medium" title={c.goal}>
               {c.idx}. {c.title || '未命名'}
-              <span className="ml-1 text-[length:var(--text-label)] text-muted-foreground">
+              <span className="ml-[var(--space-1)] text-[length:var(--text-label)] text-muted-foreground">
                 {c.wordCount ? `${c.wordCount} 字` : ''}
               </span>
             </span>
-            <span className="hidden gap-0.5 group-hover:flex">
+            <span className="hidden gap-[var(--space-0-5)] group-hover:flex">
               <Button
                 small
                 onClick={() => void move(c.id, c.idx - 1)}
@@ -184,16 +184,16 @@ function Outline({
               </Button>
             </span>
           </div>
-          <ul className="ml-3 border-l border-border pl-2">
+          <ul className="ml-[var(--space-3)] border-l border-border pl-[var(--space-2)]">
             {scenesOf(data, c.id).map((s) => (
               <li key={s.id}>
                 <button
                   type="button"
                   onClick={() => onSelectScene(s.id)}
-                  className={`w-full truncate rounded px-1.5 py-1 text-left ${s.id === sceneId ? 'bg-muted' : 'hover:bg-muted'}`}
+                  className={`w-full truncate rounded px-[calc(var(--space-1)*1.5)] py-[var(--space-1)] text-left ${s.id === sceneId ? 'bg-muted' : 'hover:bg-muted'}`}
                 >
                   {s.title || `场景 ${s.idx}`}
-                  <span className="ml-1 text-[length:var(--text-label)] text-muted-foreground">
+                  <span className="ml-[var(--space-1)] text-[length:var(--text-label)] text-muted-foreground">
                     {s.status === 'card' ? '卡片' : `${s.words}/${s.targetWords}`}
                   </span>
                 </button>
@@ -207,7 +207,7 @@ function Outline({
           </ul>
         </div>
       ))}
-      <div className="flex gap-1">
+      <div className="flex gap-[var(--space-1)]">
         <Button small onClick={() => void addChapter()} disabled={busy}>
           + 章节
         </Button>
@@ -220,7 +220,7 @@ function Outline({
           title={plan.kind === 'chapters' ? '章纲建议' : '场景拆分建议'}
           onClose={() => setPlan(null)}
         >
-          <ol className="mb-3 list-decimal space-y-2 pl-5 text-[length:var(--text-base)]">
+          <ol className="mb-[var(--space-3)] list-decimal space-y-[var(--space-2)] pl-[calc(var(--space-1)*5)] text-[length:var(--text-base)]">
             {plan.items.map((it, i) => (
               <li key={i}>
                 <b>{String(it.title)}</b>：{String(it.goal)}
@@ -237,7 +237,7 @@ function Outline({
               </li>
             ))}
           </ol>
-          <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
+          <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
             采用后会追加到大纲里，之后可以逐条修改。
           </p>
           <Button kind="primary" onClick={() => void applyPlan()} disabled={busy}>
@@ -261,8 +261,8 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
         const list = data.entities.filter((e) => e.kind === k.value);
         if (!list.length) return null;
         return (
-          <div key={k.value} className="mb-3">
-            <div className="mb-1 text-[length:var(--text-label)] font-medium text-muted-foreground">
+          <div key={k.value} className="mb-[var(--space-3)]">
+            <div className="mb-[var(--space-1)] text-[length:var(--text-label)] font-medium text-muted-foreground">
               {k.label}
             </div>
             {list.map((e) => (
@@ -270,10 +270,10 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
                 key={e.id}
                 type="button"
                 onClick={() => setEditing(e)}
-                className="block w-full truncate rounded px-1.5 py-1 text-left hover:bg-muted"
+                className="block w-full truncate rounded px-[calc(var(--space-1)*1.5)] py-[var(--space-1)] text-left hover:bg-muted"
               >
                 {e.name}
-                <span className="ml-1 text-[length:var(--text-label)] text-muted-foreground">
+                <span className="ml-[var(--space-1)] text-[length:var(--text-label)] text-muted-foreground">
                   {e.summary.slice(0, 16)}
                 </span>
               </button>
@@ -285,15 +285,18 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
         + 条目
       </Button>
 
-      <div className="mt-4 mb-1 text-[length:var(--text-label)] font-medium text-muted-foreground">
+      <div className="mt-[var(--space-4)] mb-[var(--space-1)] text-[length:var(--text-label)] font-medium text-muted-foreground">
         世界规则（硬规则每次都带上）
       </div>
       {data.rules.map((r) => (
-        <div key={r.id} className="group flex items-start gap-1 py-0.5">
+        <div
+          key={r.id}
+          className="group flex items-start gap-[var(--space-1)] py-[var(--space-0-5)]"
+        >
           <button
             type="button"
             title="切换硬/软规则"
-            className={`shrink-0 rounded px-1 text-[length:var(--text-label)] ${r.hard ? 'bg-primary text-primary-foreground' : 'border border-border'}`}
+            className={`shrink-0 rounded px-[var(--space-1)] text-[length:var(--text-label)] ${r.hard ? 'bg-primary text-primary-foreground' : 'border border-border'}`}
             onClick={() =>
               void run(async () => {
                 await client.call('updateRule', { id: r.id, patch: { hard: !r.hard } });
@@ -320,7 +323,7 @@ function Bible({ data, reload }: { data: LoadedNovel; reload: () => Promise<void
           </span>
         </div>
       ))}
-      <div className="mt-1 flex gap-1">
+      <div className="mt-[var(--space-1)] flex gap-[var(--space-1)]">
         <TextInput value={ruleText} onChange={setRuleText} placeholder="例如：魔法需要付出寿命" />
         <Button
           small
@@ -389,7 +392,7 @@ function EntityEditor({
   return (
     <Modal title={entity ? `编辑：${entity.name}` : '新条目'} onClose={onClose}>
       <ErrorLine error={error} />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-[var(--space-2)]">
         <Field label="类型">
           <Select
             value={form.kind}
@@ -457,18 +460,22 @@ function EntityEditor({
       ) : null}
 
       {entity ? (
-        <div className="mt-4 border-t border-border pt-3">
-          <div className="mb-2 text-[length:var(--text-base)] font-medium">状态账本</div>
-          <table className="mb-2 w-full text-[length:var(--text-label)]">
+        <div className="mt-[var(--space-4)] border-t border-border pt-[var(--space-3)]">
+          <div className="mb-[var(--space-2)] text-[length:var(--text-base)] font-medium">
+            状态账本
+          </div>
+          <table className="mb-[var(--space-2)] w-full text-[length:var(--text-label)]">
             <tbody>
               {facts.map((f) => (
                 <tr key={f.id} className="border-b border-border">
-                  <td className="py-1 pr-2 text-muted-foreground">{f.attribute}</td>
-                  <td className="py-1 pr-2">
+                  <td className="py-[var(--space-1)] pr-[var(--space-2)] text-muted-foreground">
+                    {f.attribute}
+                  </td>
+                  <td className="py-[var(--space-1)] pr-[var(--space-2)]">
                     {f.secret ? '🔒 ' : ''}
                     {f.value}
                   </td>
-                  <td className="py-1 pr-2 text-muted-foreground">
+                  <td className="py-[var(--space-1)] pr-[var(--space-2)] text-muted-foreground">
                     {f.afterChapterId ? `${chapterTitle(f.afterChapterId)}之后` : '开书起'}
                     {f.untilChapterId ? ` → ${chapterTitle(f.untilChapterId)}后失效` : ''}
                   </td>
@@ -490,7 +497,7 @@ function EntityEditor({
               ))}
             </tbody>
           </table>
-          <div className="grid grid-cols-[1fr_2fr_auto] gap-1">
+          <div className="grid grid-cols-[1fr_2fr_auto] gap-[var(--space-1)]">
             <TextInput
               value={fact.attribute}
               onChange={(attribute) => setFact({ ...fact, attribute })}
@@ -524,7 +531,7 @@ function EntityEditor({
               记一条
             </Button>
           </div>
-          <div className="mt-1 flex items-center gap-3 text-[length:var(--text-label)]">
+          <div className="mt-[var(--space-1)] flex items-center gap-[var(--space-3)] text-[length:var(--text-label)]">
             <label>
               <input
                 type="checkbox"
@@ -534,7 +541,7 @@ function EntityEditor({
               读者暂不知道
             </label>
             <select
-              className="rounded border border-border bg-transparent px-1"
+              className="rounded border border-border bg-transparent px-[var(--space-1)]"
               value={fact.afterChapterId}
               onChange={(e) => setFact({ ...fact, afterChapterId: e.target.value })}
             >
@@ -584,8 +591,11 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
         const pay = idx(t.payoffChapterId);
         const overdue = t.status === 'open' && pay !== undefined && pay < current;
         return (
-          <div key={t.id} className="mb-2 rounded border border-border p-2">
-            <div className="flex items-center gap-1">
+          <div
+            key={t.id}
+            className="mb-[var(--space-2)] rounded border border-border p-[var(--space-2)]"
+          >
+            <div className="flex items-center gap-[var(--space-1)]">
               <span className="flex-1 font-medium">{t.title}</span>
               <span
                 className={`text-[length:var(--text-label)] ${overdue ? 'text-amber-600' : 'text-muted-foreground'}`}
@@ -600,7 +610,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
               {idx(t.plantChapterId) ? `第 ${idx(t.plantChapterId)} 章埋` : ''}{' '}
               {pay ? `· 第 ${pay} 章收` : ''}
             </div>
-            <div className="mt-1 flex gap-1">
+            <div className="mt-[var(--space-1)] flex gap-[var(--space-1)]">
               {t.status !== 'resolved' ? (
                 <Button
                   small
@@ -633,7 +643,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
           </div>
         );
       })}
-      <div className="mt-3 rounded border border-dashed border-border p-2">
+      <div className="mt-[var(--space-3)] rounded border border-dashed border-border p-[var(--space-2)]">
         <TextInput
           value={form.title}
           onChange={(title) => setForm({ ...form, title })}
@@ -646,7 +656,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
           onChange={(description) => setForm({ ...form, description })}
           placeholder="埋的是什么，打算怎么收"
         />
-        <div className="mt-1 grid grid-cols-3 gap-1 text-[length:var(--text-label)]">
+        <div className="mt-[var(--space-1)] grid grid-cols-3 gap-[var(--space-1)] text-[length:var(--text-label)]">
           <select
             className="rounded border bg-transparent"
             value={form.kind}
@@ -683,7 +693,7 @@ function Threads({ data, reload }: { data: LoadedNovel; reload: () => Promise<vo
             ))}
           </select>
         </div>
-        <div className="mt-1">
+        <div className="mt-[var(--space-1)]">
           <Button
             small
             onClick={() =>

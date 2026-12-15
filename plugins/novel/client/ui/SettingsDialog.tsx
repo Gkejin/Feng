@@ -67,30 +67,33 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="模型与用量" onClose={onClose} wide>
       <ErrorLine error={error} />
-      <h3 className="mb-1 text-[length:var(--text-base)] font-medium">用哪些模型</h3>
-      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
+      <h3 className="mb-[var(--space-1)] text-[length:var(--text-base)] font-medium">用哪些模型</h3>
+      <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
         接口地址和密钥在风的设置 → 模型服务里配（OpenAI 兼容和 Anthropic
         两种格式都行），这里只挑用哪项服务的哪个模型。写小说插件拿不到密钥。
       </p>
       {services.length === 0 ? (
-        <p className="mb-2 text-[length:var(--text-label)] text-amber-600">
+        <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-amber-600">
           风里还没有配模型服务。先到风的设置 → 模型服务里添加一项，再回来这里。
         </p>
       ) : null}
       {profiles.map((p) => (
-        <div key={p.id} className="mb-1 flex items-center gap-2 text-[length:var(--text-base)]">
+        <div
+          key={p.id}
+          className="mb-[var(--space-1)] flex items-center gap-[var(--space-2)] text-[length:var(--text-base)]"
+        >
           <span className="flex-1">
             {p.name}{' '}
             <span className="text-[length:var(--text-label)] text-muted-foreground">
               {p.serviceName ?? '（服务已删）'} · {p.model}
             </span>
             {p.problem ? (
-              <span className="ml-1 text-[length:var(--text-label)] text-amber-600">
+              <span className="ml-[var(--space-1)] text-[length:var(--text-label)] text-amber-600">
                 {p.problem}
               </span>
             ) : null}
             {!p.problem && p.viaHost ? (
-              <span className="ml-1 text-[length:var(--text-label)] text-muted-foreground">
+              <span className="ml-[var(--space-1)] text-[length:var(--text-label)] text-muted-foreground">
                 长场景分段写
               </span>
             ) : null}
@@ -111,14 +114,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
       {profiles.length > 0 ? (
         <>
-          <h3 className="mt-4 mb-1 text-[length:var(--text-base)] font-medium">分工</h3>
-          <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
+          <h3 className="mt-[var(--space-4)] mb-[var(--space-1)] text-[length:var(--text-base)] font-medium">
+            分工
+          </h3>
+          <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
             写正文用文笔好的模型；回写、审稿可以用便宜快的模型省钱。
           </p>
           {ROLES.map((r) => (
             <div
               key={r}
-              className="mb-1 grid grid-cols-2 items-center gap-2 text-[length:var(--text-base)]"
+              className="mb-[var(--space-1)] grid grid-cols-2 items-center gap-[var(--space-2)] text-[length:var(--text-base)]"
             >
               <span>{ROLE_LABEL[r]}</span>
               <Select
@@ -142,8 +147,10 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </>
       ) : null}
 
-      <h3 className="mt-4 mb-1 text-[length:var(--text-base)] font-medium">每日预算</h3>
-      <div className="flex items-end gap-2">
+      <h3 className="mt-[var(--space-4)] mb-[var(--space-1)] text-[length:var(--text-base)] font-medium">
+        每日预算
+      </h3>
+      <div className="flex items-end gap-[var(--space-2)]">
         <Field label="金额（留空不限）">
           <TextInput
             value={budget.amount}
@@ -156,7 +163,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             onChange={(currency) => setBudget({ ...budget, currency })}
           />
         </Field>
-        <div className="mb-3">
+        <div className="mb-[var(--space-3)]">
           <Button
             small
             onClick={() =>
@@ -179,7 +186,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       </p>
 
       {usage ? (
-        <div className="mt-3 text-[length:var(--text-label)] text-muted-foreground">
+        <div className="mt-[var(--space-3)] text-[length:var(--text-label)] text-muted-foreground">
           <UsageLine title="今天" rows={usage.today} />
           <UsageLine title="近 30 天" rows={usage.last30Days} />
         </div>
@@ -320,7 +327,7 @@ function ProfileEditor({
         ) : null}
         <TextInput value={f.model} onChange={set('model')} />
       </Field>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-cols-3 gap-[var(--space-2)]">
         <Field label="温度" hint="写正文 0.8 左右；太高会乱。">
           <TextInput value={f.temperature} onChange={set('temperature')} />
         </Field>
@@ -338,7 +345,7 @@ function ProfileEditor({
           <TextInput value={f.segmentWords} onChange={set('segmentWords')} />
         </Field>
       </div>
-      <div className="grid grid-cols-4 gap-2">
+      <div className="grid grid-cols-4 gap-[var(--space-2)]">
         <Field label="输入价/百万">
           <TextInput value={f.priceIn} onChange={set('priceIn')} />
         </Field>
@@ -352,7 +359,7 @@ function ProfileEditor({
           <TextInput value={f.currency} onChange={set('currency')} />
         </Field>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <Button
           kind="primary"
           disabled={busy}
@@ -392,7 +399,7 @@ function ProfileEditor({
           </Button>
         ) : null}
       </div>
-      {test ? <p className="mt-2 text-[length:var(--text-label)]">{test}</p> : null}
+      {test ? <p className="mt-[var(--space-2)] text-[length:var(--text-label)]">{test}</p> : null}
     </Modal>
   );
 }

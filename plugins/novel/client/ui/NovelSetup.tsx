@@ -77,11 +77,11 @@ export function NovelSetup({
       >
         <TextArea rows={2} value={n.logline} onChange={(logline) => setN({ ...n, logline })} />
       </Field>
-      <details className="mb-3 text-[length:var(--text-label)]">
+      <details className="mb-[var(--space-3)] text-[length:var(--text-label)]">
         <summary className="cursor-pointer text-muted-foreground">
           还没想好？让策划给几个方向
         </summary>
-        <div className="mt-2">
+        <div className="mt-[var(--space-2)]">
           <TextArea
             rows={2}
             value={idea}
@@ -98,7 +98,10 @@ export function NovelSetup({
             {busy ? '想着呢…' : '给我三个方向'}
           </Button>
           {premises?.map((p, i) => (
-            <div key={i} className="mt-2 rounded border border-border p-2">
+            <div
+              key={i}
+              className="mt-[var(--space-2)] rounded border border-border p-[var(--space-2)]"
+            >
               <div>{p.logline}</div>
               <div className="text-muted-foreground">
                 {p.genre} · {p.tone} · {p.hook}
@@ -120,7 +123,7 @@ export function NovelSetup({
           ))}
         </div>
       </details>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-[var(--space-2)]">
         <Field label="类型">
           <TextInput value={n.genre} onChange={(genre) => setN({ ...n, genre })} />
         </Field>
@@ -145,19 +148,24 @@ export function NovelSetup({
         </Field>
       </div>
 
-      <h3 className="mt-2 mb-1 text-[length:var(--text-base)] font-medium">文风</h3>
-      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
+      <h3 className="mt-[var(--space-2)] mb-[var(--space-1)] text-[length:var(--text-base)] font-medium">
+        文风
+      </h3>
+      <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
         贴两三段你喜欢的文字（自己的或喜欢的作者的，每段几百字）。最管用的不是形容词，而是样本：模型会照着节奏和用词写。勾选“放进执笔”的样本会作为参照（最多两段），不会被照抄。
       </p>
       {n.styleSamples.map((s, i) => (
-        <div key={s.id} className="mb-2 rounded border border-border p-2">
-          <div className="flex items-center gap-2">
+        <div
+          key={s.id}
+          className="mb-[var(--space-2)] rounded border border-border p-[var(--space-2)]"
+        >
+          <div className="flex items-center gap-[var(--space-2)]">
             <TextInput
               value={s.title}
               onChange={(title) => setSample(i, { title })}
               placeholder="出处或备注"
             />
-            <label className="flex shrink-0 items-center gap-1 text-[length:var(--text-label)]">
+            <label className="flex shrink-0 items-center gap-[var(--space-1)] text-[length:var(--text-label)]">
               <input
                 type="checkbox"
                 checked={s.useInContext}
@@ -205,7 +213,7 @@ export function NovelSetup({
           onChange={(styleGuide) => setN({ ...n, styleGuide })}
         />
       </Field>
-      <div className="mb-3 flex gap-2">
+      <div className="mb-[var(--space-3)] flex gap-[var(--space-2)]">
         <Button
           small
           disabled={busy}
@@ -235,10 +243,10 @@ export function NovelSetup({
         </Button>
       </div>
       {trial ? (
-        <div className="mb-3 rounded bg-muted p-2 text-[length:var(--text-base)]">
+        <div className="mb-[var(--space-3)] rounded bg-muted p-[var(--space-2)] text-[length:var(--text-base)]">
           <p className="whitespace-pre-wrap font-serif">{trial.text}</p>
           {trial.issues.length ? (
-            <p className="mt-2 text-[length:var(--text-label)] text-amber-700">
+            <p className="mt-[var(--space-2)] text-[length:var(--text-label)] text-amber-700">
               检查发现 {trial.issues.length} 处 AI 腔：
               {trial.issues
                 .slice(0, 5)
@@ -246,14 +254,14 @@ export function NovelSetup({
                 .join('；')}
             </p>
           ) : (
-            <p className="mt-2 text-[length:var(--text-label)] text-muted-foreground">
+            <p className="mt-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
               本地检查没发现明显 AI 腔。
             </p>
           )}
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-[var(--space-2)]">
         <Field label="额外禁用的说法" hint="每行一条，追加到内置套话表。">
           <TextArea rows={3} value={extra} onChange={setExtra} />
         </Field>
@@ -282,7 +290,7 @@ export function NovelSetup({
           />
         </Field>
       </div>
-      <div className="flex gap-2">
+      <div className="flex gap-[var(--space-2)]">
         <Button
           kind="primary"
           disabled={busy}

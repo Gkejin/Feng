@@ -145,14 +145,16 @@ export function SceneEditor(props: {
 
   if (!scene)
     return (
-      <div className="flex-1 p-6 text-[length:var(--text-base)] text-muted-foreground">载入中…</div>
+      <div className="flex-1 p-[var(--space-6)] text-[length:var(--text-base)] text-muted-foreground">
+        载入中…
+      </div>
     );
   const words = text.replace(/\s/gu, '').length;
   const generating = !!requestId;
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-4 py-2">
+      <div className="flex items-center gap-[var(--space-2)] border-b border-border px-[var(--space-4)] py-[var(--space-2)]">
         <input
           className="flex-1 bg-transparent text-[length:var(--text-lg)] font-semibold outline-none"
           value={scene.title}
@@ -187,7 +189,7 @@ export function SceneEditor(props: {
       </div>
       <ErrorLine error={error} />
       {note ? (
-        <p className="mx-4 mt-2 text-[length:var(--text-label)] text-muted-foreground">
+        <p className="mx-[var(--space-4)] mt-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
           {note}{' '}
           <button type="button" className="underline" onClick={() => setNote(null)}>
             知道了
@@ -196,7 +198,7 @@ export function SceneEditor(props: {
       ) : null}
       <textarea
         ref={ref}
-        className="flex-1 resize-none bg-transparent px-8 py-6 font-serif text-[17px] leading-8 outline-none"
+        className="flex-1 resize-none bg-transparent px-[var(--space-8)] py-[var(--space-6)] font-serif text-[length:var(--text-lg)] leading-[var(--leading-base)] outline-none"
         value={text}
         readOnly={generating}
         placeholder="还没有正文。先在右边把场景卡填好，再点“写这一场”。也可以自己先写几句，再点“续写”。"
@@ -209,12 +211,15 @@ export function SceneEditor(props: {
       />
       {openings ? (
         <Modal title="挑一个开头" onClose={() => setOpenings(null)}>
-          <p className="mb-3 text-[length:var(--text-label)] text-muted-foreground">
+          <p className="mb-[var(--space-3)] text-[length:var(--text-label)] text-muted-foreground">
             挑中的开头会写进正文，然后接着往下写。
           </p>
           {openings.map((o, i) => (
-            <div key={i} className="mb-3 rounded border border-border p-3">
-              <p className="mb-2 whitespace-pre-wrap font-serif text-[length:var(--text-base)] leading-7">
+            <div
+              key={i}
+              className="mb-[var(--space-3)] rounded border border-border p-[var(--space-3)]"
+            >
+              <p className="mb-[var(--space-2)] whitespace-pre-wrap font-serif text-[length:var(--text-base)] leading-[var(--leading-base)]">
                 {o}
               </p>
               <Button small kind="primary" onClick={() => void pickOpening(o)}>

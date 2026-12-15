@@ -60,7 +60,7 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex items-center gap-2 border-b border-border px-4 py-2 text-[length:var(--text-base)]">
+      <header className="flex items-center gap-[var(--space-2)] border-b border-border px-[var(--space-4)] py-[var(--space-2)] text-[length:var(--text-base)]">
         <span className="font-semibold">写小说</span>
         {novelId ? (
           <Button
@@ -138,9 +138,9 @@ function NovelList({
   const [title, setTitle] = useState('');
   const [logline, setLogline] = useState('');
   return (
-    <div className="mx-auto w-full max-w-2xl p-6">
+    <div className="mx-auto w-full max-w-2xl p-[var(--space-6)]">
       <ErrorLine error={error} />
-      <div className="mb-4 flex items-center">
+      <div className="mb-[var(--space-4)] flex items-center">
         <h1 className="flex-1 text-[length:var(--text-xl)] font-semibold">我的作品</h1>
         <Button kind="primary" onClick={() => setCreating(true)}>
           新建作品
@@ -154,7 +154,7 @@ function NovelList({
         novels.map((n) => (
           <div
             key={n.id}
-            className="novel-card mb-2 rounded border border-border"
+            className="novel-card mb-[var(--space-2)] rounded border border-border"
             data-novel-id={n.id}
             onContextMenu={(event) => {
               // 右键也能出菜单，和左栏对话行一样。
@@ -166,7 +166,7 @@ function NovelList({
               <button
                 type="button"
                 onClick={() => onOpen(n.id)}
-                className="block min-w-0 flex-1 p-3 text-left hover:bg-muted"
+                className="block min-w-0 flex-1 p-[var(--space-3)] text-left hover:bg-muted"
               >
                 <div className="font-medium">{n.title}</div>
                 <div className="text-[length:var(--text-label)] text-muted-foreground">
@@ -175,7 +175,7 @@ function NovelList({
               </button>
               <button
                 type="button"
-                className="m-2 rounded px-2 py-1 text-muted-foreground hover:bg-muted"
+                className="m-[var(--space-2)] rounded px-[var(--space-2)] py-[var(--space-1)] text-muted-foreground hover:bg-muted"
                 aria-label={`「${n.title}」的操作`}
                 aria-expanded={menu?.id === n.id}
                 onClick={() => setMenu(menu?.id === n.id ? null : { id: n.id, confirm: false })}
@@ -186,7 +186,7 @@ function NovelList({
             {menu?.id === n.id ? (
               menu.confirm ? (
                 <div
-                  className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2"
+                  className="flex flex-wrap items-center gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
                   role="group"
                   aria-label={`确认删除「${n.title}」`}
                 >
@@ -200,7 +200,7 @@ function NovelList({
                 </div>
               ) : (
                 <div
-                  className="flex gap-2 border-t border-border px-3 py-2"
+                  className="flex gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
                   role="group"
                   aria-label={`「${n.title}」的操作`}
                 >
@@ -279,7 +279,7 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
 
   if (!data)
     return (
-      <div className="p-4 text-[length:var(--text-base)] text-muted-foreground">
+      <div className="p-[var(--space-4)] text-[length:var(--text-base)] text-muted-foreground">
         {error ?? '打开中…'}
       </div>
     );
@@ -293,12 +293,12 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
       <div className="flex w-72 shrink-0 flex-col border-r border-border">
         <button
           type="button"
-          className="border-b border-border px-3 py-2 text-left text-[length:var(--text-base)] font-medium hover:bg-muted"
+          className="border-b border-border px-[var(--space-3)] py-[var(--space-2)] text-left text-[length:var(--text-base)] font-medium hover:bg-muted"
           onClick={() => setSetup(true)}
           title="书名、一句话故事、文风"
         >
           《{data.novel.title}》
-          <span className="ml-1 text-[length:var(--text-label)] font-normal text-muted-foreground">
+          <span className="ml-[var(--space-1)] text-[length:var(--text-label)] font-normal text-muted-foreground">
             设定
           </span>
         </button>
@@ -320,9 +320,9 @@ function Workspace({ novelId, onLeave }: { novelId: Id; onLeave: () => void }) {
             registerHandle={setEditor}
           />
         ) : (
-          <div className="p-6 text-[length:var(--text-base)] text-muted-foreground">
-            <p className="mb-2">从左边选一个场景开始。推荐的顺序：</p>
-            <ol className="list-decimal space-y-1 pl-5">
+          <div className="p-[var(--space-6)] text-[length:var(--text-base)] text-muted-foreground">
+            <p className="mb-[var(--space-2)]">从左边选一个场景开始。推荐的顺序：</p>
+            <ol className="list-decimal space-y-[var(--space-1)] pl-[calc(var(--space-1)*5)]">
               <li>在“设定”里写一句话故事，贴两段文风样本。</li>
               <li>在“设定集”里建主要人物、地点和硬规则。</li>
               <li>在“大纲”里建章，把每章拆成场景，填好场景卡。</li>

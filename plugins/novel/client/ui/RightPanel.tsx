@@ -53,7 +53,7 @@ export function RightPanel(props: {
           { value: 'versions', label: '版本' },
         ]}
       />
-      <div className="flex-1 overflow-y-auto p-3 text-[length:var(--text-base)]">
+      <div className="flex-1 overflow-y-auto p-[var(--space-3)] text-[length:var(--text-base)]">
         {!props.sceneId && props.tab !== 'proposals' ? (
           <p className="text-muted-foreground">在左边选一个场景。</p>
         ) : props.tab === 'card' ? (
@@ -115,10 +115,10 @@ function SceneCard({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-3 text-[length:var(--text-label)] text-muted-foreground">
+      <p className="mb-[var(--space-3)] text-[length:var(--text-label)] text-muted-foreground">
         场景卡是这一场的“合同”：模型只按这里写。目标、阻碍、结果越具体，写出来越不跑偏。
       </p>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-[var(--space-2)]">
         <Field label="视角人物">
           <Select
             value={s.povId ?? ''}
@@ -182,7 +182,7 @@ function SceneCard({
         />
       </Field>
       <Field label="出场人物">
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-[var(--space-1)]">
           {people.map((p) => {
             const on = s.castIds.includes(p.id) || s.povId === p.id;
             return (
@@ -195,7 +195,7 @@ function SceneCard({
                     castIds: on ? s.castIds.filter((x) => x !== p.id) : [...s.castIds, p.id],
                   })
                 }
-                className={`rounded-full border px-2 py-0.5 text-[length:var(--text-label)] ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
+                className={`rounded-full border px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-label)] ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border'}`}
               >
                 {p.name}
               </button>
@@ -204,7 +204,7 @@ function SceneCard({
         </div>
       </Field>
       <Field label="相关伏笔">
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap gap-[var(--space-1)]">
           {data.threads
             .filter((t) => t.status !== 'resolved' && t.status !== 'dropped')
             .map((t) => {
@@ -220,7 +220,7 @@ function SceneCard({
                         : [...s.threadIds, t.id],
                     })
                   }
-                  className={`rounded-full border px-2 py-0.5 text-[length:var(--text-label)] ${on ? 'border-amber-600 text-amber-700' : 'border-border'}`}
+                  className={`rounded-full border px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-label)] ${on ? 'border-amber-600 text-amber-700' : 'border-border'}`}
                 >
                   {t.title}
                 </button>
@@ -236,7 +236,7 @@ function SceneCard({
           onBlur={() => void save({ targetWords: s.targetWords })}
         />
       </Field>
-      <div className="flex gap-2">
+      <div className="flex gap-[var(--space-2)]">
         <Button
           small
           onClick={() => void save({ status: s.status === 'final' ? 'draft' : 'final' })}
@@ -295,10 +295,10 @@ function ContextPreview({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-1 text-[length:var(--text-label)] text-muted-foreground">
+      <p className="mb-[var(--space-1)] text-[length:var(--text-label)] text-muted-foreground">
         这一场发给模型的资料，约 {report.totalTokens} / {report.budget} token。
       </p>
-      <div className="mb-3 h-1.5 rounded bg-muted">
+      <div className="mb-[var(--space-3)] h-1.5 rounded bg-muted">
         <div
           className={`h-1.5 rounded ${pct > 95 ? 'bg-amber-500' : 'bg-primary'}`}
           style={{ width: `${pct}%` }}
@@ -307,7 +307,7 @@ function ContextPreview({
       {report.warnings.map((w, i) => (
         <p
           key={i}
-          className="mb-2 rounded bg-amber-50 px-2 py-1 text-[length:var(--text-label)] text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          className="mb-[var(--space-2)] rounded bg-amber-50 px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-label)] text-amber-800 dark:bg-amber-950 dark:text-amber-200"
         >
           {w}
         </p>
@@ -319,13 +319,15 @@ function ContextPreview({
               key={it.key}
               className={`border-b border-border ${it.dropped ? 'text-muted-foreground line-through' : ''}`}
             >
-              <td className="py-1 pr-1">
+              <td className="py-[var(--space-1)] pr-[var(--space-1)]">
                 {it.label}
                 {it.shrunk ? '（已缩短）' : ''}
                 {it.required ? '' : ''}
               </td>
-              <td className="py-1 pr-1 text-right tabular-nums">{it.tokens}</td>
-              <td className="py-1 text-right whitespace-nowrap">
+              <td className="py-[var(--space-1)] pr-[var(--space-1)] text-right tabular-nums">
+                {it.tokens}
+              </td>
+              <td className="py-[var(--space-1)] text-right whitespace-nowrap">
                 {it.required ? (
                   <span className="text-muted-foreground">必带</span>
                 ) : (
@@ -333,7 +335,7 @@ function ContextPreview({
                     <button
                       type="button"
                       title="一定带上"
-                      className={`px-1 ${overrides.pinned.includes(it.key) ? 'text-foreground' : 'text-muted-foreground/50'}`}
+                      className={`px-[var(--space-1)] ${overrides.pinned.includes(it.key) ? 'text-foreground' : 'text-muted-foreground/50'}`}
                       onClick={() => toggle('pinned', it.key)}
                     >
                       钉
@@ -341,7 +343,7 @@ function ContextPreview({
                     <button
                       type="button"
                       title="这次不带"
-                      className={`px-1 ${overrides.excluded.includes(it.key) ? 'text-destructive' : 'text-muted-foreground/50'}`}
+                      className={`px-[var(--space-1)] ${overrides.excluded.includes(it.key) ? 'text-destructive' : 'text-muted-foreground/50'}`}
                       onClick={() => toggle('excluded', it.key)}
                     >
                       去
@@ -353,7 +355,7 @@ function ContextPreview({
           ))}
         </tbody>
       </table>
-      <div className="mt-3">
+      <div className="mt-[var(--space-3)]">
         <Button small onClick={() => setShow(!show)}>
           {show ? '收起原文' : '查看完整提示词'}
         </Button>
@@ -361,7 +363,7 @@ function ContextPreview({
           ? r.messages.map((m, i) => (
               <pre
                 key={i}
-                className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-[length:var(--text-label)]"
+                className="mt-[var(--space-2)] max-h-96 overflow-auto whitespace-pre-wrap rounded bg-muted p-[var(--space-2)] text-[length:var(--text-label)]"
               >
                 <b>{m.role}</b>
                 {'\n'}
@@ -449,7 +451,7 @@ function Checks({
   return (
     <div>
       <ErrorLine error={error} />
-      <div className="mb-3 flex flex-wrap gap-1">
+      <div className="mb-[var(--space-3)] flex flex-wrap gap-[var(--space-1)]">
         <Button small onClick={() => void local()} disabled={busy}>
           本地检查
         </Button>
@@ -477,8 +479,8 @@ function Checks({
         </p>
       ) : null}
       {issues.map((it) => (
-        <div key={it.id} className="mb-2 border-b border-border pb-2">
-          <div className="flex items-center gap-1 text-[length:var(--text-label)]">
+        <div key={it.id} className="mb-[var(--space-2)] border-b border-border pb-[var(--space-2)]">
+          <div className="flex items-center gap-[var(--space-1)] text-[length:var(--text-label)]">
             <span className={sev[it.severity]}>●</span>
             <span className="font-medium">{CATEGORY_LABEL[it.category] ?? it.category}</span>
             <span className="text-muted-foreground">{it.source === 'model' ? '审稿' : '本地'}</span>
@@ -491,7 +493,7 @@ function Checks({
             ) : null}
           </div>
           {it.quote ? (
-            <div className="mt-0.5 text-[length:var(--text-label)] text-muted-foreground">
+            <div className="mt-[var(--space-0-5)] text-[length:var(--text-label)] text-muted-foreground">
               “{it.quote}”
             </div>
           ) : null}
@@ -504,12 +506,12 @@ function Checks({
         </div>
       ))}
       {reps ? (
-        <div className="mt-3 rounded border border-border p-2">
-          <div className="mb-2 text-[length:var(--text-label)] font-medium">
+        <div className="mt-[var(--space-3)] rounded border border-border p-[var(--space-2)]">
+          <div className="mb-[var(--space-2)] text-[length:var(--text-label)] font-medium">
             改写建议（{reps.length} 处）
           </div>
           {reps.map((r, i) => (
-            <div key={i} className="mb-2 text-[length:var(--text-label)]">
+            <div key={i} className="mb-[var(--space-2)] text-[length:var(--text-label)]">
               <div className="text-muted-foreground line-through">{r.original}</div>
               <div>{r.replacement}</div>
             </div>
@@ -586,13 +588,13 @@ function Proposals({
   return (
     <div>
       <ErrorLine error={error} />
-      <p className="mb-2 text-[length:var(--text-label)] text-muted-foreground">
+      <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-muted-foreground">
         一章写完后，让记录员读一遍，把这一章带来的变化（摘要、人物状态、新条目、伏笔）列出来。你确认过的才会写进设定集，后面的章节才会用到。
       </p>
       <Button small kind="primary" onClick={() => void extract()} disabled={busy || !chapter}>
         {busy ? '读稿中…' : chapter ? `回写第 ${chapter.idx} 章` : '先选一个场景'}
       </Button>
-      <div className="mt-3">
+      <div className="mt-[var(--space-3)]">
         {list.length === 0 ? (
           <p className="text-[length:var(--text-label)] text-muted-foreground">
             没有待确认的变更。
@@ -675,9 +677,9 @@ function ProposalRow({
       break;
   }
   return (
-    <div className="mb-2 rounded border border-border p-2 text-[length:var(--text-label)]">
-      <div className="mb-1 text-muted-foreground">第 {chap?.idx} 章</div>
-      <div className="mb-1">{body}</div>
+    <div className="mb-[var(--space-2)] rounded border border-border p-[var(--space-2)] text-[length:var(--text-label)]">
+      <div className="mb-[var(--space-1)] text-muted-foreground">第 {chap?.idx} 章</div>
+      <div className="mb-[var(--space-1)]">{body}</div>
       <Button
         small
         kind="primary"
@@ -721,9 +723,9 @@ function Versions({ sceneId, onRestored }: { sceneId: Id; onRestored: () => void
       {list.map((v) => (
         <div
           key={v.id}
-          className="mb-2 border-b border-border pb-2 text-[length:var(--text-label)]"
+          className="mb-[var(--space-2)] border-b border-border pb-[var(--space-2)] text-[length:var(--text-label)]"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-[var(--space-2)]">
             <span className="flex-1">
               {new Date(v.createdAt).toLocaleString()} · {label[v.origin]} ·{' '}
               {v.text.replace(/\s/gu, '').length} 字
@@ -745,7 +747,7 @@ function Versions({ sceneId, onRestored }: { sceneId: Id; onRestored: () => void
             </Button>
           </div>
           {open === v.id ? (
-            <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap font-serif">
+            <pre className="mt-[var(--space-1)] max-h-64 overflow-auto whitespace-pre-wrap font-serif">
               {v.text}
             </pre>
           ) : null}

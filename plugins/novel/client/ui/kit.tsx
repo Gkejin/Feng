@@ -42,8 +42,8 @@ interface BtnProps {
 
 export function Button({ children, onClick, disabled, kind = 'ghost', title, small }: BtnProps) {
   const base = small
-    ? 'px-2 py-0.5 text-[length:var(--text-label)]'
-    : 'px-3 py-1.5 text-[length:var(--text-base)]';
+    ? 'px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--text-label)]'
+    : 'px-[var(--space-3)] py-[calc(var(--space-1)*1.5)] text-[length:var(--text-base)]';
   const tone =
     kind === 'primary'
       ? 'bg-primary text-primary-foreground hover:opacity-90'
@@ -73,13 +73,13 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="mb-3 block">
-      <span className="mb-1 block text-[length:var(--text-label)] font-medium text-muted-foreground">
+    <label className="mb-[var(--space-3)] block">
+      <span className="mb-[var(--space-1)] block text-[length:var(--text-label)] font-medium text-muted-foreground">
         {label}
       </span>
       {children}
       {hint ? (
-        <span className="mt-1 block text-[length:var(--text-label)] text-muted-foreground">
+        <span className="mt-[var(--space-1)] block text-[length:var(--text-label)] text-muted-foreground">
           {hint}
         </span>
       ) : null}
@@ -88,7 +88,7 @@ export function Field({
 }
 
 const inputCls =
-  'w-full rounded-md border border-border bg-transparent px-2 py-1.5 text-[length:var(--text-base)]';
+  'w-full rounded-md border border-border bg-transparent px-[var(--space-2)] py-[calc(var(--space-1)*1.5)] text-[length:var(--text-base)]';
 
 export function TextInput(props: {
   value: string;
@@ -151,7 +151,7 @@ export function Select<T extends string>(props: {
 
 export function ErrorLine({ error }: { error: string | null }) {
   return error ? (
-    <p className="my-2 rounded-md bg-destructive/10 px-2 py-1 text-[length:var(--text-label)] text-destructive">
+    <p className="my-[var(--space-2)] rounded-md bg-destructive/10 px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--text-label)] text-destructive">
       {error}
     </p>
   ) : null;
@@ -167,13 +167,13 @@ export function Tabs<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex gap-1 border-b border-border px-2">
+    <div className="flex gap-[var(--space-1)] border-b border-border px-[var(--space-2)]">
       {tabs.map((t) => (
         <button
           key={t.value}
           type="button"
           onClick={() => onChange(t.value)}
-          className={`px-2 py-1.5 text-[length:var(--text-base)] ${t.value === value ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}
+          className={`px-[var(--space-2)] py-[calc(var(--space-1)*1.5)] text-[length:var(--text-base)] ${t.value === value ? 'border-b-2 border-primary font-medium' : 'text-muted-foreground'}`}
         >
           {t.label}
         </button>
