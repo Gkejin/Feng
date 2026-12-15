@@ -19,6 +19,10 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 窗口安全：app:// 只给首页、静态资源和插件客户端，页面内跳转与新窗口被拦，没有 CSP 违规；基座和插件端口只听本机 | 主窗口（自动生效） | `security-app-protocol.spec.ts`、`security-navigation.spec.ts`、`loopback-listen.spec.ts` | 无 |
 | 窗口打开即最大化，F11 进出全屏 | 启动风、键盘 F11 | 无 | M-最大化F11 |
 
+## 要点
+
+- 第一次连基座（走查 55）：窗口壳自己起的后台写出地址文件马上就连；过了 15 秒还没写出时，后台进程还活着就记一行「还没连上，接着等」再等，最多一共 60 秒，进程已退才当场重拉（`src/daemon.ts` 的 DETACHED_BASE_START_PATIENCE_MS、`waitForDetachedBaseAddress`）；换版后第一次那趟仍按 300 秒。
+
 ## 计划开发
 
 暂无。
@@ -148,35 +152,37 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `RETIRE_RUNNING_BASE_POLL_MS` | 常量 | 210 |  |
 | `DETACHED_BASE_START_TIMEOUT_MS` | 常量 | 213 | 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 |
 | `DETACHED_BASE_START_POLL_MS` | 常量 | 214 |  |
-| `DETACHED_BASE_UPDATE_TIMEOUT_MS` | 常量 | 216 | 换版后第一次（带 --更新完成）起后台：和启动器等「启动成功」同一个口径，默认 300 秒。 |
-| `LAUNCHER_HEALTH_SECONDS_ENV_KEY` | 常量 | 217 |  |
-| `RUN_AS_NODE_ENV_KEY` | 常量 | 218 |  |
-| `FENG_DATA_DIR_ENV_KEY` | 常量 | 219 |  |
-| `updateStartAddressTimeoutMs(env)` | 函数 | 222 | 换版后第一次启动时等地址的时限：认启动器那个环境变量，没设或不合法就 300 秒。 |
-| `WaitForDetachedBaseOptions` | 接口 | 238 | 等基座地址文件可用。不能只看文件在不在：旧进程留下的死地址也要跳过，不然窗口会连上一个已经没了的后台。 |
-| `waitForDetachedBaseAddress(dataRoot, options)` | 函数 | 246 |  |
-| `buildStandaloneBaseSpawnPlan(shellDir, dirs, options)` | 函数 | 284 | 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。 |
-| `SpawnBase` | 类型 | 311 |  |
-| `RetireRunningBaseOptions` | 接口 | 321 |  |
-| `retireRunningBase(pid, options)` | 函数 | 373 | 请已经在跑的旧基座退出，等它真的退了。Windows 上 SIGTERM 等于强杀，所以先走 HTTP /shutdown 请基座自己卸插件、关内核、关库、删锁，再等 pid；失败或超时才发信号兜底。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
-| `BaseForkOptions` | 接口 | 432 |  |
-| `buildBaseForkArgs(shellDir, dirs, options)` | 函数 | 443 |  |
-| `createBaseStderrLog(logsDir, now)` | 函数 | 537 | 基座标准错误另存一份：数据/缓存/日志/基座-stderr-<日期>.log，单文件 20 MB 轮转 3 份。目录由外壳启动时探过并建好（main.ts 的 probeDataDirs），这里只写不建；写不进去就只丢这一份，不抛错。 |
-| `forwardBaseStderr(child, write)` | 函数 | 573 | 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 |
-| `consumeHandshakeMessage(message, state)` | 函数 | 582 |  |
-| `BaseHooks` | 接口 | 591 | 基座除握手之外报给壳的事，和随启动参数带下去的程序文件夹。 |
-| `startBase(shellDir, dirs, forkBase, onHandshake, allowSourceClientFallback, startMode, hooks)` | 函数 | 597 |  |
-| `RETRY_BASE_MS` | 常量 | 642 |  |
-| `RETRY_MAX_MS` | 常量 | 643 |  |
-| `MAX_RESTART_ATTEMPTS` | 常量 | 644 |  |
-| `SHUTDOWN_TIMEOUT_MS` | 常量 | 645 |  |
-| `STOP_WAIT_TIMEOUT_MS` | 常量 | 647 | 「含后台」退出时等基座真退的总预算；到点强杀，不让外壳挂在退出链上。 |
-| `ADOPTED_BASE_PROBE_MS` | 常量 | 649 | 接管外部基座后按这个间隔探活：它没有子进程 exit 可挂，只能自己看 pid 还在不在。 |
-| `stopChild(child, timeoutMs)` | 函数 | 655 | 先经 parentPort 请基座优雅关闭，等不到退出再强杀。 Windows 上 kill() 走 TerminateProcess，所以必须留这条软关停通路。 |
-| `SupervisedDaemon` | 接口 | 679 |  |
-| `BaseStartFailureReport` | 接口 | 691 | 一趟没连上的明细：只用来写日志，不参与退避和降档判断。 |
-| `SupervisedDaemonOptions` | 接口 | 701 |  |
-| `startSupervisedBase(shellDir, dirs, onHandshake, forkBase, onStatus, allowSourceClientFallback, options)` | 函数 | 742 |  |
+| `DETACHED_BASE_START_PATIENCE_MS` | 常量 | 220 | 一段等地址时限（15 秒）到了、基座进程还活着时，最多一共等这么久才判它没起来（走查 55）。开机冷启动、安全软件首扫时基座一趟要十几二十秒：到 15 秒就结束它、重拉一个，等于白等 15 秒还把它做了一半的活扔掉。进程活着就接着等，地址一写出来马上连；进程退了照旧当场重拉。 |
+| `DETACHED_BASE_UPDATE_TIMEOUT_MS` | 常量 | 222 | 换版后第一次（带 --更新完成）起后台：和启动器等「启动成功」同一个口径，默认 300 秒。 |
+| `LAUNCHER_HEALTH_SECONDS_ENV_KEY` | 常量 | 223 |  |
+| `RUN_AS_NODE_ENV_KEY` | 常量 | 224 |  |
+| `FENG_DATA_DIR_ENV_KEY` | 常量 | 225 |  |
+| `updateStartAddressTimeoutMs(env)` | 函数 | 228 | 换版后第一次启动时等地址的时限：认启动器那个环境变量，没设或不合法就 300 秒。 |
+| `WaitForDetachedBaseOptions` | 接口 | 244 | 等基座地址文件可用。不能只看文件在不在：旧进程留下的死地址也要跳过，不然窗口会连上一个已经没了的后台。 |
+| `waitForDetachedBaseAddress(dataRoot, options)` | 函数 | 260 |  |
+| `buildStandaloneBaseSpawnPlan(shellDir, dirs, options)` | 函数 | 314 | 窗口自己起后台改成脱离窗口的独立进程：process.execPath + ELECTRON_RUN_AS_NODE 跑基座入口。入口路径照旧沿用 buildBaseForkArgs 的算法，打包前后都对。 |
+| `SpawnBase` | 类型 | 341 |  |
+| `RetireRunningBaseOptions` | 接口 | 351 |  |
+| `retireRunningBase(pid, options)` | 函数 | 403 | 请已经在跑的旧基座退出，等它真的退了。Windows 上 SIGTERM 等于强杀，所以先走 HTTP /shutdown 请基座自己卸插件、关内核、关库、删锁，再等 pid；失败或超时才发信号兜底。等不到也照样返回，由新基座照单实例锁自己判断，别把窗口卡死在这里。 |
+| `BaseForkOptions` | 接口 | 462 |  |
+| `buildBaseForkArgs(shellDir, dirs, options)` | 函数 | 473 |  |
+| `createBaseStderrLog(logsDir, now)` | 函数 | 567 | 基座标准错误另存一份：数据/缓存/日志/基座-stderr-<日期>.log，单文件 20 MB 轮转 3 份。目录由外壳启动时探过并建好（main.ts 的 probeDataDirs），这里只写不建；写不进去就只丢这一份，不抛错。 |
+| `forwardBaseStderr(child, write)` | 函数 | 603 | 基座的标准错误转到壳的标准错误：开发和测试时照常看得到；双击打开时壳的标准错误只是空写入，丢掉也不崩。 |
+| `consumeHandshakeMessage(message, state)` | 函数 | 612 |  |
+| `BaseHooks` | 接口 | 621 | 基座除握手之外报给壳的事，和随启动参数带下去的程序文件夹。 |
+| `startBase(shellDir, dirs, forkBase, onHandshake, allowSourceClientFallback, startMode, hooks)` | 函数 | 627 |  |
+| `RETRY_BASE_MS` | 常量 | 672 |  |
+| `RETRY_MAX_MS` | 常量 | 673 |  |
+| `MAX_RESTART_ATTEMPTS` | 常量 | 674 |  |
+| `SHUTDOWN_TIMEOUT_MS` | 常量 | 675 |  |
+| `STOP_WAIT_TIMEOUT_MS` | 常量 | 677 | 「含后台」退出时等基座真退的总预算；到点强杀，不让外壳挂在退出链上。 |
+| `ADOPTED_BASE_PROBE_MS` | 常量 | 679 | 接管外部基座后按这个间隔探活：它没有子进程 exit 可挂，只能自己看 pid 还在不在。 |
+| `stopChild(child, timeoutMs)` | 函数 | 685 | 先经 parentPort 请基座优雅关闭，等不到退出再强杀。 Windows 上 kill() 走 TerminateProcess，所以必须留这条软关停通路。 |
+| `SupervisedDaemon` | 接口 | 709 |  |
+| `BaseStartSlowReport` | 接口 | 721 | 等满一段时限、基座进程还活着、接着等的那一刻：只用来写日志。 |
+| `BaseStartFailureReport` | 接口 | 732 | 一趟没连上的明细：只用来写日志，不参与退避和降档判断。 |
+| `SupervisedDaemonOptions` | 接口 | 742 |  |
+| `startSupervisedBase(shellDir, dirs, onHandshake, forkBase, onStatus, allowSourceClientFallback, options)` | 函数 | 791 |  |
 
 ### `src/data-blocker-page.ts`
 

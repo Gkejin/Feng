@@ -79,11 +79,11 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `createMemoryStore、MEMORY_STORE_SERVICE、DEFAULT_MEMORY_LIMIT_BYTES、DEFAULT_MEMORY_LIMIT_LINES、MemoryStore、MemoryStoreDependencies、MemoryRedactor、MemorySecretFinder` | 转出 | 25 | 从 ./memory |
 | `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 35 | 从 ./schedules |
 | `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 41 | 从 ./dispatch-rules |
-| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterStore` | 转出 | 47 | 从 ./task-center |
-| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 55 | 从 ./backup |
-| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 66 | 从 ./restore |
-| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 67 | 从 ./groups |
-| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 77 | 从 ./approvals |
+| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterArchiveEntry、TaskCenterArchiveResult、TaskCenterArchiveStamp、TaskCenterStore` | 转出 | 47 | 从 ./task-center |
+| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 58 | 从 ./backup |
+| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 69 | 从 ./restore |
+| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 70 | 从 ./groups |
+| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 80 | 从 ./approvals |
 
 ### `src/memory.ts`
 
@@ -139,7 +139,10 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `TaskCenterProbeStamp` | 接口 | 48 | 库的轻量戳：meta 那一行的 rev（没存过算 0）、任务行数、各任务行 rev 之和。一条 SQL 取齐，不读 data 大字段；三样全一样就认为库自上次读过之后没人动过。 |
 | `TaskCenterLoadedWithRevs` | 接口 | 55 | load 出来的东西，另带每行读出来时的 rev，save 用它做条件写。 |
 | `TaskCenterAppliedStore` | 接口 | 63 | 存档 + 已应用台账：同一个请求只应用一次，重放时先问 isApplied。 |
-| `createTaskCenterStore(store)` | 函数 | 121 |  |
+| `TaskCenterArchiveEntry` | 接口 | 100 | 挪进归档的一件：编号、读出来时的 rev、给界面看的那份视图项和排序用的结束时间、序号、状态。 |
+| `TaskCenterArchiveResult` | 类型 | 110 | 挪归档的结果：挪成了回挪了几件和挪完的库戳；有件被别处改过（rev 对不上）整批回滚。 |
+| `TaskCenterArchiveStamp` | 接口 | 115 | 归档表的轻量戳：三样都没变就认为归档没动过，统计不用重算。 |
+| `createTaskCenterStore(store)` | 函数 | 160 |  |
 
 ### `src/worktrees.ts`
 
