@@ -29,6 +29,7 @@ import {
   createGroupState,
   createSession,
   openDispatchSession,
+  appendDispatchPrompt,
   deleteGroup,
   dropRelays,
   ensureSessionTitles,
@@ -832,6 +833,9 @@ export default async function apply(ctx, resources) {
         if (opened === null) return;
         sessions.set(opened.id, opened);
         sessionId = opened.id;
+        // 派给成员的那句原话也落进来，对话里看得到当初派了什么，不只有成员的回答。
+        const asked = appendDispatchPrompt(state, record);
+        if (asked !== null) emitTimeline(opened.id, [asked]);
       } else if (op === 'renameSession') {
         renameSession(state, str(record['sessionId']), str(record['title']));
       } else if (op === 'listMessages' || op === 'pageMessages') {

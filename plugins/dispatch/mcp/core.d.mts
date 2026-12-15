@@ -7,6 +7,8 @@ export declare const KNOWLEDGE_TOOL_NAMES: readonly string[];
 /** 管家群里的风才有的工具：六个管家工具加资料库的搜笔记、读原文。 */
 export declare const BUTLER_TOOL_NAMES: readonly string[];
 export declare const TOOL_NAMES: readonly string[];
+/** 派活确认看到这件已在任务中心排着时回的那句（回执 status 为 queued，note 以它开头）。 */
+export declare const DISPATCH_QUEUED_TEXT: string;
 
 /** 工具 task_watch_decision 的定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 */
 export declare const WATCH_DECISIONS: readonly [

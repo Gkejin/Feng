@@ -208,6 +208,8 @@ export const DISPATCH_TITLE_MAX: number;
 export function dispatchSessionTitle(taskTitle: unknown): string;
 /** 派活新开对话按任务标题起名；会话已在就原样返回，不改名；标题或编号为空回 null。 */
 export function openDispatchSession(state: GroupState, input?: unknown): SessionRecord | null;
+/** 派活发给成员的原话记进这段对话当用户的一句；会话不在、话为空或紧挨着重发同一句回 null。 */
+export function appendDispatchPrompt(state: GroupState, input?: unknown): MessageRecord | null;
 export function renameSession(
   state: GroupState,
   sessionId: string,

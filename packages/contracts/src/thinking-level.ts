@@ -79,3 +79,37 @@ export function closestThinkingLevel(
   }
   return best;
 }
+
+/**
+ * 成员自己的思考档怎么设：派活和设置里选的是八档，外部命令行成员各认各的几档，
+ * 由成员登记时写明，成员注册表照它把八档换成成员认的值（memberThinkingValue）。
+ */
+export interface MemberThinkingSpec {
+  /**
+   * 成员那边的配置项名：走 ACP 会话配置的写会话配置项编号（Claude 是 effort，Antigravity 是 thought_level），
+   * 走启动参数的写启动参数选项名（Codex 是 effort，拼成 model_reasoning_effort）。
+   */
+  readonly key: string;
+  /** 成员认的档，用八档里的名字写；成员没有的档按最接近的发，一样近取低一档。 */
+  readonly levels: readonly ModelThinkingLevel[];
+  /** 关思考时发的值；不写就是关不掉，选「不思考」时发成员最低的那档。 */
+  readonly offValue?: string;
+}
+
+/**
+ * 成员自己从启动环境读思考档（风：派活经 FENG_THINKING_LEVEL 交过去，原样认八档）：
+ * 成员登记里 thinking 写这个，注册表不另发思考配置，也不算不支持。
+ */
+export const MEMBER_THINKING_NATIVE = 'native';
+
+/**
+ * 把八档换成某个成员认的值：自动回 undefined（不发，跟成员自己的默认走）；
+ * 不思考：成员能关就发 offValue，关不掉发最低档；其余按最接近的档发。成员一档都没写也回 undefined。
+ */
+export function memberThinkingValue(chosen: unknown, spec: MemberThinkingSpec): string | undefined {
+  const sent = closestThinkingLevel(normalizeThinkingLevel(chosen), spec.levels, {
+    canDisableThinking: typeof spec.offValue === 'string' && spec.offValue !== '',
+  });
+  if (sent === undefined) return undefined;
+  return sent === 'off' ? spec.offValue : sent;
+}

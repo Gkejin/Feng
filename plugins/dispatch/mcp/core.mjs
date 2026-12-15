@@ -105,7 +105,10 @@ const WAIT_UNREACHABLE_MS = 3 * 60_000;
 /** task_wait 期间多久回一次进度（调用方给了 progressToken 时发 notifications/progress）。 */
 const WAIT_PROGRESS_EVERY_MS = 60_000;
 const WAIT_MAX_MIN = 20;
-/** dispatch_task 送到后最多等这么久确认派活有了下落（派出、排队或失败），等不到当场报失败。 */
+/**
+ * dispatch_task 送到后最多等这么久确认派活有了下落（派出、排队或失败）。任务中心里排着这件（点名派过、
+ * 或这次新建的）就算有了下落，回「已派出、排队中」；派活和任务中心两边都一点痕迹没有才报失败。
+ */
 const DISPATCH_CONFIRM_MS = 20_000;
 const DISPATCH_CONFIRM_EVERY_MS = 1000;
 const WAIT_QUIET_MIN = 15;
@@ -175,7 +178,7 @@ export const TOOLS = [
     name: 'dispatch_task',
     title: '派活',
     description:
-      '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。派完调 task_wait 等交回，不用另起等待命令：交回来了它会带着状态和正文叫醒你。',
+      '把一张任务卡派给成员；派活前的口吻检查在应用侧完成。回执 status 是 dispatched（派出了）或 queued（已派出、排队中：在任务中心排着，有名额就起会话，别再派一次）时，都调 task_wait 等交回，不用另起等待命令：交回来了它会带着状态和正文叫醒你。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1328,18 +1331,56 @@ function failureAt(value) {
   return null;
 }
 
-/** 派活的结果：派出去了、排着等名额，还是被规则拦下。sentAt 是发命令的时刻，只认这之后记下的失败。 */
 /**
- * 任务中心里这件在派活命令发出之后动过没有（新建、点名派出、被领走都会改 updatedAt）：
- * 先发布、再带编号派的件本来就在任务中心，光看「在不在」认不出这次派活送没送到。
+ * 派活确认看到这件已在任务中心排着时回的那句：派活方据此知道已经派出去了，别再派一次（走查第 100 条）。
+ * 只在这里定义，回执的 note 和单测都引用它。
  */
-function movedSince(task, sentAt) {
-  if (!isRecord(task)) return false;
-  const updatedAt = Number(task['updatedAt']);
-  if (!Number.isFinite(updatedAt) || updatedAt < sentAt) return false;
-  return task['status'] !== 'open' || task['dispatchRequested'] === true;
+export const DISPATCH_QUEUED_TEXT = '已派出、排队中';
+
+/** 排着的件给派活方的一句话：带上排队原因（等名额、等副本、写范围撞了这类），没有原因就只说在排。 */
+function queuedNoteOf(reason) {
+  const why = typeof reason === 'string' ? reason.trim() : '';
+  return `${DISPATCH_QUEUED_TEXT}${why === '' ? '' : `：${why}`}。有名额就起会话，用 task_wait 等交回，别再派一次`;
 }
 
+/**
+ * 任务中心里这件在派活命令发出之后有没有着落，回 'queued'（已派出、排队中）、'dispatched' 或 null：
+ * - 排队中、有人点名派过（dispatchRequested）：在等名额或工作副本，任务中心有空位就派，算已派出排队中；
+ *   点名派的记号本身就说明送到了，不再要求发命令之后动过（走查第 100 条：排着队却报「没留下任何记录」）。
+ * - 排队中、发命令之后才新建的：就是这次派活记进去的（标在做没标成也照样排着），算已派出排队中。
+ * - 不在排队中、发命令之后动过（派出、被领、做完验收）：算派出。
+ * 先发布、再带编号派、命令半路丢了的件：一直排着、没人点名派、也不是这次建的，不算送到。
+ */
+function centerLandingOf(task, sentAt) {
+  if (!isRecord(task)) return null;
+  const after = (value) => {
+    const at = Number(value);
+    return Number.isFinite(at) && at >= sentAt;
+  };
+  if (task['status'] === 'open') {
+    return task['dispatchRequested'] === true || after(task['createdAt']) ? 'queued' : null;
+  }
+  // 作废的不算送到：派活被挡下会另记一笔失败，回执照失败报。
+  if (task['status'] === 'cancelled') return null;
+  return after(task['updatedAt']) ? 'dispatched' : null;
+}
+
+/** 任务中心那件有了着落时给派活方的回执：排着的照实说已派出排队中，带上任务中心写的排队原因。 */
+function landedOutcome(taskId, landing, task) {
+  if (landing === 'queued') {
+    return {
+      value: {
+        taskId,
+        status: 'queued',
+        note: queuedNoteOf(isRecord(task) ? blockedOf(task) : ''),
+      },
+      isError: false,
+    };
+  }
+  return { value: { taskId, status: 'dispatched' }, isError: false };
+}
+
+/** 派活的结果：派出去了、排着等名额，还是被规则拦下。sentAt 是发命令的时刻，只认这之后记下的失败。 */
 function dispatchOutcome(reply, taskId, sentAt = 0) {
   const state = pluginState(reply, 'dispatch/state');
   if (state === null)
@@ -1363,6 +1404,8 @@ function dispatchOutcome(reply, taskId, sentAt = 0) {
       taskId,
       status: queued ? 'queued' : record !== null ? 'dispatched' : 'sent',
       ...(record === null ? {} : { record }),
+      // 排进待派队列的也是派出去了：照实说排着、为什么排，别让派活方当成没派出去再派一次。
+      ...(queued ? { note: queuedNoteOf(isRecord(record) ? record['reason'] : '') } : {}),
     },
     isError: false,
   };
@@ -2017,8 +2060,9 @@ export function createMcpServer(options = {}) {
   /** task_wait：派完活等交回，交回/无响应/卡住/超时/久无动静/编号不存在都有话回。 */
   /**
    * 派活命令送到了、回执里还没这件的记录：基座回的是发命令那一刻的快照，派活那边可能还在走。
-   * 隔一秒问一次派活的状态，等到这件有了下落（派出、排队、失败，或任务中心里有了）就照实回；
-   * 等满 DISPATCH_CONFIRM_MS 还是一点痕迹都没有，回 null，由调用方当场报失败。
+   * 隔一秒问一次派活的状态，等到这件有了下落（派出、排队、失败，或任务中心里排着、动过）就照实回；
+   * 任务中心里排着的回「已派出、排队中」，不判失败（centerLandingOf）。
+   * 等满 DISPATCH_CONFIRM_MS 两边还是一点痕迹都没有，回 null，由调用方当场报失败。
    */
   async function confirmDispatch(taskId, sentAt) {
     const deadline = waitNow() + DISPATCH_CONFIRM_MS;
@@ -2038,14 +2082,11 @@ export function createMcpServer(options = {}) {
         const outcome = dispatchOutcome(reply, taskId, sentAt);
         if (outcome.value.status !== 'sent') return outcome;
         const found = taskFromReply(reply, taskId);
-        if (found.fromCenter === true && movedSince(found.task, sentAt)) {
-          return { value: { taskId, status: 'dispatched' }, isError: false };
-        }
         // 广播里没认到：可能已经做完验收（广播只带未结束的件，风几秒就交回的活就是这样），
-        // 也可能这份回包里恰好没带任务中心的状态。按编号单独取一次，在发命令之后动过就算送到。
-        if (found.fromCenter !== true && movedSince(await lookUpOne(taskId), sentAt)) {
-          return { value: { taskId, status: 'dispatched' }, isError: false };
-        }
+        // 也可能这份回包里恰好没带任务中心的状态。按编号单独取一次，有了着落就算送到。
+        const task = found.fromCenter === true ? found.task : await lookUpOne(taskId);
+        const landing = centerLandingOf(task, sentAt);
+        if (landing !== null) return landedOutcome(taskId, landing, task);
       }
       if (waitNow() >= deadline) return null;
     }

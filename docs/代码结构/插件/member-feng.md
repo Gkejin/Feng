@@ -115,9 +115,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `FENG_MEMBER_ID` | 常量 | 5 |  |
-| `FENG_LABEL` | 常量 | 6 |  |
-| `registerFengMember(registry, options)` | 函数 | 12 | options 可传启动参数对象，也可传返回该对象的函数（运行期再决定用哪个模型）。可重复调用：热重载时用同一份定义覆盖，不会新增第二种成员。 |
+| `FENG_MEMBER_ID` | 常量 | 6 |  |
+| `FENG_LABEL` | 常量 | 7 |  |
+| `registerFengMember(registry, options)` | 函数 | 13 | options 可传启动参数对象，也可传返回该对象的函数（运行期再决定用哪个模型）。可重复调用：热重载时用同一份定义覆盖，不会新增第二种成员。 |
 
 ### `server/index.mjs`
 

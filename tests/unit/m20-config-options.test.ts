@@ -242,6 +242,35 @@ describe('ACP 会话配置选项', () => {
     }
   });
 
+  it('思考档不在成员报的可选值里：挑最接近的那档下发，不让会话起不来', async () => {
+    const harness = createHarness(2, REPORTED_OPTIONS, { effort: 'max' });
+    try {
+      await harness.driver.handle({ op: 'start', ...harness.startPayload });
+      expect(harness.requests).toEqual([
+        {
+          method: 'session/set_config_option',
+          params: { sessionId: 'config-session', configId: 'effort', type: 'id', value: 'high' },
+        },
+      ]);
+      expect(warningsFrom(harness.emitted)).toEqual([]);
+    } finally {
+      await harness.driver.dispose();
+    }
+  });
+
+  it('思考档值完全认不出：跳过这一项并警告', async () => {
+    const harness = createHarness(2, REPORTED_OPTIONS, { effort: 'turbo' });
+    try {
+      await harness.driver.handle({ op: 'start', ...harness.startPayload });
+      expect(harness.requests).toEqual([]);
+      expect(warningsFrom(harness.emitted)).toEqual([
+        '警告：成员的配置项 effort 没有「turbo」这个选项，跳过覆盖，按成员自己的默认走。',
+      ]);
+    } finally {
+      await harness.driver.dispose();
+    }
+  });
+
   it('设置响应带回新值时更新会话快照并再发一次状态', async () => {
     const updatedOptions = [
       {

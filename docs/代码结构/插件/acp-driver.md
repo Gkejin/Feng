@@ -18,7 +18,7 @@
 
 - `start`：初始化 ACP、新建会话；带会话号时先尝试 `session/load`、`session/resume`，失败才新建。调用方会话号与成员会话号分开保存，支持指定工作目录、MCP 服务器和会话元数据。
 - `prompt`：同一会话的轮次按顺序执行，不设超时；不同会话互不等待。`cancel` 立即发送停止并结清待批请求，`close`、`kill-parent` 负责释放进程。
-- 单次模型、强度和 ACP 配置覆盖；成员未报告的配置项会跳过并给出警告。进程退出后的会话明确失效，不静默重连。
+- 单次模型、强度和 ACP 配置覆盖；成员未报告的配置项会跳过并给出警告。思考档（`effort`、`thought_level` 或归在 `thought_level` 类的项）下发前按成员报的可选值再对一次：不在里面就挑最接近的一档，八档以外认不出的跳过并警告，不让整条会话起不来；别的项（模型）照原样发（`config-values.mjs`）。进程退出后的会话明确失效，不静默重连。
 - 将成员更新投影为消息、思考、工具调用、计划、配置、用量、压缩七类事件，并区分正常完成、停止、达到上限和拒绝等结局。
 - 权限请求和成员提问进入审批队列；按成员给出的选项答复，支持自动放行、撤回和失效。禁止改文件时，读取、搜索、思考和联网读取可直接放行。
 - 成员提问时把它给的表单拆成签条上的几栏（单选、多选、数字、是非、文字，可带「其他」），你填的按表单核过再交回；没填或核不过照旧交默认值。
@@ -52,18 +52,18 @@
 
 发出的事件（`ctx.emit`）：
 
-- `event`（`driver.mjs:538`）
-- `acp/read-only`（`driver.mjs:1414`）
-- `acp/pause`（`driver.mjs:1545`）
+- `event`（`driver.mjs:539`）
+- `acp/read-only`（`driver.mjs:1435`）
+- `acp/pause`（`driver.mjs:1566`）
 - `plugin/log`（`server/index.mjs:13`）
 - `acp/traffic`（`server/index.mjs:62`）
 - `acp-driver/traffic`（`server/index.mjs:75`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2544`）
-- `groups/session-deleted`（`driver.mjs:2546`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2549`）
+- `approvals/decision`（`driver.mjs:2565`）
+- `groups/session-deleted`（`driver.mjs:2567`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2570`）
 - `member/attention`（`server/index.mjs:110`）
 
 ## 文件
@@ -74,14 +74,21 @@
 | --- | --- | --- | --- |
 | `mount()` | 函数 | 2 | M5 不做界面：客户端入口留空，前端阶段从这里挂成员列表与执行条。 |
 
+### `config-values.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `selectValuesOf(option)` | 函数 | 14 | 下拉项的全部可选值：平铺的 { value } 和分组的 { options: [{ value }] } 都认；不是下拉或没报可选值回 null。 |
+| `fitConfigValue(configId, option, value)` | 函数 | 45 | 要下发的值成员认不认：不是思考档、没报可选值或认得的都原样回；思考档不认就在成员报的档里挑最接近的（一样近取低一档）；挑不出来回 null，由调用方跳过这一项并提醒。 |
+
 ### `driver.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `defaultAgentArgs()` | 函数 | 88 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 96 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `isDispatchNewSessionId(sessionId)` | 函数 | 128 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 | 477 |  |
+| `defaultAgentArgs()` | 函数 | 89 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 97 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
+| `isDispatchNewSessionId(sessionId)` | 函数 | 129 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
+| `createAcpDriver(ctx, resources, options)` | 函数 | 478 |  |
 
 ### `server/index.mjs`
 
