@@ -1,9 +1,10 @@
 // 覆盖：全部
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
+import { misplacedRunData } from './helpers/e2eHousekeeping.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
@@ -62,12 +63,8 @@ test('运行数据落在仓库内，%APPDATA% 不新建应用目录', async () =
     //     读的就是 运行数据/私人词.txt）；它不是程序另放的东西，是维护者自己放的。
     //   临时 —— 换版解压的工作目录（portable-update 的 tempRoot），用完即删；只允许空壳留着，
     //     里面有东西说明上次换版没收干净，仍算放错了。
-    const dataRoot = join(repoRoot, '运行数据');
-    const outside = readdirSync(dataRoot).filter((name) => {
-      if (['我的', '设置', '缓存', '运行', '私人词.txt'].includes(name)) return false;
-      if (name === '临时') return readdirSync(join(dataRoot, name)).length > 0;
-      return true;
-    });
+    // 规则和端到端全局准备共用一份（helpers/e2eHousekeeping.mjs），开跑前就先拦一次。
+    const outside = misplacedRunData(join(repoRoot, '运行数据'));
     expect(outside, '运行数据 第一层只该有 我的、设置、缓存、运行').toEqual([]);
 
     // %APPDATA% 下没有新建以应用名字命名的文件夹：

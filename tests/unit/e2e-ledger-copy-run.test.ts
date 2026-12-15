@@ -254,7 +254,11 @@ describe('副本跑端到端', () => {
       vi.unstubAllEnvs();
       vi.resetModules();
       const plain = await import('../../config/playwright.config');
-      expect((plain.default as { reporter: unknown }).reporter).toEqual([['line']]);
+      // 直接跑也挂逐条 reporter：没给逐条文件时它收尾自己记账。
+      expect((plain.default as { reporter: unknown }).reporter).toEqual([
+        ['line'],
+        ['../tests/e2e/helpers/ledger-reporter.mjs'],
+      ]);
     } finally {
       vi.unstubAllEnvs();
       vi.resetModules();

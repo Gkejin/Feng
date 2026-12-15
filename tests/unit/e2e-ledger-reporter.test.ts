@@ -22,12 +22,13 @@ afterEach(() => {
 
 interface ReporterInstance {
   onBegin(config: unknown, suite: unknown): void;
+  onEnd(): Promise<void>;
   onTestEnd(
     test: { id?: string; location?: { file?: string } },
     result: { status: string; retry?: number },
   ): void;
 }
-type ReporterClass = new () => ReporterInstance;
+type ReporterClass = new (options?: { root?: string; argv?: string[] }) => ReporterInstance;
 
 async function reporterClass(): Promise<ReporterClass> {
   const mod = (await import(helperUrl)) as { default: ReporterClass };
@@ -266,5 +267,53 @@ describe('台账逐条结果的真实 reporter', () => {
     expect(joined).toContain('读不到测试报告');
     expect(joined).toContain('退出码 7');
     expect(specs).toHaveLength(2);
+  });
+});
+
+describe('直接跑 npx playwright test 也记进测过账本', () => {
+  const cli = ['node', 'playwright/cli.js', 'test', '--config', 'config/playwright.config.ts'];
+
+  it('没给逐条文件时收尾按 HEAD 指纹记账：过的记过、挂的记没过，来源写直接跑', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-ledger-direct-'));
+    temps.push(dir);
+    const [a, b] = makeRepo(dir);
+    vi.stubEnv('FENG_E2E_LEDGER_JSONL', '');
+    vi.stubEnv('CI', '');
+    const Reporter = await reporterClass();
+    const reporter = new Reporter({ root: dir, argv: cli });
+    reporter.onBegin({ rootDir: join(dir, 'tests', 'e2e') }, suiteOf([a!, b!], dir));
+    reporter.onTestEnd({ id: 'a1', location: { file: join(dir, a!) } }, { status: 'passed' });
+    reporter.onTestEnd({ id: 'b1', location: { file: join(dir, b!) } }, { status: 'failed' });
+    await reporter.onEnd();
+    const ledger = readLedger(dir) as { specs: Record<string, { result: string; 来源?: string }> };
+    expect(ledger.specs[a!]?.result).toBe('过');
+    expect(ledger.specs[b!]?.result).toBe('没过');
+    expect(ledger.specs[a!]?.来源).toBe('直接跑');
+  });
+
+  it('只跑了部分用例、更新基线、只列用例、云端的都不记', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feng-ledger-direct-skip-'));
+    temps.push(dir);
+    const [a] = makeRepo(dir);
+    vi.stubEnv('FENG_E2E_LEDGER_JSONL', '');
+    vi.stubEnv('CI', '');
+    const Reporter = await reporterClass();
+    const reporter = new Reporter({ root: dir, argv: [...cli, '-g', '某一条'] });
+    reporter.onBegin({ rootDir: join(dir, 'tests', 'e2e') }, suiteOf([a!], dir));
+    reporter.onTestEnd({ id: 'a1', location: { file: join(dir, a!) } }, { status: 'passed' });
+    await reporter.onEnd();
+    expect(readLedger(dir).specs).toEqual({});
+
+    const { directSkipReason } = (await import(helperUrl)) as {
+      directSkipReason: (argv: string[], env: Record<string, string>) => string;
+    };
+    expect(directSkipReason(cli, {})).toBe('');
+    expect(directSkipReason([...cli, 'tests/e2e/a.spec.ts'], {})).toBe('');
+    expect(directSkipReason([...cli, '--grep=x'], {})).not.toBe('');
+    expect(directSkipReason([...cli, 'tests/e2e/a.spec.ts:42'], {})).not.toBe('');
+    expect(directSkipReason([...cli, '--last-failed'], {})).not.toBe('');
+    expect(directSkipReason([...cli, '--update-snapshots'], {})).not.toBe('');
+    expect(directSkipReason([...cli, '--list'], {})).not.toBe('');
+    expect(directSkipReason(cli, { CI: 'true' })).not.toBe('');
   });
 });

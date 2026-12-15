@@ -1522,6 +1522,37 @@ function currentPrints(root, rev = 'HEAD') {
 }
 
 /**
+ * 直接跑 Playwright（没经「跑」、没给逐条结果文件）时，逐条 reporter 收尾把结果交到这里记账：
+ * 指纹按 HEAD 算，和「跑」一个口径；没跑完、一条没跑、没登记覆盖的套不记。回记下的条目。
+ * 以前直接 npx playwright test 跑过的一条不进账本，下一轮还得重测（2026-12-11 前端会话踩过）。
+ */
+export function recordDirectRun(root, jsonlText, options = {}) {
+  const byFile = resultsFromJsonl(jsonlText);
+  const results = {};
+  if (byFile.size === 0) return results;
+  const prints = options.prints ?? currentPrints(root);
+  const at = options.at ?? new Date().toISOString();
+  const commit = options.commit ?? commitOf(root);
+  for (const [spec, got] of byFile) {
+    if (got.count === 0 || got.incomplete === true) continue;
+    const own = prints.own.get(spec);
+    if (own === undefined) continue;
+    results[spec] = {
+      result: got.failed ? '没过' : '过',
+      ownFingerprint: own,
+      coreFingerprint: prints.core,
+      at,
+      commit,
+      来源: '直接跑',
+    };
+  }
+  if (Object.keys(results).length === 0) return results;
+  record(root, results);
+  if (options.summary !== false) writeSummary(root, prints);
+  return results;
+}
+
+/**
  * 云端全量检查的逐条结果 → 账本条目：指纹按云端跑的那次提交（headSha）算，at 记云端跑的时间。
  * 没跑完、一条没跑的套不记，跟本机「跑」一个口径。
  */

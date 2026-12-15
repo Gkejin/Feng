@@ -5,7 +5,8 @@
  * 新加的 tsconfig 忘了接进 typecheck 就列出来、退出码 1；避免再来一次「7 份漏检查、15 处错没人看见」。
  * 用法：node scripts/check-tsconfig-coverage.mjs（lint 里会跑）。
  */
-import { globSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -16,10 +17,26 @@ export const EXEMPT = {
   'config/tsconfig.base.json': '被各应用与插件的 tsconfig extends，下游编译时会一起检查',
 };
 
-/** vendor、node_modules、dist 以外的 tsconfig*.json，相对仓库根正斜杠。 */
+/**
+ * git 跟踪的、vendor、node_modules、dist 以外的 tsconfig*.json，相对仓库根正斜杠。
+ * 只认 git 跟踪的，不扫目录：放在忽略目录里的副本（运行数据/缓存/临时/ 里的工作树、依赖包）不算，
+ * 2026-12-15 一份工作树放在主仓 运行数据/缓存/临时/ 下，30 份 tsconfig 被当成没登记，全量单测挂了。
+ */
 export function tsconfigFiles(root = ROOT) {
-  return globSync('**/tsconfig*.json', { cwd: root })
+  const out = execFileSync(
+    'git',
+    ['-c', 'core.quotepath=false', 'ls-files', '-z', '--', '*tsconfig*.json'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+    },
+  );
+  return out
+    .split('\0')
+    .filter((path) => path !== '')
     .map((path) => path.replaceAll('\\', '/'))
+    .filter((path) => /(^|\/)tsconfig[^/]*\.json$/u.test(path))
     .filter(
       (path) =>
         !path.startsWith('vendor/') &&
