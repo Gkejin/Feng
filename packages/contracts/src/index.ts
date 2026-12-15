@@ -536,7 +536,7 @@ export const MEMBER_ACTIVITY_EVENT = 'member/activity';
 export const RENDER_RUN_COMMAND_EVENT = 'render-run/command';
 export const RENDER_RUN_STATE_EVENT = 'render-run/state';
 
-/** 管家命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 */
+/** 主助手命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 */
 export const BUTLER_COMMAND_EVENT = 'butler/command';
 export const BUTLER_STATE_EVENT = 'butler/state';
 
@@ -1374,3 +1374,6 @@ export {
   type TaskMcpDispatchNoticePayload,
 } from './task-mcp-pipe.js';
 export * from './task-mcp-pipe.js';
+export * from './session-scope.js';
+export * from './session-model.js';
+export * from './chat-mode.js';

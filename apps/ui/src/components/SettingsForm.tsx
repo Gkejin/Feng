@@ -37,6 +37,11 @@ export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, stri
     xhigh: '极高',
     max: '最高',
   },
+  'security.defaultPermissionTier': {
+    'read-only': '仅可查看',
+    'workspace-write': '工作区内修改',
+    full: '完全权限',
+  },
 };
 
 /**

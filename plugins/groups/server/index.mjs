@@ -3,10 +3,18 @@ import {
   ACP_DRIVER_PLUGIN_ID,
   askHost,
   BUTLER_GROUP_ID,
+  FENG_MODEL_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  parseModelServices,
+  resolveModelChoice,
+  titleCallFor,
+  titleTextFromResponse,
   DISPATCH_RULES_SERVICE,
   DISPATCH_SERVICE,
   MEMORY_COMPOSE_SERVICE,
   PLUGIN_TARGET_FIELD,
+  PLAN_APPROVED_PROMPT,
+  planRevisePrompt,
   renderSessionMarkdown,
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
@@ -16,7 +24,6 @@ import {
   appendMessage,
   archiveSession,
   deleteSession,
-  expiredTrash,
   trashSession,
   untrashSession,
   avatarView,
@@ -75,6 +82,18 @@ import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
 import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
+import { scopePayloadFor, setSessionPermission, setSessionWorkspaces } from '../session-scope.mjs';
+import {
+  addSessionMembers,
+  applyModelTitle,
+  firstExchange,
+  markDispatched,
+  migrateSessionModel,
+  needsModelTitle,
+  newSession,
+  searchMessages,
+} from '../session-model.mjs';
+import { failGoal, promptTextFor, roundEnd, setSessionMode, stopGoal } from '../session-mode.mjs';
 
 const BUTLER_MAIN_SESSION = 'butler';
 const BUTLER_GROUP_MEMBER_ID = 'feng';
@@ -88,6 +107,7 @@ const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 const DISPATCH_STATE_EVENT = 'dispatch/state';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_PAUSE_EVENT = 'acp/pause';
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
 const APPROVAL_DECISION_EVENT = 'approvals/decision';
 const APPROVAL_STATE_EVENT = 'approvals/state';
 const AVATAR_UPDATED_EVENT = 'avatar/updated';
@@ -237,6 +257,8 @@ export default async function apply(ctx, resources) {
    */
   function view(sessionId) {
     ensureSessionTitles(state);
+    // 老路径新建的会话补上成员和来路（G3），再拷进载荷；不动「最近删除」。
+    migrateSessionModel(state, { moveTrash: false });
     return {
       ...viewState(state, sessionId),
       running: runningMembers(state, sessionId),
@@ -253,6 +275,7 @@ export default async function apply(ctx, resources) {
 
   /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面（载荷里只有最新一页消息）。 */
   function emitGroupsState(payload) {
+    migrateSessionModel(state, { moveTrash: false });
     persistence.sync(state);
     ctx.emit(GROUPS_STATE_EVENT, payload);
   }
@@ -320,6 +343,18 @@ export default async function apply(ctx, resources) {
       }
     }
     return isRecord(service) ? service : null;
+  }
+
+  /** 现读一份设置值；设置服务没装（单测假上下文）就空表，各项按默认。 */
+  function settingValues() {
+    const service = runtimeService('settings:service');
+    if (service === null || typeof service['all'] !== 'function') return {};
+    try {
+      const all = service['all']();
+      return isRecord(all) && isRecord(all['values']) ? all['values'] : {};
+    } catch {
+      return {};
+    }
   }
 
   /** 派活插件的服务：给主会话成员的会话组装任务中心调度 MCP；没装、没开就是 null。 */
@@ -490,6 +525,7 @@ export default async function apply(ctx, resources) {
           sessionId,
           conversationId,
           afterRound,
+          ...scopePayloadFor(session, settingValues()),
           text: said,
           ...(firstText === null ? {} : { firstText }),
           ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
@@ -554,9 +590,13 @@ export default async function apply(ctx, resources) {
   /** 你说的一句话：记进时间线、交给收件人。发不出去推一条说明、返回 ''；发出去返回所在会话编号。 */
   function deliver(record, fallbackSessionId) {
     // 默认收件人跟着分工规则走：现取一次交给时间线，和点名走同一条派活路。
+    // 新建时选了接谁的会话（G3）：没点名先发给它；不在岗再按分工规则的默认成员往下退。
+    const target = state.sessions.find(
+      (item) => item.id === str(record['sessionId'], fallbackSessionId),
+    );
     const sent = sendMessage(state, {
       ...record,
-      chatDefaultTarget: chatDefaultTarget(),
+      chatDefaultTarget: str(target?.primaryMemberId, chatDefaultTarget()),
     });
     if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) {
       emitGroupsState({
@@ -570,10 +610,103 @@ export default async function apply(ctx, resources) {
       return '';
     }
     sessions.set(sent.session.id, sent.session);
-    void promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
+    addSessionMembers(sent.session, sent.memberIds);
+    // G8：计划、目标模式按模式带上说明再交给成员；时间线里记的还是你的原话。
+    const said = promptTextFor(sent.session, sent.text, settingValues());
+    void promptMembers(sent.session.id, sent.memberIds, said, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
     touchRunning(sent.session.id);
     return sent.session.id;
+  }
+
+  /**
+   * 模式替你接着说的一句（目标自动推进、计划批了接着做、计划要改）：照你发话的路记进时间线，
+   * 消息 detail.auto 标是哪种模式替你发的，界面据此和你亲手发的分开画。text 记进时间线，prompt 交给成员。
+   */
+  function autoPrompt(session, memberId, text, prompt, auto) {
+    const sent = sendMessage(state, { sessionId: session.id, text, memberIds: [memberId] });
+    if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) return false;
+    sent.message.detail = { ...sent.message.detail, auto };
+    void promptMembers(sent.session.id, sent.memberIds, prompt, sent.message.id);
+    emitTimeline(sent.session.id, [sent.message]);
+    touchRunning(sent.session.id);
+    return true;
+  }
+
+  /** 时间线里留一句应用说的话（目标停下、计划交去批了）。 */
+  function modeNote(session, text, detail) {
+    const line = appendMessage(state, {
+      sessionId: session.id,
+      groupId: session.groupId,
+      memberId: 'app',
+      role: 'app',
+      text,
+      detail,
+    });
+    emitTimeline(session.id, [line]);
+  }
+
+  /**
+   * 一轮回完（没人还在回话）按模式走下一步。返回 true 表示模式已经起了下一轮，排着的话留到再下一轮。
+   * 你点了停止就只停目标，不再自动发。
+   */
+  function afterModeRound(session, memberId, stoppedByYou, memberError) {
+    if (stoppedByYou || memberError) {
+      const text = memberError ? failGoal(session) : stopGoal(session);
+      if (text !== null) modeNote(session, text, { goal: { ...session.goal } });
+      return false;
+    }
+    const step = roundEnd(state, session, memberId);
+    if (step === null) return false;
+    if (step.kind === 'plan') {
+      const planId = `plan-${session.id}-${Date.now().toString(36)}`;
+      const approvalSession = memberSessionKey(session.id, memberId);
+      session.planCard = {
+        id: planId,
+        memberId,
+        approvalSessionId: approvalSession,
+        at: Date.now(),
+      };
+      ctx.emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: 'plan',
+        sessionId: approvalSession,
+        id: planId,
+        taskId: session.id,
+        goal: str(session.title, '这一轮要做的事'),
+        memberId,
+        steps: step.steps,
+      });
+      modeNote(session, '计划交给你批了：批准就按计划做，要改就写上意见', {
+        planCard: { ...session.planCard },
+      });
+      return false;
+    }
+    if (step.kind === 'continue') {
+      return autoPrompt(session, memberId, step.prompt, step.prompt, 'goal');
+    }
+    modeNote(session, step.text, { goal: { ...session.goal } });
+    return false;
+  }
+
+  /** 计划卡定了：批准替你回「按计划做」，要改把意见发回成员。认不出是哪个会话的计划卡就不管。 */
+  function planDecision(record) {
+    const approvalId = str(record['approvalId']);
+    const session = state.sessions.find((item) => item.planCard?.id === approvalId);
+    if (session === undefined) return false;
+    const memberId = str(session.planCard.memberId);
+    delete session.planCard;
+    if (record['allowed'] === true) {
+      autoPrompt(session, memberId, '按计划做', PLAN_APPROVED_PROMPT, 'plan');
+    } else {
+      const reason = str(record['reason']).trim() || '计划要改';
+      // 要改：再拆一遍计划，这一轮回完照样交卡。
+      session.planPending = true;
+      autoPrompt(session, memberId, reason, planRevisePrompt(reason), 'plan');
+    }
+    emitState(session.id);
+    return true;
   }
 
   /**
@@ -705,17 +838,55 @@ export default async function apply(ctx, resources) {
     return rows[0]?.id ?? '';
   }
 
-  /** 「最近删除」放满 7 天的到点彻底删：装好时清一次，之后每小时一次。 */
-  function purgeExpired() {
-    const ids = expiredTrash(state);
-    persistence.batch(() => {
-      for (const id of ids) purge(id);
-    });
-    if (ids.length > 0) persistence.sync(state);
+  // G3：删除统一进归档，不再按 7 天自动彻底删；老的「最近删除」在读库时整批挪进归档（migrateSessionModel）。
+
+  /**
+   * 第一轮回完给会话起个正经标题（G3）：用风的模型总结第一问第一答，起不成就留首句截出的临时名。
+   * 只试一次（modelTitleTried 落盘），人改过名的不动；模型服务没配、外壳代办不在都静默跳过。
+   */
+  async function titleAfterRound(sessionId) {
+    const session = state.sessions.find((item) => item.id === sessionId);
+    if (!needsModelTitle(session)) return;
+    const exchange = firstExchange(state, sessionId);
+    if (exchange === null) return;
+    const values = settingValues();
+    const choice = resolveModelChoice(
+      parseModelServices(values[MODEL_SERVICES_SETTING_KEY]).services,
+      values[FENG_MODEL_SETTING_KEY],
+    );
+    session.modelTitleTried = true;
+    if (choice === null) {
+      persistence.sync(state);
+      return;
+    }
+    const call = titleCallFor(
+      choice.service.type,
+      choice.model,
+      exchange.userText,
+      exchange.replyText,
+    );
+    let result;
+    try {
+      result = await askModel({ serviceId: choice.service.id, ...call });
+    } catch {
+      result = null;
+    }
+    const raw =
+      isRecord(result) && result['ok'] === true ? titleTextFromResponse(result['body']) : '';
+    if (applyModelTitle(session, raw)) {
+      emitState(sessionId);
+      return;
+    }
+    persistence.sync(state);
   }
-  purgeExpired();
-  const trashTimer = globalThis.setInterval(purgeExpired, 60 * 60 * 1000);
-  ctx.effect(() => () => globalThis.clearInterval(trashTimer));
+
+  /** 模型请求交外壳代发；单测经 resources.askHost 注入假代办。 */
+  function askModel(args) {
+    if (isRecord(resources) && typeof resources['askHost'] === 'function') {
+      return resources['askHost']('modelServicesCall', args);
+    }
+    return askHost(ctx, 'modelServicesCall', args);
+  }
 
   /**
    * 静默巡检：会话「在回话」但几分钟（RUNNING_STALE_MS）没有新事件，只发非破坏性预警。
@@ -825,13 +996,46 @@ export default async function apply(ctx, resources) {
         }
       } else if (op === 'createSession') {
         sessionId = createSession(state, record).id;
+      } else if (op === 'newSession') {
+        // G3：新建直接开一个会话，交给 memberId（不给按设置「新会话默认接谁」，没设接风）。
+        const created = newSession(state, record, settingValues());
+        state.activeGroupId = created.groupId;
+        sessions.set(created.id, created);
+        sessionId = created.id;
       } else if (op === 'openDispatchSession') {
         // 派活起会话前先按任务标题开好这段对话：已经有的（界面建的、老历史）不动，
         // 之后成员回话按会话号落进来，sessionFor 找得到就不再建占位的「新对话」。
+        const existed = state.sessions.some((item) => item.id === str(record['sessionId']));
         const opened = openDispatchSession(state, record);
         if (opened === null) return;
+        // G3：新开的是派出会话，记下派出方和所属主会话（派活带了派活方会话号时）。
+        if (!existed) {
+          markDispatched(state, opened, {
+            mainSessionId: record['mainSessionId'],
+            dispatchedBy: record['dispatchedBy'],
+            memberId: record['memberId'],
+          });
+        }
         sessions.set(opened.id, opened);
         sessionId = opened.id;
+      } else if (op === 'setSessionPermission') {
+        // G2：这个会话自己的权限档；传空回到跟设置里的默认档。下一句发话起生效。
+        const target = str(record['sessionId']);
+        const raw = record['permissionTier'];
+        if (setSessionPermission(state, target, typeof raw === 'string' ? raw : '') === null) {
+          return;
+        }
+        sessionId = target;
+      } else if (op === 'setSessionMode') {
+        // G8：普通、计划、目标三种模式；目标模式可带目标和最大轮数。下一句发话起生效。
+        const target = str(record['sessionId']);
+        if (setSessionMode(state, target, record, settingValues()) === null) return;
+        sessionId = target;
+      } else if (op === 'setSessionWorkspaces') {
+        // G2：这个会话绑的文件夹；说过话的成员下次发话在新文件夹里重开，前情带上接着聊。
+        const target = str(record['sessionId']);
+        if (setSessionWorkspaces(state, target, record['workspaces']) === null) return;
+        sessionId = target;
       } else if (op === 'renameSession') {
         renameSession(state, str(record['sessionId']), str(record['title']));
       } else if (op === 'listMessages' || op === 'pageMessages') {
@@ -841,10 +1045,12 @@ export default async function apply(ctx, resources) {
         const keyword = str(record['keyword']);
         const matches = searchSessions(state, keyword);
         const messageMatches = searchHistory(state, keyword).reverse().slice(0, 30);
+        // G3：命中句带前后文、高亮位置、第几条、在不在归档里（契约 SessionSearchHit）。
+        const hits = searchMessages(state, keyword);
         emitGroupsState({
           type: GROUPS_STATE_EVENT,
           pluginId: PLUGIN_ID,
-          state: { ...view(sessionId), matches, messageMatches },
+          state: { ...view(sessionId), matches, messageMatches, hits },
           matches,
         });
         return;
@@ -881,8 +1087,41 @@ export default async function apply(ctx, resources) {
           ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
           : [];
         for (const id of new Set(ids)) untrashSession(state, id);
+      } else if (op === 'archiveSessions') {
+        // G3：删除统一进归档，一次归档几个（勾选的那几个）；在回话的跳过并提示。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        let busy = 0;
+        for (const id of new Set(ids)) {
+          if (archiveSession(state, id) === null && state.sessions.some((s) => s.id === id)) {
+            busy += 1;
+          }
+        }
+        if (busy > 0) busyNotice(`有 ${busy} 个对话还有成员在回话，没归档`);
+      } else if (op === 'purgeArchived') {
+        // G3：永久删除只在归档里做：没归档的不删。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        const archived = new Set(
+          state.sessions.filter((s) => s.archived === true).map((s) => s.id),
+        );
+        persistence.batch(() => {
+          for (const id of new Set(ids)) if (archived.has(id)) purge(id);
+        });
       } else if (op === 'purgeSession') {
-        if (!purge(str(record['sessionId']))) busyNotice();
+        // 永久删除只对已归档、在「最近删除」里的对话，或一句话都没有的空对话（旁问没发出去时回滚）；
+        // 正在用的对话先归档再删。
+        const target = state.sessions.find((s) => s.id === str(record['sessionId']));
+        if (target === undefined) return;
+        if (
+          target.archived !== true &&
+          typeof target.deletedAt !== 'number' &&
+          hasMessages(target.id)
+        ) {
+          busyNotice('先归档这个对话，再从归档里永久删除');
+        } else if (!purge(target.id)) busyNotice();
       } else if (op === 'emptyTrash') {
         // 带 groupId 只清这个群的「最近删除」（界面上按群列、按群数），不带清全部群的。
         const groupId = str(record['groupId']);
@@ -1232,6 +1471,7 @@ export default async function apply(ctx, resources) {
     // 拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
     const stopDecision = ctx.on(APPROVAL_DECISION_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
+      if (planDecision(record)) return;
       const reason = str(record['reason']).trim();
       if (record['allowed'] !== false || reason === '') {
         return;
@@ -1321,6 +1561,7 @@ export default async function apply(ctx, resources) {
         const wasRunning = runningMembers(state, session.id).includes(memberId);
         const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
         emitTimeline(session.id, finished.items);
+        if (reason === 'completed') void titleAfterRound(session.id);
         if (memberError) {
           errorNote = memberErrorText({
             memberLabel: memberLabelOf(state, memberId),
@@ -1348,7 +1589,10 @@ export default async function apply(ctx, resources) {
         // 没有能接话的成员了，排着的下一句照常发；你点了停止（aborted 且它本来就在回话）就不自动发，
         // 排着的话留给你决定。
         const stoppedByYou = reason === 'aborted' && wasRunning;
-        if (!stoppedByYou && acceptingMembers(session.id).length === 0) {
+        const modeContinued =
+          acceptingMembers(session.id).length === 0 &&
+          afterModeRound(session, memberId, stoppedByYou, memberError);
+        if (!stoppedByYou && !modeContinued && acceptingMembers(session.id).length === 0) {
           // 侧边捎话排在队首：这一轮完了先送进去，作为下一轮开头的一句（轮次接着 lastRound 数）。
           // 它起了新一轮，用户排队的话留到再下一轮。
           if (flushRelays(session.id) === 0) {

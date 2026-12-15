@@ -63,7 +63,7 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'dispatch-rules/state': ['dispatch-rules'],
   'member-feng/state': ['member-feng'],
   'session-cleanup/state': ['session-cleanup'],
-  // 管家群里的风经 MCP 调管家的工具，结果在管家的状态里；MCP 连的是基座，所以基座得广播它。
+  // 主助手那个群里的风经 MCP 调主助手的工具，结果在主助手的状态里；MCP 连的是基座，所以基座得广播它。
   'butler/state': ['butler'],
   // 任务中心 MCP 的 Gemini 命令由外壳转给插件，回执状态经基座广播给外壳认领。
   'gemini-bridge/state': ['gemini-bridge'],

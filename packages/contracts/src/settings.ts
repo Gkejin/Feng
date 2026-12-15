@@ -2,6 +2,20 @@ import type { ResolvedExternalPath } from './portable.js';
 import { MEMORY_AUTO_RECORD_INTERVALS } from './memory.js';
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVELS } from './thinking-level.js';
 import { THEME_CUSTOM_SETTING_KEY, USER_PLUGINS_APPROVED_SETTING_KEY } from './user-extensions.js';
+import {
+  DEFAULT_PERMISSION_TIER,
+  DEFAULT_PERMISSION_TIER_SETTING_KEY,
+  PERMISSION_TIERS,
+} from './session-scope.js';
+import { DEFAULT_SESSION_MEMBER, DEFAULT_SESSION_MEMBER_SETTING_KEY } from './session-model.js';
+import {
+  DEFAULT_GOAL_MAX_ROUNDS,
+  DEFAULT_QUESTION_SKIP_SECONDS,
+  GOAL_MAX_ROUNDS_LIMIT,
+  GOAL_MAX_ROUNDS_SETTING_KEY,
+  QUESTION_SKIP_SECONDS_MAX,
+  QUESTION_SKIP_SECONDS_SETTING_KEY,
+} from './chat-mode.js';
 
 export const SETTINGS_VERSION = 'v1';
 
@@ -517,8 +531,8 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '模型服务',
     kind: 'string',
     defaultValue: '',
-    aliases: ['管家模型', '管家用的模型', '管家服务商'],
-    description: '管家用的模型，空着用默认',
+    aliases: ['主助手模型', '主助手用的模型', '主助手服务商'],
+    description: '主助手用的模型，空着用默认',
   },
   {
     key: 'feng.model',
@@ -580,6 +594,45 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     aliases: ['安全模式', '危险动作拦截', '保护', '危险确认'],
     description: '危险动作是否先拦截',
     cannotOverride: true,
+  },
+  {
+    key: DEFAULT_PERMISSION_TIER_SETTING_KEY,
+    group: '安全',
+    kind: 'enum',
+    defaultValue: DEFAULT_PERMISSION_TIER,
+    allowed: [...PERMISSION_TIERS],
+    aliases: ['默认权限档', '新会话权限', '权限档', '会话权限'],
+    description: '新会话默认的权限档，单个会话可以另选',
+  },
+  {
+    key: DEFAULT_SESSION_MEMBER_SETTING_KEY,
+    group: '通用',
+    kind: 'string',
+    defaultValue: DEFAULT_SESSION_MEMBER,
+    aliases: ['新会话默认成员', '默认接话成员', '新会话接谁'],
+    description: '新建会话默认交给哪位成员',
+  },
+  {
+    key: GOAL_MAX_ROUNDS_SETTING_KEY,
+    group: '通用',
+    kind: 'number',
+    defaultValue: DEFAULT_GOAL_MAX_ROUNDS,
+    min: 1,
+    max: GOAL_MAX_ROUNDS_LIMIT,
+    aliases: ['目标最多几轮', '目标模式轮数', '自动推进轮数'],
+    advanced: true,
+    description: '目标模式默认最多自动推进几轮',
+  },
+  {
+    key: QUESTION_SKIP_SECONDS_SETTING_KEY,
+    group: '通用',
+    kind: 'number',
+    defaultValue: DEFAULT_QUESTION_SKIP_SECONDS,
+    min: 0,
+    max: QUESTION_SKIP_SECONDS_MAX,
+    aliases: ['问答卡超时', '问答卡静默跳过', '没人答多久跳过'],
+    advanced: true,
+    description: '问答卡多少秒没人答就跳过，0 一直等',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,

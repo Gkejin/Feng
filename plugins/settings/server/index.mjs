@@ -95,6 +95,8 @@ const HIDDEN_KEYS = new Set([
   'plugins.userApproved',
   'theme.custom',
   'dispatch.builtinTakesFengPins',
+  // 新会话默认成员由左栏「新会话」旁的成员选择来改，存的是成员编号，不进通用表单。
+  'sessions.defaultMember',
 ]);
 
 function visibleDefinitions(group) {

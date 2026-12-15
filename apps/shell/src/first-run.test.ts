@@ -83,9 +83,9 @@ describe('runFirstOpen', () => {
     expect(sent[0]).toEqual({
       op: 'createGroup',
       id: BUTLER,
-      name: '管家',
-      members: [{ id: 'feng', name: '风', role: '管家' }],
-      roles: ['管家'],
+      name: '主助手',
+      members: [{ id: 'feng', name: '风', role: '主助手' }],
+      roles: ['主助手'],
     });
     expect(sent[1]).toEqual({ op: 'createSession', id: SESSION_ID, groupId: BUTLER });
     expect(sent[2]).toMatchObject({
@@ -208,6 +208,17 @@ describe('runFirstOpen', () => {
     );
     await runFirstOpen('new-computer', true, byName.deps);
     expect(byName.sent[0]).toMatchObject({ groupId: 'g-name', sessionId: 's1' });
+
+    // 新名「主助手」也认（G3 起首启建的群叫这个）。
+    const byNewName = createDeps(
+      snapshot({
+        groups: [{ id: 'g-new', name: '主助手' }],
+        sessions: [{ id: 's3', groupId: 'g-new', updatedAt: 1, archived: false }],
+        activeGroupId: 'g-active',
+      }),
+    );
+    await runFirstOpen('new-computer', true, byNewName.deps);
+    expect(byNewName.sent[0]).toMatchObject({ groupId: 'g-new', sessionId: 's3' });
 
     const byActive = createDeps(
       snapshot({

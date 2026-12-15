@@ -45,7 +45,7 @@ export interface ModelService {
 
 /** 服务清单存成一段 JSON 文本，和「主题覆盖」一样走普通文本设置项。 */
 export const MODEL_SERVICES_SETTING_KEY = 'models.services';
-/** 管家用哪个模型：「服务编号/模型名」，空串是默认。 */
+/** 主助手用哪个模型：「服务编号/模型名」，空串是默认。 */
 export const BUTLER_MODEL_SETTING_KEY = 'butler.model';
 /** 风这个成员用哪个模型：「服务编号/模型名」，空串是默认的 Magpie 路由组。 */
 export const FENG_MODEL_SETTING_KEY = 'feng.model';
@@ -316,8 +316,8 @@ export const FENG_MODEL_LAUNCH_SERVICE = 'models:feng-launch';
 export const FENG_MODEL_LAUNCH_PATH = '/models/feng-launch';
 
 /**
- * 风有两个用处，各选各的模型：风这个成员（feng），和管家群里当管家（butler，管家就是用风）。
- * 管家没选时用风这个成员的。
+ * 风有两个用处，各选各的模型：风这个成员（feng），和当主助手（butler，就是用风）。
+ * 主助手没选时用风这个成员的。
  */
 export const FENG_MODEL_LAUNCH_ROLES = ['feng', 'butler'] as const;
 export type FengModelLaunchRole = (typeof FENG_MODEL_LAUNCH_ROLES)[number];
@@ -333,7 +333,7 @@ export function parseFengModelLaunchRole(value: unknown): FengModelLaunchRole | 
     : null;
 }
 
-/** 管家群的编号：首次打开时建，管家群里的风按管家那一位起。 */
+/** 主助手那个群的编号：首次打开时建，群里的风按主助手那一位起。 */
 export const BUTLER_GROUP_ID = 'group-butler';
 
 /** 风的进程认的环境变量名，和 apps/风 里读的一一对应。 */
