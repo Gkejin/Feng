@@ -88,7 +88,7 @@ describe('界面发的群命令都在外壳白名单里', () => {
       'purgeSession',
       'emptyTrash',
       'trashSessions',
-      'trashGroupSessions',
+      // trashGroupSessions 界面不再发：「全部删除」改按确认框里那批编号走 trashSessions（复审第四节）；后台和白名单仍认它。
       'untrashSessions',
       'deleteGroup',
       'updateGroup',

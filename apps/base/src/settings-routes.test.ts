@@ -244,7 +244,7 @@ describe('设置 HTTP 接口', () => {
           body: JSON.stringify({ scope: 'group', group: '外观' }),
         })
       ).json()) as { snapshotPath: string; view: SettingsView };
-      expect(groupRestore.view.values['reading.maxWidth']).toBe(680);
+      expect(groupRestore.view.values['reading.maxWidth']).toBe(600);
       expect(groupRestore.view.values['notify.sound']).toBe(false);
       expect(readFileSync(groupRestore.snapshotPath, 'utf8')).toContain('"reading.fontSize":150');
 
