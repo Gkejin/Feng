@@ -23,7 +23,9 @@
       "schedule-remove",
       "schedule-pause",
       "schedule-resume",
-      "schedule-set-catchup"
+      "schedule-set-catchup",
+      "schedule-run-now",
+      "schedule-update"
     ],
     "slots": [],
     "permissions": []

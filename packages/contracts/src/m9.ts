@@ -1,6 +1,6 @@
 /** M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿用本包既有写法。 */
 
-import type { ScheduleRecord } from './schedules.js';
+import type { ScheduleRecord, ScheduleRunRecord } from './schedules.js';
 
 export const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 export const DISPATCH_STATE_EVENT = 'dispatch/state';
@@ -112,6 +112,8 @@ export const SCHEDULE_COMMAND_OPS = [
   'schedule-pause',
   'schedule-resume',
   'schedule-set-catchup',
+  'schedule-run-now',
+  'schedule-update',
 ] as const;
 
 export type ScheduleCommandOp = (typeof SCHEDULE_COMMAND_OPS)[number];
@@ -119,6 +121,11 @@ export type ScheduleCommandOp = (typeof SCHEDULE_COMMAND_OPS)[number];
 /** 定时派活一条：存档字段加上算好的下一次运行时刻（ISO 8601，暂停时为 null）。 */
 export interface ScheduleView extends ScheduleRecord {
   readonly nextRun: string | null;
+  /**
+   * 历次运行记录，最新的在前，最多 SCHEDULE_RUN_HISTORY_LIMIT 条；
+   * 老版本插件不带这一项，界面按空列表处理。
+   */
+  readonly runs?: readonly ScheduleRunRecord[];
 }
 
 /**

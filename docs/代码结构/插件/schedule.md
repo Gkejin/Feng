@@ -16,10 +16,15 @@
 
 ## 要点
 
-- 算运行时间：`schedule.mjs` 用 croner 把 cron 表达式按指定时区（IANA 时区名，没填时按 `Asia/Shanghai`）展开成后面几次命中的时刻；时区先用 `Intl` 试一次，写错了当场说「填 IANA 时区名，比如 Asia/Shanghai」；表达式错了翻成中文并指明是分、时、日、月、星期哪个字段不合法
-- 调度表：`schedules.mjs` 的 `createScheduleTable` 是一张纯内存表：新建、暂停、恢复、删除、列出、算哪几条到期、记这次真跑过的时间（`lastRun`）；下一次从 `lastRun`、恢复时间、创建时间、补跑锚点里最晚的那个往后算，所以暂停再恢复不会把以前错过的全补一遍
+- 算运行时间：`schedule.mjs` 用 croner 把 cron 表达式按条目的时区展开成后面几次命中的时刻；时区填 `local`（新建不填时就存这个）时每次现取本机时区来算，界面只说「按这台电脑的时间」，不写时区名；老条目存的 IANA 时区名（比如 `Asia/Shanghai`）照旧认，不自动改；时区写错了当场说「填 local（按本机时区）或 IANA 时区名」；表达式错了翻成中文并指明是分、时、日、月、星期哪个字段不合法
+- 调度表：`schedules.mjs` 的 `createScheduleTable` 是一张纯内存表：新建、改（`update`）、暂停、恢复、删除、列出、算哪几条到期、记这次真跑过的时间（`lastRun`）；下一次从 `lastRun`、恢复时间、创建时间、补跑锚点里最晚的那个往后算，所以暂停再恢复不会把以前错过的全补一遍；改了时间或时区就把改的那一刻记成新锚点，改之前的时刻不当成漏跑补出来
 - 到点派活：`server/index.mjs` 的 `dispatchScheduledEntry` 经派活插件的 `dispatchScheduled` 派一件活，任务编号是 `sched-{条目}-{时刻}`，标题自动写成「定时：…」；成员忙着或额度有问题时派活插件回 `{ok:false, reason}`，这次不记运行时间，同一个时刻只提醒你一次「等成员空闲再派」，不反复吵
 - 节拍：不再每 30 秒轮询：按「离最近一条到点还有多少毫秒」挂一个递归定时器，最多等 60 秒；已经到点却没派成的回落到 30 秒重试，免得原地打转；新建、暂停、恢复、删除、补跑之后都立刻重排一次，新条目不用等到下一分钟
+- 立即跑一次：`schedule-run-now {id}` 当场按现在的时刻派一次（暂停着的也能跑，跑完仍暂停），再照时间表排下一次；`schedule-resume` 点「继续」时也当场跑一次（带 `runNow:false` 只恢复不跑）；派活整体暂停、上一次刚派出还没确认、成员正忙或额度不够时这次不跑，回执带 `ok:false` 和一句原因，「继续」本身照样办成、只发一条提醒
+- 改已有任务：`schedule-update {id, ...要改的字段}` 能改名字（`name`）、做什么（`text`）、时间（`cron`、`timezone`）、派给谁、会话方式、工作副本、结果发回的会话、补做选项；条目编号、创建时间、上次运行、历次运行记录都留着，不删了重建；改坏了（写法不对、没给要改的）整条不动、回执说原因
+- 历次运行记录：每派出一次记一条（契约 `ScheduleRunRecord`：哪次触发——到点、补跑、手动、继续，计划时刻、开始、在跑／做完／没成、结束时刻、结果正文、没成的原因），状态里每条带 `runs`（新的在前），每条最多留 50 次；成员交回时记结果，任务中心回帧做完或取消时跟着收尾；存在 `schedule_runs` 表（迁移 022），删条目连记录一起删；老库升级后原有条目一条不丢
+- 结果只放正文：记进运行记录的结果用契约 `scheduledResultBody` 去掉交回格式（「状态：做完」这类状态行、「说法提醒」段、思考段），代码块里的原样留着；派活时给成员的任务卡不变，因为判断做没做完要靠那行状态
+- 补做选项是契约字段：`SCHEDULE_CATCH_UP_POLICIES`（`latest` 醒来补做最近一次、`skip` 不补）和 `SCHEDULE_CATCH_UP_LABELS`（界面用的说法）；外壳放行的命令以契约 `SCHEDULE_COMMAND_OPS` 为准，单测逐条对上
 - 确认收到才算跑过：派出去后等任务中心回一帧含这个任务编号的状态（最多 15 秒）才记 `lastRun`；没回就提醒一句「这次不记运行时间，下次照样补」，免得活被半路丢掉还当作跑过了
 - 补跑错过的：每条自己选：醒来补做最近一次（`latest`），或干脆不补等下一次（`skip`）；开机时等任务中心回第一帧状态才补跑（等不到 15 秒后兜底），因为太早派出去的活会没人接；电脑从睡眠醒来时外壳发 `schedule-catch-up`，30 秒内连着醒两次只补一次
 - 暂停、恢复、删除：`schedule-pause`、`schedule-resume`、`schedule-remove` 三个命令，暂停的不参与到期和补跑；恢复时把恢复时刻记成新锚点；删除先在内存里删再删存档，界面删之前要再点一次「删除」确认
@@ -32,10 +37,10 @@
 
 ## 计划开发
 
-- 改一条已经建好的定时：现在只能删了重建，界面上没有编辑，后端也没有改条目的命令。
-- 翻历次运行记录：界面只显示最近一次（`lastRun`），更早几次跑没跑、跑成什么样没地方看。
+- 定时任务页面：立即跑一次、改任务、按次打开历次结果、补做选项进编辑这些后端已经有了（见上），界面还没接，由后续界面分支做（云端待办「定时任务页面」）。
 - 新建时选「接着原来那个会话跑」和指定工作副本：后端和存档都认 `sessionMode: 'resume'` 和 `worktree`，界面固定按新会话存，这两项还选不了。
-- 「现在就试跑一次」：想立刻看效果只能等到点。
+- 对话里显示定时任务派出去的那段原话：现在会话里看不到当时发给成员的内容（走查第 80 条），这次没做。
+- 给发起会话的「做完了」提醒也只留正文：现在任务中心回给发起会话的提醒还用交回的第一行，这次只清了运行记录里的结果。
 
 ## 插件清单
 
@@ -48,20 +53,21 @@
 | 要用的服务 | `dispatch:service`、`dispatch:schedules-store` |
 | 权限 | 无 |
 | 插槽 | 无 |
-| 派活命令 | `schedule-list`、`schedule-add`、`schedule-remove`、`schedule-pause`、`schedule-resume`、`schedule-set-catchup` |
+| 派活命令 | `schedule-list`、`schedule-add`、`schedule-remove`、`schedule-pause`、`schedule-resume`、`schedule-set-catchup`、`schedule-run-now`、`schedule-update` |
 
 ## 事件
 
 发出的事件（`ctx.emit`）：
 
-- `schedule/notice`（`server/index.mjs:120`）
-- `schedule/state`（`server/index.mjs:130`）
-- `task-board/command`（`server/index.mjs:144`）
+- `schedule/notice`（`server/index.mjs:153`）
+- `schedule/state`（`server/index.mjs:163`）
+- `task-board/command`（`server/index.mjs:177`）
 
 订阅的事件（`ctx.on`）：
 
-- `schedule/command`（`server/index.mjs:669`）
-- `task-board/state`（`server/index.mjs:675`）
+- `schedule/command`（`server/index.mjs:787`）
+- `task-board/state`（`server/index.mjs:793`）
+- `member/attention`（`server/index.mjs:813`）：成员交回：记这次的结果正文（去掉交回格式），界面按次打开。
 
 ## 文件
 
@@ -141,8 +147,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `timezoneLabel(zone, locale)` | 函数 | 63 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
-| `ScheduleCenter()` | 函数 | 136 |  |
+| `timezoneLabel(rawZone, locale)` | 函数 | 63 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
+| `ScheduleCenter()` | 函数 | 138 |  |
 
 ### `client/ui/ScheduleDialog.tsx`
 
@@ -158,8 +164,11 @@ M13 定时派活地基：用 croner 把 cron 表达式展开成后续若干个�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `nextRuns(pattern, {…})` | 函数 | 39 | 算从 from（含该时刻）往后 count 次命中的时间，返回 UTC 的 ISO 8601 字符串数组。 timezone 为 IANA 时区（如 Asia/Shanghai），表达式按该时区的墙上时间解释。 |
-| `missedRuns(pattern, {…})` | 函数 | 82 | 算 lastRun 之后、now 之前（不含 now）本该跑但没跑的时间点。 policy 为 'skip' 时全部丢弃；为 'latest' 时只补其中最晚的一次。返回 UTC 的 ISO 8601 字符串数组；没有错过返回空数组。 |
+| `LOCAL_TIMEZONE` | 常量 | 6 | 时区写这个值表示按本机时区算（和契约 SCHEDULE_LOCAL_TIMEZONE 同值）。 |
+| `machineTimezone()` | 函数 | 9 | 本机现在的时区名；取不到按 UTC，不让一条任务因为取不到时区就算不出时间。 |
+| `resolveTimezone(timezone)` | 函数 | 19 | 'local' 换成本机现在的时区，其余原样返回；每次算时间现取，换了时区跟着换。 |
+| `nextRuns(pattern, {…})` | 函数 | 57 | 算从 from（含该时刻）往后 count 次命中的时间，返回 UTC 的 ISO 8601 字符串数组。 timezone 为 IANA 时区（如 Asia/Shanghai），表达式按该时区的墙上时间解释。 |
+| `missedRuns(pattern, {…})` | 函数 | 102 | 算 lastRun 之后、now 之前（不含 now）本该跑但没跑的时间点。 policy 为 'skip' 时全部丢弃；为 'latest' 时只补其中最晚的一次。返回 UTC 的 ISO 8601 字符串数组；没有错过返回空数组。 |
 
 ### `schedules.mjs`
 
@@ -169,10 +178,16 @@ M19 D6 第二步：纯逻辑的调度表。只在内存里算运行时间，不�
 | --- | --- | --- | --- |
 | `SCHEDULE_TICK_MAX_MS` | 常量 | 7 |  |
 | `SCHEDULE_TICK_RETRY_MS` | 常量 | 10 |  |
-| `createScheduleTable(options)` | 函数 | 169 | 建一张内存调度表。 |
+| `createScheduleTable(options)` | 函数 | 188 | 建一张内存调度表。 |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 50 |  |
+| `default(ctx, resources)` | 函数 | 74 |  |
+
+### `server/run-history.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `createRunHistory(options)` | 函数 | 39 |  |
