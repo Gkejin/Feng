@@ -670,3 +670,27 @@ describe('随手记后端命令', () => {
     stop();
   });
 });
+
+describe('正文和图至少有一样（复审 R14）', () => {
+  it('只带图能存；带图的条目能把字删光，没图的不行；都没有说清该写点什么', async () => {
+    const app = makeCtx();
+    const imageOnly = await app.send('memo.add', { text: '', attachments: ['附件/a.png'] });
+    expect(imageOnly).toMatchObject({ ok: true });
+    const imageId = (imageOnly['entry'] as Entry).id;
+    const textOnly = await app.send('memo.add', { text: '甲' });
+    const textId = (textOnly['entry'] as Entry).id;
+    expect(await app.send('memo.update', { id: textId, text: '' })).toMatchObject({ ok: false });
+    expect(await app.send('memo.update', { id: imageId, text: '补一句' })).toMatchObject({
+      ok: true,
+    });
+    expect(await app.send('memo.update', { id: imageId, text: '' })).toMatchObject({ ok: true });
+    expect(await app.send('memo.add', { text: '  ' })).toMatchObject({
+      ok: false,
+      error: '先写点什么再保存',
+    });
+    // 只有截图的那条，汇总里写占位，不留空行。
+    const summary = await app.send('memo.summary', { ids: [imageId] });
+    expect(summary['text']).toBe('1. （这条只有截图，已略去）');
+    app.dispose();
+  });
+});

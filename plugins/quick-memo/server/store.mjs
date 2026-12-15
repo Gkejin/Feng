@@ -16,6 +16,8 @@ export const MAX_ATTACHMENTS = 6;
 export const MAX_PROJECT_LENGTH = 40;
 export const SOURCE_TITLE_MAX = 200;
 export const SOURCE_APP_MAX = 80;
+/** 正文和图都没有时的提示，和外壳速记小框说的一样。 */
+export const EMPTY_TEXT = '先写点什么再保存';
 /** 一次批量改状态、汇总最多带多少条：再多界面也勾不过来，防误传整库。 */
 export const MAX_BATCH = 500;
 
@@ -270,7 +272,6 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
     add(input) {
       const record = isRecord(input) ? input : {};
       const text = typeof record['text'] === 'string' ? record['text'].trim() : '';
-      if (text === '') return Promise.resolve({ ok: false, error: '先写点什么再保存' });
       if ([...text].length > MAX_TEXT_LENGTH) {
         return Promise.resolve({ ok: false, error: `一条最多 ${String(MAX_TEXT_LENGTH)} 个字` });
       }
@@ -281,6 +282,10 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
       }
       if (attachments.length > MAX_ATTACHMENTS) {
         return Promise.resolve({ ok: false, error: `一条最多带 ${String(MAX_ATTACHMENTS)} 张图` });
+      }
+      // 正文和图至少有一样：速记小框只贴图不写字也能存（汇总时写「这条只有截图」），和外壳放行的规矩一致。
+      if (text === '' && attachments.length === 0) {
+        return Promise.resolve({ ok: false, error: EMPTY_TEXT });
       }
       return mutate((current) => {
         const at = now();
@@ -310,7 +315,10 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
         if (entry === undefined) return { ok: false, error: '这条随手记找不到了，刷新一下再看' };
         if (record['text'] !== undefined) {
           const text = typeof record['text'] === 'string' ? record['text'].trim() : '';
-          if (text === '') return { ok: false, error: '正文不能为空；不要这条就移入回收站' };
+          // 带图的那条可以把字删光只留图；没图的删光就什么都不剩了。
+          if (text === '' && entry.attachments.length === 0) {
+            return { ok: false, error: '正文不能为空；不要这条就移入回收站' };
+          }
           if ([...text].length > MAX_TEXT_LENGTH) {
             return { ok: false, error: `一条最多 ${String(MAX_TEXT_LENGTH)} 个字` };
           }
