@@ -27,7 +27,7 @@ import {
 } from '@feng/contracts';
 import type { DataDirs } from './data-root';
 import { createStartModeTracker, type StartModeTracker } from './recovery';
-import { readStartupFailure } from './startup-stage';
+import { readStartupFailure, readStartupStageSince } from './startup-stage';
 
 /** 基座握手之后出错的失败记录：与 apps/base/src/startup-failure.ts 的同一个名字同值。 */
 export const STARTUP_FAILURE_FILE_NAME = '启动失败.json';
@@ -694,6 +694,8 @@ export interface BaseStartFailureReport {
   readonly waitedMs: number;
   readonly reason: 'address-timeout' | 'exit' | 'spawn-error';
   readonly exitCode: number | null;
+  /** 等地址超时那一刻基座阶段文件里记的阶段；没写过（还没跑到拿锁之后）为 null。 */
+  readonly stage?: string | null;
 }
 
 export interface SupervisedDaemonOptions {
@@ -829,6 +831,7 @@ export function startSupervisedBase(
     readonly waitedMs: number;
     readonly reason: BaseStartFailureReport['reason'];
     readonly exitCode: number | null;
+    readonly stage?: string | null;
   }): void => {
     if (detail !== undefined) {
       options.onStartFailure?.({
@@ -837,6 +840,7 @@ export function startSupervisedBase(
         waitedMs: detail.waitedMs,
         reason: detail.reason,
         exitCode: detail.exitCode,
+        ...(detail.stage === undefined ? {} : { stage: detail.stage }),
       });
     }
     const startupFailure = readStartupFailure(join(dirs.cache, STARTUP_STAGE_FILE_NAME));
@@ -990,6 +994,11 @@ export function startSupervisedBase(
         if (stopped) {
           return;
         }
+        const timedOut = child.exitCode === null && child.signalCode === null;
+        // 结束它之前先看它走到哪一步：阶段文件在拿到单实例锁后才写，没写就是卡在更早（进程没起来或拿锁）。
+        const stage = timedOut
+          ? readStartupStageSince(join(dirs.cache, STARTUP_STAGE_FILE_NAME), startedAt)
+          : null;
         // 基座起来后迟迟不写地址：它已经拿着单实例锁，不先结束它，重拉的新基座只会 busy 退出。
         if (!child.killed && child.exitCode === null && child.signalCode === null) {
           child.kill();
@@ -999,8 +1008,9 @@ export function startSupervisedBase(
         }
         recordFailureAndRetry({
           waitedMs: Date.now() - startedAt,
-          reason: child.exitCode === null && child.signalCode === null ? 'address-timeout' : 'exit',
+          reason: timedOut ? 'address-timeout' : 'exit',
           exitCode: child.exitCode,
+          ...(timedOut ? { stage } : {}),
         });
       },
     );

@@ -4514,7 +4514,13 @@ async function start(): Promise<void> {
             ? `后台自己退了（退出码 ${String(report.exitCode ?? '未知')}）`
             : report.reason === 'spawn-error'
               ? '起后台进程就报错'
-              : `等地址超时（${waited} 秒）`;
+              : `等地址超时（${waited} 秒）${
+                  report.stage === undefined
+                    ? ''
+                    : report.stage === null
+                      ? '，基座还没写启动阶段（卡在进程起来或拿单实例锁之前）'
+                      : `，基座停在「${report.stage}」这步`
+                }`;
         shellLog(
           `[启动] 第 ${String(report.attempt)} 次没连上，${report.mode} 档，等了 ${waited} 秒：${why}`,
         );
