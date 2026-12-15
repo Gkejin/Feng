@@ -29,3 +29,10 @@ export function renderDocs(repoRoot: string): Map<string, string>;
 export function staleDocs(repoRoot: string): string[];
 /** 写出全部页面，删掉对不上任何单元的旧页；返回页数。 */
 export function writeDocs(repoRoot: string): number;
+/** 这次暂存的文件管得着这一页吗（页路径相对 docs/代码结构/，文件相对仓库根）。 */
+export function pageTouchedBy(path: string, files: readonly string[]): boolean;
+/** 提交钩子用：和这次改动有关、对不上的页挡；只是别人没生成的页只提醒。 */
+export function staleDocsForStaged(
+  repoRoot: string,
+  files: readonly string[],
+): { blocking: string[]; others: string[] };
