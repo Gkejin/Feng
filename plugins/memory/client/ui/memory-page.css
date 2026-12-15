@@ -322,11 +322,13 @@
 }
 
 /*
- * 中栏一张纸：铺满中栏；纸面头、检查同步、正文和状态栏共用同一条左右边距，
- * 中栏宽时这条边距自动变大，正文行长收在 35 个汉字上下、整块居中，滚动条仍贴在纸的右边。
+ * 中栏一张纸：铺满中栏；纸面头、检查同步、正文和状态栏共用同一条左右边距，正文行长收在阅读宽度（默认 40 字）。
+ * 宽屏时正文贴近左边的目录（左边距最多 48），多出来的留在右边，不在目录和正文之间空出一大块（字号改造清单第 9 条）；
+ * 中栏窄时左右边距一样，和原来一样居中。滚动条仍贴在纸的右边。
  */
 .memory-sheet {
-  --sheet-inline: max(var(--space-8), calc((100% - 35rem) / 2));
+  --sheet-start: clamp(var(--space-8), calc((100% - var(--reading-measure)) / 2), var(--space-12));
+  --sheet-end: max(var(--space-8), calc(100% - var(--reading-measure) - var(--sheet-start)));
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -340,7 +342,7 @@
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-6) var(--sheet-inline) var(--space-3);
+  padding: var(--space-6) var(--sheet-end) var(--space-3) var(--sheet-start);
   border-bottom: 1px solid var(--c-line-subtle);
 }
 
@@ -417,7 +419,7 @@
 .memory-new-label {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-4) var(--sheet-inline) 0;
+  padding: var(--space-4) var(--sheet-end) 0 var(--sheet-start);
   color: var(--c-fg-muted);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
@@ -428,7 +430,7 @@
   min-height: 0;
   flex: 1;
   resize: none;
-  padding: var(--space-4) var(--sheet-inline);
+  padding: var(--space-4) var(--sheet-end) var(--space-4) var(--sheet-start);
   border: 0;
   background: var(--c-surface);
   color: var(--c-fg);
@@ -441,7 +443,7 @@
 .memory-read-bar {
   display: flex;
   gap: var(--space-3);
-  padding: var(--space-2) var(--sheet-inline) 0;
+  padding: var(--space-2) var(--sheet-end) 0 var(--sheet-start);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
 }
@@ -455,7 +457,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-4) var(--sheet-inline);
+  padding: var(--space-4) var(--sheet-end) var(--space-4) var(--sheet-start);
   background: var(--c-surface);
   color: var(--c-fg);
   font-size: var(--text-lg);
@@ -497,7 +499,7 @@
   gap: var(--space-3);
   height: 28px;
   align-items: center;
-  padding: 0 var(--sheet-inline);
+  padding: 0 var(--sheet-end) 0 var(--sheet-start);
   border-top: 1px solid var(--c-line-subtle);
   color: var(--c-fg-subtle);
   font-size: var(--text-caption);
@@ -508,7 +510,7 @@
 .memory-tools {
   display: grid;
   max-height: 45%;
-  padding: 0 var(--sheet-inline);
+  padding: 0 var(--sheet-end) 0 var(--sheet-start);
   overflow: auto;
   border-bottom: 1px solid var(--c-line-subtle);
   background: var(--c-surface-sunken);

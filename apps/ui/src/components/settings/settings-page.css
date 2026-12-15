@@ -51,6 +51,13 @@
   padding: 0 var(--space-4);
 }
 
+/* 宽屏（1600 起）内容列放到 960：目录贴着正文、整块居中，窗口再宽两边也不空出一大块（字号改造清单第 9 条）。 */
+@media (min-width: 1600px) {
+  .settings-inner {
+    max-width: 960px;
+  }
+}
+
 /* 窄档（窗口不到 1024，和主界面三档同一条线、也是左侧目录收起的那条线）：左右各让 12，内容多留点宽。 */
 @media (max-width: 1023px) {
   .settings-inner {

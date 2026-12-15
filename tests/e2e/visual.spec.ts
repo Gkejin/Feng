@@ -362,4 +362,23 @@ test.describe('设置页基线', () => {
       });
     }
   }
+
+  // 宽屏一张（用户屏最大化约 2043 宽）：内容列放宽、目录贴着正文，两边不空出一大块（字号改造清单第 9 条）。
+  test('设置页 浅色 1920', async () => {
+    const { electronApp, page } = await launchApp();
+    try {
+      await pinHealthReport(electronApp, null);
+      await prepareShot({ electronApp, page, theme: 'light', width: 1920 });
+      await page.keyboard.press('Control+Comma');
+      await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+      await expect(page.locator('[data-settings-key="reading.fontSize"]')).toBeVisible();
+      await page.locator('.settings-theme-group').evaluate((element) => {
+        element.scrollIntoView({ block: 'start' });
+      });
+      await expect(page.locator('.settings-theme-card').first()).toBeInViewport();
+      await expect(page).toHaveScreenshot(shotFileName('设置页', 'light', 1920));
+    } finally {
+      await electronApp.close();
+    }
+  });
 });
