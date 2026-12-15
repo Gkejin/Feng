@@ -20,14 +20,20 @@ import {
 import {
   DETERMINACY_WORDS,
   describeWork,
+  durationText,
   failedStepSummary,
+  failureReason,
+  hadFailure,
   groupSteps,
   planStateText,
+  stepDuration,
   stepStateText,
+  shouldCollapse,
   showStepTime,
   summaryWithDeterminacy,
   type StepRow,
   type StepView,
+  type WorkStatus,
 } from './work';
 import {
   DETAIL_HINTS,
@@ -44,6 +50,8 @@ const VIRTUAL_FROM = 200;
 const LINE_HEIGHT = 20;
 const HAN = /[一-鿿]/u;
 const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
+/** 认不出的报错给的那份通用指引：认不出时不说「暂时无法识别」，改写成员实际报的错。 */
+const UNKNOWN_GUIDANCE = explainError('');
 
 /**
  * 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能重跑：英文报错」这种只换冒号
@@ -153,8 +161,11 @@ function FailedActions({
 }) {
   const host = useHost();
   const composer = useService(CHAT_COMPOSER);
-  // 按这一步的输出分出人话；输出空着就按标题分，分不出来给「操作没有完成」。
+  // 按这一步的输出分出人话；输出空着就按标题分。认不出时照写成员实际报的错（走查第 6 条），
+  // 连输出都没有才给「操作没有完成」那句通用话。
   const guidance = explainError(step.output === '' ? step.title : step.output);
+  const reason = failureReason(step);
+  const known = guidance.title !== UNKNOWN_GUIDANCE.title;
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState<'' | 'path' | 'param' | 'files'>('');
   const [path, setPath] = useState(step.paths[0] ?? '');
@@ -352,8 +363,13 @@ function FailedActions({
         整轮重跑
       </button>
       <p className="step-guidance">
-        <strong>{guidance.title}</strong>
-        <span>{guidance.explanation}</span>
+        {(known || reason === '') && <strong>{guidance.title}</strong>}
+        {(known || reason === '') && <span>{guidance.explanation}</span>}
+        {reason !== '' && (
+          <code className="step-reason" data-kind="step-reason">
+            {reason}
+          </code>
+        )}
         <ErrorNextSteps
           guidance={guidance}
           handlers={
@@ -380,22 +396,26 @@ function FailedActions({
   );
 }
 
-function Step({
-  step,
-  sessionId,
-  expandEvidence,
-}: {
-  step: StepView;
-  sessionId: string;
-  expandEvidence: boolean;
-}) {
+/** 每一步共用的一份：现在几点、这一轮还在不在回话、停住这一轮的是哪一步。 */
+interface StepContext {
+  readonly sessionId: string;
+  readonly expandEvidence: boolean;
+  readonly now: number;
+  readonly live: boolean;
+  readonly failedId: string;
+}
+
+function Step({ step, context }: { step: StepView; context: StepContext }) {
+  const { sessionId, expandEvidence, now, live } = context;
   const failed = step.status === 'failed' && step.approval !== 'rejected';
-  const evidence = useDisclosure<HTMLDivElement>(failed || expandEvidence);
-  // 做着做着没成：证据自动打开。只在「刚没成」那一下打开，之后收起由人定。
-  const [failedBefore, setFailedBefore] = useState(failed);
-  if (failed !== failedBefore) {
-    setFailedBefore(failed);
-    if (failed) {
+  // 停住这一轮的那一步才自动打开证据、挂重跑那排按钮；中途没成又绕过去的只标「失败」（走查第 4、67 条）。
+  const decisive = failed && step.id === context.failedId;
+  const evidence = useDisclosure<HTMLDivElement>(decisive || expandEvidence);
+  // 这一轮停在了这步上：证据自动打开。只在「刚停住」那一下打开，之后收起由人定。
+  const [decisiveBefore, setDecisiveBefore] = useState(decisive);
+  if (decisive !== decisiveBefore) {
+    setDecisiveBefore(decisive);
+    if (decisive) {
       evidence.setOpen(true);
     }
   }
@@ -427,8 +447,8 @@ function Step({
           {step.title}
         </span>
         {stepStateText(step) !== '' && <span className="step-state">{stepStateText(step)}</span>}
-        {showStepTime(step) && (
-          <span className="step-time">{elapsed(step.updatedAt - step.at)}</span>
+        {showStepTime(step, now, live) && (
+          <span className="step-time">{durationText(stepDuration(step, now, live))}</span>
         )}
       </button>
       {evidence.open && hasEvidence && (
@@ -449,7 +469,7 @@ function Step({
           {step.output !== '' && <Output value={step.output} />}
         </div>
       )}
-      {failed && <FailedActions step={step} sessionId={sessionId} titleId={titleId} />}
+      {decisive && <FailedActions step={step} sessionId={sessionId} titleId={titleId} />}
     </li>
   );
 }
@@ -457,14 +477,12 @@ function Step({
 /** 同一目录连着读的三步以上并成一组，点开仍能逐个看。 */
 function ReadGroup({
   row,
-  sessionId,
-  expandEvidence,
+  context,
 }: {
   row: Extract<StepRow, { kind: 'reads' }>;
-  sessionId: string;
-  expandEvidence: boolean;
+  context: StepContext;
 }) {
-  const open = useDisclosure<HTMLOListElement>(expandEvidence);
+  const open = useDisclosure<HTMLOListElement>(context.expandEvidence);
   const dir = row.dir.replace(/\\/g, '/') + '/';
   return (
     <li className="read-group" data-kind="read-group">
@@ -482,7 +500,7 @@ function ReadGroup({
       {open.open && (
         <ol ref={open.ref} className="read-group-items">
           {row.steps.map((step) => (
-            <Step key={step.id} step={step} sessionId={sessionId} expandEvidence={expandEvidence} />
+            <Step key={step.id} step={step} context={context} />
           ))}
         </ol>
       )}
@@ -556,6 +574,15 @@ export function ExecutionBar({
       detail.setOpen(true);
     }
   }
+  // 这一轮跑完、做成了：自动收成一行，答案紧跟在下面（走查第 66 条）；「展开」档由人定，不收；
+  // 中途没成过的不收，那一步的标记得留在眼前。
+  const [statusBefore, setStatusBefore] = useState<WorkStatus>(view.status);
+  if (view.status !== statusBefore) {
+    setStatusBefore(view.status);
+    if (shouldCollapse(statusBefore, view.status, detailLevel, hadFailure(view.steps))) {
+      detail.setOpen(false);
+    }
+  }
   // 详略只改默认折叠值：完整全展开，摘要收起没有失败的那条，标准照旧只自动展开失败。
   const [detailBefore, setDetailBefore] = useState(detailLevel);
   if (detailLevel !== detailBefore) {
@@ -572,6 +599,14 @@ export function ExecutionBar({
   const rows = groupSteps(view.steps);
   const now = useNow(running);
   const spent = (running ? now : view.endedAt) - view.startedAt;
+  const finished = view.status === 'done';
+  const context: StepContext = {
+    sessionId,
+    expandEvidence: detailLevel === 'full',
+    now,
+    live,
+    failedId: view.failedId,
+  };
   const current = Math.min(view.total, view.done + (running ? 1 : 0));
   const segments = view.total > 0 && view.total <= 12 ? view.total : 0;
   return (
@@ -591,7 +626,8 @@ export function ExecutionBar({
           <span className="work-text">
             <span className="work-summary">
               <b>{memberLabel}</b>
-              {summary}
+              {/* 做完收成一行「跑了 N 步 · 用时」：用时紧跟在后面，不另占右边那格。 */}
+              {finished ? `${summary} · ${durationText(spent)}` : summary}
             </span>
             {mark !== '' && <span className="work-certainty">{mark}</span>}
           </span>
@@ -603,7 +639,9 @@ export function ExecutionBar({
               第 {Math.max(1, current)} 步，共 {view.total} 步
             </span>
           )}
-          <span className="work-time">{elapsed(spent)}</span>
+          {!finished && (
+            <span className="work-time">{running ? elapsed(spent) : durationText(spent)}</span>
+          )}
           <Icon name={expanded ? 'chevronDown' : 'chevronRight'} small />
         </button>
         {live && onStop !== undefined && (
@@ -639,19 +677,9 @@ export function ExecutionBar({
             <ol className="work-steps" aria-label="每一步">
               {rows.map((row, index) =>
                 row.kind === 'reads' ? (
-                  <ReadGroup
-                    key={'reads-' + index}
-                    row={row}
-                    sessionId={sessionId}
-                    expandEvidence={detailLevel === 'full'}
-                  />
+                  <ReadGroup key={'reads-' + index} row={row} context={context} />
                 ) : (
-                  <Step
-                    key={row.step.id}
-                    step={row.step}
-                    sessionId={sessionId}
-                    expandEvidence={detailLevel === 'full'}
-                  />
+                  <Step key={row.step.id} step={row.step} context={context} />
                 ),
               )}
             </ol>

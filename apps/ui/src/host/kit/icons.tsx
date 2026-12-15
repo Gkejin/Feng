@@ -14,6 +14,7 @@ import IconCircleCheck from '@tabler/icons-react/icons/IconCircleCheck';
 import IconCircleMinus from '@tabler/icons-react/icons/IconCircleMinus';
 import IconCircleX from '@tabler/icons-react/icons/IconCircleX';
 import IconClock from '@tabler/icons-react/icons/IconClock';
+import IconCopy from '@tabler/icons-react/icons/IconCopy';
 import IconDots from '@tabler/icons-react/icons/IconDots';
 import IconExternalLink from '@tabler/icons-react/icons/IconExternalLink';
 import IconFile from '@tabler/icons-react/icons/IconFile';
@@ -68,6 +69,8 @@ const ICONS = {
   // 时间线「有新内容」胶囊：点了跟到底
   arrowDown: IconArrowDown,
   check: IconCheck,
+  // 消息下面那行的「复制」
+  copy: IconCopy,
   stop: IconPlayerStop,
   pause: IconPlayerPause,
   play: IconPlayerPlay,

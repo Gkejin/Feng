@@ -331,9 +331,6 @@
   line-height: var(--leading-sm);
 }
 /* 时间线补齐 */
-.flow-older.is-end {
-  color: var(--c-fg-subtle);
-}
 .flow-banner {
   margin: var(--space-2) var(--space-8);
   padding: var(--space-2) var(--space-3);
@@ -343,7 +340,7 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
-/* 浮在时间线可见区底部：人往上翻着时也看得见，点了才跟到底 */
+/* 「回到最新」：浮在时间线可见区底部，人往上翻着时出，点了回到底部接着跟（走查第 68 条） */
 .flow-new {
   position: sticky;
   bottom: var(--space-2);
@@ -362,6 +359,13 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   cursor: pointer;
+}
+/* 下面来了新内容：按钮上一个暖色小点，不另写一句话 */
+.flow-new-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--c-accent);
 }
 .entry-text.is-folded {
   display: -webkit-box;

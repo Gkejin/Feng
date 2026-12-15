@@ -312,12 +312,12 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
             await expect(page.locator('.flow-older')).toHaveCount(0);
             await timelineState(page, 'older-end');
           }
-          if (state === 'older-end')
-            await expect(page.locator('.flow-older')).toContainText('已经到最早的消息了');
+          // 翻到头不再常挂「已经到最早的消息了」（走查第 8 条）
+          if (state === 'older-end') await expect(page.locator('.flow-older')).toHaveCount(0);
           if (state === 'older-error')
             await expect(page.locator('[data-kind="older-banner"]')).toBeVisible();
           if (state === 'new-capsule') {
-            // 胶囊只在往上翻着时出：先离开底部（离底超过 80 不算贴底，离顶超过 240 不往前要），再来新内容
+            // 「回到最新」只在往上翻着时出（走查第 68 条）：先离开底部（离底超过 80 不算贴底，离顶超过 240 不往前要），再来新内容
             // 打开对话时会滚到最新，落定前往上翻会被拉回底部：先等它到底，翻上去确认停住了再摆
             const flow = page.getByRole('log', { name: '对话消息' });
             const fromBottom = (): Promise<number> =>
@@ -336,10 +336,13 @@ test('S25 时间线各状态截图：浅深两色 × 1280/1024', async () => {
               await page.waitForTimeout(300);
               expect(await fromBottom()).toBeGreaterThan(80);
               await timelineState(page, 'new-capsule');
-              await expect(page.locator('[data-kind="new-capsule"]')).toBeInViewport({
+              await expect(page.locator('[data-kind="jump-latest"]')).toBeInViewport({
                 timeout: 1000,
               });
             }).toPass({ timeout: 20_000 });
+            // 往上翻着停住，过两三秒也不被拉回底部（走查第 68 条）
+            await page.waitForTimeout(2500);
+            expect(await fromBottom()).toBeGreaterThan(80);
           }
           if (state === 'folded') await expect(page.locator('.entry-fold').first()).toBeVisible();
           if (state === 'unread')

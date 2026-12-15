@@ -364,24 +364,23 @@
   grid-column: 2;
   grid-row: 1;
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: center;
   min-width: 0;
+  min-height: 24px;
   margin-bottom: var(--space-1);
   text-align: left;
-  font-size: var(--text-caption);
-  line-height: var(--leading-base);
-  color: var(--c-fg-subtle);
-  font-variant-numeric: tabular-nums;
 }
 
-.entry[data-entry='turn']:not(.entry-ask > .entry) .entry-head b {
-  display: block;
+/* 成员名字：头像旁边的普通文字，不加框、不加底、不上成员色，看着不像第二个头像（走查第 1 条）。 */
+.entry-name {
   min-width: 0;
-  margin-bottom: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-medium);
+  color: var(--c-fg-muted);
 }
 
 .entry[data-entry='turn']:not(.entry-ask > .entry) > .entry-body {
@@ -422,25 +421,13 @@
 }
 
 /*
- * 你说的话靠右（界面设计规范「对话左右」）：「你 · 时刻」一行在上，正文成一块浅底气泡贴右边，
- * 最宽是阅读宽度的八成；改这句、附件、重发这些也都靠右。成员的回复照旧靠左、带头像和名字。
+ * 你说的话靠右（界面设计规范「对话左右」）：正文成一块浅底气泡贴右边，最宽是阅读宽度的八成；
+ * 改这句、附件、重发、时刻和操作这些也都靠右。成员的回复照旧靠左、带头像和名字。
  */
 .entry.is-user {
   grid-template-columns: minmax(0, 1fr);
   row-gap: var(--space-1);
   justify-items: end;
-}
-
-.entry.is-user > .entry-side {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  text-align: right;
-}
-
-.entry.is-user > .entry-side b {
-  display: inline;
-  margin-bottom: 0;
 }
 
 .entry.is-user > .entry-body {
@@ -459,6 +446,54 @@
 
 .entry.is-user .user-edit {
   align-self: stretch;
+}
+
+/*
+ * 消息下面那一行：操作图标和时刻平时透明，鼠标移到这条消息上或键盘移进来才出现（走查第 10 条）。
+ * 位置一直占着，出现时下面的内容不跳；退文件的结果那行（entry-notice）不藏，独占一行。
+ */
+.entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 24px;
+}
+
+.entry.is-user .entry-actions {
+  justify-content: flex-end;
+}
+
+.entry-actions > .entry-notice {
+  flex-basis: 100%;
+}
+
+.entry-actions > .entry-action,
+.entry-actions > .entry-time {
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.entry:hover > .entry-body > .entry-actions > .entry-action,
+.entry:hover > .entry-body > .entry-actions > .entry-time,
+.entry-actions:focus-within > .entry-action,
+.entry-actions:focus-within > .entry-time {
+  opacity: 1;
+}
+
+.entry-time {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry-actions > .entry-action,
+  .entry-actions > .entry-time {
+    transition: none;
+  }
 }
 
 .entry-meta,

@@ -19,6 +19,8 @@ export interface StepView {
   readonly output: string;
   readonly at: number;
   readonly updatedAt: number;
+  /** 成员自己量的这一步耗时（毫秒），没给是 0；风的程序模式子调用跑完才报，首尾时刻是同一刻，只能靠它。 */
+  readonly durationMs: number;
 }
 
 /** 展开区的一行：要么普通一步，要么连续读同一目录并成的一组。 */
@@ -145,6 +147,7 @@ export function stepOf(item: TimelineItem): StepView {
   const paths = list(detail['locations'])
     .map((location) => text(asDict(location)['path']))
     .filter((path) => path !== '');
+  const measured = asDict(detail['_meta'])['durationMs'];
   return {
     id: item.id,
     kind,
@@ -158,6 +161,8 @@ export function stepOf(item: TimelineItem): StepView {
     output: outputOf(detail),
     at: item.at,
     updatedAt: item.updatedAt,
+    durationMs:
+      typeof measured === 'number' && Number.isFinite(measured) && measured > 0 ? measured : 0,
   };
 }
 
@@ -186,9 +191,12 @@ export function planOf(item: TimelineItem | null): readonly PlanEntry[] {
 
 export type Determinacy = '' | 'certain' | 'likely' | 'uncertain';
 
-/** 三档确定性标记只有字，不加颜色、底色、边框，也不做成按钮。 */
+/**
+ * 三档确定性标记只有字，不加颜色、底色、边框，也不做成按钮。
+ * 确定的不标：结果本来就该是确定的，「确定」两个字挨着摘要像一颗确认按钮（走查第 67 条）。
+ */
 export const DETERMINACY_WORDS: Readonly<Record<Exclude<Determinacy, ''>, string>> = {
-  certain: '确定',
+  certain: '',
   likely: '可能',
   uncertain: '拿不准',
 };
@@ -210,12 +218,66 @@ export function planStateText(status: string, done: boolean): string {
   return PLAN_STATE_WORDS[status] ?? '状态没取到';
 }
 
-/** 做成的一步耗时到这么长才标时间；短的不标，免得十几行「0 秒」（走查第 2 条）。 */
+/** 一步耗时到这么长才标时间；短的不标，免得十几行「0 秒」（走查第 2 条）。 */
 export const LONG_STEP_MS = 10_000;
 
-/** 这一步要不要标耗时：没做成、还在做、等人的都标，做成的只标耗时长的。 */
-export function showStepTime(step: Pick<StepView, 'status' | 'at' | 'updatedAt'>): boolean {
-  return step.status !== 'completed' || step.updatedAt - step.at >= LONG_STEP_MS;
+/**
+ * 这一步用了多久：成员自己量过的（durationMs）最准；没量过按这一条首尾时刻算；
+ * 还在做的从开始数到现在（live 是这一轮还在回话，停下了的不再往上走）。
+ */
+export function stepDuration(
+  step: Pick<StepView, 'status' | 'at' | 'updatedAt' | 'durationMs'>,
+  now: number,
+  live: boolean,
+): number {
+  if (step.durationMs > 0) {
+    return step.durationMs;
+  }
+  const end =
+    live && step.status === 'in_progress' ? Math.max(now, step.updatedAt) : step.updatedAt;
+  return Math.max(0, end - step.at);
+}
+
+/** 这一步要不要标耗时：还在做的走表，做完和没成的只标耗时长的；排队、等批准的不标。 */
+export function showStepTime(
+  step: Pick<StepView, 'status' | 'at' | 'updatedAt' | 'durationMs'>,
+  now: number,
+  live: boolean,
+): boolean {
+  if (step.status === 'in_progress') {
+    return live;
+  }
+  if (step.status === 'pending') {
+    return false;
+  }
+  return stepDuration(step, now, live) >= LONG_STEP_MS;
+}
+
+/**
+ * 时长写法：四舍五入到秒（不是截掉，0.9 秒不写成 0 秒），不到 1 秒写「不到 1 秒」；
+ * 十分钟以上只写到分钟，一小时以上写到小时和分钟。
+ */
+export function durationText(ms: number): string {
+  const value = Number.isFinite(ms) ? Math.max(0, ms) : 0;
+  if (value < 1000) {
+    return '不到 1 秒';
+  }
+  const seconds = Math.round(value / 1000);
+  if (seconds < 60) {
+    return `${seconds} 秒`;
+  }
+  if (seconds < 600) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    return rest === 0 ? `${minutes} 分钟` : `${minutes} 分 ${rest} 秒`;
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${minutes} 分钟`;
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `${hours} 小时` : `${hours} 小时 ${rest} 分`;
 }
 
 /** 做成的计划项前面已经有勾，不再写「成功」；ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 */
@@ -274,8 +336,10 @@ export interface WorkView {
   readonly plan: readonly PlanEntry[];
   readonly done: number;
   readonly total: number;
-  /** 有没成的步骤：执行条不许折叠起来藏住它。 */
+  /** 这一轮停在了没成的那步上：执行条不许折叠起来藏住它。中途没成、后面自己绕过去的不算。 */
   readonly hasFailure: boolean;
+  /** 停住这一轮的那一步：重跑那排按钮只挂在它下面；整轮做成了就是空的。 */
+  readonly failedId: string;
   readonly startedAt: number;
   readonly endedAt: number;
 }
@@ -284,18 +348,31 @@ function isFailure(step: StepView): boolean {
   return step.status === 'failed' && step.approval !== 'rejected';
 }
 
-/** 失败的那一步排到最上面，其余保持原先后；失败永不折叠，先让人看见。 */
+/** 步骤按发生先后排；摘要里的「第 N 步」就是展开后数到的第 N 步（走查第 67 条：失败排到最上面时对不上）。 */
 export function orderSteps(steps: readonly StepView[]): readonly StepView[] {
-  return [...steps].sort((left, right) => {
-    const failedLeft = isFailure(left) ? 1 : 0;
-    const failedRight = isFailure(right) ? 1 : 0;
-    return failedRight - failedLeft || left.at - right.at || left.id.localeCompare(right.id);
+  return [...steps].sort((left, right) => left.at - right.at || left.id.localeCompare(right.id));
+}
+
+/**
+ * 这一轮是不是停在了没成的那步上：最后一个没成的步骤之后，再没有做成的步骤。
+ * 中途没成、后面换个法子做成了的，整轮算做成，没成只标在那一步上（走查第 67 条）。
+ */
+export function blockingFailure(steps: readonly StepView[]): StepView | undefined {
+  const ordered = orderSteps(steps);
+  let last = -1;
+  ordered.forEach((step, index) => {
+    if (isFailure(step)) last = index;
   });
+  if (last < 0) {
+    return undefined;
+  }
+  const recovered = ordered.slice(last + 1).some((step) => step.status === 'completed');
+  return recovered ? undefined : ordered[last];
 }
 
 /** 执行条的一行摘要和状态；live 表示这个成员这一轮还在回话。 */
 export function describeWork(block: WorkBlock, live: boolean): WorkView {
-  const steps = block.steps.map(stepOf);
+  const steps = orderSteps(block.steps.map(stepOf));
   const plan = planOf(block.plan);
   const total = plan.length > 0 ? plan.length : steps.length;
   const done =
@@ -310,17 +387,19 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
   );
   const endedAt = Math.max(...times.map((item) => item.updatedAt));
   const waiting = steps.find((step) => step.approval === 'pending');
-  const failed = steps.find(isFailure);
+  // 还在回话时没成的那步可能马上被绕过去：等这一轮停下再判它是不是停住了整轮。
+  const failed = live ? undefined : blockingFailure(steps);
   const rejected = steps.find((step) => step.approval === 'rejected');
   const current =
     [...steps].reverse().find((step) => step.status === 'in_progress') ??
     [...steps].reverse().find((step) => step.status === 'pending');
   const base = {
-    steps: orderSteps(steps),
+    steps,
     plan,
     done,
     total,
     hasFailure: failed !== undefined,
+    failedId: failed?.id ?? '',
     startedAt,
     endedAt,
   };
@@ -352,9 +431,9 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
 }
 
 /**
- * 做完那句只说查得到的影响：改、删、挪了几个文件，跑了几条命令。
+ * 做完收成一行「跑了 N 步」（用时由执行条接在后面），答案紧跟在下面（走查第 66 条）。
+ * 再补一句动了几个文件（一个没动就说没动）：要不要回头看改动只看这个；跑过的命令展开看。
  * 不说「可撤回」：只有工作副本里的会话有恢复点，执行条这里分不出来，不能替所有会话打包票。
- * 跑过命令就不说「没动文件」：命令也可能改文件，执行条看不到它改了什么。
  */
 function doneSummary(steps: readonly StepView[]): string {
   const files = new Set(
@@ -362,14 +441,36 @@ function doneSummary(steps: readonly StepView[]): string {
       .filter((step) => ['edit', 'delete', 'move'].includes(step.kind))
       .flatMap((step) => step.paths),
   );
-  const commands = steps.filter((step) => step.kind === 'execute').length;
-  const ran = commands > 0 ? `，跑了 ${commands} 条命令` : '';
-  if (files.size > 0) {
-    return `做完了，动了 ${files.size} 个文件${ran}`;
-  }
-  return commands > 0
-    ? `做完了，共 ${steps.length} 步${ran}`
-    : `做完了，共 ${steps.length} 步，没动文件，不用撤回`;
+  const ran = `跑了 ${steps.length} 步`;
+  return files.size > 0 ? `${ran}，动了 ${files.size} 个文件` : `${ran}，没动文件`;
+}
+
+/**
+ * 没成那一步实际报了什么：取输出里最后几行有字的（命令报错多在末尾），先打码再上界面；
+ * 只用成员交回的真实输出，没输出就是空的，不编一句。
+ */
+export function failureReason(step: Pick<StepView, 'output'>, maxLines = 3): string {
+  const lines = step.output
+    .split(/\r?\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '');
+  return redact(lines.slice(-maxLines).join('\n'));
+}
+
+/** 跑着的这一轮停下、做成了：收起来。没成、等批准的不收，中途没成过的也不收；「展开」档由人定。 */
+export function shouldCollapse(
+  before: WorkStatus,
+  after: WorkStatus,
+  level: 'summary' | 'standard' | 'full',
+  hadFailure = false,
+): boolean {
+  const wasActive = before === 'running' || before === 'waiting';
+  return wasActive && after === 'done' && level !== 'full' && !hadFailure;
+}
+
+/** 这一轮里有没有没成过的步骤（含后面自己绕过去的）：有就不自动收起，免得把它藏住。 */
+export function hadFailure(steps: readonly StepView[]): boolean {
+  return steps.some(isFailure);
 }
 
 /** 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 */

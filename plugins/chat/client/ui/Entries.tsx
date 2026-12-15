@@ -1,9 +1,8 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import {
   asDict,
   clock,
   count,
-  elapsed,
   HealthCard,
   onlyNotInstalled,
   summaryLine,
@@ -25,10 +24,11 @@ import {
   type MemberLook,
   type TimelineItem,
 } from '@host';
-import type { AppEntry, AskEntry, Block, TurnEntry, UserEntry } from './grouping';
+import type { AppEntry, AskEntry, Block, ThoughtBlock, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
 import { noticeAction } from './notice';
 import { resendTextOf } from './resend';
+import { showThought, thinkingMs, thoughtLabel } from './thought';
 import { showNotice } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -87,32 +87,81 @@ function Foldable({ text, markdown }: { readonly text: string; readonly markdown
   );
 }
 
-function Thought({ item }: { item: TimelineItem }) {
+/**
+ * 一轮的思考并成一行（走查第 65 条）：还在想时是「思考中…」，想完收成「已思考 N 秒」；
+ * 点开看这一轮每段思考的原文，段和段之间空一行。
+ */
+function Thought({ block }: { block: ThoughtBlock }) {
   const thought = useDisclosure<HTMLParagraphElement>(false);
-  const now = useNow(item.streaming);
-  const ms = (item.streaming ? now : item.updatedAt) - item.at;
-  // 不到 1 秒的思考不占一行，免得「想了 0 秒」刷屏。
-  if (!item.streaming && ms < 1000) {
+  const now = useNow(block.active);
+  const ms = thinkingMs(block.items, block.active, now);
+  if (!showThought(ms, block.active)) {
     return null;
   }
-  const spent = elapsed(ms);
   return (
     <div className="thought" data-kind="thought">
       <button
         type="button"
         className="thought-head"
         aria-expanded={thought.open}
+        aria-busy={block.active}
         onClick={thought.toggle}
       >
         <Icon name="bulb" small />
-        {item.streaming ? `思考 · ${spent}` : `思考了 ${spent}`}
+        {thoughtLabel(ms, block.active)}
         <Icon name={thought.open ? 'chevronDown' : 'chevronRight'} small />
       </button>
       {thought.open && (
         <p ref={thought.ref} className="thought-text">
-          {item.text}
+          {block.items
+            .map((item) => item.text.trim())
+            .filter((text) => text !== '')
+            .join('\n\n')}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * 消息下面那一行：时刻和操作图标平时藏着，鼠标移到这条消息上、或键盘移进来才出现（走查第 10 条）；
+ * 位置一直占着，出现时下面的内容不跳。
+ */
+function EntryActions({
+  at,
+  copyText = '',
+  children,
+}: {
+  readonly at: number;
+  readonly copyText?: string;
+  readonly children?: ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="entry-actions" data-kind="entry-actions">
+      {copyText !== '' && (
+        <button
+          type="button"
+          className="icon-btn entry-action"
+          aria-label={(copied ? '已复制' : '复制这段回答') + `（${clock(at)}）`}
+          title={copied ? '已复制' : '复制'}
+          onClick={() => {
+            void navigator.clipboard
+              ?.writeText(copyText)
+              .then(() => setCopied(true))
+              .catch(() => undefined);
+          }}
+        >
+          <Icon name={copied ? 'check' : 'copy'} small />
+        </button>
+      )}
+      {children}
+      <span className="entry-time">{clock(at)}</span>
     </div>
   );
 }
@@ -378,13 +427,11 @@ export function TurnRow({
             {Array.from(shortName(look.label))[0] ?? '?'}
           </span>
         )}
-        {/* 名字和时刻放在头像右边同一行（真机复测：头像、名字、时刻竖着挤一列像重复）。 */}
+        {/* 头像右边只放名字，普通文字、不加框不上色，不像第二个头像（走查第 1 条）；时刻挪到消息下面那行。 */}
         <span className="entry-head">
-          {/* 名字用正文色：成员色里有和焦点框一样的蓝，名字染成它像链接（走查第 44 条）。 */}
-          <b title={look.label}>
+          <span className="entry-name" title={look.label}>
             <SenderName name={shortName(look.label)} />
-          </b>
-          <span>{clock(entry.at)}</span>
+          </span>
         </span>
       </div>
       <div className="entry-body">
@@ -395,7 +442,7 @@ export function TurnRow({
             );
           }
           if (block.kind === 'thought') {
-            return <Thought key={block.item.id} item={block.item} />;
+            return <Thought key={block.item.id} block={block} />;
           }
           if (block.kind === 'notice') {
             return <Notice key={block.item.id} item={block.item} />;
@@ -414,9 +461,18 @@ export function TurnRow({
             {hint}
           </p>
         )}
+        <EntryActions at={entry.at} copyText={live ? '' : answerText(entry)} />
       </div>
     </article>
   );
+}
+
+/** 复制拿这一轮成员说的话，段和段之间空一行；执行条、思考、提示不算回答。 */
+export function answerText(entry: Pick<TurnEntry, 'blocks'>): string {
+  return entry.blocks
+    .flatMap((block) => (block.kind === 'text' ? [block.item.text.trim()] : []))
+    .filter((text) => text !== '')
+    .join('\n\n');
 }
 
 /** 一问多答：同一句话的几位成员各答一轮，并排成卡片；窄了自动折到下一排。 */
@@ -528,10 +584,7 @@ export function UserRow({
   });
   return (
     <article className="entry is-user" data-entry="user" aria-label="你说的话">
-      {/* 自己的话靠右已经看得出是自己说的，不再标「你」（走查第 9 条）。 */}
-      <div className="entry-side">
-        <span>{clock(entry.at)}</span>
-      </div>
+      {/* 自己的话靠右已经看得出是自己说的，不再标「你」（走查第 9 条）；时刻和操作在气泡下面那行。 */}
       <div className="entry-body">
         {replyTo !== '' && <p className="entry-meta">没批准「{replyTo}」的理由</p>}
         {editing ? (
@@ -587,29 +640,31 @@ export function UserRow({
         )}
         {edited !== null && <p className="entry-meta">改自 {edited[1]} 那句</p>}
         {to.length > 0 && memberCount !== 1 && <p className="entry-meta">发给 {to.join('、')}</p>}
-        {!rewound && (
-          <Slot
-            name="timeline.user-actions"
-            props={{
-              userId: entry.item.id,
-              sessionId: entry.item.sessionId,
-              memberId: toIds[0] ?? '',
-              at: entry.at,
-              laterCount,
-              running,
-              onStop,
-              onEdit: () => {
-                setDraft(body);
-                setEditing(true);
-              },
-              onFork: () => {
-                ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
-                  showNotice('error', `没能从这句分出新对话：${messageOf(error)}。再点一次试试`);
-                });
-              },
-            }}
-          />
-        )}
+        <EntryActions at={entry.at}>
+          {!rewound && (
+            <Slot
+              name="timeline.user-actions"
+              props={{
+                userId: entry.item.id,
+                sessionId: entry.item.sessionId,
+                memberId: toIds[0] ?? '',
+                at: entry.at,
+                laterCount,
+                running,
+                onStop,
+                onEdit: () => {
+                  setDraft(body);
+                  setEditing(true);
+                },
+                onFork: () => {
+                  ws.fork(entry.item.sessionId, entry.item.id).catch((error: unknown) => {
+                    showNotice('error', `没能从这句分出新对话：${messageOf(error)}。再点一次试试`);
+                  });
+                },
+              }}
+            />
+          )}
+        </EntryActions>
       </div>
     </article>
   );
