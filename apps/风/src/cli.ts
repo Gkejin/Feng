@@ -115,6 +115,7 @@ import {
   modelEnvironmentNotice,
   redactSecrets,
   redactSecretText,
+  responseModelOf,
   type ModelEnvironment,
 } from './model-env.ts';
 import {
@@ -2186,6 +2187,8 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
   };
 
   const skipped = new Set(['message_update', 'tool_execution_update']);
+  /** 已经报过的实际模型名：回话途中一拿到就报一行 model，右栏不用等这条回完。 */
+  let reportedResponseModel = '';
   agent.subscribe((event) => {
     if (event.type === 'turn_start') {
       // 一次模型请求开始：先报等模型回话，记下起点，等第一个内容事件。
@@ -2199,6 +2202,11 @@ export async function runCli(args: CliArgs, deps: CliDeps): Promise<number> {
       const streamEventType = event.assistantMessageEvent.type;
       // text/thinking/toolcall 的 start/delta/end 都是内容事件，第一个到达才算上游真开口。
       noteFirstContentEvent();
+      const answeringModel = responseModelOf(event.message);
+      if (answeringModel !== '' && answeringModel !== reportedResponseModel) {
+        reportedResponseModel = answeringModel;
+        log(JSON.stringify({ type: 'model', model: answeringModel }));
+      }
       if (
         streamEventType === 'thinking_start' ||
         streamEventType === 'thinking_delta' ||

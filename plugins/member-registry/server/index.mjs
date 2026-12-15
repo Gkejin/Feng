@@ -63,10 +63,30 @@ export function visibleMembers(registry = sharedRegistry, env = process.env) {
     .filter((member) => showTestOnly || registry.get(member.id)?.testOnly !== true);
 }
 
+/**
+ * settings:service 在清单的 optional 里，基座不 inject：直接读属性会抛，以前一抛就当「没关任何插件」。
+ * 先直接取，抛了或没有再借 reflect 现取；都取不到给 null。
+ */
+function settingsServiceOf(ctx) {
+  try {
+    const direct = ctx?.['settings:service'];
+    if (direct !== undefined && direct !== null) return direct;
+  } catch {
+    // 没 inject 时直接取会抛，继续走 reflect。
+  }
+  try {
+    return typeof ctx?.reflect?.get === 'function'
+      ? (ctx.reflect.get('settings:service', false) ?? null)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 设置里关掉的插件编号；读不到按没关算（成员插件开着时它自己会放回，不会多撤）。 */
 function disabledPluginIdsOf(ctx) {
   try {
-    const settings = ctx?.['settings:service'];
+    const settings = settingsServiceOf(ctx);
     const value =
       typeof settings?.get === 'function' ? settings.get('plugins.disabled') : undefined;
     return Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [];

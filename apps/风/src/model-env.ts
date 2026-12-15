@@ -122,3 +122,14 @@ export function redactSecrets<T>(value: T, secrets: readonly (string | undefined
   }
   return value;
 }
+
+/**
+ * 上游实际回话用的模型名（AssistantMessage.responseModel）。经 Magpie 这类路由时，
+ * 设置里的「模型名」是路由组名，真正答话的模型只有回包里才有；没有给空串。
+ */
+export function responseModelOf(message: unknown): string {
+  if (typeof message !== 'object' || message === null) return '';
+  const record = message as { role?: unknown; responseModel?: unknown };
+  if (record.role !== 'assistant' || typeof record.responseModel !== 'string') return '';
+  return record.responseModel.trim();
+}

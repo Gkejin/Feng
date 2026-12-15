@@ -1,12 +1,6 @@
 {
   "servers": [
     {
-      "name": "magpie-web-search",
-      "说明": "联网搜索（经 Magpie）",
-      "url": "http://127.0.0.1:3425/mcp/magpie/web-search",
-      "enabled": false
-    },
-    {
       "name": "magpie-vision",
       "说明": "看图片里有什么（经 Magpie）",
       "url": "http://127.0.0.1:3425/mcp/magpie/vision",
