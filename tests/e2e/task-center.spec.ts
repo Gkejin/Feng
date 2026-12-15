@@ -200,7 +200,7 @@ test('任务中心：发布不点名派的只排队，界面点「派出」才�
       }
     });
     expect(forged).toContain(
-      '任务中心里界面能做的只有：state、pause、resume、publish、cancel、reassign、reopen、finishedPage、watchDecision、report、release、lookup',
+      '任务中心里界面能做的只有：state、publish、cancel、reassign、reopen、finishedPage、watchDecision、report、release、lookup',
     );
 
     // 排队那一行写在等谁派；点开有「派出」，点了才派。
