@@ -3,6 +3,7 @@
  * 同时看着风设置的模型一段：旧版写成的 Anthropic 格式改成 OpenAI 格式，被改过就留一行日志。
  */
 import { join } from 'node:path';
+import { clearInterval, setInterval } from 'node:timers';
 import { fileURLToPath } from 'node:url';
 import { ensureMagpieAgentPlugin } from '../files.mjs';
 import { SNAPSHOT_FILE, WATCH_INTERVAL_MS, createFengSettingsGuard } from '../feng-settings.mjs';

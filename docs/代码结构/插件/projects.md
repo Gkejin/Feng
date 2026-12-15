@@ -28,6 +28,7 @@
 - 门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、门禁档位和派活首句（`server/rules.mjs`）。
 - 私人词表与忽略清单：私人词默认读风数据文件夹的 `设置/私人词.txt`，环境变量 `FENG_PRIVATE_WORDS` 能指别处；项目根目录可放 `.secrets-allow`，写进去的文件不做密钥检查。
 - 命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。
+- 可选的设置服务：`settings:service` 在清单的 optional 里、基座不 inject，读设置时先直接取、抛了就借 `ctx.reflect` 现取，不再一直读成空设置。
 
 ## 计划开发
 
@@ -56,11 +57,11 @@
 发出的事件（`ctx.emit`）：
 
 - `plugin/log`（`server/index.mjs:36`）
-- `projects/state`（`server/index.mjs:282`）
+- `projects/state`（`server/index.mjs:303`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:441`）
+- `projects/command`（`server/index.mjs:462`）
 
 ## 文件
 

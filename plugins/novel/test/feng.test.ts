@@ -247,19 +247,17 @@ describe('认风的模型服务清单', () => {
   });
 
   it('模型服务插件不在：退回读设置里的 models.services', async () => {
-    const strict = new Proxy(
-      {
-        on: () => undefined,
-        emit: () => undefined,
-        reflect: { get: () => undefined },
-      } as Record<string, unknown>,
-      {
-        get(own, prop) {
-          if (typeof prop === 'symbol' || prop in own) return own[prop as string];
-          throw new Error(`cannot get property "${prop}" without inject`);
-        },
+    const target: Record<string, unknown> = {
+      on: () => undefined,
+      emit: () => undefined,
+      reflect: { get: () => undefined },
+    };
+    const strict = new Proxy(target, {
+      get(own, prop) {
+        if (typeof prop === 'symbol' || prop in own) return own[prop as string];
+        throw new Error(`cannot get property "${prop}" without inject`);
       },
-    );
+    });
     const settings = {
       all: () =>
         Promise.resolve({
