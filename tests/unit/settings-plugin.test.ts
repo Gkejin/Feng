@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  definitionOf,
   isSettingsDeclarationsView,
   type SettingsDeclarationsView,
 } from '../../packages/contracts/src/index';
@@ -41,7 +42,11 @@ describe('设置插件声明', () => {
     ]);
     for (const group of view.groups) {
       const schema = group.schema as { properties?: Record<string, unknown> };
-      expect(Object.keys(schema.properties ?? {}).length).toBeLessThanOrEqual(5);
+      // 一级项是页面上直接看得到的；收进「高级」折叠里的不算。
+      const direct = Object.keys(schema.properties ?? {}).filter(
+        (key) => definitionOf(key)?.advanced !== true,
+      );
+      expect(direct.length).toBeLessThanOrEqual(5);
     }
     const general = view.groups.find((group) => group.id === 'general');
     const generalSchema = general?.schema as { properties?: Record<string, unknown> };
