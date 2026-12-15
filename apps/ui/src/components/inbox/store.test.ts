@@ -5,6 +5,7 @@ import {
   applyActivityEvent,
   formatCost,
   formatCount,
+  markRead,
   percent,
   pointsToLive,
   type UsageRow,
@@ -115,5 +116,41 @@ describe('删了小组、对话后，指向它们的通知不留', () => {
     expect(ids).toContain('n-keep');
     expect(ids).not.toContain('n-group');
     expect(ids).not.toContain('n-trash');
+  });
+
+  it('删进最近删除的先收起来，撤销后带着已读回来；彻底删了才丢（复审第四节）', () => {
+    const groups = [{ id: 'g1', name: '留着' }];
+    const note = { id: 'n-back', groupId: 'g1', sessionId: 's-back', kind: 'new_reply', at: 9 };
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back' }], inbox: [note] },
+    });
+    markRead(['n-back']);
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back', deletedAt: 5 }], inbox: [note] },
+    });
+    expect(activityState().items.map((item) => item.id)).not.toContain('n-back');
+    expect(activityState().parked.map((item) => item.id)).toContain('n-back');
+    // 撤销删除：服务端照样推这条，回来时还是已读，不按未读再冒出来。
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back' }], inbox: [note] },
+    });
+    const back = activityState().items.find((item) => item.id === 'n-back');
+    expect(back?.read).toBe(true);
+    expect(activityState().parked).toHaveLength(0);
+    // 服务端已经不带这条了也照样回来。
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back', deletedAt: 6 }], inbox: [] },
+    });
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back' }], inbox: [] },
+    });
+    expect(activityState().items.map((item) => item.id)).toContain('n-back');
+    // 彻底删掉对话：暂存里也丢。
+    applyActivityEvent('groups/state', {
+      state: { groups, sessions: [{ id: 's1' }, { id: 's-back', deletedAt: 7 }], inbox: [] },
+    });
+    applyActivityEvent('groups/state', { state: { groups, sessions: [{ id: 's1' }], inbox: [] } });
+    expect(activityState().items.map((item) => item.id)).not.toContain('n-back');
+    expect(activityState().parked).toHaveLength(0);
   });
 });

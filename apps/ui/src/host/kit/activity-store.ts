@@ -163,6 +163,11 @@ function quotaRowsFromRaw(raw: unknown): readonly QuotaRow[] {
 
 export interface ActivityState {
   readonly items: readonly ActivityItem[];
+  /**
+   * 指向「最近删除」里对话的通知：先收在这里不显示，撤销删除后连已读没读一起放回 items；
+   * 彻底删掉对话或删掉小组才丢（复审第四节：以前一删就丢，撤销后按未读又冒出来或再也没了）。
+   */
+  readonly parked: readonly ActivityItem[];
   readonly usage: Readonly<Record<string, UsageRow>>;
   readonly compacts: Readonly<Record<string, number>>;
   readonly lastCompactAt: Readonly<Record<string, number>>;
@@ -188,6 +193,7 @@ export interface ActivityState {
 
 const EMPTY: ActivityState = {
   items: [],
+  parked: [],
   usage: {},
   env: {},
   envBySession: {},
@@ -292,18 +298,56 @@ function applyUsage(
 }
 
 /** 整状态里还在的小组和（没删的）对话；状态里没带这两份（不是整份推送）回 null，不按它筛。 */
-function liveTargetsOf(
-  state: Record<string, unknown>,
-): { readonly groups: ReadonlySet<string>; readonly sessions: ReadonlySet<string> } | null {
+function liveTargetsOf(state: Record<string, unknown>): {
+  readonly groups: ReadonlySet<string>;
+  readonly sessions: ReadonlySet<string>;
+  readonly trashed: ReadonlySet<string>;
+} | null {
   if (!Array.isArray(state['groups']) || !Array.isArray(state['sessions'])) return null;
   const groups = new Set(list(state['groups']).map((raw) => text(asDict(raw)['id'])));
+  const records = list(state['sessions']).map((raw) => asDict(raw));
   const sessions = new Set(
-    list(state['sessions'])
-      .map((raw) => asDict(raw))
+    records
       .filter((record) => typeof record['deletedAt'] !== 'number')
       .map((record) => text(record['id'])),
   );
-  return { groups, sessions };
+  const trashed = new Set(
+    records
+      .filter((record) => typeof record['deletedAt'] === 'number')
+      .map((record) => text(record['id'])),
+  );
+  return { groups, sessions, trashed };
+}
+
+/**
+ * 按整状态把通知分成三份：还指向在的 → 显示；指向「最近删除」里的对话（小组还在）→ 暂存；别的丢掉。
+ * 暂存里的对话撤销回来了，就带着原来的已读没读放回显示。没带整状态（live 为 null）时照旧全显示。
+ */
+export function sortByLiveTargets(
+  items: readonly ActivityItem[],
+  parked: readonly ActivityItem[],
+  live: {
+    readonly groups: ReadonlySet<string>;
+    readonly sessions: ReadonlySet<string>;
+    readonly trashed: ReadonlySet<string>;
+  } | null,
+): { readonly shown: ActivityItem[]; readonly parked: ActivityItem[] } {
+  if (live === null) return { shown: [...items], parked: [...parked] };
+  const shown: ActivityItem[] = [];
+  const nextParked: ActivityItem[] = [];
+  const seen = new Set<string>();
+  for (const item of [...items, ...parked]) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    if (pointsToLive(item, live.groups, live.sessions)) shown.push(item);
+    else if (
+      live.trashed.has(item.sessionId) &&
+      (item.groupId === '' || live.groups.has(item.groupId))
+    ) {
+      nextParked.push(item);
+    }
+  }
+  return { shown, parked: nextParked };
 }
 
 /** 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 */
@@ -336,7 +380,9 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       const id = text(record['id']);
       if (id !== '') groupNames[id] = text(record['name'], id);
     }
-    const items = [...store.getState().items];
+    // 暂存的通知也参与合并：服务端重推同一条时认得出来，留着原来的已读没读。
+    const parkedNow = store.getState().parked;
+    const items = [...store.getState().items, ...parkedNow];
     for (const raw of list(state['inbox'])) {
       const record = asDict(raw);
       const id = text(record['id']);
@@ -361,10 +407,15 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
     // 删了小组、彻底删了或删进「最近删除」的对话：指向它们的通知点了只会说「没能打开这个对话」，
     // 照这份整状态里还在的小组和对话把它们去掉（2026-12-14 真机走查：删小组后「新回复」里还留着）。
     const live = liveTargetsOf(state);
-    const shown =
+    const parkedIds = new Set(parkedNow.map((item) => item.id));
+    const sorted =
       live === null
-        ? items
-        : items.filter((item) => pointsToLive(item, live.groups, live.sessions));
+        ? {
+            shown: items.filter((item) => !parkedIds.has(item.id)),
+            parked: items.filter((item) => parkedIds.has(item.id)),
+          }
+        : sortByLiveTargets(items, [], live);
+    const shown = sorted.shown;
     const usage = { ...store.getState().usage };
     const noUsage = new Set(store.getState().noUsage);
     const view = asDict(state['usage']);
@@ -407,6 +458,7 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       state['quota'] === undefined ? store.getState().quotaRows : quotaRowsFromRaw(state['quota']);
     store.setState({
       items: shown,
+      parked: sorted.parked,
       usage,
       env,
       envBySession,
