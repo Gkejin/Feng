@@ -7,6 +7,7 @@ import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/c
 import { measureHint } from './reading/measure';
 import { messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
+import { ShortcutRecorder } from './settings/ShortcutRecorder';
 import '../styles/settings-form.css';
 
 /** 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 */
@@ -251,7 +252,18 @@ export function acceptValidSettings(values: Readonly<Record<string, unknown>>): 
 }
 
 type ControlKind =
-  'switch' | 'number' | 'select' | 'segmented' | 'text' | 'textarea' | 'file' | 'quietHours';
+  | 'switch'
+  | 'number'
+  | 'select'
+  | 'segmented'
+  | 'text'
+  | 'textarea'
+  | 'file'
+  | 'quietHours'
+  | 'shortcut';
+
+/** 全局快捷键：设置里按键录入，不让人手写程序写法。 */
+const SHORTCUT_KEYS = new Set(['hotkey.quickAsk', 'hotkey.quickMemo']);
 
 /** 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 */
 export function fileNameOf(path: string): string {
@@ -263,6 +275,7 @@ function controlKind(key: string, schema: RJSFSchema): ControlKind {
   const definition = definitionOf(key);
   if (key === 'memory.rulesPath') return 'file';
   if (key === 'notify.quietHours') return 'quietHours';
+  if (SHORTCUT_KEYS.has(key)) return 'shortcut';
   if (key === 'security.mode') return 'switch';
   if (key === 'notify.mode') return 'segmented';
   if (definition?.kind === 'boolean') return 'switch';
@@ -450,6 +463,9 @@ function SettingsControl({
         onPick={(picked) => onChange(picked, [])}
       />
     );
+  }
+  if (kind === 'shortcut') {
+    return <ShortcutRecorder common={common} value={value} onChange={onChange} />;
   }
   if (kind === 'quietHours') {
     return (

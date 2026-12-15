@@ -166,6 +166,9 @@ const HOST_SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
 const HOST_SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
 const HOST_QUICK_MEMO_SHORTCUT_STATUS_CHANNEL = 'host:quick-memo-shortcut-status';
 const HOST_QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL = 'host:quick-memo-shortcut-status:get';
+const HOST_SHORTCUT_RECORDING_CHANNEL = 'host:shortcut-recording';
+const HOST_TRAY_COMMAND_CHANNEL = 'host:tray-command';
+const HOST_TRAY_COMMAND_TAKE_CHANNEL = 'host:tray-command:take';
 const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'groups/state': 'groups',
   'groups/timeline': 'groups',
@@ -266,6 +269,16 @@ contextBridge.exposeInMainWorld('fengApp', {
       accelerator: string;
       ok: boolean;
     } | null>,
+  /** 设置页开始、结束录新键：开始时外壳先放掉全局键，录完占回来。 */
+  setShortcutRecording: (recording: boolean): void => {
+    ipcRenderer.send(HOST_SHORTCUT_RECORDING_CHANNEL, recording === true);
+  },
+  /** 托盘留了事（点了「新对话」）时通知一声；收到就去取。 */
+  onTrayCommand: (callback: () => void): (() => void) =>
+    onChannel(HOST_TRAY_COMMAND_CHANNEL, isUndefined, callback),
+  /** 取走托盘留下的事；没有是 null。 */
+  takeTrayCommand: (): Promise<'newChat' | null> =>
+    ipcRenderer.invoke(HOST_TRAY_COMMAND_TAKE_CHANNEL) as Promise<'newChat' | null>,
   groupsCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('群服务命令格式不合法');

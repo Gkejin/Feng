@@ -4,6 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildTrayMenuTemplate,
   createShellQuitter,
+  createTrayActivityTracker,
+  refreshTray,
+  trayBusyText,
+  trayReplyText,
+  trayTooltip,
+  type TrayActivity,
   handleWindowClose,
   notifyTrayHideOnce,
   quitScopeOf,
@@ -26,8 +32,19 @@ interface TestMenuItem {
   label?: string;
   type?: string;
   enabled?: boolean;
+  accelerator?: string;
+  registerAccelerator?: boolean;
   click?: () => void;
 }
+
+const idle: TrayActivity = {
+  connected: true,
+  paused: false,
+  runningTasks: 0,
+  replyingChats: 0,
+  newReplies: 0,
+  waitingYou: 0,
+};
 
 const makeHandlers = (): TrayHandlers => ({
   onShow: vi.fn(),
@@ -37,13 +54,13 @@ const makeHandlers = (): TrayHandlers => ({
 });
 
 describe('托盘菜单', () => {
-  it('正常启动时只有打开风、关闭窗口和退出风三项', () => {
+  it('什么入口都没给时只有打开风和两项退出，退出的字写清后台停不停', () => {
     const menu = buildTrayMenuTemplate(makeHandlers()) as TestMenuItem[];
     expect(menu.map((item) => item.label ?? item.type)).toEqual([
       '打开风',
       'separator',
-      '关闭窗口',
-      '彻底退出（含后台）',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
     ]);
   });
 
@@ -54,8 +71,8 @@ describe('托盘菜单', () => {
       '打开风',
       '随手记',
       'separator',
-      '关闭窗口',
-      '彻底退出（含后台）',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
     ]);
     menu[1]!.click?.();
     expect(onQuickMemo).toHaveBeenCalledTimes(1);
@@ -79,8 +96,8 @@ describe('托盘菜单', () => {
       '打开风',
       '回到正常启动',
       'separator',
-      '关闭窗口',
-      '彻底退出（含后台）',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
     ]);
     menu[1]!.click?.();
     expect(handlers.onStartWith).toHaveBeenCalledWith('normal');
@@ -98,7 +115,12 @@ describe('托盘菜单', () => {
     setTrayMode(tray, handlers, 'normal');
     expect(setContextMenu).toHaveBeenCalledTimes(1);
     const menu = setContextMenu.mock.calls[0]![0] as TestMenuItem[];
-    expect(labelsOf(menu)).toEqual(['打开风', 'separator', '关闭窗口', '彻底退出（含后台）']);
+    expect(labelsOf(menu)).toEqual([
+      '打开风',
+      'separator',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
+    ]);
     // 重建后回调还是原来那几个，点「打开风」照样开窗口。
     menu[0]!.click?.();
     expect(handlers.onShow).toHaveBeenCalledTimes(1);
@@ -114,8 +136,8 @@ describe('托盘菜单', () => {
       '打开风',
       '回到正常启动',
       'separator',
-      '关闭窗口',
-      '彻底退出（含后台）',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
     ]);
     menu[1]!.click?.();
     expect(handlers.onStartWith).toHaveBeenCalledWith('normal');
@@ -130,6 +152,208 @@ describe('托盘菜单', () => {
     expect(handlers.onShow).toHaveBeenCalledTimes(1);
     expect(handlers.onCloseWindow).toHaveBeenCalledTimes(1);
     expect(handlers.onQuit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('托盘上的状态和常用入口', () => {
+  it('在不在忙：闲着、几件任务在跑、几个对话在回话、全部暂停、后台没连上各一句', () => {
+    expect(trayBusyText(idle)).toBe('风闲着');
+    expect(trayBusyText({ ...idle, runningTasks: 2 })).toBe('正在干活：2 件任务在跑');
+    expect(trayBusyText({ ...idle, runningTasks: 1, replyingChats: 3 })).toBe(
+      '正在干活：1 件任务在跑，3 个对话在回话',
+    );
+    expect(trayBusyText({ ...idle, paused: true })).toBe('已全部暂停');
+    expect(trayBusyText({ ...idle, paused: true, runningTasks: 1 })).toBe(
+      '已全部暂停，还有 1 件任务在跑',
+    );
+    expect(trayBusyText({ ...idle, connected: false, runningTasks: 4 })).toBe('后台没连上');
+  });
+
+  it('有没有新回复：没有就是空，有就写几个对话、几处等你回话；没连上不写', () => {
+    expect(trayReplyText(idle)).toBe('');
+    expect(trayReplyText({ ...idle, newReplies: 2, waitingYou: 1 })).toBe(
+      '2 个对话有新回复，1 处等你回话',
+    );
+    expect(trayReplyText({ ...idle, connected: false, newReplies: 2 })).toBe('');
+  });
+
+  it('悬停字：还没收到后台消息只写风，收到后把两句接在后面', () => {
+    expect(trayTooltip(undefined)).toBe('风');
+    expect(trayTooltip(idle)).toBe('风 · 风闲着');
+    expect(trayTooltip({ ...idle, runningTasks: 1, newReplies: 1 })).toBe(
+      '风 · 正在干活：1 件任务在跑 · 1 个对话有新回复',
+    );
+  });
+
+  it('全给齐时菜单顺序：两行状态（点不动）、打开风、新对话、随手记带键、全部暂停、两项退出', () => {
+    const onNewChat = vi.fn();
+    const onPauseAll = vi.fn();
+    const onQuickMemo = vi.fn();
+    const menu = buildTrayMenuTemplate({
+      ...makeHandlers(),
+      onNewChat,
+      onQuickMemo,
+      quickMemoAccelerator: 'Alt+Shift+N',
+      onPauseAll,
+      onResumeAll: vi.fn(),
+      activity: { ...idle, runningTasks: 1, newReplies: 2 },
+    }) as TestMenuItem[];
+    expect(menu.map((item) => item.label ?? item.type)).toEqual([
+      '正在干活：1 件任务在跑',
+      '2 个对话有新回复',
+      'separator',
+      '打开风',
+      '新对话',
+      '随手记',
+      '全部暂停',
+      'separator',
+      '关闭窗口（后台继续干活）',
+      '彻底退出（后台一起停）',
+    ]);
+    expect(menu[0]!.enabled).toBe(false);
+    expect(menu[1]!.enabled).toBe(false);
+    // 键只写在旁边当提示，不让菜单再去占一遍全局键。
+    expect(menu[5]).toMatchObject({ accelerator: 'Alt+Shift+N', registerAccelerator: false });
+    menu[4]!.click?.();
+    menu[6]!.click?.();
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+    expect(onPauseAll).toHaveBeenCalledTimes(1);
+  });
+
+  it('群聊插件关着：不出新对话（开不了）', () => {
+    const menu = buildTrayMenuTemplate({
+      ...makeHandlers(),
+      onNewChat: vi.fn(),
+      newChatEnabled: false,
+    }) as TestMenuItem[];
+    expect(menu.map((item) => item.label)).not.toContain('新对话');
+  });
+
+  it('随手记快捷键关了或没设：菜单项旁边不写键', () => {
+    const menu = buildTrayMenuTemplate({
+      ...makeHandlers(),
+      onQuickMemo: vi.fn(),
+      quickMemoAccelerator: '',
+    }) as TestMenuItem[];
+    expect(menu[1]!.accelerator).toBeUndefined();
+  });
+
+  it('已全部暂停时那一项换成全部继续；后台没连上时点不动', () => {
+    const onResumeAll = vi.fn();
+    const handlers = { ...makeHandlers(), onPauseAll: vi.fn(), onResumeAll };
+    const paused = buildTrayMenuTemplate({
+      ...handlers,
+      activity: { ...idle, paused: true },
+    }) as TestMenuItem[];
+    const resume = paused.find((item) => item.label === '全部继续')!;
+    expect(resume.enabled).toBe(true);
+    resume.click?.();
+    expect(onResumeAll).toHaveBeenCalledTimes(1);
+    const offline = buildTrayMenuTemplate({
+      ...handlers,
+      activity: { ...idle, connected: false },
+    }) as TestMenuItem[];
+    expect(offline.find((item) => item.label === '全部暂停')!.enabled).toBe(false);
+  });
+
+  it('refreshTray 按最新样子重建菜单并换悬停字', () => {
+    const setContextMenu = vi.fn();
+    const setToolTip = vi.fn();
+    const tray = { setContextMenu, setToolTip } as unknown as Tray;
+    refreshTray(tray, { ...makeHandlers(), activity: { ...idle, waitingYou: 1 } });
+    expect(setToolTip).toHaveBeenCalledWith('风 · 风闲着 · 1 处等你回话');
+    const menu = setContextMenu.mock.calls[0]![0] as TestMenuItem[];
+    expect(menu[1]!.label).toBe('1 处等你回话');
+  });
+});
+
+describe('托盘攒状态', () => {
+  it('没连上之前是没连上；连上后派活任务只数没收尾的会话', () => {
+    const tracker = createTrayActivityTracker();
+    expect(tracker.snapshot().connected).toBe(false);
+    expect(tracker.setConnected(true)).toBe(true);
+    expect(
+      tracker.acceptDispatchState({
+        paused: false,
+        runningSessions: [
+          { sessionId: 'a', status: 'running' },
+          { sessionId: 'b', status: 'closed' },
+          { sessionId: 'c' },
+        ],
+      }),
+    ).toBe(true);
+    expect(tracker.snapshot()).toMatchObject({ connected: true, runningTasks: 2, paused: false });
+    // 同样的状态再来一遍不算变，外壳就不重建菜单。
+    expect(
+      tracker.acceptDispatchState({
+        paused: false,
+        runningSessions: [{ sessionId: 'a' }, { sessionId: 'c' }],
+      }),
+    ).toBe(false);
+  });
+
+  it('对话在回话：有成员在回就算一个，回完、删掉、群聊插件关了都不再算', () => {
+    const tracker = createTrayActivityTracker();
+    tracker.acceptChatRunning('s1', ['m1', 'm2']);
+    tracker.acceptChatRunning('s2', ['m1']);
+    expect(tracker.snapshot().replyingChats).toBe(2);
+    tracker.acceptChatRunning('s1', []);
+    expect(tracker.snapshot().replyingChats).toBe(1);
+    tracker.acceptChatRunning('s1', ['m1']);
+    tracker.forgetChats('s2');
+    expect(tracker.snapshot().replyingChats).toBe(1);
+    tracker.forgetChats();
+    expect(tracker.snapshot().replyingChats).toBe(0);
+  });
+
+  it('新回复和等你回话：只记人没在看时来的，同一处只算一次，回到主窗口清零', () => {
+    const tracker = createTrayActivityTracker();
+    tracker.setConnected(true);
+    tracker.acceptAttention({ sessionId: 's1', memberId: 'm1', reason: 'completed' }, true);
+    expect(tracker.snapshot().newReplies).toBe(0);
+    tracker.acceptAttention({ sessionId: 's1', memberId: 'm1', reason: 'completed' }, false);
+    tracker.acceptAttention({ sessionId: 's1', memberId: 'm2', reason: 'completed' }, false);
+    tracker.acceptAttention(
+      { sessionId: 'x', conversationId: 's2', memberId: 'm1', reason: 'waiting_answer' },
+      false,
+    );
+    tracker.acceptAttention(
+      { sessionId: 'x', conversationId: 's2', memberId: 'm1', reason: 'waiting_answer' },
+      false,
+    );
+    // 同一个对话两个成员回完算一个对话有新回复；同一处等你回话只算一处。
+    expect(tracker.snapshot()).toMatchObject({ newReplies: 1, waitingYou: 1 });
+    // 被停下的不算等你；等你那处后来回完了，就从等你挪到新回复。
+    tracker.acceptAttention(
+      { sessionId: 'x', conversationId: 's2', memberId: 'm1', reason: 'completed' },
+      false,
+    );
+    expect(tracker.snapshot()).toMatchObject({ newReplies: 2, waitingYou: 0 });
+    tracker.acceptAttention({ sessionId: 's3', memberId: 'm1', reason: 'aborted' }, false);
+    expect(tracker.snapshot()).toMatchObject({ newReplies: 2, waitingYou: 0 });
+    expect(tracker.markSeen()).toBe(true);
+    expect(tracker.snapshot()).toMatchObject({ newReplies: 0, waitingYou: 0 });
+  });
+
+  it('后台断了：在跑的数清零，重连后按新事件重新数', () => {
+    const tracker = createTrayActivityTracker();
+    tracker.setConnected(true);
+    tracker.acceptDispatchState({ paused: true, runningSessions: [{ sessionId: 'a' }] });
+    tracker.acceptChatRunning('s1', ['m1']);
+    tracker.setConnected(false);
+    expect(tracker.snapshot()).toMatchObject({
+      connected: false,
+      paused: false,
+      runningTasks: 0,
+      replyingChats: 0,
+    });
+  });
+
+  it('派活插件关了：任务数和暂停都清掉', () => {
+    const tracker = createTrayActivityTracker();
+    tracker.acceptDispatchState({ paused: true, runningSessions: [{ sessionId: 'a' }] });
+    tracker.forgetDispatch();
+    expect(tracker.snapshot()).toMatchObject({ paused: false, runningTasks: 0 });
   });
 });
 

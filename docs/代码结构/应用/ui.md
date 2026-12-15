@@ -37,7 +37,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `App()` | 函数 | 123 |  |
+| `App()` | 函数 | 124 |  |
 
 ### `src/bridge.ts`
 
@@ -275,6 +275,17 @@
 | `KeyPlatform` | 类型 | 5 | 把 Electron 的快捷键写法（CommandOrControl+Shift+Space）换成用户认得的键名： Windows、Linux 上 CommandOrControl 写 Ctrl，macOS 写 ⌘；其余键照常，键之间用「 + 」隔开。 |
 | `shortcutLabel(accelerator, platform)` | 函数 | 27 |  |
 | `currentKeyPlatform()` | 函数 | 40 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+
+### `src/components/quick-ask/shortcut-recorder.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `RecordedKey` | 接口 | 9 | 键盘事件里用得上的几项；React 和原生的 KeyboardEvent 都满足。 |
+| `RecordResult` | 类型 | 18 |  |
+| `mainKeyName(code)` | 函数 | 64 | 主键的 Electron 名字；认不出是 null。 |
+| `NEED_MODIFIER` | 常量 | 76 |  |
+| `UNKNOWN_KEY` | 常量 | 77 |  |
+| `recordKey(event, platform)` | 函数 | 86 |  |
 
 ### `src/components/quick-ask/useQuickAskShortcut.ts`
 
@@ -517,6 +528,12 @@
 | `SettingsPageProps` | 接口 | 342 |  |
 | `SettingsPage({…})` | 函数 | 366 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
+### `src/components/settings/ShortcutRecorder.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ShortcutRecorder({…})` | 函数 | 11 | 快捷键设置项：显示成人认得的键名（Ctrl + Shift + Space），点一下进入录键，按下组合键就换上。录键期间请外壳先放掉全局键，不然按下现在这组键会被系统截走、这里收不到；录完、点开、关页都还回去。 |
+
 ### `src/components/settings/theme-settings.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -586,23 +603,23 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 13 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `OPTION_LABELS` | 常量 | 16 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 46 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 69 |  |
-| `fixHintFor(key, message)` | 函数 | 74 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 92 |  |
-| `SettingsDeclarationLike` | 接口 | 154 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 165 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 197 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 213 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 230 |  |
-| `acceptValidSettings(values)` | 函数 | 236 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 257 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 570 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 708 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 816 |  |
-| `SettingsForm({…})` | 函数 | 848 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SETTINGS_ID_PREFIX` | 常量 | 14 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
+| `OPTION_LABELS` | 常量 | 17 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
+| `OPTION_LABELS_NOT_NEEDED` | 常量 | 47 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
+| `settingTitleOf(key)` | 函数 | 70 |  |
+| `fixHintFor(key, message)` | 函数 | 75 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 93 |  |
+| `SettingsDeclarationLike` | 接口 | 155 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 166 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 198 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 214 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 231 |  |
+| `acceptValidSettings(values)` | 函数 | 237 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 269 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 586 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 724 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 832 |  |
+| `SettingsForm({…})` | 函数 | 864 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 
@@ -905,6 +922,16 @@
 | --- | --- | --- | --- |
 | `reportTitleBarColors(titlebar)` | 函数 | 24 |  |
 | `watchTitleBarColors(titlebar)` | 函数 | 34 | 根元素的属性（主题、深浅色）或 <head> 里的样式表一变就重报；返回停止监听的函数。 |
+
+### `src/components/tray/useTrayCommand.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `NEW_CHAT_COMMAND` | 常量 | 4 | 托盘「新对话」要跑的命令：和命令面板、Ctrl+N 同一条。 |
+| `TRAY_RETRY_MS` | 常量 | 6 | 界面刚加载时群聊插件可能还没登记命令：隔一会儿再试，最多等这么久。 |
+| `TRAY_RETRY_TIMES` | 常量 | 7 |  |
+| `runTrayCommand(runCommand, schedule, times)` | 函数 | 13 | 托盘留的事交给界面做：现在只有「新对话」。命令还没登记（插件还在加载）就隔一会儿再试，试满还不行就算了，主窗口已经调出来了。返回取消函数，界面卸载时停掉还在等的重试。 |
+| `useTrayCommand(runCommand)` | 函数 | 36 | 听托盘的通知、并在加载好时主动取一次（点托盘时界面可能还没加载，推送会丢），取到就照做。旧外壳没有这两条就什么都不做。 |
 
 ### `src/components/update/one-at-a-time.ts`
 

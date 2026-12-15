@@ -398,3 +398,110 @@ describe('全局快捷键随手记', () => {
     });
   });
 });
+
+describe('快捷键开关和设置页录键', () => {
+  const host = { getWindow: () => null, ensureWindow: () => Promise.resolve(null) };
+  const memoHost = { onPress: () => undefined, getWindow: () => null };
+
+  beforeEach(async () => {
+    const { resetShortcutStateForTest } = await import('./global-shortcut');
+    resetShortcutStateForTest();
+    register.mockReset();
+    unregister.mockReset();
+    register.mockReturnValue(true);
+    delete process.env['FENG_E2E_NO_SHORTCUT'];
+    delete process.env['FENG_E2E_SHORTCUT'];
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('随手问开关关着启动：不占键，状态按没冲突报；打开后按设置的键占上', async () => {
+    const {
+      installGlobalShortcut,
+      setQuickAskShortcutEnabled,
+      activeQuickAskAccelerator,
+      lastShortcutStatus,
+    } = await import('./global-shortcut');
+    setQuickAskShortcutEnabled(false);
+    expect(installGlobalShortcut(host, HOTKEY)).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+    expect(lastShortcutStatus()).toEqual({ accelerator: HOTKEY, ok: true });
+    expect(activeQuickAskAccelerator()).toBe('');
+    expect(setQuickAskShortcutEnabled(true)).toBe(true);
+    expect(register).toHaveBeenCalledWith(HOTKEY, expect.any(Function));
+    expect(activeQuickAskAccelerator()).toBe(HOTKEY);
+  });
+
+  it('随手问开着时关掉：放掉键；关着时改键只记不占，打开按新键占', async () => {
+    const { installGlobalShortcut, setQuickAskShortcutEnabled, updateQuickAskShortcut } =
+      await import('./global-shortcut');
+    installGlobalShortcut(host, HOTKEY);
+    setQuickAskShortcutEnabled(false);
+    expect(unregister).toHaveBeenCalledWith(HOTKEY);
+    register.mockClear();
+    expect(updateQuickAskShortcut(OTHER)).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+    setQuickAskShortcutEnabled(true);
+    expect(register).toHaveBeenCalledWith(OTHER, expect.any(Function));
+  });
+
+  it('随手记开关：关掉放掉键、托盘不再显示键位，打开重新占', async () => {
+    const { installQuickMemoShortcut, setQuickMemoShortcutEnabled, activeQuickMemoAccelerator } =
+      await import('./global-shortcut');
+    installQuickMemoShortcut(memoHost, 'Alt+Shift+N');
+    expect(activeQuickMemoAccelerator()).toBe('Alt+Shift+N');
+    setQuickMemoShortcutEnabled(false);
+    expect(unregister).toHaveBeenCalledWith('Alt+Shift+N');
+    expect(activeQuickMemoAccelerator()).toBe('');
+    register.mockClear();
+    setQuickMemoShortcutEnabled(true);
+    expect(register).toHaveBeenCalledWith('Alt+Shift+N', expect.any(Function));
+    expect(activeQuickMemoAccelerator()).toBe('Alt+Shift+N');
+  });
+
+  it('录键：开始时两个键都放掉，录键中改键只记不占，录完按最新的键占回来', async () => {
+    const {
+      installGlobalShortcut,
+      installQuickMemoShortcut,
+      setShortcutRecording,
+      updateQuickAskShortcut,
+    } = await import('./global-shortcut');
+    installGlobalShortcut(host, HOTKEY);
+    installQuickMemoShortcut(memoHost, 'Alt+Shift+N');
+    setShortcutRecording(true);
+    expect(unregister).toHaveBeenCalledWith(HOTKEY);
+    expect(unregister).toHaveBeenCalledWith('Alt+Shift+N');
+    register.mockClear();
+    updateQuickAskShortcut(OTHER);
+    expect(register).not.toHaveBeenCalled();
+    setShortcutRecording(false);
+    expect(register).toHaveBeenCalledWith(OTHER, expect.any(Function));
+    expect(register).toHaveBeenCalledWith('Alt+Shift+N', expect.any(Function));
+  });
+
+  it('录键：界面一直没说录完，到点自己把键占回来', async () => {
+    vi.useFakeTimers();
+    const { installGlobalShortcut, setShortcutRecording, RECORDING_PAUSE_LIMIT_MS } =
+      await import('./global-shortcut');
+    installGlobalShortcut(host, HOTKEY);
+    setShortcutRecording(true);
+    register.mockClear();
+    vi.advanceTimersByTime(RECORDING_PAUSE_LIMIT_MS - 1);
+    expect(register).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(register).toHaveBeenCalledWith(HOTKEY, expect.any(Function));
+  });
+
+  it('录键：随手问开关关着，录完也不去占它', async () => {
+    const { installGlobalShortcut, setQuickAskShortcutEnabled, setShortcutRecording } =
+      await import('./global-shortcut');
+    installGlobalShortcut(host, HOTKEY);
+    setQuickAskShortcutEnabled(false);
+    setShortcutRecording(true);
+    register.mockClear();
+    setShortcutRecording(false);
+    expect(register).not.toHaveBeenCalled();
+  });
+});

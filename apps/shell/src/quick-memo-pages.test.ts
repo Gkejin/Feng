@@ -7,6 +7,7 @@ import {
   QUICK_MEMO_FLOAT_CHANNEL,
   QUICK_MEMO_INVOKE_CHANNEL,
   QUICK_MEMO_OPEN_CHANNEL,
+  QUICK_MEMO_PINNED_CHANNEL,
   QUICK_MEMO_SOURCE_CHANNEL,
 } from './quick-memo-window';
 
@@ -28,6 +29,18 @@ describe('随手记页面', () => {
     expect(html).toContain('event.isComposing');
     expect(html).toContain('api.pasteImage()');
     expect(html).toContain('source-x');
+  });
+
+  it('速记框标题栏有「窗口置顶」图钉：能按、不跟着拖窗口，按了交给外壳，外壳推来的值照着显示', () => {
+    const html = captureHtml();
+    expect(html).toContain('id="pin"');
+    expect(html).toContain('aria-label="窗口置顶"');
+    expect(html).toContain('aria-pressed=');
+    // 标题栏整条能拖窗口，图钉要单独放出来，不然点不到。
+    expect(html).toMatch(/\.pin \{[^}]*-webkit-app-region: no-drag/u);
+    expect(html).toContain('api.setPinned(next)');
+    expect(html).toContain('api.onPinned(');
+    expect(html).toContain("typeof open.pinned === 'boolean'");
   });
 
   it('悬浮按钮：点一下呼出，拖动换位置', () => {
@@ -53,6 +66,7 @@ describe('随手记页面', () => {
       QUICK_MEMO_FLOAT_CHANNEL,
       QUICK_MEMO_OPEN_CHANNEL,
       QUICK_MEMO_SOURCE_CHANNEL,
+      QUICK_MEMO_PINNED_CHANNEL,
     ]) {
       expect(preload).toContain(`'${channel}'`);
     }

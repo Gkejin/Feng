@@ -1,6 +1,6 @@
 /**
  * 随手记的外壳底座：只管「呼出来、收图、交给插件」三件事，条目怎么存、怎么筛、怎么脱敏都在 plugins/quick-memo。
- * - 速记小窗：置顶、无边框、不进任务栏；主窗口关着、收在托盘里也能一键呼出，第一次呼出后藏着复用，下次瞬开。
+ * - 速记小窗：默认置顶、无边框、不进任务栏，标题栏的图钉能关掉置顶（关掉后进任务栏，被盖住也找得回）；主窗口关着、收在托盘里也能一键呼出，第一次呼出后藏着复用，下次瞬开。
  * - 悬浮按钮：设置里打开才有，屏幕边缘一个可拖的小圆钮，点一下呼出速记小窗。
  * - 截图：Ctrl+V 时由主进程直接读系统剪贴板的图，先留在内存；按 Enter 才写进
  *   插件数据/quick-memo/随手记/附件/，再把相对路径交给插件。图片字节不过基座的 ws（64 KB 上限），
@@ -25,6 +25,8 @@ export const QUICK_MEMO_INVOKE_CHANNEL = 'quick-memo:invoke';
 export const QUICK_MEMO_FLOAT_CHANNEL = 'quick-memo:float';
 export const QUICK_MEMO_OPEN_CHANNEL = 'quick-memo:open';
 export const QUICK_MEMO_SOURCE_CHANNEL = 'quick-memo:source';
+/** 小窗置顶开关变了（图钉按钮点的、设置里改的）：推给小窗，图钉按钮跟着换样子。 */
+export const QUICK_MEMO_PINNED_CHANNEL = 'quick-memo:pinned';
 
 export const QUICK_MEMO_PLUGIN_ID = 'quick-memo';
 /** 随手记的数据都在插件数据目录的这个文件夹里；附件在它下面的「附件」里，条目里记的是相对随手记文件夹的路径。 */
@@ -69,6 +71,8 @@ export interface QuickMemoWindow {
   destroy(): void;
   setPosition(x: number, y: number): void;
   getPosition(): number[];
+  setAlwaysOnTop(flag: boolean): void;
+  setSkipTaskbar(skip: boolean): void;
   getNativeWindowHandle(): Buffer;
   loadURL(url: string): Promise<void>;
   on(event: 'closed', listener: () => void): unknown;
@@ -115,6 +119,8 @@ export interface QuickMemoHostDeps {
   randomId?: () => string;
   replyTimeoutMs?: number;
   warn?: (message: string, error?: unknown) => void;
+  /** 小窗上点了图钉：把新值记进设置，下次启动、设置页都认这个值。没给就只在这次生效。 */
+  savePinned?: (on: boolean) => void;
 }
 
 export type InvokeResult =
@@ -126,6 +132,8 @@ export interface QuickMemoHost {
   open(): Promise<void>;
   /** 悬浮按钮开关，跟设置走。 */
   setFloatingButton(on: boolean): Promise<void>;
+  /** 小窗置顶开关，跟设置走：开着压在别的窗口上面、不进任务栏；关掉是普通窗口、进任务栏好找回。 */
+  setPinned(on: boolean): void;
   /**
    * 随手记插件装上或关掉：关掉时藏起悬浮按钮、收起小框、快捷键托盘按下也不再弹；
    * 装回来按设置把悬浮按钮摆回去。外壳收到插件装载、卸载事件时调。
@@ -234,6 +242,8 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   let floatWanted = false;
   /** 随手记插件在不在：不知道之前当它在（基座还没连上时照旧能呼出），收到插件清单再改。 */
   let pluginLoaded = true;
+  /** 小窗置顶：设置没到之前按默认开着，和以前一样。 */
+  let pinned = true;
   let floatPosition: { x: number; y: number } | null = null;
   let dragStart: { x: number; y: number } | null = null;
   let seq = 0;
@@ -264,6 +274,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
         if (capture === window) capture = null;
         images = [];
       });
+      applyPinned(window);
       await window.loadURL(deps.pageUrl('capture'));
       capture = window;
       return window;
@@ -273,6 +284,20 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     } finally {
       captureLoading = null;
     }
+  }
+
+  /** 置顶和进不进任务栏一起换：不置顶的小窗会被别的窗口盖住，没有任务栏按钮就再也找不回来。 */
+  function applyPinned(window: QuickMemoWindow): void {
+    window.setAlwaysOnTop(pinned);
+    window.setSkipTaskbar(pinned);
+  }
+
+  function setPinned(on: boolean): void {
+    if (pinned === on) return;
+    pinned = on;
+    if (!alive(capture)) return;
+    applyPinned(capture);
+    sendTo(capture, QUICK_MEMO_PINNED_CHANNEL, { pinned });
   }
 
   function ownHandles(): string[] {
@@ -304,7 +329,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     }
     window.show();
     window.focus();
-    sendTo(window, QUICK_MEMO_OPEN_CHANNEL, { seq, fresh });
+    sendTo(window, QUICK_MEMO_OPEN_CHANNEL, { seq, fresh, pinned });
     if (!fresh) return;
     // 不等：框先出来能打字，来源读到再补上；读的期间又呼出了一次新的，旧结果作废。
     const mine = seq;
@@ -468,6 +493,17 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
         return { ok: true };
       case 'pasteImage':
         return pasteImage();
+      case 'setPinned': {
+        // 图钉按钮：先换窗口再记设置；设置回推时值没变，setPinned 不再重复动窗口。
+        const on = payload['pinned'] === true;
+        setPinned(on);
+        try {
+          deps.savePinned?.(on);
+        } catch (error: unknown) {
+          warn('随手记置顶没记进设置', error);
+        }
+        return { ok: true };
+      }
       case 'removeImage': {
         const id = payload['id'];
         images = images.filter((image) => image.id !== id);
@@ -595,6 +631,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   return {
     open,
     setFloatingButton,
+    setPinned,
     setPluginLoaded,
     handleInvoke,
     handleFloat,

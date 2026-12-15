@@ -42,6 +42,7 @@ import {
   parseStartMode,
   START_MODE_ARG_PREFIX,
   GROUPS_TIMELINE_EVENT,
+  GROUPS_SESSION_DELETED_EVENT,
   AVATAR_UPDATED_EVENT,
   GUARD_COMMAND_EVENT,
   GUARD_HIT_EVENT,
@@ -129,6 +130,11 @@ import {
   installGlobalShortcut,
   installQuickMemoShortcut,
   setQuickMemoShortcutActive,
+  setQuickAskShortcutEnabled,
+  setQuickMemoShortcutEnabled,
+  activeQuickMemoAccelerator,
+  setShortcutRecording,
+  SHORTCUT_RECORDING_CHANNEL,
   updateQuickAskShortcut,
   updateQuickMemoShortcut,
   lastShortcutStatus,
@@ -142,6 +148,9 @@ import {
   QUICK_MEMO_SETTING_KEY,
   DEFAULT_QUICK_MEMO_ACCELERATOR,
   QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY,
+  QUICK_ASK_ENABLED_SETTING_KEY,
+  QUICK_MEMO_ENABLED_SETTING_KEY,
+  QUICK_MEMO_ALWAYS_ON_TOP_SETTING_KEY,
 } from '@feng/contracts';
 import {
   CAPTURE_SIZE,
@@ -320,7 +329,12 @@ import {
   APP_ICON_PATH,
   createShellQuitter,
   createTray,
+  createTrayActivityTracker,
   handleWindowClose,
+  refreshTray,
+  TRAY_COMMAND_CHANNEL,
+  TRAY_COMMAND_TAKE_CHANNEL,
+  type TrayCommand,
   notifyTrayHideOnce,
   quitScopeOf,
   setTrayMode,
@@ -582,6 +596,13 @@ const wakeLock = createWakeLockController(powerSaveBlocker);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 只留数组里的字符串；不是数组当空。 */
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : [];
 }
 
 function refreshDebugState(): void {
@@ -964,6 +985,11 @@ function applyShellSettings(view: SettingsView): void {
   notifierSettings = settingsFromValues(view.values);
   const enabled = view.values['wakeLock.enabled'];
   wakeLock.setEnabled(typeof enabled === 'boolean' ? enabled : true);
+  // 两个全局快捷键各有开关：关着就放掉键留给别的软件，先按开关定好再处理改键。
+  setQuickAskShortcutEnabled(view.values[QUICK_ASK_ENABLED_SETTING_KEY] !== false);
+  setQuickMemoShortcutEnabled(view.values[QUICK_MEMO_ENABLED_SETTING_KEY] !== false);
+  // 随手记小窗置顶：设置里关掉后小窗当普通窗口，任务栏里找得到；没设过照旧置顶。
+  quickMemoHost.setPinned(view.values[QUICK_MEMO_ALWAYS_ON_TOP_SETTING_KEY] !== false);
   // 随手问快捷键从设置读，改了就重新注册，不用重启。
   const hotkey = view.values[QUICK_ASK_SETTING_KEY];
   if (typeof hotkey === 'string' && hotkey !== '' && hotkey !== previousHotkey) {
@@ -980,6 +1006,8 @@ function applyShellSettings(view: SettingsView): void {
       console.warn('随手记悬浮按钮没摆出来', error);
     });
   }
+  // 托盘「随手记」旁边写的键跟着设置走：改键、关掉快捷键都重建一次菜单。
+  scheduleTrayRefresh();
   // 更新来源、怎么更新是设置里的：设置一到或一改，界面上「关于与更新」跟着换。
   sendToWindow(PORTABLE_UPDATE_CHANGED_CHANNEL, portableUpdate.state());
   refreshDebugState();
@@ -1119,7 +1147,7 @@ async function quitResidualBaseThenExit(): Promise<void> {
 // 风已开着时再带 --更新 起一次（命令行里跑 风.exe --更新）：走和「检查更新」「重启完成更新」两个按钮同一套更新服务，
 // 不开窗口；不带这个参数的照旧把窗口叫出来。
 // 启动器换版时起的 风.exe --退出 也走这里：窗口关着、只剩后台的那份风没有窗口可收 WM_CLOSE，
-// 认出这个参数就照「彻底退出（含后台）」那条路退（先请基座收手、再停基座、再关界面），几秒内退干净。
+// 认出这个参数就照「彻底退出（后台一起停）」那条路退（先请基座收手、再停基座、再关界面），几秒内退干净。
 app.on('second-instance', (_event, argv) => {
   if (argv.includes(QUIT_ARG)) {
     quitApp();
@@ -1237,6 +1265,13 @@ let previewController: PreviewController | null = null;
 let tray: Tray | null = null;
 /** 建托盘时那份回调留着：握手换了启动档要拿它按新档重建菜单。 */
 let trayMenuHandlers: TrayHandlers | null = null;
+/** 托盘上显示的风现在的样子：后台事件一到就攒进来，变了才重建菜单。 */
+const trayActivity = createTrayActivityTracker();
+let trayRefreshTimer: NodeJS.Timeout | null = null;
+/** 托盘点「新对话」时记一笔，主窗口界面加载好、收到通知后来取走；取过就清。 */
+let pendingTrayCommand: TrayCommand | null = null;
+/** 群聊插件在不在：关着时托盘不出「新对话」。没收到插件清单前当它在。 */
+let groupsPluginOn = true;
 let connectionState = false;
 let currentHandshake: Handshake | null = null;
 let latestHealthReport: MemberHealthReportView | null = null;
@@ -1363,6 +1398,7 @@ function onDaemonStatus(status: DaemonStatus): void {
     baseEvents?.close();
     baseEvents = null;
     sendToWindow(HOST_CONNECTION_CHANNEL, false);
+    trayActivityChanged(trayActivity.setConnected(false));
   }
   if (mainWindow !== null && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(DAEMON_STATUS_CHANNEL, status);
@@ -1517,6 +1553,16 @@ const quickMemoHost = createQuickMemoHost({
     sendM7PluginCommand(QUICK_MEMO_PLUGIN_ID, QUICK_MEMO_COMMAND_EVENT, payload),
   probe: (skip) => probeForegroundWindow(skip, { ownProcessNames: QUICK_MEMO_OWN_PROCESS_NAMES }),
   handleOf: (window) => handleToDecimal(window.getNativeWindowHandle()),
+  // 小窗里按图钉：记进设置，下次开机、设置页都认这个值。后台没连上时这次只改窗口。
+  savePinned: (on) => {
+    const handshake = currentHandshake;
+    if (handshake === null) return;
+    void patchSettings(handshake.port, handshake.token, {
+      [QUICK_MEMO_ALWAYS_ON_TOP_SETTING_KEY]: on,
+    }).catch((error: unknown) => {
+      console.warn('随手记置顶没记进设置', error);
+    });
+  },
 });
 
 ipcMain.handle(QUICK_MEMO_INVOKE_CHANNEL, (event, payload: unknown) =>
@@ -1549,6 +1595,59 @@ function applyQuickMemoPlugin(on: boolean): void {
 function openQuickMemo(): void {
   void quickMemoHost.open().catch((error: unknown) => {
     console.warn('随手记小窗没打开', error);
+  });
+}
+
+/** 托盘重建菜单、换悬停字：后台事件一阵一阵来，攒 300 毫秒合成一次，省得菜单闪。 */
+const TRAY_REFRESH_DELAY_MS = 300;
+
+function scheduleTrayRefresh(): void {
+  if (trayRefreshTimer !== null) return;
+  trayRefreshTimer = setTimeout(() => {
+    trayRefreshTimer = null;
+    if (tray === null || trayMenuHandlers === null || tray.isDestroyed()) return;
+    const handlers: TrayHandlers = {
+      ...trayMenuHandlers,
+      activity: trayActivity.snapshot(),
+      quickMemoAccelerator: activeQuickMemoAccelerator(),
+      quickMemoEnabled: quickMemoPluginOn,
+      newChatEnabled: groupsPluginOn,
+    };
+    trayMenuHandlers = handlers;
+    refreshTray(tray, { ...handlers, currentMode: lastStartMode });
+  }, TRAY_REFRESH_DELAY_MS);
+}
+
+function trayActivityChanged(changed: boolean): void {
+  if (changed) scheduleTrayRefresh();
+}
+
+/** 把主窗口调到最前：藏着就露出来、最小化了就还原，再给焦点。没有窗口就现建一扇。 */
+function showMainWindow(): void {
+  if (mainWindow !== null && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+  // 开机只起后台时还没有窗口：点托盘才现建一扇，建好就露出来。
+  void createWindow({ show: true });
+}
+
+/**
+ * 托盘「新对话」：先把主窗口调出来，再请界面开一个新对话。
+ * 界面可能还没加载好收不到推送，所以先记下来，界面加载好后来取（TRAY_COMMAND_TAKE_CHANNEL）。
+ */
+function openNewChatFromTray(): void {
+  pendingTrayCommand = 'newChat';
+  showMainWindow();
+  sendToWindow(TRAY_COMMAND_CHANNEL, undefined);
+}
+
+/** 托盘「全部暂停」「全部继续」：和状态栏那颗按钮发同一条派活命令。 */
+function sendDispatchPauseFromTray(op: 'pause' | 'resume'): void {
+  void sendM7PluginCommand('dispatch', DISPATCH_COMMAND_EVENT, { op }).catch((error: unknown) => {
+    console.warn(op === 'pause' ? '托盘全部暂停没发出去' : '托盘全部继续没发出去', error);
   });
 }
 
@@ -1636,6 +1735,18 @@ function onShellEvent(event: PluginEvent): void {
   ) {
     applyQuickMemoPlugin(event.type === 'plugin/loaded');
   }
+  if (event.type === 'plugin/loaded' || event.type === 'plugin/unloaded') {
+    const loaded = event.type === 'plugin/loaded';
+    if (event.pluginId === 'groups') {
+      // 群聊插件关了：不再算哪个对话在回话，托盘也不出「新对话」。
+      groupsPluginOn = loaded;
+      if (!loaded) trayActivity.forgetChats();
+      scheduleTrayRefresh();
+    }
+    if (event.pluginId === 'dispatch' && !loaded) {
+      trayActivityChanged(trayActivity.forgetDispatch());
+    }
+  }
   if (event.type === KNOWLEDGE_STATE_EVENT) {
     // 资料库命令的回执随后到，先交给转发处按 requestId 认领；认领了的事件不再往下走。
     if (knowledgeForward.acceptEvent(event)) return;
@@ -1670,11 +1781,29 @@ function onShellEvent(event: PluginEvent): void {
   }
   if (event.type === GROUPS_STATE_EVENT) {
     latestGroupsState = event;
+    const groupsState: unknown = event.state;
+    if (isRecord(groupsState) && typeof groupsState['sessionId'] === 'string') {
+      trayActivityChanged(
+        trayActivity.acceptChatRunning(
+          groupsState['sessionId'],
+          stringList(groupsState['running']),
+        ),
+      );
+    }
     recordDebug('groupStates', event.state);
     groupsStateWaiter.notify(readGroupsSnapshot(event.state));
   }
   if (event.type === GROUPS_TIMELINE_EVENT) {
     recordDebug('groupTimelines', event);
+    const timeline: Record<string, unknown> = event as unknown as Record<string, unknown>;
+    if (typeof timeline['sessionId'] === 'string' && Array.isArray(timeline['running'])) {
+      trayActivityChanged(
+        trayActivity.acceptChatRunning(timeline['sessionId'], stringList(timeline['running'])),
+      );
+    }
+  }
+  if (event.type === GROUPS_SESSION_DELETED_EVENT) {
+    trayActivityChanged(trayActivity.forgetChats(event.sessionId));
   }
   if (event.type === GROUPS_PREVIEW_EVENT) {
     recordDebug('groupPreviews', event);
@@ -1707,6 +1836,7 @@ function onShellEvent(event: PluginEvent): void {
     // 定时任务的条目现在由定时任务插件管，界面这一轮还没搬：并进来再发，界面看到的和以前一样。
     const state = { ...event.state, schedules: latestSchedules, quotaRows: latestQuotaRows };
     latestDispatchState = state;
+    trayActivityChanged(trayActivity.acceptDispatchState(state));
     syncDispatchQuota(state);
     recordDebug('dispatchStates', state);
     sendToWindow(HOST_DISPATCH_STATE_CHANNEL, state);
@@ -1770,6 +1900,8 @@ function onShellEvent(event: PluginEvent): void {
   if (event.type === MEMBER_ATTENTION_EVENT) {
     const attention = event;
     const background = mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isFocused();
+    // 人没在看主窗口时来的回复、等你回话记到托盘上，回到主窗口就清零。
+    trayActivityChanged(trayActivity.acceptAttention(attention, !background));
     notifier.notify({
       title: attention.title,
       body: attention.body,
@@ -1870,6 +2002,7 @@ function onHandshake(handshake: Handshake): void {
       connectionState = connected;
       // 连接状态整包推给界面
       pushHostState();
+      trayActivityChanged(trayActivity.setConnected(connected));
       if (connected) {
         startFirstRun();
         ensureStartupHealthCheck();
@@ -2018,7 +2151,7 @@ const quitShell = createShellQuitter({
   shutdownShell: shutdownShellUi,
 });
 
-/** 连基座一起退：托盘「彻底退出（含后台）」、系统关机、换版本交接、启动失败走这条。 */
+/** 连基座一起退：托盘「彻底退出（后台一起停）」、系统关机、换版本交接、启动失败走这条。 */
 function quitApp(trigger: ShellQuitTrigger = 'tray-quit'): void {
   // 一进退出就先立标记：更新流程正收尾时再来的转交请求一律忽略，别叠第二次换版。
   quitting = true;
@@ -3277,6 +3410,22 @@ ipcMain.handle(QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL, (event) => {
   return lastQuickMemoShortcutStatus();
 });
 
+// 设置页录新键：开始录时外壳先放掉两个全局键，不然按下现在这组键会被系统截走、界面收不到。
+ipcMain.on(SHORTCUT_RECORDING_CHANNEL, (event, recording: unknown) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) return;
+  setShortcutRecording(recording === true);
+});
+
+// 界面来取托盘留下的事（现在只有「新对话」）：取走就清，同一件不做两遍。
+ipcMain.handle(TRAY_COMMAND_TAKE_CHANNEL, (event) => {
+  if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+    throw new Error('页面来源不被允许');
+  }
+  const command = pendingTrayCommand;
+  pendingTrayCommand = null;
+  return command;
+});
+
 ipcMain.handle('wake-lock:get', (event) => {
   if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
     throw new Error('页面来源不被允许');
@@ -4202,6 +4351,10 @@ async function createWindow(options: { show?: boolean } = {}): Promise<void> {
       window.setFullScreen(!window.isFullScreen());
     }
   });
+  // 人回到主窗口：托盘上记的新回复、等你回话都算看过了。
+  window.on('focus', () => {
+    trayActivityChanged(trayActivity.markSeen());
+  });
   window.on('close', (event) => {
     if (!e2eHidden) {
       try {
@@ -4454,15 +4607,12 @@ async function start(): Promise<void> {
     },
   });
   trayMenuHandlers = {
-    onShow: () => {
-      if (mainWindow !== null) {
-        mainWindow.show();
-      } else {
-        // 开机只起后台时还没有窗口：点托盘才现建一扇，建好就露出来。
-        void createWindow({ show: true });
-      }
-    },
+    // 左键点图标、菜单「打开风」都走这里：窗口开着也要调到最前，最小化了还原。
+    onShow: showMainWindow,
     onQuickMemo: openQuickMemo,
+    onNewChat: openNewChatFromTray,
+    onPauseAll: () => sendDispatchPauseFromTray('pause'),
+    onResumeAll: () => sendDispatchPauseFromTray('resume'),
     onCloseWindow: () => quitShell('close-window'),
     onQuit: () => quitApp('tray-quit'),
     onStartWith: (mode) => {
@@ -4476,6 +4626,9 @@ async function start(): Promise<void> {
     },
     currentMode: currentHandshake?.startMode ?? initialStartMode,
     quickMemoEnabled: quickMemoPluginOn,
+    quickMemoAccelerator: activeQuickMemoAccelerator(),
+    newChatEnabled: groupsPluginOn,
+    activity: trayActivity.snapshot(),
   };
   tray = createTray(trayMenuHandlers);
   if (dataBlock !== null) {
@@ -4583,7 +4736,7 @@ async function updateFromCommandLine(
   const fail = (message: string, error?: unknown): void => {
     shellLog(message, error);
     // 第二实例只是转交：查不到、备不好都不许把正在跑的主实例带走。
-    // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「彻底退出（含后台）」那条路一起收掉。
+    // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「彻底退出（后台一起停）」那条路一起收掉。
     if (!options.forwarded) quitApp();
   };
   // 更新中或已经在退出：连着来的转交请求只记一行日志，不再查、不再起第二个启动器。

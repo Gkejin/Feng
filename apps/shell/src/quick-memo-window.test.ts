@@ -14,6 +14,7 @@ import {
   NO_IMAGE,
   NOT_ENABLED,
   QUICK_MEMO_OPEN_CHANNEL,
+  QUICK_MEMO_PINNED_CHANNEL,
   QUICK_MEMO_SOURCE_CHANNEL,
   snapToEdge,
   TEXT_TOO_LONG,
@@ -32,6 +33,10 @@ interface FakeWindow extends QuickMemoWindow {
   focus: Mock<() => void>;
   destroy: Mock<() => void>;
   loadURL: Mock<(url: string) => Promise<void>>;
+  setAlwaysOnTop: Mock<(flag: boolean) => void>;
+  setSkipTaskbar: Mock<(skip: boolean) => void>;
+  onTop: boolean | null;
+  skipTaskbar: boolean | null;
   visible: boolean;
   destroyed: boolean;
   position: number[];
@@ -45,6 +50,8 @@ function fakeWindow(): FakeWindow {
   const window: FakeWindow = {
     visible: false,
     destroyed: false,
+    onTop: null,
+    skipTaskbar: null,
     position: [0, 0],
     sent: [],
     closed: () => undefined,
@@ -68,6 +75,12 @@ function fakeWindow(): FakeWindow {
       window.position = [x, y];
     }),
     getPosition: () => window.position,
+    setAlwaysOnTop: vi.fn((flag: boolean) => {
+      window.onTop = flag;
+    }),
+    setSkipTaskbar: vi.fn((skip: boolean) => {
+      window.skipTaskbar = skip;
+    }),
     getNativeWindowHandle: () => Buffer.alloc(8, id),
     loadURL: vi.fn(() => Promise.resolve()),
     on: (_event: 'closed', listener: () => void) => {
@@ -181,7 +194,7 @@ describe('随手记速记小窗', () => {
     expect(capture.focus).toHaveBeenCalled();
     expect(capture.sent[0]).toEqual({
       channel: QUICK_MEMO_OPEN_CHANNEL,
-      value: { seq: 1, fresh: true },
+      value: { seq: 1, fresh: true, pinned: true },
     });
     await flush();
     expect(capture.sent[1]).toEqual({
@@ -197,8 +210,73 @@ describe('随手记速记小窗', () => {
     expect(t.windows.capture).toHaveLength(1);
     expect(t.windows.capture[0]!.sent.at(-1)).toEqual({
       channel: QUICK_MEMO_OPEN_CHANNEL,
-      value: { seq: 1, fresh: false },
+      value: { seq: 1, fresh: false, pinned: true },
     });
+  });
+
+  it('窗口置顶：默认压在别的窗口上面、不占任务栏；关掉后改回普通窗口、任务栏能找到，开窗消息带上当前状态', async () => {
+    const t = setup();
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    expect(capture.onTop).toBe(true);
+    expect(capture.skipTaskbar).toBe(true);
+    t.host.setPinned(false);
+    expect(capture.onTop).toBe(false);
+    expect(capture.skipTaskbar).toBe(false);
+    expect(capture.sent.at(-1)).toEqual({
+      channel: QUICK_MEMO_PINNED_CHANNEL,
+      value: { pinned: false },
+    });
+    await t.host.open();
+    expect(capture.sent.at(-1)).toEqual({
+      channel: QUICK_MEMO_OPEN_CHANNEL,
+      value: { seq: 1, fresh: false, pinned: false },
+    });
+  });
+
+  it('窗口置顶：设置里先关掉再第一次呼出，新窗口一建出来就不置顶', async () => {
+    const t = setup();
+    t.host.setPinned(false);
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    expect(capture.onTop).toBe(false);
+    expect(capture.skipTaskbar).toBe(false);
+    expect(capture.sent[0]).toEqual({
+      channel: QUICK_MEMO_OPEN_CHANNEL,
+      value: { seq: 1, fresh: true, pinned: false },
+    });
+  });
+
+  it('窗口置顶：小窗里按图钉，窗口马上换、记进设置；设置回推同样的值不重复动窗口', async () => {
+    const savePinned = vi.fn();
+    const t = setup({ savePinned });
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    const calls = capture.setAlwaysOnTop.mock.calls.length;
+    await expect(
+      t.host.handleInvoke(capture.webContents.id, { action: 'setPinned', pinned: false }),
+    ).resolves.toEqual({ ok: true });
+    expect(capture.onTop).toBe(false);
+    expect(savePinned).toHaveBeenCalledWith(false);
+    t.host.setPinned(false);
+    expect(capture.setAlwaysOnTop.mock.calls.length).toBe(calls + 1);
+  });
+
+  it('窗口置顶：记设置失败不影响窗口，只记一句', async () => {
+    const warn = vi.fn();
+    const t = setup({
+      warn,
+      savePinned: () => {
+        throw new Error('后台没连上');
+      },
+    });
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    await expect(
+      t.host.handleInvoke(capture.webContents.id, { action: 'setPinned', pinned: false }),
+    ).resolves.toEqual({ ok: true });
+    expect(capture.onTop).toBe(false);
+    expect(warn).toHaveBeenCalled();
   });
 
   it('来源读不到就不补', async () => {

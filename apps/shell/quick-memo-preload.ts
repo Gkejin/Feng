@@ -8,6 +8,7 @@ const INVOKE_CHANNEL = 'quick-memo:invoke';
 const FLOAT_CHANNEL = 'quick-memo:float';
 const OPEN_CHANNEL = 'quick-memo:open';
 const SOURCE_CHANNEL = 'quick-memo:source';
+const PINNED_CHANNEL = 'quick-memo:pinned';
 
 type InvokeResult =
   | { readonly ok: true; readonly id?: string; readonly thumb?: string }
@@ -16,6 +17,12 @@ type InvokeResult =
 interface OpenMessage {
   readonly seq: number;
   readonly fresh: boolean;
+  /** 老外壳不带；带了小窗图钉按钮按它显示。 */
+  readonly pinned?: boolean;
+}
+
+interface PinnedMessage {
+  readonly pinned: boolean;
 }
 
 interface SourceMessage {
@@ -28,7 +35,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const isOpenMessage = (value: unknown): value is OpenMessage =>
-  isRecord(value) && typeof value['seq'] === 'number' && typeof value['fresh'] === 'boolean';
+  isRecord(value) &&
+  typeof value['seq'] === 'number' &&
+  typeof value['fresh'] === 'boolean' &&
+  (value['pinned'] === undefined || typeof value['pinned'] === 'boolean');
+
+const isPinnedMessage = (value: unknown): value is PinnedMessage =>
+  isRecord(value) && typeof value['pinned'] === 'boolean';
 
 const isSourceMessage = (value: unknown): value is SourceMessage => {
   if (!isRecord(value) || typeof value['seq'] !== 'number' || !isRecord(value['source'])) {
@@ -66,6 +79,10 @@ contextBridge.exposeInMainWorld('fengMemo', {
     }),
   cancel: (): Promise<InvokeResult> => invoke({ action: 'cancel' }),
   pasteImage: (): Promise<InvokeResult> => invoke({ action: 'pasteImage' }),
+  setPinned: (on: unknown): Promise<InvokeResult> =>
+    invoke({ action: 'setPinned', pinned: on === true }),
+  onPinned: (callback: (message: PinnedMessage) => void): (() => void) =>
+    listen(PINNED_CHANNEL, isPinnedMessage, callback),
   removeImage: (id: unknown): Promise<InvokeResult> =>
     invoke({ action: 'removeImage', id: typeof id === 'string' ? id : '' }),
   onOpen: (callback: (message: OpenMessage) => void): (() => void) =>

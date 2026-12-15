@@ -43,6 +43,8 @@ function fakeWindow(): QuickMemoWindow {
     destroy: () => undefined,
     setPosition: () => undefined,
     getPosition: () => [0, 0],
+    setAlwaysOnTop: () => undefined,
+    setSkipTaskbar: () => undefined,
     getNativeWindowHandle: () => Buffer.alloc(8, id),
     loadURL: () => Promise.resolve(),
     on() {
