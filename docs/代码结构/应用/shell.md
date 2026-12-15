@@ -879,7 +879,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `isAllowedOrigin(origin)` | 函数 | 79 |  |
 | `toBaseRequestUrl(requestUrl, port)` | 函数 | 83 |  |
 | `registerAppScheme()` | 函数 | 197 |  |
-| `attachUiProtocol(getPort, getToken, getDataBlock)` | 函数 | 209 |  |
+| `attachUiProtocol(getPort, getToken, getDataBlock, onStartupPage)` | 函数 | 209 |  |
 | `attachPluginProtocol(getPort, getToken)` | 函数 | 250 | 插件 iframe 只能取自己插件目录下的资源；口令仍由主进程补上，iframe 里拿不到。 |
 
 ### `src/user-extensions.ts`

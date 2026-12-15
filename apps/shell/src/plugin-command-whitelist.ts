@@ -50,22 +50,20 @@ export function isHealthCommandOp(value: unknown): value is HealthCommandOp {
 }
 
 /**
- * 任务清单：界面要快照，再加任务中心里用户能做的两件（暂停领活、接着领活）。
+ * 任务清单：界面要快照、任务中心动作（center，具体能做哪些见 TASK_CENTER_USER_ACTIONS）、交接导出和交付文件。
  * 排活、定夺、改任务由别的插件和调度发，不从界面直接发（只允许指定调度改任务）。
  */
 export const TASK_BOARD_COMMAND_OPS = ['state', 'center', 'exportHandoff', 'deliveryFile'] as const;
 
 /**
- * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束、开关自动派给成员，
- * 停住的件接着派、按编号查已结束的件，
+ * 任务中心里界面能发的动作：发新任务、取消、放回排队、重新打开、翻看已结束，
+ * 停住的件接着派、按编号查已结束的件（「自动派给成员」开关已去掉，pause、resume 不再放行），
  * 外加看门狗预警时本人处置（继续等、停掉这条命令、停掉会话），
  * 以及「工作统计与导出」那三个按钮要的三份报告全文（report 只读，按 kind 现算，不写库）。
  * 主进程只转这几个，并且不带身份，身份由后端按 role user 卡。
  */
 export const TASK_CENTER_USER_ACTIONS = [
   'state',
-  'pause',
-  'resume',
   'publish',
   'cancel',
   'reassign',

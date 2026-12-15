@@ -120,8 +120,6 @@ describe('任务中心命令白名单', () => {
     }
     expect([...TASK_CENTER_USER_ACTIONS]).toEqual([
       'state',
-      'pause',
-      'resume',
       'publish',
       'cancel',
       'reassign',
@@ -268,8 +266,9 @@ describe('任务中心命令白名单', () => {
     ).toEqual({ taskId: 't-5' });
 
     expect(taskCenterUserInput('state', { memberId: 'm1' })).toEqual({});
-    expect(taskCenterUserInput('pause', { taskId: 't-9' })).toEqual({});
-    expect(taskCenterUserInput('resume', { taskId: 't-9' })).toEqual({});
+    // 「自动派给成员」开关已去掉：界面发 pause、resume 主进程不再转。
+    expect(isTaskCenterUserAction('pause')).toBe(false);
+    expect(isTaskCenterUserAction('resume')).toBe(false);
   });
 
   it('主进程注册了通道并带来源校验，preload 暴露了转发方法', () => {
