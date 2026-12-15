@@ -384,6 +384,7 @@ export function createWorktrees(shared) {
 
   return {
     worktreeCwdOf,
+    worktreeRowForCwd,
     emitWorktree,
     rememberSessionCwd,
     findRestorePoint,

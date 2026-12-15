@@ -143,12 +143,34 @@ function needsLocalTestBuildGuidance(card, task) {
  * 所有件都带临时脚本清理和不放后台跑那句。Marvis 另加「先读 AGENTS.md」（现有那句）。
  * task：{ cwd?, exists?, writeScope?, readOnly?, center? }；cwd/exists 给 Marvis 那句用，缺了就不加。
  */
+/**
+ * 项目工作台登记过的项目，派活时卡首先说清这是哪个项目、开源还是私人，再附那一类的规矩
+ * （开源项目的公开仓库红线、私人项目照 AGENTS.md 办、只读保护）。rules 是 projects:registry
+ * rulesForPath 交回的那份；没登记、项目插件没开都是 null，卡首不加。
+ */
+export function projectRulesLines(rules) {
+  if (!isRecordLike(rules) || !Array.isArray(rules.firstLine)) return [];
+  const lines = rules.firstLine.filter((line) => typeof line === 'string' && line.trim() !== '');
+  if (lines.length === 0) return [];
+  const name = typeof rules.name === 'string' && rules.name.trim() !== '' ? rules.name.trim() : '';
+  const kind = rules.visibility === 'open-source' ? '开源' : '私人';
+  const title = name === '' ? `这件活在登记的${kind}项目里：` : `这件活在登记的${kind}项目「${name}」里：`;
+  return [title, ...lines];
+}
+
+function isRecordLike(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export async function cardWithRules(memberId, card, task) {
   const readOnly =
     task?.readOnly === true || (Array.isArray(task?.writeScope) && task.writeScope.length === 0);
   // 挂在任务中心上的件：在工作副本里做、由任务中心验收后自己提交并回，卡首不加提交那句
   const center = task?.center === true;
-  const head = ['交回第一行写「状态：做完」或「状态：没做完：原因」，做完写提交号。'];
+  const head = [
+    ...projectRulesLines(task?.projectRules),
+    '交回第一行写「状态：做完」或「状态：没做完：原因」，做完写提交号。',
+  ];
   if (readOnly) {
     head.push(READONLY_CARD, READONLY_INTENT);
   } else {
