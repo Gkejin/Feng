@@ -588,7 +588,9 @@ export async function launchApp(
     app.close = async (): Promise<void> => {
       rememberBasePid(effectiveDataDir, ownBasePids, preexistingPid);
       try {
-        await closeApp();
+        // 外壳自己已经退了（关窗只退界面）就不再调 Playwright 的 close：它要往已退的进程发退出，一直挂到超时。
+        const shell = app.process();
+        if (shell.exitCode === null && shell.signalCode === null) await closeApp();
       } finally {
         stopBasePids(new Set(ownBasePids));
         for (const pid of ownBasePids) launchedBasePids.delete(pid);

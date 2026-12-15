@@ -4635,7 +4635,13 @@ app.on('before-quit', (event) => {
   quitting = true;
   // e2e 用临时数据目录跑，后台又是脱离窗口起的：窗口退出时不请它收手，临时目录就一直被占着，
   // 测试收尾也跟着挂住。只在这条路上连后台一起停，正式使用照旧「关窗口留后台」。
-  if (process.env['FENG_E2E_HIDDEN'] === '1' && !e2eBaseStopStarted) {
+  // 测「关窗后基座还在」的用例给 FENG_E2E_KEEP_BASE=1：走正式的只退界面，后台交给 launchApp 的 close 收，
+  // 不然这里关窗就停后台，用例只能和收尾抢那几十毫秒。
+  if (
+    process.env['FENG_E2E_HIDDEN'] === '1' &&
+    process.env['FENG_E2E_KEEP_BASE'] !== '1' &&
+    !e2eBaseStopStarted
+  ) {
     e2eBaseStopStarted = true;
     // 先拦住这次退出，等基座收手、退出后再真正退出。
     event.preventDefault();

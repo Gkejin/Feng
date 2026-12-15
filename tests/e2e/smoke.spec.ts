@@ -22,7 +22,10 @@ test('关窗后基座仍在托盘运行', async () => {
     process.env['CI'] === 'true',
     'GitHub runner 的会话没有系统托盘，关窗会直接退回无窗口状态',
   );
-  const { electronApp, page } = await test.step('起应用', () => launchApp());
+  // e2e 默认关窗就连后台一起停（免得临时目录被占）；这条要看正式的「关窗留后台」，关掉那条 e2e 收尾，
+  // 后台由 launchApp 的 close 收。没这个开关时用例只能和后台收手抢时间，十次里过不了几次。
+  const { electronApp, page } = await test.step('起应用', () =>
+    launchApp({ env: { FENG_E2E_KEEP_BASE: '1' } }));
   try {
     const before = await test.step('等第一次连上并记下基座 pid', async () => {
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -31,19 +34,23 @@ test('关窗后基座仍在托盘运行', async () => {
       return status;
     });
 
-    await test.step('关窗口', () =>
-      electronApp.evaluate(({ BrowserWindow }) => {
-        BrowserWindow.getAllWindows()[0]?.close();
-      }));
+    // e2e 的隐藏窗口不进托盘，关窗就走正式的「只退界面」：外壳进程退掉，后台留着。
+    // 不能再问窗口可不可见：外壳一退，electronApp.evaluate 没人回，会一直挂到用例超时。
+    const shell = electronApp.process();
+    const shellExited =
+      shell.exitCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => shell.once('exit', () => resolve()));
+    // 关窗那句 evaluate 不等回执：外壳在回执前就退了，等它会一直挂着。
+    await test.step('关窗口', () => {
+      void electronApp
+        .evaluate(({ BrowserWindow }) => {
+          BrowserWindow.getAllWindows()[0]?.close();
+        })
+        .catch(() => undefined);
+    });
 
-    await test.step('等窗口不可见', () =>
-      expect
-        .poll(async () =>
-          electronApp.evaluate(
-            ({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false,
-          ),
-        )
-        .toBe(false));
+    await test.step('等界面退出', () => shellExited);
 
     await test.step('基座仍在跑', () => {
       // 关窗后 page 的渲染进程已销毁，再在它上面 page.evaluate 会一直挂着（getHostStatus 的
