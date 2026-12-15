@@ -142,7 +142,7 @@
 | `parseMember(value)` | 函数 | 13 |  |
 | `parseGroup(value)` | 函数 | 26 |  |
 | `parseSession(value)` | 函数 | 45 |  |
-| `parseItem(value)` | 函数 | 65 |  |
+| `parseItem(value)` | 函数 | 67 |  |
 
 ### `client/ui/reducer.ts`
 
@@ -188,27 +188,27 @@
 | `useLookOf()` | 函数 | 136 |  |
 | `usePendingCards()` | 函数 | 141 | 审批插件装着时的待批卡（新来的在上）；没装就是空的。 |
 | `switchGroup(groupId)` | 函数 | 151 | 换到别的群：中栏回到那个群里你最后打开的对话（还在、没归档才算），没有就是它最近的那条；上一个群里点开的、新建到一半的对话不带过去。 |
-| `createGroup(name, members)` | 函数 | 164 |  |
-| `manageGroup(payload)` | 函数 | 179 | 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。 |
-| `lastGroupError()` | 函数 | 189 | 最近一次被后端拒的群管理命令原因，没有就是 null。 |
-| `leaveDeletedGroup()` | 函数 | 194 | 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 |
-| `setRoles(groupId, roles)` | 函数 | 198 |  |
-| `startGroups(host)` | 函数 | 203 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
-| `openSession(sessionId)` | 函数 | 491 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
-| `jumpToSession(sessionId)` | 函数 | 507 | 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 |
-| `startNewSession()` | 函数 | 532 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
-| `renameSession(sessionId, title)` | 函数 | 541 |  |
-| `restoreSession(sessionId)` | 函数 | 545 |  |
-| `trashSessionsAndSwitch(sessionIds)` | 函数 | 587 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。 |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 597 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
-| `untrashSession(sessionId)` | 函数 | 604 | 从「最近删除」拿回来。 |
-| `untrashSessionAndOpen(sessionId)` | 函数 | 609 | 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 |
-| `untrashSessions(sessionIds, reopenId)` | 函数 | 616 | 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 |
-| `purgeSession(sessionId)` | 函数 | 623 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
-| `emptyTrash(groupId)` | 函数 | 628 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 638 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
-| `searchSessions(keyword)` | 函数 | 661 |  |
-| `clearSearch()` | 函数 | 670 |  |
+| `createGroup(name, members)` | 函数 | 169 |  |
+| `manageGroup(payload)` | 函数 | 184 | 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。 |
+| `lastGroupError()` | 函数 | 194 | 最近一次被后端拒的群管理命令原因，没有就是 null。 |
+| `leaveDeletedGroup()` | 函数 | 199 | 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 |
+| `setRoles(groupId, roles)` | 函数 | 203 |  |
+| `startGroups(host)` | 函数 | 208 | 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 |
+| `openSession(sessionId)` | 函数 | 496 | 打开某个对话（含已归档的）：中栏跟过去，并向后端要这一条的消息页。 |
+| `jumpToSession(sessionId)` | 函数 | 512 | 跨群也先等切群完成，再打开目标对话；找不到时刷新快照并出提示条。 |
+| `startNewSession()` | 函数 | 537 | 新对话：中栏换空白，左栏临时出一行；发出第一句才真建，一句不发切走就没了。 |
+| `renameSession(sessionId, title)` | 函数 | 546 |  |
+| `restoreSession(sessionId)` | 函数 | 550 |  |
+| `trashSessionsAndSwitch(sessionIds)` | 函数 | 592 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。 |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 602 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 609 | 从「最近删除」拿回来。 |
+| `untrashSessionAndOpen(sessionId)` | 函数 | 614 | 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 |
+| `untrashSessions(sessionIds, reopenId)` | 函数 | 621 | 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 |
+| `purgeSession(sessionId)` | 函数 | 628 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash(groupId)` | 函数 | 633 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 643 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `searchSessions(keyword)` | 函数 | 666 |  |
+| `clearSearch()` | 函数 | 675 |  |
 
 ### `client/ui/stale-alert.ts`
 

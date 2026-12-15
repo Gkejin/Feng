@@ -1040,7 +1040,7 @@
 | --- | --- | --- | --- |
 | `TimelineItem` | 接口 | 7 | 时间线条目：用户的一句话，或成员一轮里的一段（回复、思考、工具调用、计划、用量、配置、压缩）。 |
 | `WorkBlock` | 接口 | 26 | 一轮里的工具调用和计划收成的一段，交给执行条画。 |
-| `isUserItem(item)` | 函数 | 33 |  |
+| `isUserItem(item)` | 函数 | 38 |  |
 
 ### `src/host/contracts/workspace.ts`
 
@@ -1049,25 +1049,25 @@
 | `MemberOption` | 接口 | 13 |  |
 | `GroupView` | 接口 | 19 |  |
 | `SessionView` | 接口 | 27 |  |
-| `MessageMatch` | 接口 | 44 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
-| `TimelineState` | 接口 | 50 |  |
-| `EMPTY_TIMELINE` | 常量 | 59 |  |
-| `MemberPause` | 接口 | 67 |  |
-| `MemberPauseNotice` | 接口 | 74 |  |
-| `QueuedMessage` | 接口 | 80 | 排队等发的一句：成员都回完了按顺序自动发。 |
-| `ComposerDraft` | 接口 | 86 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
-| `EMPTY_DRAFT` | 常量 | 91 |  |
-| `WorkspaceData` | 接口 | 93 |  |
-| `EMPTY_WORKSPACE` | 常量 | 124 |  |
-| `WorkspaceService` | 接口 | 144 |  |
-| `WORKSPACE` | 常量 | 171 |  |
-| `EMPTY_WORKSPACE_STORE` | 常量 | 174 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
-| `currentSessionId(data, groupId)` | 函数 | 179 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
-| `draftKeyOf(sessionId, groupId)` | 函数 | 193 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
-| `shownSessionId(data)` | 函数 | 199 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
-| `runningInGroup(data, groupId)` | 函数 | 209 |  |
-| `MemberLook` | 接口 | 221 |  |
-| `useMemberLook(service)` | 函数 | 229 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
+| `MessageMatch` | 接口 | 46 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
+| `TimelineState` | 接口 | 52 |  |
+| `EMPTY_TIMELINE` | 常量 | 61 |  |
+| `MemberPause` | 接口 | 69 |  |
+| `MemberPauseNotice` | 接口 | 76 |  |
+| `QueuedMessage` | 接口 | 82 | 排队等发的一句：成员都回完了按顺序自动发。 |
+| `ComposerDraft` | 接口 | 88 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
+| `EMPTY_DRAFT` | 常量 | 93 |  |
+| `WorkspaceData` | 接口 | 95 |  |
+| `EMPTY_WORKSPACE` | 常量 | 126 |  |
+| `WorkspaceService` | 接口 | 146 |  |
+| `WORKSPACE` | 常量 | 173 |  |
+| `EMPTY_WORKSPACE_STORE` | 常量 | 176 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
+| `currentSessionId(data, groupId)` | 函数 | 181 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
+| `draftKeyOf(sessionId, groupId)` | 函数 | 196 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
+| `shownSessionId(data)` | 函数 | 202 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
+| `runningInGroup(data, groupId)` | 函数 | 212 |  |
+| `MemberLook` | 接口 | 224 |  |
+| `useMemberLook(service)` | 函数 | 232 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
 
 ### `src/host/define.ts`
 
@@ -1097,7 +1097,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `framePanels(bridge, getJson)` | 函数 | 29 |  |
+| `pluginsDegraded(status)` | 函数 | 29 | 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。 |
+| `framePanels(bridge, getJson)` | 函数 | 36 |  |
 
 ### `src/host/index.ts`
 

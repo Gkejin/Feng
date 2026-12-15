@@ -169,7 +169,7 @@
 | `WorkView` | 接口 | 261 |  |
 | `orderSteps(steps)` | 函数 | 279 | 失败的那一步排到最上面，其余保持原先后；失败永不折叠，先让人看见。 |
 | `describeWork(block, live)` | 函数 | 288 | 执行条的一行摘要和状态；live 表示这个成员这一轮还在回话。 |
-| `failedStepSummary(step)` | 函数 | 363 | 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 |
+| `failedStepSummary(step)` | 函数 | 367 | 交给管家的那段话：哪一步、命令和输出最后 20 行；先打码，令牌和密码不进对话。 |
 
 ### `server/index.mjs`
 

@@ -505,11 +505,11 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `BaseTaskMcpPipe` | 接口 | 47 |  |
-| `StartBaseTaskMcpPipeResult` | 类型 | 53 | 起管道的结果：开起来了，或者同一条管道已经有别的后台在用。 |
-| `BaseTaskMcpPipeOptions` | 接口 | 57 |  |
-| `currentBaseTaskMcpPipePath(dataRoot)` | 函数 | 80 | 管道名默认和外壳、命令行算的是同一个（主机 + 用户名 + 数据文件夹），给了 FENG_MCP_PIPE 就用它。带上数据文件夹：端到端测试的临时数据目录和用户自己的数据目录算出不同的管道名，两边的基座不会抢同一条管道（2026-12-02 查出来的）。 |
-| `startTaskMcpPipe(options)` | 函数 | 101 | 基座自己开任务中心管道：后台单独跑（--standalone）时 MCP 连的是这条管道，命令经基座内部的插件事件通道转给任务中心插件，不经过窗口壳。 |
+| `BaseTaskMcpPipe` | 接口 | 51 |  |
+| `StartBaseTaskMcpPipeResult` | 类型 | 57 | 起管道的结果：开起来了，或者同一条管道已经有别的后台在用。 |
+| `BaseTaskMcpPipeOptions` | 接口 | 61 |  |
+| `currentBaseTaskMcpPipePath(dataRoot)` | 函数 | 84 | 管道名默认和外壳、命令行算的是同一个（主机 + 用户名 + 数据文件夹），给了 FENG_MCP_PIPE 就用它。带上数据文件夹：端到端测试的临时数据目录和用户自己的数据目录算出不同的管道名，两边的基座不会抢同一条管道（2026-12-02 查出来的）。 |
+| `startTaskMcpPipe(options)` | 函数 | 105 | 基座自己开任务中心管道：后台单独跑（--standalone）时 MCP 连的是这条管道，命令经基座内部的插件事件通道转给任务中心插件，不经过窗口壳。 |
 
 ### `src/token.ts`
 

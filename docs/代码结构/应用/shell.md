@@ -175,8 +175,8 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `stopChild(child, timeoutMs)` | 函数 | 655 | 先经 parentPort 请基座优雅关闭，等不到退出再强杀。 Windows 上 kill() 走 TerminateProcess，所以必须留这条软关停通路。 |
 | `SupervisedDaemon` | 接口 | 679 |  |
 | `BaseStartFailureReport` | 接口 | 691 | 一趟没连上的明细：只用来写日志，不参与退避和降档判断。 |
-| `SupervisedDaemonOptions` | 接口 | 699 |  |
-| `startSupervisedBase(shellDir, dirs, onHandshake, forkBase, onStatus, allowSourceClientFallback, options)` | 函数 | 740 |  |
+| `SupervisedDaemonOptions` | 接口 | 701 |  |
+| `startSupervisedBase(shellDir, dirs, onHandshake, forkBase, onStatus, allowSourceClientFallback, options)` | 函数 | 742 |  |
 
 ### `src/data-blocker-page.ts`
 
@@ -557,18 +557,18 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `RELEASE_REPOSITORY` | 常量 | 41 | 风在 GitHub 上的仓库：更新来源留空时，从它的最新发布取新版。 |
-| `PINNED_FILE` | 常量 | 45 | 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 |
-| `BASE_SHUTDOWN_TIMEOUT_MS` | 常量 | 62 | 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 |
-| `UpdateSource` | 类型 | 73 |  |
-| `resolveUpdateSource(raw)` | 函数 | 83 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
-| `BaseShutdownOptions` | 接口 | 134 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
-| `StartupUpdateSettingsGate` | 接口 | 155 | 命令行更新等设置的那一扇门：等到了就查新版，没等到只报「设置还没到」，由外壳决定挂起或按失败收场。这样第二实例只负责转交，不会在查不到设置时让主实例 process.exit(1)。 |
-| `checkWithSettingsGate(gate, manual)` | 函数 | 162 | 查新版前先看设置到没到；没到就只回一句等待，绝不进会按失败退出主实例的流程。 |
-| `PortableUpdateDeps` | 接口 | 169 |  |
-| `PortableUpdateService` | 接口 | 196 |  |
-| `createPortableUpdateService(deps)` | 函数 | 293 |  |
-| `refreshLauncher(portableRoot, programRoot)` | 函数 | 1031 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
+| `RELEASE_REPOSITORY` | 常量 | 42 | 风在 GitHub 上的仓库：更新来源留空时，从它的最新发布取新版。 |
+| `PINNED_FILE` | 常量 | 46 | 退回旧版时写进新拼的「程序」：这一份以前的新版不再自动装，用户点「更新到」照样能装。 |
+| `BASE_SHUTDOWN_TIMEOUT_MS` | 常量 | 63 | 交给启动器前请后台收手：等它退出最多这么久，超了照样换版。 |
+| `UpdateSource` | 类型 | 74 |  |
+| `resolveUpdateSource(raw)` | 函数 | 84 | 设置里的「更新来源」：留空走 GitHub；https:// 开头是清单地址（以 / 结尾当文件夹）；盘符开头是本机文件夹。 |
+| `BaseShutdownOptions` | 接口 | 135 | 请后台关停后怎么等它退：默认发 SIGTERM、看 pid 还在不在、每 200 毫秒看一次。 |
+| `StartupUpdateSettingsGate` | 接口 | 156 | 命令行更新等设置的那一扇门：等到了就查新版，没等到只报「设置还没到」，由外壳决定挂起或按失败收场。这样第二实例只负责转交，不会在查不到设置时让主实例 process.exit(1)。 |
+| `checkWithSettingsGate(gate, manual)` | 函数 | 163 | 查新版前先看设置到没到；没到就只回一句等待，绝不进会按失败退出主实例的流程。 |
+| `PortableUpdateDeps` | 接口 | 170 |  |
+| `PortableUpdateService` | 接口 | 197 |  |
+| `createPortableUpdateService(deps)` | 函数 | 294 |  |
+| `refreshLauncher(portableRoot, programRoot)` | 函数 | 1034 | 「程序」里带的启动器和根目录那份不一样，就换上：先写到旁边，再改名顶替；旧的还开着删不掉，下次再删。换了返回 true。 |
 
 ### `src/portable.ts`
 
@@ -787,6 +787,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `readStartupFailure(filePath)` | 函数 | 5 | 文件不在、读不了、内容不是约定形状，一律按「没有失败」，绝不把壳带崩。 |
+| `readStartupStageSince(filePath, sinceMs)` | 函数 | 17 | 这一趟基座走到了哪一步：阶段文件在发起之后写过才算（旧的一趟留下的不算），读出它记的阶段名；没有、是旧的、读不了都回 null。等地址超时时记进窗口日志，看出卡在拿锁之前还是开库、装插件那几步。 |
 
 ### `src/task-center-journal.ts`
 

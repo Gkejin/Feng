@@ -184,7 +184,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createBridge(options)` | 函数 | 144 |  |
+| `createBridge(options)` | 函数 | 145 |  |
 
 ### `connector/browser.mjs`
 
@@ -254,21 +254,22 @@
 | `savePairedExtension(stateDir, token, extensionId)` | 函数 | 279 |  |
 | `writeBootstrap(extensionDir, port, token)` | 函数 | 288 |  |
 | `buildStamp(version, fingerprint)` | 函数 | 327 | 握手比对用的代码版本：清单版本加代码指纹，「1.0.0.3+abc123def456」。只比清单版本不够：稳定目录里的清单丢了（被删、写坏），计数就从 1.0.0.1 重数，正好撞上 Chrome 里旧代码当年的版本号，握手会误当成新代码已生效；带上指纹，代码不同就对不上。 |
-| `writeBuildFile(extensionDir, build)` | 函数 | 334 | 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>+<指纹>'。内容没变不重写。 |
-| `extensionIdOf(extensionDir)` | 函数 | 344 | 按清单里固定的 key 算扩展编号（Chrome 的算法：公钥 SHA-256 前 32 位十六进制换成 a–p）。 |
-| `reloadPageUrl(extensionDir)` | 函数 | 356 | 换新代码页：Chrome 还在跑旧后台代码时，下次后台开 Chrome 拿它当起始页，让扩展重载换新。 |
-| `RELOAD_DEFERRED_TYPE` | 常量 | 365 | 扩展手上有题、先不重载时回给连接器的那一帧的类型：连接器记下来，等题收完再补发 reload。扩展的 service-worker.js 是普通脚本、引不了这里，那边同名常量 RELOAD_DEFERRED_TYPE 照这个值写。 |
-| `runningBuildPath(stateDir)` | 函数 | 368 | 记下 Chrome 里确实已经在跑的扩展代码版本（握手报上来的，版本加指纹），没跑上新版时下次开浏览器先换新。 |
-| `loadRunningBuild(stateDir)` | 函数 | 372 |  |
-| `saveRunningBuild(stateDir, version)` | 函数 | 380 |  |
-| `extensionFingerprint(sourceDir)` | 函数 | 389 | 扩展代码指纹：源目录里除配对文件外每个文件的相对路径和内容，按路径排好取 SHA-256 前 12 位。 |
-| `nextExtensionVersion(sourceVersion, previous, fingerprint)` | 函数 | 425 | 稳定目录里清单的版本：源清单版本后面加一段计数（1.0.0 → 1.0.0.N），代码指纹变了 N 加一。 Chrome 对版本号没变的解包扩展，重开浏览器也一直用注册时缓存的后台脚本（2026-12-09 实测：12-07 加的流水转发到 12-09 还没生效），版本一变才按新代码重新注册。 |
-| `syncExtension(sourceDir, targetDir)` | 函数 | 439 | 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。 |
-| `sanitizeFileNamePart(text)` | 函数 | 503 |  |
-| `isSite(value)` | 函数 | 517 |  |
-| `siteLabel(site)` | 函数 | 522 | 文件名前缀和 Markdown 标题用的站名。 |
-| `markdownPath(saveDir, prompt, now, site)` | 函数 | 526 |  |
-| `saveAnswer(saveDir, fields, now)` | 函数 | 540 |  |
+| `sameCodeBuild(a, b)` | 函数 | 339 | 两个代码版本（「清单版本+代码指纹」）是不是同一份代码：两边都带指纹就只比指纹，不比清单版本。清单版本只是逼 Chrome 重新注册用的计数，会因为稳定目录的清单被重写而回退（2026-12-15 冷启动：Chrome 报 1.0.0.4+b998d42a6b47，稳定目录是 1.0.0.1+b998d42a6b47，同一份代码被当成旧代码，白白重载一次，还提示用户重启 Chrome）。缺指纹的老写法照旧整串比。 |
+| `writeBuildFile(extensionDir, build)` | 函数 | 353 | 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>+<指纹>'。内容没变不重写。 |
+| `extensionIdOf(extensionDir)` | 函数 | 363 | 按清单里固定的 key 算扩展编号（Chrome 的算法：公钥 SHA-256 前 32 位十六进制换成 a–p）。 |
+| `reloadPageUrl(extensionDir)` | 函数 | 375 | 换新代码页：Chrome 还在跑旧后台代码时，下次后台开 Chrome 拿它当起始页，让扩展重载换新。 |
+| `RELOAD_DEFERRED_TYPE` | 常量 | 384 | 扩展手上有题、先不重载时回给连接器的那一帧的类型：连接器记下来，等题收完再补发 reload。扩展的 service-worker.js 是普通脚本、引不了这里，那边同名常量 RELOAD_DEFERRED_TYPE 照这个值写。 |
+| `runningBuildPath(stateDir)` | 函数 | 387 | 记下 Chrome 里确实已经在跑的扩展代码版本（握手报上来的，版本加指纹），没跑上新版时下次开浏览器先换新。 |
+| `loadRunningBuild(stateDir)` | 函数 | 391 |  |
+| `saveRunningBuild(stateDir, version)` | 函数 | 399 |  |
+| `extensionFingerprint(sourceDir)` | 函数 | 408 | 扩展代码指纹：源目录里除配对文件外每个文件的相对路径和内容，按路径排好取 SHA-256 前 12 位。 |
+| `nextExtensionVersion(sourceVersion, previous, fingerprint)` | 函数 | 444 | 稳定目录里清单的版本：源清单版本后面加一段计数（1.0.0 → 1.0.0.N），代码指纹变了 N 加一。 Chrome 对版本号没变的解包扩展，重开浏览器也一直用注册时缓存的后台脚本（2026-12-09 实测：12-07 加的流水转发到 12-09 还没生效），版本一变才按新代码重新注册。 |
+| `syncExtension(sourceDir, targetDir)` | 函数 | 458 | 把插件自带的扩展代码同步到稳定目录：换版只换「程序」里那份，稳定目录里的代码按新版刷新，配对文件原样留着。只覆盖内容变了的同名文件，不删稳定目录里多出来的东西。 |
+| `sanitizeFileNamePart(text)` | 函数 | 522 |  |
+| `isSite(value)` | 函数 | 536 |  |
+| `siteLabel(site)` | 函数 | 541 | 文件名前缀和 Markdown 标题用的站名。 |
+| `markdownPath(saveDir, prompt, now, site)` | 函数 | 545 |  |
+| `saveAnswer(saveDir, fields, now)` | 函数 | 559 |  |
 
 ### `connector/index.mjs`
 
