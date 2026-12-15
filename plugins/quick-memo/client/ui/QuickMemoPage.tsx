@@ -5,6 +5,7 @@
  */
 import { Dialog, Icon, NoticeBar, useHost, type PluginHost } from '@host';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { QuickMemoOp } from '@feng/contracts';
 import {
   ask,
   changesList,
@@ -228,7 +229,11 @@ function EntryRow({
   const source = sourceText(entry);
   const statusAction = rowStatusAction(entry.status);
 
-  const run = async (op: string, fields: Record<string, unknown>, done: string): Promise<void> => {
+  const run = async (
+    op: QuickMemoOp,
+    fields: Record<string, unknown>,
+    done: string,
+  ): Promise<void> => {
     setBusy(true);
     const reply = await ask(host, op, fields);
     setBusy(false);

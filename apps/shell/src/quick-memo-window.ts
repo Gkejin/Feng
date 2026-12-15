@@ -9,6 +9,15 @@
  * 窗口、剪贴板、文件、发命令、读前台窗口都由调用方注入，单测不碰 Electron。
  */
 import { join } from 'node:path';
+import {
+  QUICK_MEMO_ATTACHMENT_DIR,
+  QUICK_MEMO_DIR,
+  QUICK_MEMO_MAX_ATTACHMENTS,
+  QUICK_MEMO_MAX_TEXT_LENGTH,
+  QUICK_MEMO_STATE_EVENT,
+  quickMemoTextLength,
+  quickMemoThumbnailName,
+} from '@feng/contracts';
 import type { ForegroundSource } from './foreground-window';
 
 /** 两张页面共用的专属预加载通道；apps/shell/quick-memo-preload.ts 里照抄同样的名字。 */
@@ -19,15 +28,15 @@ export const QUICK_MEMO_SOURCE_CHANNEL = 'quick-memo:source';
 
 export const QUICK_MEMO_PLUGIN_ID = 'quick-memo';
 /** 随手记的数据都在插件数据目录的这个文件夹里；附件在它下面的「附件」里，条目里记的是相对随手记文件夹的路径。 */
-export const MEMO_FOLDER = '随手记';
-export const ATTACHMENT_FOLDER = '附件';
+export const MEMO_FOLDER = QUICK_MEMO_DIR;
+export const ATTACHMENT_FOLDER = QUICK_MEMO_ATTACHMENT_DIR;
 
-/** 一条最多带几张图。 */
-export const MAX_IMAGES = 6;
+/** 一条最多带几张图（和插件同一份上限）。 */
+export const MAX_IMAGES = QUICK_MEMO_MAX_ATTACHMENTS;
 /** 一张图最多多大（PNG 编码后）。 */
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-/** 正文最多多少字，比整页编辑的上限宽一点就行。 */
-export const MAX_TEXT_LENGTH = 20_000;
+/** 正文最多多少字：按字算，和插件、整页同一份上限。 */
+export const MAX_TEXT_LENGTH = QUICK_MEMO_MAX_TEXT_LENGTH;
 /** 等插件回执最多等多久。 */
 export const REPLY_TIMEOUT_MS = 10_000;
 
@@ -134,10 +143,8 @@ interface PendingImage {
   readonly thumb: string;
 }
 
-/** 缩略图文件名：原图名去掉扩展名接「-thumb.png」，和原图放在同一层。 */
-export function thumbnailName(name: string): string {
-  return `${name.replace(/\.[A-Za-z0-9]+$/u, '')}-thumb.png`;
-}
+/** 缩略图文件名：起名规矩只在 contracts 的 quickMemoThumbnailName。 */
+export const thumbnailName = quickMemoThumbnailName;
 
 /** data:image/png;base64,… 解成字节；不是 PNG 的 data: 地址给 null，不存。 */
 function pngBytesOf(dataUrl: string): Buffer | null {
@@ -338,7 +345,8 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     if (saving) return { ok: false, error: '正在保存，稍等一下' };
     const text = typeof payload['text'] === 'string' ? payload['text'].trim() : '';
     if (text === '' && images.length === 0) return { ok: false, error: EMPTY_TEXT };
-    if (text.length > MAX_TEXT_LENGTH) return { ok: false, error: TEXT_TOO_LONG };
+    // 按字数，不按 UTF-16 码元：表情、生僻字算一个字，和插件那边数法一致（原先按码元，插件按字，对不上）。
+    if (quickMemoTextLength(text) > MAX_TEXT_LENGTH) return { ok: false, error: TEXT_TOO_LONG };
     const keepSource = payload['keepSource'] === true;
     saving = true;
     const key = JSON.stringify([text, keepSource, images.map((image) => image.id)]);
@@ -526,7 +534,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   }
 
   function acceptEvent(event: unknown): boolean {
-    if (!isRecord(event) || event['type'] !== 'quick-memo/state') return false;
+    if (!isRecord(event) || event['type'] !== QUICK_MEMO_STATE_EVENT) return false;
     const state = event['state'];
     if (!isRecord(state)) return false;
     const requestId = state['requestId'];

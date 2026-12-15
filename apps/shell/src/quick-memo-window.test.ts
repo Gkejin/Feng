@@ -276,6 +276,19 @@ describe('随手记速记小窗', () => {
     expect(t.commands).toEqual([]);
   });
 
+  it('长度按字数算，和插件一样：两万个表情（四万个 UTF-16 码元）照存，多一个才拦', async () => {
+    const t = setup();
+    await t.host.open();
+    const id = t.windows.capture[0]!.webContents.id;
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '😀'.repeat(20_001) }),
+    ).resolves.toEqual({ ok: false, error: TEXT_TOO_LONG });
+    await expect(
+      t.host.handleInvoke(id, { action: 'save', text: '😀'.repeat(20_000) }),
+    ).resolves.toEqual({ ok: true });
+    expect(t.commands).toHaveLength(1);
+  });
+
   it('粘图先留在内存，保存时才写进随手记/附件/，条目里记相对路径', async () => {
     const t = setup();
     await t.host.open();

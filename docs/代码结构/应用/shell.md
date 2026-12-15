@@ -666,38 +666,39 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `QUICK_MEMO_INVOKE_CHANNEL` | 常量 | 15 | 两张页面共用的专属预加载通道；apps/shell/quick-memo-preload.ts 里照抄同样的名字。 |
-| `QUICK_MEMO_FLOAT_CHANNEL` | 常量 | 16 |  |
-| `QUICK_MEMO_OPEN_CHANNEL` | 常量 | 17 |  |
-| `QUICK_MEMO_SOURCE_CHANNEL` | 常量 | 18 |  |
-| `QUICK_MEMO_PLUGIN_ID` | 常量 | 20 |  |
-| `MEMO_FOLDER` | 常量 | 22 | 随手记的数据都在插件数据目录的这个文件夹里；附件在它下面的「附件」里，条目里记的是相对随手记文件夹的路径。 |
-| `ATTACHMENT_FOLDER` | 常量 | 23 |  |
-| `MAX_IMAGES` | 常量 | 26 | 一条最多带几张图。 |
-| `MAX_IMAGE_BYTES` | 常量 | 28 | 一张图最多多大（PNG 编码后）。 |
-| `MAX_TEXT_LENGTH` | 常量 | 30 | 正文最多多少字，比整页编辑的上限宽一点就行。 |
-| `REPLY_TIMEOUT_MS` | 常量 | 32 | 等插件回执最多等多久。 |
-| `CAPTURE_SIZE` | 常量 | 34 |  |
-| `FLOAT_SIZE` | 常量 | 35 |  |
-| `NOT_ENABLED` | 常量 | 37 |  |
-| `TIMED_OUT` | 常量 | 38 |  |
-| `EMPTY_TEXT` | 常量 | 39 |  |
-| `NO_IMAGE` | 常量 | 40 |  |
-| `TOO_MANY_IMAGES` | 常量 | 41 |  |
-| `IMAGE_TOO_LARGE` | 常量 | 42 |  |
-| `TEXT_TOO_LONG` | 常量 | 43 |  |
-| `Rect` | 接口 | 45 |  |
-| `QuickMemoWindow` | 接口 | 53 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
-| `ClipboardImage` | 接口 | 73 |  |
-| `QuickMemoFs` | 接口 | 79 |  |
-| `QuickMemoHostDeps` | 接口 | 85 |  |
-| `InvokeResult` | 类型 | 111 |  |
-| `QuickMemoHost` | 接口 | 115 |  |
-| `attachmentName(now, random)` | 函数 | 150 | 附件文件名：时间戳加随机段，只有数字、字母和连字符，不带用户给的任何东西。 |
-| `capturePosition(area)` | 函数 | 157 | 速记小窗摆在光标所在屏幕上方偏中，像系统搜索框那样。 |
-| `floatDefaultPosition(area)` | 函数 | 165 | 悬浮按钮第一次出来的位置：主屏右边缘、偏下。 |
-| `snapToEdge(position, area)` | 函数 | 173 | 松手时贴回最近的左右边，上下夹在工作区里。 |
-| `createQuickMemoHost(deps)` | 函数 | 187 |  |
+| `QUICK_MEMO_INVOKE_CHANNEL` | 常量 | 24 | 两张页面共用的专属预加载通道；apps/shell/quick-memo-preload.ts 里照抄同样的名字。 |
+| `QUICK_MEMO_FLOAT_CHANNEL` | 常量 | 25 |  |
+| `QUICK_MEMO_OPEN_CHANNEL` | 常量 | 26 |  |
+| `QUICK_MEMO_SOURCE_CHANNEL` | 常量 | 27 |  |
+| `QUICK_MEMO_PLUGIN_ID` | 常量 | 29 |  |
+| `MEMO_FOLDER` | 常量 | 31 | 随手记的数据都在插件数据目录的这个文件夹里；附件在它下面的「附件」里，条目里记的是相对随手记文件夹的路径。 |
+| `ATTACHMENT_FOLDER` | 常量 | 32 |  |
+| `MAX_IMAGES` | 常量 | 35 | 一条最多带几张图（和插件同一份上限）。 |
+| `MAX_IMAGE_BYTES` | 常量 | 37 | 一张图最多多大（PNG 编码后）。 |
+| `MAX_TEXT_LENGTH` | 常量 | 39 | 正文最多多少字：按字算，和插件、整页同一份上限。 |
+| `REPLY_TIMEOUT_MS` | 常量 | 41 | 等插件回执最多等多久。 |
+| `CAPTURE_SIZE` | 常量 | 43 |  |
+| `FLOAT_SIZE` | 常量 | 44 |  |
+| `NOT_ENABLED` | 常量 | 46 |  |
+| `TIMED_OUT` | 常量 | 47 |  |
+| `EMPTY_TEXT` | 常量 | 48 |  |
+| `NO_IMAGE` | 常量 | 49 |  |
+| `TOO_MANY_IMAGES` | 常量 | 50 |  |
+| `IMAGE_TOO_LARGE` | 常量 | 51 |  |
+| `TEXT_TOO_LONG` | 常量 | 52 |  |
+| `Rect` | 接口 | 54 |  |
+| `QuickMemoWindow` | 接口 | 62 | 本模块用到的窗口能力；BrowserWindow 天然满足。 |
+| `ClipboardImage` | 接口 | 82 |  |
+| `QuickMemoFs` | 接口 | 88 |  |
+| `QuickMemoHostDeps` | 接口 | 94 |  |
+| `InvokeResult` | 类型 | 120 |  |
+| `QuickMemoHost` | 接口 | 124 |  |
+| `thumbnailName` | 常量 | 147 | 缩略图文件名：起名规矩只在 contracts 的 quickMemoThumbnailName。 |
+| `attachmentName(now, random)` | 函数 | 181 | 附件文件名：时间戳加随机段，只有数字、字母和连字符，不带用户给的任何东西。 |
+| `capturePosition(area)` | 函数 | 188 | 速记小窗摆在光标所在屏幕上方偏中，像系统搜索框那样。 |
+| `floatDefaultPosition(area)` | 函数 | 196 | 悬浮按钮第一次出来的位置：主屏右边缘、偏下。 |
+| `snapToEdge(position, area)` | 函数 | 204 | 松手时贴回最近的左右边，上下夹在工作区里。 |
+| `createQuickMemoHost(deps)` | 函数 | 218 |  |
 
 ### `src/recovery.ts`
 
@@ -880,7 +881,7 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `toBaseRequestUrl(requestUrl, port)` | 函数 | 83 |  |
 | `registerAppScheme()` | 函数 | 197 |  |
 | `attachUiProtocol(getPort, getToken, getDataBlock, onStartupPage)` | 函数 | 209 |  |
-| `attachPluginProtocol(getPort, getToken)` | 函数 | 250 | 插件 iframe 只能取自己插件目录下的资源；口令仍由主进程补上，iframe 里拿不到。 |
+| `attachPluginProtocol(getPort, getToken)` | 函数 | 254 | 插件 iframe 只能取自己插件目录下的资源；口令仍由主进程补上，iframe 里拿不到。 |
 
 ### `src/user-extensions.ts`
 

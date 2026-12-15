@@ -8,11 +8,17 @@
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { extname, join } from 'node:path';
+import {
+  QUICK_MEMO_COMMAND_EVENT,
+  QUICK_MEMO_OPS,
+  QUICK_MEMO_STATE_EVENT,
+  quickMemoThumbnailName,
+} from '@feng/contracts';
 import { MEMO_DIR, attachmentPathOf, createMemoStore, projectOf } from './store.mjs';
 import { buildSummary, buildTaskDraft, TASK_TITLE_MAX } from './summary.mjs';
 
-const COMMAND_EVENT = 'quick-memo/command';
-const STATE_EVENT = 'quick-memo/state';
+const COMMAND_EVENT = QUICK_MEMO_COMMAND_EVENT;
+const STATE_EVENT = QUICK_MEMO_STATE_EVENT;
 const PLUGIN_LOG_EVENT = 'plugin/log';
 const PLUGIN_ID = 'quick-memo';
 const PROJECTS_SERVICE = 'projects:registry';
@@ -26,9 +32,9 @@ const ASSET_MIME = Object.freeze({
   webp: 'image/webp',
   gif: 'image/gif',
 });
-/** 缩略图文件名：外壳存图时另存一张「原名-thumb.png」，和外壳 thumbnailName 同一个规矩。 */
+/** 缩略图文件名：外壳存图时另存一张「原名-thumb.png」，起名规矩只在 contracts 的 quickMemoThumbnailName。 */
 export function thumbnailPathOf(absolute) {
-  return `${absolute.replace(/\.[A-Za-z0-9]+$/u, '')}-thumb.png`;
+  return quickMemoThumbnailName(absolute);
 }
 
 /** 新增条目按请求号去重时记住最近多少个：只为接住速记小框超时后同一份草稿的重发。 */
@@ -200,21 +206,21 @@ export default function apply(ctx, resources) {
   async function execute(op, record) {
     if (store === null) return { ok: false, error: '随手记的文件能力不可用，重启风再试' };
     switch (op) {
-      case 'memo.list':
+      case QUICK_MEMO_OPS.list:
         return store.list(record);
-      case 'memo.add':
+      case QUICK_MEMO_OPS.add:
         return addOnce(record);
-      case 'memo.update':
+      case QUICK_MEMO_OPS.update:
         return store.update(record);
-      case 'memo.setStatus':
+      case QUICK_MEMO_OPS.setStatus:
         return store.setStatus(record);
-      case 'memo.purge': {
+      case QUICK_MEMO_OPS.purge: {
         const purged = await store.purge(record);
         if (purged.ok !== true) return purged;
         await removeAttachments(purged.removed);
         return { ok: true, ids: purged.removed.map((entry) => entry.id) };
       }
-      case 'memo.asset': {
+      case QUICK_MEMO_OPS.asset: {
         const absolute = attachmentAbsolute(record['path']);
         if (absolute === null) return { ok: false, error: '图片位置不对' };
         const mime = ASSET_MIME[extname(absolute).slice(1).toLowerCase()];
@@ -235,7 +241,7 @@ export default function apply(ctx, resources) {
           dataUrl: `data:${useThumb ? 'image/png' : mime};base64,${Buffer.from(bytes).toString('base64')}`,
         };
       }
-      case 'memo.projects': {
+      case QUICK_MEMO_OPS.projects: {
         const registry = await registryProjectNames(optionalService(ctx, PROJECTS_SERVICE));
         const history = await store.history();
         return {
@@ -246,13 +252,13 @@ export default function apply(ctx, resources) {
           taskCenterAvailable: taskCenterOf(ctx) !== null,
         };
       }
-      case 'memo.summary': {
+      case QUICK_MEMO_OPS.summary: {
         const picked = await store.pick(record['ids']);
         if (picked.length === 0) return { ok: false, error: '先勾选要汇总的条目' };
         const summary = buildSummary(picked);
         return { ok: true, text: summary.text, count: summary.count, removed: summary.removed };
       }
-      case 'memo.taskDraft': {
+      case QUICK_MEMO_OPS.taskDraft: {
         const picked = await store.pick(record['ids']);
         if (picked.length === 0) return { ok: false, error: '先勾选要转成任务的条目' };
         const draft = buildTaskDraft(picked);

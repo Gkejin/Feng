@@ -3,13 +3,24 @@
  * 回执的解析写成纯函数，单测直接引。
  */
 import type { PluginHost } from '@host';
+import {
+  QUICK_MEMO_CHANGING_OPS,
+  QUICK_MEMO_MAX_TEXT_LENGTH,
+  QUICK_MEMO_OPS,
+  QUICK_MEMO_STATE_EVENT,
+  QUICK_MEMO_STATUSES,
+  quickMemoTextLength,
+  type QuickMemoOp,
+  type QuickMemoStatus,
+} from '@feng/contracts';
 
-export const STATE_EVENT = 'quick-memo/state';
+// 事件名、状态名、命令名、长度上限都取 contracts 那一份，外壳和插件后端用的是同一份。
+export const STATE_EVENT = QUICK_MEMO_STATE_EVENT;
 /** 读写本机一个小文件，正常一两百毫秒内就回；任务中心收草稿也很快。 */
 export const REPLY_TIMEOUT_MS = 15_000;
 
-export type MemoStatus = 'pending' | 'dispatched' | 'archived' | 'trashed';
-export const STATUSES: readonly MemoStatus[] = ['pending', 'dispatched', 'archived', 'trashed'];
+export type MemoStatus = QuickMemoStatus;
+export const STATUSES: readonly MemoStatus[] = QUICK_MEMO_STATUSES;
 
 export interface MemoSource {
   readonly title: string;
@@ -67,14 +78,16 @@ function strings(value: unknown): string[] {
 export const TIMEOUT_TEXT = '随手记没有响应，再试一次；一直这样就重启风';
 export const NOT_READY_TEXT = '随手记还没准备好，稍等一下再试；一直这样就重启风';
 
-/** 正文上限，和后端 store.mjs 的 MAX_TEXT_LENGTH 一致（按字算）；发之前先拦，超长的不往基座送。 */
-export const MAX_TEXT_LENGTH = 20_000;
+/** 正文上限（按字算，和外壳、后端同一份）；发之前先拦，超长的不往基座送。 */
+export const MAX_TEXT_LENGTH = QUICK_MEMO_MAX_TEXT_LENGTH;
 export const TEXT_TOO_LONG_TEXT = `一条最多 ${String(MAX_TEXT_LENGTH)} 字，先删短一点或拆成几条`;
 
 /** 新增、修改带的正文超了上限给提示文字，没超给 null。 */
 export function textTooLong(fields: Readonly<Record<string, unknown>>): string | null {
   const text = fields['text'];
-  return typeof text === 'string' && [...text].length > MAX_TEXT_LENGTH ? TEXT_TOO_LONG_TEXT : null;
+  return typeof text === 'string' && quickMemoTextLength(text) > MAX_TEXT_LENGTH
+    ? TEXT_TOO_LONG_TEXT
+    : null;
 }
 
 /** 命令没发出去的原因：壳报「内容太大」就照实给，别的按「没准备好」说。 */
@@ -150,20 +163,14 @@ export function projectsOf(fields: Readonly<Record<string, unknown>>): ProjectCh
 }
 
 /** 会改动列表的几种操作：别处（速记小窗、另一个窗口）做成了，整页要重新读一遍。 */
-const CHANGING_OPS = new Set([
-  'memo.add',
-  'memo.update',
-  'memo.setStatus',
-  'memo.purge',
-  'memo.taskDraft',
-]);
+const CHANGING_OPS = new Set<string>(QUICK_MEMO_CHANGING_OPS);
 
 /** 这条状态事件是不是「列表变了」：成功的改动操作才算，读操作和失败的不算。 */
 export function changesList(event: unknown): boolean {
   if (!isRecord(event)) return false;
   const state = isRecord(event['state']) ? event['state'] : event;
   if (state['ok'] !== true || typeof state['op'] !== 'string') return false;
-  if (state['op'] === 'memo.taskDraft') return state['published'] === true;
+  if (state['op'] === QUICK_MEMO_OPS.taskDraft) return state['published'] === true;
   return CHANGING_OPS.has(state['op']);
 }
 
@@ -172,7 +179,7 @@ let sequence = 0;
 /** 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 */
 export function ask(
   host: PluginHost,
-  op: string,
+  op: QuickMemoOp,
   fields: Record<string, unknown> = {},
   timeoutMs: number = REPLY_TIMEOUT_MS,
 ): Promise<Reply> {

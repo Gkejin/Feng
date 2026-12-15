@@ -30,6 +30,7 @@ import {
   NOVEL_COMMAND_EVENT,
   PROJECTS_COMMAND_EVENT,
   QUICK_MEMO_COMMAND_EVENT,
+  QUICK_MEMO_OP_LIST,
   QUICK_MEMO_STATE_EVENT,
   MY_RESOURCES_COMMAND_EVENT,
   GEMINI_BRIDGE_COMMAND_EVENT,
@@ -2366,18 +2367,8 @@ ipcMain.handle(HOST_PROJECTS_COMMAND_CHANNEL, async (event, payload: unknown) =>
   }
 });
 
-/** 随手记整页能发的命令；速记小窗不走这条，走自己的专属通道。 */
-const QUICK_MEMO_COMMAND_OPS = [
-  'memo.list',
-  'memo.add',
-  'memo.update',
-  'memo.setStatus',
-  'memo.purge',
-  'memo.asset',
-  'memo.projects',
-  'memo.summary',
-  'memo.taskDraft',
-] as const;
+/** 随手记整页能发的命令（contracts 那一份）；速记小窗不走这条，走自己的专属通道。 */
+const QUICK_MEMO_COMMAND_OPS = QUICK_MEMO_OP_LIST;
 
 function isQuickMemoCommandOp(value: unknown): value is string {
   return typeof value === 'string' && (QUICK_MEMO_COMMAND_OPS as readonly string[]).includes(value);

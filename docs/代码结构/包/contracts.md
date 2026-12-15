@@ -431,32 +431,33 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1336 | 从 ./butler-secrets.js |
 | `*` | 转出 | 1337 | 从 ./settings.js |
 | `*` | 转出 | 1338 | 从 ./thinking-level.js |
-| `*` | 转出 | 1339 | 从 ./slots.js |
-| `*` | 转出 | 1340 | 从 ./bridge.js |
-| `*` | 转出 | 1341 | 从 ./csp.js |
-| `*` | 转出 | 1342 | 从 ./hmr.js |
-| `*` | 转出 | 1343 | 从 ./plugin-host.js |
-| `*` | 转出 | 1344 | 从 ./memory.js |
-| `*` | 转出 | 1345 | 从 ./worktrees.js |
-| `*` | 转出 | 1346 | 从 ./schedules.js |
-| `*` | 转出 | 1347 | 从 ./schedule-plugin.js |
-| `*` | 转出 | 1348 | 从 ./dispatch-rules.js |
-| `*` | 转出 | 1349 | 从 ./member-registry.js |
-| `*` | 转出 | 1350 | 从 ./task-center.js |
-| `*` | 转出 | 1351 | 从 ./member-feng.js |
-| `*` | 转出 | 1352 | 从 ./member-marvis.js |
-| `*` | 转出 | 1353 | 从 ./host-bridge.js |
-| `*` | 转出 | 1354 | 从 ./feng-prompt.js |
-| `*` | 转出 | 1355 | 从 ./dispatch-quota.js |
-| `*` | 转出 | 1356 | 从 ./dispatch-session.js |
-| `*` | 转出 | 1357 | 从 ./portable.js |
-| `*` | 转出 | 1358 | 从 ./local-address.js |
-| `*` | 转出 | 1359 | 从 ./task-delivery.js |
-| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1361 | 从 ./task-delivery.js |
-| `*` | 转出 | 1368 | 从 ./user-extensions.js |
-| `*` | 转出 | 1369 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1370 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1375 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1339 | 从 ./quick-memo.js |
+| `*` | 转出 | 1340 | 从 ./slots.js |
+| `*` | 转出 | 1341 | 从 ./bridge.js |
+| `*` | 转出 | 1342 | 从 ./csp.js |
+| `*` | 转出 | 1343 | 从 ./hmr.js |
+| `*` | 转出 | 1344 | 从 ./plugin-host.js |
+| `*` | 转出 | 1345 | 从 ./memory.js |
+| `*` | 转出 | 1346 | 从 ./worktrees.js |
+| `*` | 转出 | 1347 | 从 ./schedules.js |
+| `*` | 转出 | 1348 | 从 ./schedule-plugin.js |
+| `*` | 转出 | 1349 | 从 ./dispatch-rules.js |
+| `*` | 转出 | 1350 | 从 ./member-registry.js |
+| `*` | 转出 | 1351 | 从 ./task-center.js |
+| `*` | 转出 | 1352 | 从 ./member-feng.js |
+| `*` | 转出 | 1353 | 从 ./member-marvis.js |
+| `*` | 转出 | 1354 | 从 ./host-bridge.js |
+| `*` | 转出 | 1355 | 从 ./feng-prompt.js |
+| `*` | 转出 | 1356 | 从 ./dispatch-quota.js |
+| `*` | 转出 | 1357 | 从 ./dispatch-session.js |
+| `*` | 转出 | 1358 | 从 ./portable.js |
+| `*` | 转出 | 1359 | 从 ./local-address.js |
+| `*` | 转出 | 1360 | 从 ./task-delivery.js |
+| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1362 | 从 ./task-delivery.js |
+| `*` | 转出 | 1369 | 从 ./user-extensions.js |
+| `*` | 转出 | 1370 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1371 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1376 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -795,6 +796,25 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `QuestionField` | 接口 | 15 |  |
 | `questionFieldsFrom(schema)` | 函数 | 54 | 表单 → 签条上的几栏；看不懂的字段照文字框处理，不丢。 |
 | `questionAnswers(fields, answers)` | 函数 | 112 | 你填的答案按栏核一遍：必答的没答、数字写成字、选了表外的（又不许自己写）都算不对，给人话原因。没答的选答栏不交。 |
+
+### `src/quick-memo.ts`
+
+随手记的共用标识：状态名、命令名、长度上限、目录名、缩略图怎么起名。外壳（速记小框）、插件后端、整页界面都从这里取，不各写一份（复审 12-15 第六节：长度上限曾一边按 UTF-16 码元算、一边按字算，对不上）。事件名在 index.ts 的 QUICK_MEMO_COMMAND_EVENT / QUICK_MEMO_STATE_EVENT。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `QUICK_MEMO_STATUSES` | 常量 | 9 | 条目的四种状态：待处理、已派活、已归档、回收站。 |
+| `QuickMemoStatus` | 类型 | 10 |  |
+| `QUICK_MEMO_OPS` | 常量 | 13 | quick-memo/command 里的 op：插件后端认的全部命令。 |
+| `QuickMemoOp` | 类型 | 24 |  |
+| `QUICK_MEMO_OP_LIST` | 常量 | 25 |  |
+| `QUICK_MEMO_CHANGING_OPS` | 常量 | 30 | 会改动条目列表的命令：别处做成了，整页要重新读一遍。 |
+| `QUICK_MEMO_MAX_TEXT_LENGTH` | 常量 | 39 | 一条正文最多多少字：按字（码点）算，一个表情、一个生僻字都算一个。 |
+| `QUICK_MEMO_MAX_ATTACHMENTS` | 常量 | 41 | 一条最多带几张图。 |
+| `quickMemoTextLength(text)` | 函数 | 44 | 正文有几个字：外壳、插件、整页都用它数，免得一边按 UTF-16 码元、一边按字。 |
+| `QUICK_MEMO_DIR` | 常量 | 49 | 插件数据目录下放随手记的文件夹，和它下面放截图的那层。 |
+| `QUICK_MEMO_ATTACHMENT_DIR` | 常量 | 50 |  |
+| `quickMemoThumbnailName(name)` | 函数 | 53 | 缩略图文件名：原图名（或整条路径）去掉扩展名接「-thumb.png」，和原图放在同一层。 |
 
 ### `src/repeated-conclusions.ts`
 

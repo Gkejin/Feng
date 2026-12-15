@@ -4,15 +4,24 @@
  * 所有写排进一条队，前一笔写完才写下一笔，速记框和整页同时改也不会交错写坏文件。
  */
 import { join } from 'node:path';
+import {
+  QUICK_MEMO_ATTACHMENT_DIR,
+  QUICK_MEMO_DIR,
+  QUICK_MEMO_MAX_ATTACHMENTS,
+  QUICK_MEMO_MAX_TEXT_LENGTH,
+  QUICK_MEMO_STATUSES,
+  quickMemoTextLength,
+} from '@feng/contracts';
 
-export const MEMO_DIR = '随手记';
+// 目录名、状态名、上限都取 contracts 那一份，外壳和整页用的是同一份。
+export const MEMO_DIR = QUICK_MEMO_DIR;
 export const ENTRIES_FILE = '条目.json';
-export const ATTACHMENT_DIR = '附件';
+export const ATTACHMENT_DIR = QUICK_MEMO_ATTACHMENT_DIR;
 export const STORE_VERSION = 1;
 
-export const STATUSES = Object.freeze(['pending', 'dispatched', 'archived', 'trashed']);
-export const MAX_TEXT_LENGTH = 20_000;
-export const MAX_ATTACHMENTS = 6;
+export const STATUSES = QUICK_MEMO_STATUSES;
+export const MAX_TEXT_LENGTH = QUICK_MEMO_MAX_TEXT_LENGTH;
+export const MAX_ATTACHMENTS = QUICK_MEMO_MAX_ATTACHMENTS;
 export const MAX_PROJECT_LENGTH = 40;
 export const SOURCE_TITLE_MAX = 200;
 export const SOURCE_APP_MAX = 80;
@@ -272,7 +281,7 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
     add(input) {
       const record = isRecord(input) ? input : {};
       const text = typeof record['text'] === 'string' ? record['text'].trim() : '';
-      if ([...text].length > MAX_TEXT_LENGTH) {
+      if (quickMemoTextLength(text) > MAX_TEXT_LENGTH) {
         return Promise.resolve({ ok: false, error: `一条最多 ${String(MAX_TEXT_LENGTH)} 个字` });
       }
       const rawAttachments = Array.isArray(record['attachments']) ? record['attachments'] : [];
@@ -319,7 +328,7 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
           if (text === '' && entry.attachments.length === 0) {
             return { ok: false, error: '正文不能为空；不要这条就移入回收站' };
           }
-          if ([...text].length > MAX_TEXT_LENGTH) {
+          if (quickMemoTextLength(text) > MAX_TEXT_LENGTH) {
             return { ok: false, error: `一条最多 ${String(MAX_TEXT_LENGTH)} 个字` };
           }
           entry.text = text;
