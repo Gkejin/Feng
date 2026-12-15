@@ -6,6 +6,7 @@ import { type IframePanelDeclaration, type StartMode } from '@feng/contracts';
 import { PluginFrame } from '../components/PluginFrame';
 import { ChangesSection } from '../components/side-panel/ChangesSection';
 import { ContextSection } from '../components/side-panel/ContextSection';
+import { ContextButton } from '../components/side-panel/ContextButton';
 import { EnvSection } from '../components/side-panel/EnvSection';
 import { NoPluginPanel } from '../components/status/NoPluginPanel';
 import type { UiPluginDefinition } from './define';
@@ -150,6 +151,8 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
         order: 10,
         region: { name: '对话概览', tab: '对话概览', rail: '对话概览' },
       },
+      // 对话容量平时是对话头上的一个按钮（带用量比例），点开看明细；勾了常驻才摆进右栏。
+      { slot: 'chat.header-actions', component: ContextButton, order: 50 },
       { slot: 'region.right', component: ContextSection, order: 20 },
       { slot: 'region.right', component: ChangesSection, order: 40 },
       { slot: 'region.right', component: RightPanels, order: 100 },

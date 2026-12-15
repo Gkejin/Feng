@@ -8,6 +8,7 @@ import {
 } from '@host';
 import { ChatSheet } from './ChatSheet';
 import { createChatComposerService } from './composer-service';
+import { resetQuoteBus } from './quote-bus';
 import { exportCurrent, resetSessionTools, setAsideOpen } from './session-tools';
 import './chat.css';
 
@@ -34,6 +35,7 @@ export function startChat(host: PluginHost): Disposer {
     stopAside();
     stopExport();
     resetSessionTools();
+    resetQuoteBus();
   };
 }
 

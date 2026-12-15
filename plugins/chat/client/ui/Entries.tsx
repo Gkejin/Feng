@@ -450,8 +450,13 @@ export function TurnRow({
           if (block.kind === 'handoff') {
             return <HandoffNotice key={block.item.id} item={block.item} lookOf={lookOf} />;
           }
+          // 回答正文标上是谁说的：划选其中一段时浮出「添加到会话」「回复」（SelectionMenu）。
           return (
-            <div key={block.item.id} aria-busy={block.item.streaming}>
+            <div
+              key={block.item.id}
+              aria-busy={block.item.streaming}
+              data-quote-source={look.label}
+            >
               <Foldable text={block.item.text} markdown />
             </div>
           );

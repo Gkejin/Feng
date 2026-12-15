@@ -94,7 +94,7 @@ async function seed(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: '点名测试群' })).toBeVisible();
 }
 
-test('打字 @ 弹点名名单：按字筛、上下键挑、回车放进框里、Esc 关掉，@ 按钮列同一份', async () => {
+test('打字 @ 弹菜单：按字筛、上下键挑、左右换类、回车放进框里、Esc 关掉，@ 按钮弹同一份', async () => {
   test.setTimeout(240_000);
   const root = mkdtempSync(join(tmpdir(), 'chat-mention-'));
   const file = join(root, '派活配置.json');
@@ -156,21 +156,32 @@ test('打字 @ 弹点名名单：按字筛、上下键挑、回车放进框里�
     await composer.fill('a@b');
     await expect(options).toBeHidden();
 
-    // @ 按钮列的名单和打字弹的是同一份
+    // @ 按钮就是在光标处打一个「@」：弹的是同一份菜单、同一份名单
     await composer.fill('@');
     await expect(options).toBeVisible();
     const typedMembers = (await labels(rows)).filter((label) => label !== '所有人');
     await composer.press('Escape');
+    await composer.fill('');
     await expectComposerButtonsReachable(page);
-    await page.getByRole('button', { name: '点名一个成员' }).click();
-    const menuRows = page.locator('.mention-list .mention-item');
-    await expect(menuRows.first()).toBeVisible();
-    const menuMembers = (await labels(menuRows)).filter((label) => label !== '所有人');
-    // 弹出一屏最多列 SHOWN 个，顺序两边一致；成员不到这么多时整份一样。
-    expect(typedMembers.length).toBe(Math.min(SHOWN, menuMembers.length));
-    expect(typedMembers).toEqual(menuMembers.slice(0, typedMembers.length));
-    await expect(page.locator('.mention-list .mention-item.is-off-duty')).toHaveCount(1);
-    await page.getByRole('button', { name: '点名一个成员' }).click();
+    await page.getByRole('button', { name: '@ 成员、会话、文件' }).click();
+    await expect(composer).toHaveValue('@');
+    await expect(options).toBeVisible();
+    const menuMembers = (await labels(rows)).filter((label) => label !== '所有人');
+    expect(menuMembers).toEqual(typedMembers);
+    expect(typedMembers.length).toBeLessThanOrEqual(SHOWN);
+    await expect(offDuty).toHaveCount(1);
+
+    // ←→ 换类：成员、会话、文件；文件一类里是「文件」「文件夹」两行
+    await composer.press('ArrowRight');
+    await expect(page.getByRole('listbox', { name: '引用哪个会话' })).toBeVisible();
+    await composer.press('ArrowRight');
+    const files = page.getByRole('listbox', { name: '附上什么' });
+    await expect(files).toBeVisible();
+    await expect(files.getByRole('option')).toHaveText([/文件/, /文件夹/]);
+    await composer.press('ArrowRight');
+    await expect(options).toBeVisible();
+    await composer.press('Escape');
+    await expect(options).toBeHidden();
 
     // 浅深各截一张：有一行不在岗、有一行挑中
     await composer.fill('');

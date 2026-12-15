@@ -158,11 +158,17 @@ export { DialogCloseX } from '../components/DialogCloseX';
 export { PathLink } from './kit/path-link';
 export { revealLocalPath } from '../components/preview/store';
 export {
+  attachmentKind,
+  attachmentsOf,
   fileSizeText,
+  folderAttachment,
+  pastedAttachments,
   pathForFile,
   splitAttachments,
+  transferItems,
   withAttachments,
   type Attachment,
+  type AttachmentKind,
 } from './kit/attachments';
 export { useVirtualizer } from '@tanstack/react-virtual';
 
@@ -393,6 +399,22 @@ export function groupsCommand(payload: Record<string, unknown>): Promise<unknown
     fengApp: { groupsCommand(payload: Record<string, unknown>): Promise<unknown> };
   };
   return api.fengApp.groupsCommand(payload);
+}
+
+/**
+ * 头像现在用的是哪张：外壳转基座 /avatar，回种类、编号、来源（uploaded 换过 / default 默认图标）和引用。
+ * 只读引用，不回图片字节；换头像走 groupsCommand 的 avatarUpload。
+ */
+export function getAvatar(payload: {
+  readonly kind: string;
+  readonly id: string;
+}): Promise<Record<string, unknown>> {
+  const api = window as unknown as {
+    fengApp: {
+      getAvatar(payload: { kind: string; id: string }): Promise<Record<string, unknown>>;
+    };
+  };
+  return api.fengApp.getAvatar({ kind: payload.kind, id: payload.id });
 }
 
 /** 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 */

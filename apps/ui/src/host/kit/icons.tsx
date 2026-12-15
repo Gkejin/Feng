@@ -15,16 +15,20 @@ import IconCircleMinus from '@tabler/icons-react/icons/IconCircleMinus';
 import IconCircleX from '@tabler/icons-react/icons/IconCircleX';
 import IconClock from '@tabler/icons-react/icons/IconClock';
 import IconCopy from '@tabler/icons-react/icons/IconCopy';
+import IconCornerUpLeft from '@tabler/icons-react/icons/IconCornerUpLeft';
 import IconDots from '@tabler/icons-react/icons/IconDots';
 import IconExternalLink from '@tabler/icons-react/icons/IconExternalLink';
 import IconFile from '@tabler/icons-react/icons/IconFile';
 import IconFileExport from '@tabler/icons-react/icons/IconFileExport';
+import IconFolder from '@tabler/icons-react/icons/IconFolder';
+import IconGauge from '@tabler/icons-react/icons/IconGauge';
 import IconGitBranch from '@tabler/icons-react/icons/IconGitBranch';
 import IconGripVertical from '@tabler/icons-react/icons/IconGripVertical';
 import IconLayoutBoard from '@tabler/icons-react/icons/IconLayoutBoard';
 import IconLayoutSidebar from '@tabler/icons-react/icons/IconLayoutSidebar';
 import IconLayoutSidebarRight from '@tabler/icons-react/icons/IconLayoutSidebarRight';
 import IconList from '@tabler/icons-react/icons/IconList';
+import IconMessage from '@tabler/icons-react/icons/IconMessage';
 import IconMessageQuestion from '@tabler/icons-react/icons/IconMessageQuestion';
 import IconPaperclip from '@tabler/icons-react/icons/IconPaperclip';
 import IconPencil from '@tabler/icons-react/icons/IconPencil';
@@ -33,13 +37,16 @@ import IconPlayerPause from '@tabler/icons-react/icons/IconPlayerPause';
 import IconPlayerPlay from '@tabler/icons-react/icons/IconPlayerPlay';
 import IconPlayerStop from '@tabler/icons-react/icons/IconPlayerStop';
 import IconPlug from '@tabler/icons-react/icons/IconPlug';
-import IconPuzzle from '@tabler/icons-react/icons/IconPuzzle';
 import IconPlus from '@tabler/icons-react/icons/IconPlus';
+import IconPuzzle from '@tabler/icons-react/icons/IconPuzzle';
+import IconQuote from '@tabler/icons-react/icons/IconQuote';
 import IconRefresh from '@tabler/icons-react/icons/IconRefresh';
 import IconSearch from '@tabler/icons-react/icons/IconSearch';
 import IconSend from '@tabler/icons-react/icons/IconSend';
 import IconSettings from '@tabler/icons-react/icons/IconSettings';
 import IconShieldCheck from '@tabler/icons-react/icons/IconShieldCheck';
+import IconSlash from '@tabler/icons-react/icons/IconSlash';
+import IconTemplate from '@tabler/icons-react/icons/IconTemplate';
 import IconTerminal from '@tabler/icons-react/icons/IconTerminal';
 import IconTrash from '@tabler/icons-react/icons/IconTrash';
 import IconUsers from '@tabler/icons-react/icons/IconUsers';
@@ -105,6 +112,14 @@ const ICONS = {
   // 窄档标题栏那一组栏按钮：左栏、右栏各画在哪一边，一眼分得开（走查第 83 条）
   sidebarLeft: IconLayoutSidebar,
   sidebarRight: IconLayoutSidebarRight,
+  // 输入框：文件夹芯片、引用块、回复、@ 会话、斜杠菜单的模板和命令、对话容量按钮
+  folder: IconFolder,
+  quote: IconQuote,
+  reply: IconCornerUpLeft,
+  message: IconMessage,
+  slash: IconSlash,
+  template: IconTemplate,
+  gauge: IconGauge,
 };
 
 export type IconName = keyof typeof ICONS;

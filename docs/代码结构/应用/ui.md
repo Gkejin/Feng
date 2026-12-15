@@ -12,7 +12,7 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 右栏「对话容量」：查看当前对话各成员上下文用量与压缩次数 | 主窗口右栏「对话容量」分组 | `m8-s25.spec.ts` | M-右栏环境与容量 |
+| 对话容量：对话头上一个按钮只显示用得最满那位成员的比例（80% 起变提醒色、95% 起变警示色），点开看各成员上下文用量与压缩次数；勾「常驻显示在右栏」才在右栏常驻那一组 | 中栏对话头右侧容量按钮；勾选常驻后主窗口右栏「对话容量」分组 | `m8-s25.spec.ts` | M-右栏环境与容量 |
 | 右栏「工作环境」：查看当前对话各成员的工作目录、所用模型与权限档位 | 主窗口右栏「工作环境」分组 | `right-side-panel.spec.ts` | M-右栏环境与容量 |
 | 右栏「改动文件」：列出当前对话成员在工作副本中可撤回的改动并点击跳转撤回中心 | 主窗口右栏「改动文件」分组 | `right-side-panel.spec.ts` | 无 |
 | 右栏「产出」：查看当前对话关联的任务产出列表 | 主窗口右栏「产出」分组 | `right-side-panel.spec.ts` | 无 |
@@ -43,10 +43,11 @@
 - 没装的成员不进可选项：`host/kit/member-installed` 按体检报告认出这台电脑上没装的成员，新建小组、任务中心「空闲」、定时任务的成员下拉都把它们去掉（正在用的那个照样留着显示）；插件中心详情写「这台电脑上没装 X」。成员卡状态统一成检查中、没体检到、没装、没登录、已装好、能干活几种说法，「去登录」只在确认没登录时出现；成员卡头像和全软件一样走 `MemberAvatar`（有官方图标画图标，没有的才写字印），Claude Code 不再写「主」（走查 27）
 - 通知面板：看过的自动清——正摆在眼前的对话（设置页、插件整页没盖着、窗口没最小化）里来的新回复和进展随到随清，「等你回复」要答了才算完；手点「看过了」能在浮层里撤回，浮层一关就交给群后端 `inboxRead` 存成看过，重开风不再冒出来；同一条复用编号来了新消息又算没看过。时间统一用 `whenText`（今天 09:05、昨天 23:59、3 月 1 日 08:00、2025 年 1 月 2 日），随手记、记忆、对话清理、做新版、撤回中心同一种写法（走查 56）
 - 关于与更新：版本号和路径跟这一行同一种字、同样大小，不再换等宽字；「恢复全部默认」挪到整页最后，只用一条分隔线隔开，不铺红框，按钮仍是危险色描边（走查 61）
+- 对话容量按钮挂在对话头的 `chat.header-actions` 插槽上（不改契约）；还没有成员回话时不出按钮，右栏也不再放空块。是否常驻右栏存在本机设置键 `feng.context-capacity.pinned`，默认不常驻。
 
 ## 计划开发
 
-暂无。
+- 容量弹层里还没有自动压缩阈值和按类别（系统、工具、对话）拆开的明细：成员上报的数据里没有这些，等后端给了再加。
 
 ## 文件
 
@@ -696,11 +697,26 @@
 | `changesGroupShown(rowCount, notice)` | 函数 | 132 | 这一组要不要露出来：当前对话一条可看的改动（含刚撤回的灰行）都没有、也没有要说的话，就整组不画。主会话经任务中心发的活不带对话号，这一组对它们永远是空的，空着只占地方。 |
 | `ChangesSection()` | 函数 | 142 | 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
+### `src/components/side-panel/context-pin.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `useContextPinned()` | 函数 | 21 |  |
+| `setContextPinned(pinned)` | 函数 | 25 |  |
+
+### `src/components/side-panel/ContextButton.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `fullestPercent(rows)` | 函数 | 16 | 按钮上那个比例：这段对话里各成员报的用量取最满的那个；谁都没报过比例回 null。 |
+| `capacityLevel(value)` | 函数 | 26 | 比例到多少换颜色：和用量卡同一个口径，八成提醒、九成五告急。 |
+| `ContextButton()` | 函数 | 35 | 对话头上的「对话容量」按钮：平时只显示用量比例，点开看这段对话里每个成员的明细（和状态栏「用量」同一张卡）；明细里能勾「常驻显示」，右栏就一直摆着这一块（ContextSection）。这段对话还没有成员报过用量时整个不出。 |
+
 ### `src/components/side-panel/ContextSection.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ContextSection()` | 函数 | 17 | 右栏第二组「对话容量」：这次对话里每个成员一张用量卡，和状态栏「用量」浮层是同一个组件。卡外包一层 UsageScope 传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；状态栏浮层不包，照旧看成员全部的。还没有成员回话时整组不画；组头不挂个数（走查第 43 条：标题右边一个孤零零的「1」看不懂）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `ContextSection()` | 函数 | 19 | 右栏「对话容量」：平时不摆，对话头上的容量按钮（ContextButton）点开看；在那里勾了「常驻显示」才摆在右栏。这次对话里每个成员一张用量卡，和状态栏「用量」浮层是同一个组件；还没有成员报过用量时整块不出。卡外包一层 UsageScope 传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；状态栏浮层不包，照旧看成员全部的。还没有成员回话时整组不画；组头不挂个数（走查第 43 条：标题右边一个孤零零的「1」看不懂）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
 ### `src/components/side-panel/EnvSection.tsx`
 
@@ -1148,8 +1164,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `pluginsDegraded(status)` | 函数 | 28 | 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。 |
-| `framePanels(bridge, getJson)` | 函数 | 35 |  |
+| `pluginsDegraded(status)` | 函数 | 29 | 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。 |
+| `framePanels(bridge, getJson)` | 函数 | 36 |  |
 
 ### `src/host/index.ts`
 
@@ -1197,32 +1213,33 @@
 | `DialogCloseX` | 转出 | 157 | 从 ../components/DialogCloseX |
 | `PathLink` | 转出 | 158 | 从 ./kit/path-link |
 | `revealLocalPath` | 转出 | 159 | 从 ../components/preview/store |
-| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 160 | 从 ./kit/attachments |
-| `useVirtualizer` | 转出 | 167 | 从 @tanstack/react-virtual |
-| `ControlledFileAction` | 类型 | 170 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
-| `controlledFileCommand(source, id, action)` | 函数 | 172 |  |
-| `onDispatchState(listener)` | 函数 | 190 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
-| `onDispatchNotice(listener)` | 函数 | 198 | 派活读写的提示：定时任务界面据此显示一条警告。 |
-| `getSettings()` | 函数 | 206 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
-| `patchSettings(values)` | 函数 | 215 |  |
-| `pickFolder(title)` | 函数 | 223 | 系统选文件夹窗口：选好回路径，取消回空串。 |
-| `getMemoryHomeState()` | 函数 | 229 | 第一次打开：记忆现在接在哪、还要不要选。 |
-| `chooseMemoryHome(choice)` | 函数 | 235 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
-| `knowledgeCommand(payload)` | 函数 | 243 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
-| `KnowledgePassage` | 接口 | 250 |  |
-| `KnowledgeSemanticStatus` | 类型 | 261 |  |
-| `KnowledgePassagesResult` | 接口 | 267 |  |
-| `knowledgePassagesCommand(payload)` | 函数 | 272 |  |
-| `knowledgeRecommendCommand(payload)` | 函数 | 291 |  |
-| `requestMemoryDraft(text, label)` | 函数 | 314 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
-| `SessionExportResult` | 类型 | 320 |  |
-| `exportSession(sessionId)` | 函数 | 350 |  |
-| `worktreesCommand(payload)` | 函数 | 377 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
-| `memoryCommand(payload)` | 函数 | 384 |  |
-| `groupsCommand(payload)` | 函数 | 391 |  |
-| `onPluginEvent(listener)` | 函数 | 399 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
-| `onChatDefaultTarget(listener)` | 函数 | 467 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
-| `onRuleEnabled(listener)` | 函数 | 480 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
+| `attachmentKind、attachmentsOf、fileSizeText、folderAttachment、pastedAttachments、pathForFile、splitAttachments、transferItems、withAttachments、Attachment、AttachmentKind` | 转出 | 160 | 从 ./kit/attachments |
+| `useVirtualizer` | 转出 | 173 | 从 @tanstack/react-virtual |
+| `ControlledFileAction` | 类型 | 176 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
+| `controlledFileCommand(source, id, action)` | 函数 | 178 |  |
+| `onDispatchState(listener)` | 函数 | 196 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
+| `onDispatchNotice(listener)` | 函数 | 204 | 派活读写的提示：定时任务界面据此显示一条警告。 |
+| `getSettings()` | 函数 | 212 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
+| `patchSettings(values)` | 函数 | 221 |  |
+| `pickFolder(title)` | 函数 | 229 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `getMemoryHomeState()` | 函数 | 235 | 第一次打开：记忆现在接在哪、还要不要选。 |
+| `chooseMemoryHome(choice)` | 函数 | 241 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
+| `knowledgeCommand(payload)` | 函数 | 249 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
+| `KnowledgePassage` | 接口 | 256 |  |
+| `KnowledgeSemanticStatus` | 类型 | 267 |  |
+| `KnowledgePassagesResult` | 接口 | 273 |  |
+| `knowledgePassagesCommand(payload)` | 函数 | 278 |  |
+| `knowledgeRecommendCommand(payload)` | 函数 | 297 |  |
+| `requestMemoryDraft(text, label)` | 函数 | 320 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
+| `SessionExportResult` | 类型 | 326 |  |
+| `exportSession(sessionId)` | 函数 | 356 |  |
+| `worktreesCommand(payload)` | 函数 | 383 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
+| `memoryCommand(payload)` | 函数 | 390 |  |
+| `groupsCommand(payload)` | 函数 | 397 |  |
+| `getAvatar(payload)` | 函数 | 408 | 头像现在用的是哪张：外壳转基座 /avatar，回种类、编号、来源（uploaded 换过 / default 默认图标）和引用。只读引用，不回图片字节；换头像走 groupsCommand 的 avatarUpload。 |
+| `onPluginEvent(listener)` | 函数 | 421 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
+| `onChatDefaultTarget(listener)` | 函数 | 489 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
+| `onRuleEnabled(listener)` | 函数 | 502 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1276,11 +1293,21 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `Attachment` | 接口 | 5 | 附件跟着这句话走，不上传：正文后面空一行，每个附件一行「[附件:名字:完整路径]」，成员照路径去读；时间线上再拆出来画成芯片。Windows 文件名里没有冒号，路径里的盘符冒号不影响拆。 |
-| `withAttachments(body, files)` | 函数 | 13 |  |
-| `splitAttachments(text)` | 函数 | 22 | 从一句话末尾拆出附件行；没有附件时正文原样返回。 |
-| `fileSizeText(bytes)` | 函数 | 44 | 大小写到 B、KB、MB，数和单位之间空一格。 |
-| `pathForFile(file)` | 函数 | 58 | 选的、拖进来的文件在本机的完整位置；拿不到回空串，芯片标红、发送按钮说明原因。 |
+| `Attachment` | 接口 | 6 | 附件跟着这句话走，不上传：正文后面空一行，每个附件一行「[附件:名字:完整路径]」，成员照路径去读；时间线上再拆出来画成芯片。Windows 文件名里没有冒号，路径里的盘符冒号不影响拆。文件夹也按路径挂，路径末尾多一个分隔符：成员一看就知道是文件夹，界面据此画文件夹图标。 |
+| `withAttachments(body, files)` | 函数 | 14 |  |
+| `splitAttachments(text)` | 函数 | 23 | 从一句话末尾拆出附件行；没有附件时正文原样返回。 |
+| `fileSizeText(bytes)` | 函数 | 45 | 大小写到 B、KB、MB，数和单位之间空一格。 |
+| `pathForFile(file)` | 函数 | 59 | 选的、拖进来的文件在本机的完整位置；拿不到回空串，芯片标红、发送按钮说明原因。 |
+| `PickedItem` | 接口 | 70 | 拖进来、粘贴进来、选进来的一项：浏览器给的文件对象，加上它是不是文件夹。 |
+| `TransferLike` | 接口 | 76 | 拖放、粘贴给的那一包：只用到文件列表和条目（条目认得出文件夹）。 |
+| `transferItems(data)` | 函数 | 107 | 从拖放或粘贴那一包里取出文件和文件夹；条目和文件按顺序一一对应，认不出的当文件。 |
+| `folderPath(path)` | 函数 | 116 | 文件夹的路径末尾补一个分隔符（照路径里用的那种斜杠）；空路径原样回空。 |
+| `attachmentsOf(items, pathOf)` | 函数 | 122 | 选的、拖进来、粘贴进来的一批记成芯片：名字、本机位置、大小；文件夹不带大小。位置拿不到的芯片标红，发之前要移除。 |
+| `folderAttachment(path)` | 函数 | 135 | 文件夹的路径交给芯片：名字取最后一段，路径末尾补分隔符。 |
+| `AttachmentKind` | 类型 | 144 |  |
+| `attachmentKind(item)` | 函数 | 147 | 芯片画什么图标：路径末尾带分隔符的是文件夹，图片后缀的是图片，别的都是文件。 |
+| `PasteResult` | 接口 | 153 | 粘贴那一下：要挂上的附件，和要不要拦下浏览器自己的粘贴（拦了框里就不再进字）。 |
+| `pastedAttachments(data, pathOf)` | 函数 | 164 | 输入框里按 Ctrl+V：剪贴板里有文件（资源管理器里复制的文件、文件夹、图片文件）就按本机位置挂上，不复制；截图这类没存在电脑上的图也挂成芯片，没有位置标红，说清要先存成文件。从文档里复制的一段字常常还捎着一张同样内容的图：有字又只有没位置的图时，照常贴字、不挂图。剪贴板里没有文件就不管，浏览器照常把字贴进框里。 |
 
 ### `src/host/kit/compaction-tally.ts`
 
@@ -1326,9 +1353,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `IconName` | 类型 | 110 |  |
-| `TOOL_ICONS` | 常量 | 113 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
-| `Icon({…})` | 函数 | 126 |  |
+| `IconName` | 类型 | 125 |  |
+| `TOOL_ICONS` | 常量 | 128 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
+| `Icon({…})` | 函数 | 141 |  |
 
 ### `src/host/kit/Keycaps.tsx`
 
