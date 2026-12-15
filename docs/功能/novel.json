@@ -36,9 +36,7 @@
     "装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。"
   ],
   "计划": [
-    "本体接线：插件要的命令通道和事件放行还不在风的本体里，见同目录外的 `feng-core-novel.patch`（契约包登记 `novel/command`、`novel/state`、`novel/event`，外壳加 `host:novel-command` 和 op 白名单，预加载加 `novelCommand`，界面宿主的 `BACKEND_CHANNELS` 加 `novel`，根 `typecheck` 加本插件的 tsconfig）。不打这份补丁，页面能打开，但发出的命令没有通道。",
     "真流式：外壳的 `modelServicesCall` 现在不流式、30 秒超时，所以长场景靠分段写。外壳以后支持流式或可调超时，分段可以去掉。",
-    "用风自己的组件：界面现在是插件自带的一套小组件（`client/ui/kit.tsx`），以后换成宿主 kit 里对应的按钮、输入框和弹窗。",
-    "界面冒烟测试只在单独试用环境里跑（要 jsdom，风根目录没装），没在真实窗口里看过排版。"
+    "用风自己的组件：弹窗已换成宿主的 Dialog；按钮、输入框还是插件自带的小组件（`client/ui/kit.tsx`），以后换成宿主 kit 里对应的。"
   ]
 }
