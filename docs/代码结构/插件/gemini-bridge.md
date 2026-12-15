@@ -198,8 +198,8 @@
 | `launchScript(chromePath, flags)` | 函数 | 65 | 用 WScript.Shell.Run 起 Chrome 的 PowerShell 脚本：样式 7 = 最小化且不激活，不等它退出。 |
 | `runFile(file, args, timeoutMs)` | 函数 | 75 |  |
 | `listChromeProcesses(run)` | 函数 | 95 | 列出 chrome.exe 进程：[{ pid, parentPid, main, created, mine }]。 main = 命令行里没有 --type= 的浏览器主进程；created = 创建时间（Windows 文件时间，十进制串，超出整数精度所以不转数）； mine = 是不是当前 Windows 账户起的（别的账户开着 Chrome，当前用户这边还是没得用）。 |
-| `chromeAlive(pid, created, run)` | 函数 | 124 | 这个进程还是不是当初起的那个 Chrome：进程号对上、名字是 chrome.exe，创建时间也要对上。进程号被系统重用给别的程序（或用户自己开的 Chrome）时创建时间对不上，就不会当成风起的去关。回 'alive'（就是那个 Chrome）、'gone'（没了或换成了别的程序）、'unknown'（查询失败，不确定）、 'unverified'（标记里没创建时间，认不准）：后两种都不算风起的，也不能拿它去结束进程。 |
-| `createBrowserController(options)` | 函数 | 148 | 真机上的开关：bridge 只用 ensureOpen / isOurs / forget / ensureClosed / markedSync 这五样，单测换成假的，不碰真浏览器。 |
+| `chromeAlive(pid, created, run)` | 函数 | 127 | 这个进程还是不是当初起的那个 Chrome：进程号对上、名字是 chrome.exe，创建时间也要对上。进程号被系统重用给别的程序（或用户自己开的 Chrome）时创建时间对不上，就不会当成风起的去关。回 'alive'（就是那个 Chrome）、'gone'（没了或换成了别的程序）、'unknown'（查询失败，不确定）、 'unverified'（标记里没创建时间，认不准）：后两种都不算风起的，也不能拿它去结束进程。 |
+| `createBrowserController(options)` | 函数 | 151 | 真机上的开关：bridge 只用 ensureOpen / isOurs / forget / ensureClosed / markedSync 这五样，单测换成假的，不碰真浏览器。 |
 
 ### `connector/client.mjs`
 
