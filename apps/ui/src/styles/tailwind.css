@@ -10,8 +10,9 @@
 
 /* RJSF shadcn 主题包的控件类名在 node_modules 里，Tailwind 4 需显式扫描，否则控件裸奔。 */
 @source "../../node_modules/@rjsf/shadcn/lib";
-/* 界面插件在 apps/ui 外面，自动扫描扫不到，单独登记。 */
-@source "../../../../plugins/*/client/ui";
+/* 界面插件在 apps/ui 外面，自动扫描扫不到，单独登记。要写到文件一级（带 .ts、.tsx 后缀）：只写到 client/ui 目录的通配
+   在本机一个文件都扫不到，插件独有的类名（如写小说的 px-[var(--space-4)]、w-72）就不会生成，2026-12-15 写小说页因此没了样式。 */
+@source "../../../../plugins/*/client/ui/**/*.{ts,tsx}";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
