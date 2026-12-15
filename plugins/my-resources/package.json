@@ -1,0 +1,23 @@
+{
+  "name": "@feng/plugin-my-resources",
+  "version": "0.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server/index.mjs",
+  "fengApp": {
+    "id": "my-resources",
+    "title": "我的资源",
+    "summary": "记下自己有哪些订阅和权益，快到期前提醒；AI 派活前也能只读查一下。",
+    "category": "工作台",
+    "server": "server/index.mjs",
+    "client": "client/index.mjs",
+    "provides": [
+      "service"
+    ],
+    "requires": [],
+    "optional": [],
+    "slots": [],
+    "permissions": []
+  }
+}

@@ -65,31 +65,31 @@
 发出的事件（`ctx.emit`）：
 
 - `acp/state`（`center-wiring.mjs:991`）
-- `task-board/command`（`server/index.mjs:596`）
-- `acp/command`（`server/index.mjs:600`）
-- `plugin/log`（`server/index.mjs:651`）
-- `groups/command`（`server/index.mjs:1135`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `task-board/command`（`server/index.mjs:599`）
+- `acp/command`（`server/index.mjs:603`）
+- `plugin/log`（`server/index.mjs:654`）
+- `groups/command`（`server/index.mjs:1138`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`center-wiring.mjs:284`）
 - `health/report`（`center-wiring.mjs:300`）
 - `worktrees/state`（`center-wiring.mjs:803`）
-- `shutdown/prepare`（`server/index.mjs:741`）
-- `dispatch/command`（`server/index.mjs:746`）
-- `groups/session-deleted`（`server/index.mjs:759`）
-- `session/env`（`server/index.mjs:763`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:766`）
-- `approvals/state`（`server/index.mjs:785`）
-- `acp/read-only`（`server/index.mjs:801`）
-- `acp/pause`（`server/index.mjs:842`）
-- `acp/state`（`server/index.mjs:873`）
-- `groups/state`（`server/index.mjs:918`）
-- `task-board/state`（`server/index.mjs:947`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1123`）
-- `member/attention`（`server/index.mjs:1160`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1164`）
-- `member/quota`（`server/index.mjs:1168`）
+- `shutdown/prepare`（`server/index.mjs:744`）
+- `dispatch/command`（`server/index.mjs:749`）
+- `groups/session-deleted`（`server/index.mjs:762`）
+- `session/env`（`server/index.mjs:766`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:769`）
+- `approvals/state`（`server/index.mjs:788`）
+- `acp/read-only`（`server/index.mjs:804`）
+- `acp/pause`（`server/index.mjs:845`）
+- `acp/state`（`server/index.mjs:876`）
+- `groups/state`（`server/index.mjs:921`）
+- `task-board/state`（`server/index.mjs:950`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1126`）
+- `member/attention`（`server/index.mjs:1163`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1167`）
+- `member/quota`（`server/index.mjs:1171`）
 
 ## 文件
 
@@ -355,8 +355,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 62 | 从 ./rules-card.mjs |
-| `taskMcpRoleOf(payload)` | 函数 | 123 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
-| `default(ctx, resources)` | 函数 | 131 |  |
+| `taskMcpRoleOf(payload)` | 函数 | 125 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
+| `default(ctx, resources)` | 函数 | 133 |  |
 
 ### `server/member-quota.mjs`
 
@@ -388,7 +388,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createPlanStart(shared)` | 函数 | 55 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createPlanStart(shared)` | 函数 | 57 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/rules-card.mjs`
 

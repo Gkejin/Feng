@@ -83,6 +83,8 @@ const RELEASED = new Set(['cancelled', 'stuck', 'replan', 'lost']);
 const TASK_CENTER_SERVICE = 'task-board:center';
 /** 连接器插件：它给的启动配置照搬给成员和主会话挂一个 Gemini MCP；没装就少这一项。 */
 const GEMINI_SERVICE = 'gemini-bridge:service';
+/** 我的资源插件：它给的只读「查资源」工具启动配置照搬给成员和主会话；没装或关着就少这一项。 */
+const MY_RESOURCES_SERVICE = 'my-resources:service';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_STATE_EVENT = 'acp/state';
 const ACP_PAUSE_EVENT = 'acp/pause';
@@ -157,6 +159,7 @@ export default async function apply(ctx, resources) {
     groupRosters: new Map(),
     /** Gemini 连接器、派活规则的服务名：事件名和常量留在本体，块要取就经 shared 取。 */
     GEMINI_SERVICE,
+    MY_RESOURCES_SERVICE,
     DISPATCH_RULES_SERVICE,
     /** 风成员登记、身份和身份判定在启动链里要用；跨插件 import 只留在本体这一处。 */
     registerFengMember,

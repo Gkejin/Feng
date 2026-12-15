@@ -19,7 +19,8 @@
       "worktrees:store"
     ],
     "optional": [
-      "gemini-bridge:service"
+      "gemini-bridge:service",
+      "my-resources:service"
     ],
     "slots": [],
     "permissions": []
