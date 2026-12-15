@@ -7,9 +7,8 @@ import type { ReporterDescription } from '@playwright/test';
 const DEFAULT_WORKERS = 2;
 const workers = Number(process.env['FENG_E2E_WORKERS'] ?? DEFAULT_WORKERS) || DEFAULT_WORKERS;
 
-// 台账跑把 JSON 报告的完整路径和逐条结果文件放进环境变量；没设就只打 line。
+// 台账跑把 JSON 报告的完整路径放进环境变量；没设就不出 JSON 报告。
 const jsonReportPath = process.env['PLAYWRIGHT_JSON_OUTPUT_FILE'];
-const ledgerJsonlPath = process.env['FENG_E2E_LEDGER_JSONL'];
 
 // 每轮各写各的目录：Playwright 开跑先清空 outputDir，共用目录会让后开的轮次删掉先开的截图和 error-context。
 // 年月日-时分秒-进程号，同秒起的两轮也不撞；旧目录由全局准备统一清，不在这边清。
@@ -29,10 +28,12 @@ function outputDirOf() {
 
 // reporter 只能从这里给：命令行传 --reporter 会整片替掉这个数组，json 和 outputFile 就没了。
 // 逐条 reporter 每个用例跑完同步追加一行，收尾报错、工作进程崩了也丢不了已跑完的结果，台账以它为准。
+// 逐条 reporter 一直挂：台账跑给了 FENG_E2E_LEDGER_JSONL 就写那个文件、由台账记；直接 npx playwright test
+// 没给它，就由 reporter 收尾自己记进测过账本，不靠人记得改走「跑」（见 ledger-reporter.mjs）。
 function reporterOf(): ReporterDescription[] {
   const list: ReporterDescription[] = [['line']];
   if (jsonReportPath) list.push(['json', { outputFile: jsonReportPath }]);
-  if (ledgerJsonlPath) list.push(['../tests/e2e/helpers/ledger-reporter.mjs']);
+  list.push(['../tests/e2e/helpers/ledger-reporter.mjs']);
   return list;
 }
 

@@ -137,6 +137,17 @@ export function record(
   results: Record<string, LedgerEntry>,
   options?: { onlyNewer?: boolean },
 ): string[];
+/** 直接跑 Playwright 时逐条 reporter 收尾记账：指纹按 HEAD 算，回记下的条目。 */
+export function recordDirectRun(
+  root: string,
+  jsonlText: string,
+  options?: {
+    prints?: SplitFingerprints;
+    at?: string;
+    commit?: string;
+    summary?: boolean;
+  },
+): Record<string, LedgerEntry & { 来源: string }>;
 export function jsonReportEnv(reportPath: string): Record<string, string>;
 export function ledgerJsonlPath(reportPath: string): string;
 export function ledgerReporterEnv(reportPath: string): Record<string, string>;
