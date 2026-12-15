@@ -3,6 +3,12 @@ import {
   ACP_DRIVER_PLUGIN_ID,
   askHost,
   BUTLER_GROUP_ID,
+  FENG_MODEL_SETTING_KEY,
+  MODEL_SERVICES_SETTING_KEY,
+  parseModelServices,
+  resolveModelChoice,
+  titleCallFor,
+  titleTextFromResponse,
   DISPATCH_RULES_SERVICE,
   DISPATCH_SERVICE,
   MEMORY_COMPOSE_SERVICE,
@@ -16,7 +22,6 @@ import {
   appendMessage,
   archiveSession,
   deleteSession,
-  expiredTrash,
   trashSession,
   untrashSession,
   avatarView,
@@ -76,6 +81,16 @@ import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
 import { scopePayloadFor, setSessionPermission, setSessionWorkspaces } from '../session-scope.mjs';
+import {
+  addSessionMembers,
+  applyModelTitle,
+  firstExchange,
+  markDispatched,
+  migrateSessionModel,
+  needsModelTitle,
+  newSession,
+  searchMessages,
+} from '../session-model.mjs';
 
 const BUTLER_MAIN_SESSION = 'butler';
 const BUTLER_GROUP_MEMBER_ID = 'feng';
@@ -238,6 +253,8 @@ export default async function apply(ctx, resources) {
    */
   function view(sessionId) {
     ensureSessionTitles(state);
+    // 老路径新建的会话补上成员和来路（G3），再拷进载荷；不动「最近删除」。
+    migrateSessionModel(state, { moveTrash: false });
     return {
       ...viewState(state, sessionId),
       running: runningMembers(state, sessionId),
@@ -254,6 +271,7 @@ export default async function apply(ctx, resources) {
 
   /** 群状态都从这里发：先把变了的群、会话和新消息写进库，再推给界面（载荷里只有最新一页消息）。 */
   function emitGroupsState(payload) {
+    migrateSessionModel(state, { moveTrash: false });
     persistence.sync(state);
     ctx.emit(GROUPS_STATE_EVENT, payload);
   }
@@ -568,9 +586,13 @@ export default async function apply(ctx, resources) {
   /** 你说的一句话：记进时间线、交给收件人。发不出去推一条说明、返回 ''；发出去返回所在会话编号。 */
   function deliver(record, fallbackSessionId) {
     // 默认收件人跟着分工规则走：现取一次交给时间线，和点名走同一条派活路。
+    // 新建时选了接谁的会话（G3）：没点名先发给它；不在岗再按分工规则的默认成员往下退。
+    const target = state.sessions.find(
+      (item) => item.id === str(record['sessionId'], fallbackSessionId),
+    );
     const sent = sendMessage(state, {
       ...record,
-      chatDefaultTarget: chatDefaultTarget(),
+      chatDefaultTarget: str(target?.primaryMemberId, chatDefaultTarget()),
     });
     if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) {
       emitGroupsState({
@@ -584,6 +606,7 @@ export default async function apply(ctx, resources) {
       return '';
     }
     sessions.set(sent.session.id, sent.session);
+    addSessionMembers(sent.session, sent.memberIds);
     void promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
     touchRunning(sent.session.id);
@@ -719,17 +742,55 @@ export default async function apply(ctx, resources) {
     return rows[0]?.id ?? '';
   }
 
-  /** 「最近删除」放满 7 天的到点彻底删：装好时清一次，之后每小时一次。 */
-  function purgeExpired() {
-    const ids = expiredTrash(state);
-    persistence.batch(() => {
-      for (const id of ids) purge(id);
-    });
-    if (ids.length > 0) persistence.sync(state);
+  // G3：删除统一进归档，不再按 7 天自动彻底删；老的「最近删除」在读库时整批挪进归档（migrateSessionModel）。
+
+  /**
+   * 第一轮回完给会话起个正经标题（G3）：用风的模型总结第一问第一答，起不成就留首句截出的临时名。
+   * 只试一次（modelTitleTried 落盘），人改过名的不动；模型服务没配、外壳代办不在都静默跳过。
+   */
+  async function titleAfterRound(sessionId) {
+    const session = state.sessions.find((item) => item.id === sessionId);
+    if (!needsModelTitle(session)) return;
+    const exchange = firstExchange(state, sessionId);
+    if (exchange === null) return;
+    const values = settingValues();
+    const choice = resolveModelChoice(
+      parseModelServices(values[MODEL_SERVICES_SETTING_KEY]).services,
+      values[FENG_MODEL_SETTING_KEY],
+    );
+    session.modelTitleTried = true;
+    if (choice === null) {
+      persistence.sync(state);
+      return;
+    }
+    const call = titleCallFor(
+      choice.service.type,
+      choice.model,
+      exchange.userText,
+      exchange.replyText,
+    );
+    let result;
+    try {
+      result = await askModel({ serviceId: choice.service.id, ...call });
+    } catch {
+      result = null;
+    }
+    const raw =
+      isRecord(result) && result['ok'] === true ? titleTextFromResponse(result['body']) : '';
+    if (applyModelTitle(session, raw)) {
+      emitState(sessionId);
+      return;
+    }
+    persistence.sync(state);
   }
-  purgeExpired();
-  const trashTimer = globalThis.setInterval(purgeExpired, 60 * 60 * 1000);
-  ctx.effect(() => () => globalThis.clearInterval(trashTimer));
+
+  /** 模型请求交外壳代发；单测经 resources.askHost 注入假代办。 */
+  function askModel(args) {
+    if (isRecord(resources) && typeof resources['askHost'] === 'function') {
+      return resources['askHost']('modelServicesCall', args);
+    }
+    return askHost(ctx, 'modelServicesCall', args);
+  }
 
   /**
    * 静默巡检：会话「在回话」但几分钟（RUNNING_STALE_MS）没有新事件，只发非破坏性预警。
@@ -839,11 +900,26 @@ export default async function apply(ctx, resources) {
         }
       } else if (op === 'createSession') {
         sessionId = createSession(state, record).id;
+      } else if (op === 'newSession') {
+        // G3：新建直接开一个会话，交给 memberId（不给按设置「新会话默认接谁」，没设接风）。
+        const created = newSession(state, record, settingValues());
+        state.activeGroupId = created.groupId;
+        sessions.set(created.id, created);
+        sessionId = created.id;
       } else if (op === 'openDispatchSession') {
         // 派活起会话前先按任务标题开好这段对话：已经有的（界面建的、老历史）不动，
         // 之后成员回话按会话号落进来，sessionFor 找得到就不再建占位的「新对话」。
+        const existed = state.sessions.some((item) => item.id === str(record['sessionId']));
         const opened = openDispatchSession(state, record);
         if (opened === null) return;
+        // G3：新开的是派出会话，记下派出方和所属主会话（派活带了派活方会话号时）。
+        if (!existed) {
+          markDispatched(state, opened, {
+            mainSessionId: record['mainSessionId'],
+            dispatchedBy: record['dispatchedBy'],
+            memberId: record['memberId'],
+          });
+        }
         sessions.set(opened.id, opened);
         sessionId = opened.id;
       } else if (op === 'setSessionPermission') {
@@ -868,10 +944,12 @@ export default async function apply(ctx, resources) {
         const keyword = str(record['keyword']);
         const matches = searchSessions(state, keyword);
         const messageMatches = searchHistory(state, keyword).reverse().slice(0, 30);
+        // G3：命中句带前后文、高亮位置、第几条、在不在归档里（契约 SessionSearchHit）。
+        const hits = searchMessages(state, keyword);
         emitGroupsState({
           type: GROUPS_STATE_EVENT,
           pluginId: PLUGIN_ID,
-          state: { ...view(sessionId), matches, messageMatches },
+          state: { ...view(sessionId), matches, messageMatches, hits },
           matches,
         });
         return;
@@ -908,8 +986,41 @@ export default async function apply(ctx, resources) {
           ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
           : [];
         for (const id of new Set(ids)) untrashSession(state, id);
+      } else if (op === 'archiveSessions') {
+        // G3：删除统一进归档，一次归档几个（勾选的那几个）；在回话的跳过并提示。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        let busy = 0;
+        for (const id of new Set(ids)) {
+          if (archiveSession(state, id) === null && state.sessions.some((s) => s.id === id)) {
+            busy += 1;
+          }
+        }
+        if (busy > 0) busyNotice(`有 ${busy} 个对话还有成员在回话，没归档`);
+      } else if (op === 'purgeArchived') {
+        // G3：永久删除只在归档里做：没归档的不删。
+        const ids = Array.isArray(record['sessionIds'])
+          ? record['sessionIds'].map((id) => str(id)).filter((id) => id !== '')
+          : [];
+        const archived = new Set(
+          state.sessions.filter((s) => s.archived === true).map((s) => s.id),
+        );
+        persistence.batch(() => {
+          for (const id of new Set(ids)) if (archived.has(id)) purge(id);
+        });
       } else if (op === 'purgeSession') {
-        if (!purge(str(record['sessionId']))) busyNotice();
+        // 永久删除只对已归档、在「最近删除」里的对话，或一句话都没有的空对话（旁问没发出去时回滚）；
+        // 正在用的对话先归档再删。
+        const target = state.sessions.find((s) => s.id === str(record['sessionId']));
+        if (target === undefined) return;
+        if (
+          target.archived !== true &&
+          typeof target.deletedAt !== 'number' &&
+          hasMessages(target.id)
+        ) {
+          busyNotice('先归档这个对话，再从归档里永久删除');
+        } else if (!purge(target.id)) busyNotice();
       } else if (op === 'emptyTrash') {
         // 带 groupId 只清这个群的「最近删除」（界面上按群列、按群数），不带清全部群的。
         const groupId = str(record['groupId']);
@@ -1348,6 +1459,7 @@ export default async function apply(ctx, resources) {
         const wasRunning = runningMembers(state, session.id).includes(memberId);
         const finished = finishMemberTurn(state, { ...record, conversationId: session.id });
         emitTimeline(session.id, finished.items);
+        if (reason === 'completed') void titleAfterRound(session.id);
         if (memberError) {
           errorNote = memberErrorText({
             memberLabel: memberLabelOf(state, memberId),

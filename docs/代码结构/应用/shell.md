@@ -246,23 +246,24 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `src/first-run.ts`
 
-第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：这份数据一个群都没有时先建「管家」群（成员只有风）；同一台电脑再打开什么都不说。只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
+第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：这份数据一个群都没有时先建「主助手」群（成员只有风）；同一台电脑再打开什么都不说。只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `BUTLER_GROUP_NAME` | 常量 | 10 |  |
-| `MAIN_GROUP_NAME` | 常量 | 12 | 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 |
-| `BUTLER_MEMBER` | 常量 | 13 |  |
-| `APP_SPEAKER` | 常量 | 15 | 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 |
-| `APP_HEALTH_MESSAGE_PREFIX` | 常量 | 17 | 编号以这个开头的应用消息下面贴体检卡（界面取最近一次体检结果）。 |
-| `welcomeText(kind)` | 函数 | 19 |  |
-| `GroupsSnapshot` | 接口 | 24 |  |
-| `readGroupsSnapshot(state)` | 函数 | 44 | 从 groups/state 事件的 state 里取这里要用的几样；格式不对给 null。 |
-| `StateWaiter` | 接口 | 65 | 等下一份群状态：壳收到 groups/state 就交给 notify，first-run 拿 next 等。 |
-| `createStateWaiter()` | 函数 | 70 |  |
-| `FirstRunDeps` | 接口 | 96 |  |
-| `FirstRunResult` | 接口 | 106 |  |
-| `runFirstOpen(kind, welcomed, deps)` | 函数 | 161 | 这次打开该说什么就说什么： - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」； - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
+| `LEGACY_BUTLER_GROUP_NAME` | 常量 | 12 | 老版本首启建的群名（G3 起数据里不再用这个名字）：换电脑时照样认得，群插件读库时会改成新名。 |
+| `MAIN_GROUP_NAME` | 常量 | 14 | 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 |
+| `BUTLER_MEMBER` | 常量 | 15 |  |
+| `APP_SPEAKER` | 常量 | 17 | 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 |
+| `APP_HEALTH_MESSAGE_PREFIX` | 常量 | 19 | 编号以这个开头的应用消息下面贴体检卡（界面取最近一次体检结果）。 |
+| `welcomeText(kind)` | 函数 | 21 |  |
+| `GroupsSnapshot` | 接口 | 26 |  |
+| `readGroupsSnapshot(state)` | 函数 | 46 | 从 groups/state 事件的 state 里取这里要用的几样；格式不对给 null。 |
+| `StateWaiter` | 接口 | 67 | 等下一份群状态：壳收到 groups/state 就交给 notify，first-run 拿 next 等。 |
+| `createStateWaiter()` | 函数 | 72 |  |
+| `FirstRunDeps` | 接口 | 98 |  |
+| `FirstRunResult` | 接口 | 108 |  |
+| `runFirstOpen(kind, welcomed, deps)` | 函数 | 165 | 这次打开该说什么就说什么： - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」； - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
 ### `src/foreground-window.ts`
 

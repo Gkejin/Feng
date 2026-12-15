@@ -47,6 +47,20 @@ export interface SessionRecord {
   permissionTier?: 'read-only' | 'workspace-write' | 'full';
   /** G2：会话绑的本机文件夹，第一个是成员的工作目录。 */
   workspaces?: string[];
+  /** G3：会话从哪来：主会话、派出会话、侧边会话。 */
+  origin?: 'main' | 'dispatched' | 'side';
+  /** G3：这个会话里的成员（新建时选的、点名拉进来的、老数据小组名单）。 */
+  members?: string[];
+  /** G3：没点名时先发给谁；老会话没有，照旧跟分工规则。 */
+  primaryMemberId?: string;
+  /** G3：派出会话的派出方成员。 */
+  dispatchedBy?: string;
+  /** G3：派出会话所属的主会话。 */
+  mainSessionId?: string;
+  /** G3：升级前它在哪个小组。 */
+  legacyGroupName?: string;
+  /** G3：模型起标题试过没有（只试一次）。 */
+  modelTitleTried?: boolean;
 }
 
 export interface SideQuestionRecord {

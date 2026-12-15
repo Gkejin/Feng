@@ -7,6 +7,7 @@ import {
   DEFAULT_PERMISSION_TIER_SETTING_KEY,
   PERMISSION_TIERS,
 } from './session-scope.js';
+import { DEFAULT_SESSION_MEMBER, DEFAULT_SESSION_MEMBER_SETTING_KEY } from './session-model.js';
 
 export const SETTINGS_VERSION = 'v1';
 
@@ -522,8 +523,8 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '模型服务',
     kind: 'string',
     defaultValue: '',
-    aliases: ['管家模型', '管家用的模型', '管家服务商'],
-    description: '管家用的模型，空着用默认',
+    aliases: ['主助手模型', '主助手用的模型', '主助手服务商'],
+    description: '主助手用的模型，空着用默认',
   },
   {
     key: 'feng.model',
@@ -594,6 +595,14 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     allowed: [...PERMISSION_TIERS],
     aliases: ['默认权限档', '新会话权限', '权限档', '会话权限'],
     description: '新会话默认的权限档，单个会话可以另选',
+  },
+  {
+    key: DEFAULT_SESSION_MEMBER_SETTING_KEY,
+    group: '通用',
+    kind: 'string',
+    defaultValue: DEFAULT_SESSION_MEMBER,
+    aliases: ['新会话默认成员', '默认接话成员', '新会话接谁'],
+    description: '新建会话默认交给哪位成员',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,

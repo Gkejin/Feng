@@ -16,7 +16,8 @@
     ],
     "slots": [],
     "permissions": [
-      "host:saveFile"
+      "host:saveFile",
+      "host:modelServicesCall"
     ],
     "optional": [
       "settings:service"

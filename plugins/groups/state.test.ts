@@ -20,7 +20,7 @@ const MEMBERS = [
 ];
 
 describe('第一次打开自动建主对话', () => {
-  it('空库第一次收到名单：建「主对话」，只放管家，并有一个当前会话', () => {
+  it('空库第一次收到名单：建「主对话」，只放风，并有一个当前会话', () => {
     const state = createGroupState(1);
     const created = createDefaultGroup(state, MEMBERS);
     if (created === null) {
@@ -28,7 +28,7 @@ describe('第一次打开自动建主对话', () => {
     }
     expect(created.group.name).toBe(DEFAULT_GROUP_NAME);
     expect(created.group.members).toEqual(['feng']);
-    expect(created.group.roles).toEqual(['管家', '执行成员']);
+    expect(created.group.roles).toEqual(['主助手', '执行成员']);
     expect(state.activeGroupId).toBe(created.group.id);
     expect(state.sessions.map((session) => session.id)).toEqual([created.session.id]);
     expect(created.session.groupId).toBe(created.group.id);

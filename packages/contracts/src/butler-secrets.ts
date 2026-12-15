@@ -1,9 +1,9 @@
-/** 管家密钥的三个 IPC 通道：界面只能拿状态与掩码，永远拿不到明文。 */
+/** 主助手密钥的三个 IPC 通道：界面只能拿状态与掩码，永远拿不到明文。 */
 export const BUTLER_SECRET_SET_CHANNEL = 'butler:secret-set';
 export const BUTLER_SECRET_STATUS_CHANNEL = 'butler:secret-status';
 export const BUTLER_SECRET_CLEAR_CHANNEL = 'butler:secret-clear';
 
-/** 由外壳发给基座的问话 IPC；基座再经插件事件通道转给管家插件。 */
+/** 由外壳发给基座的问话 IPC；基座再经插件事件通道转给主助手插件（butler）。 */
 export const HOST_BUTLER_ASK_CHANNEL = 'host:butler-ask';
 
 /** 基座收一次性明文的本机 HTTP 路径，走基座现有的来源、令牌、限流校验。 */
@@ -12,14 +12,14 @@ export const BUTLER_SECRET_PUSH_PATH = '/butler/secret';
 /** 一次性明文最长存活 30 秒；外壳发的时候也按这个窗口取 expiresAt。 */
 export const BUTLER_SECRET_TTL_MS = 30_000;
 
-/** 基座给管家插件的一次性明文领取服务名。 */
+/** 基座给主助手插件（butler）的一次性明文领取服务名。 */
 export const BUTLER_SECRET_SERVICE = 'butler:secret';
 
 /** 三态：可用、已配置但解不开、未配置。 */
 export const BUTLER_SECRET_STATES = ['available', 'undecryptable', 'unconfigured'] as const;
 export type ButlerSecretState = (typeof BUTLER_SECRET_STATES)[number];
 
-/** 与管家 providers 配置里的服务商类型一致，不引用插件代码。 */
+/** 与主助手 providers 配置里的服务商类型一致，不引用插件代码。 */
 export const BUTLER_PROVIDER_TYPES = ['openai-compatible', 'anthropic'] as const;
 export type ButlerProviderType = (typeof BUTLER_PROVIDER_TYPES)[number];
 

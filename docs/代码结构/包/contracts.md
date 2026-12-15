@@ -101,16 +101,16 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `BUTLER_SECRET_SET_CHANNEL` | 常量 | 2 | 管家密钥的三个 IPC 通道：界面只能拿状态与掩码，永远拿不到明文。 |
+| `BUTLER_SECRET_SET_CHANNEL` | 常量 | 2 | 主助手密钥的三个 IPC 通道：界面只能拿状态与掩码，永远拿不到明文。 |
 | `BUTLER_SECRET_STATUS_CHANNEL` | 常量 | 3 |  |
 | `BUTLER_SECRET_CLEAR_CHANNEL` | 常量 | 4 |  |
-| `HOST_BUTLER_ASK_CHANNEL` | 常量 | 7 | 由外壳发给基座的问话 IPC；基座再经插件事件通道转给管家插件。 |
+| `HOST_BUTLER_ASK_CHANNEL` | 常量 | 7 | 由外壳发给基座的问话 IPC；基座再经插件事件通道转给主助手插件（butler）。 |
 | `BUTLER_SECRET_PUSH_PATH` | 常量 | 10 | 基座收一次性明文的本机 HTTP 路径，走基座现有的来源、令牌、限流校验。 |
 | `BUTLER_SECRET_TTL_MS` | 常量 | 13 | 一次性明文最长存活 30 秒；外壳发的时候也按这个窗口取 expiresAt。 |
-| `BUTLER_SECRET_SERVICE` | 常量 | 16 | 基座给管家插件的一次性明文领取服务名。 |
+| `BUTLER_SECRET_SERVICE` | 常量 | 16 | 基座给主助手插件（butler）的一次性明文领取服务名。 |
 | `BUTLER_SECRET_STATES` | 常量 | 19 | 三态：可用、已配置但解不开、未配置。 |
 | `ButlerSecretState` | 类型 | 20 |  |
-| `BUTLER_PROVIDER_TYPES` | 常量 | 23 | 与管家 providers 配置里的服务商类型一致，不引用插件代码。 |
+| `BUTLER_PROVIDER_TYPES` | 常量 | 23 | 与主助手 providers 配置里的服务商类型一致，不引用插件代码。 |
 | `ButlerProviderType` | 类型 | 24 |  |
 | `ButlerSecretRefRequest` | 接口 | 26 |  |
 | `ButlerSecretSetRequest` | 接口 | 30 |  |
@@ -130,6 +130,43 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `parseButlerSecretSetRequest(value)` | 函数 | 138 |  |
 | `parseButlerSecretPushRequest(value)` | 函数 | 163 | 基座 HTTP 路由的请求体守卫；明文只在请求体与进程内存里出现一次。 |
 | `parseButlerSecretAskRequest(value)` | 函数 | 181 |  |
+
+### `src/chat-mode.ts`
+
+会话模式和问答卡的约定（走查 97、99 的契约与后端部分）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `CHAT_MODES` | 常量 | 16 | 会话模式和问答卡的约定（走查 97、99 的契约与后端部分）。 |
+| `ChatMode` | 类型 | 17 |  |
+| `CHAT_MODE_LABELS` | 常量 | 19 |  |
+| `CHAT_MODE_DESCRIPTIONS` | 常量 | 25 |  |
+| `isChatMode(value)` | 函数 | 31 |  |
+| `normalizeChatMode(value)` | 函数 | 35 |  |
+| `GOAL_MAX_ROUNDS_SETTING_KEY` | 常量 | 40 | 设置：目标模式默认最多跑几轮。 |
+| `DEFAULT_GOAL_MAX_ROUNDS` | 常量 | 41 |  |
+| `GOAL_MAX_ROUNDS_LIMIT` | 常量 | 42 |  |
+| `GOAL_OBJECTIVE_LIMIT` | 常量 | 44 | 目标正文最多多少字。 |
+| `GOAL_STATUSES` | 常量 | 47 | 目标跑到哪了：running 在跑；achieved 达成；exhausted 用完轮数；blocked 成员说卡住要你定；stopped 你叫停。 |
+| `GoalStatus` | 类型 | 48 |  |
+| `GoalState` | 接口 | 50 |  |
+| `normalizeGoalMaxRounds(value, fallback)` | 函数 | 61 | 收最大轮数：1 到上限的整数；认不出用 fallback（设置里的默认）。 |
+| `GOAL_MARK_ACHIEVED` | 常量 | 70 | 成员每轮结尾写的判定行：方括号里的字固定，群服务按它判。 |
+| `GOAL_MARK_CONTINUE` | 常量 | 71 |  |
+| `GOAL_MARK_BLOCKED` | 常量 | 72 |  |
+| `GoalVerdict` | 类型 | 74 |  |
+| `parseGoalVerdict(reply)` | 函数 | 77 | 读一轮回复的判定：只看最后几行里最后出现的那个标记；一个都没有算 unknown。 |
+| `GoalStep` | 类型 | 97 | 一轮结束后目标往哪走：continue 接着发下一轮；stop 停下并把状态改成 status。 |
+| `nextGoalStep(goal, verdict)` | 函数 | 105 | 判下一步：达成、卡住就停；轮数用完停在 exhausted；没写标记也按继续算（成员常忘写），但同样占一轮，到上限一样停，不会无限跑。 |
+| `PLAN_PREAMBLE` | 常量 | 117 | 计划模式发话前带的说明（成员没有自带计划档时用）。 |
+| `goalPreamble(objective, maxRounds)` | 函数 | 122 | 目标模式第一句前带的说明。 |
+| `goalContinuePrompt(goal, rounds)` | 函数 | 132 | 自动接着发的那一句。 |
+| `GOAL_END_TEXT` | 常量 | 140 | 目标停下时在时间线里留的一句。 |
+| `QUESTION_SKIP_SECONDS_SETTING_KEY` | 常量 | 149 | 设置：问答卡没人答多少秒后静默跳过；0 是一直等。 |
+| `DEFAULT_QUESTION_SKIP_SECONDS` | 常量 | 150 |  |
+| `QUESTION_SKIP_SECONDS_MAX` | 常量 | 151 |  |
+| `questionDeadline(createdAt, skipSeconds)` | 函数 | 154 | 问答卡到点的时刻；不跳过（0 或认不出）回 null。 |
+| `QUESTION_SKIPPED_REASON` | 常量 | 162 | 问答卡跳过时回成员的理由（成员那边收到 cancel）。 |
 
 ### `src/csp.ts`
 
@@ -194,7 +231,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ErrorActionKind` | 类型 | 13 | 下一步按钮的种类。界面按种类接动作，接不上的种类不出按钮： retry 重试；settings 打开设置；switchModel 打开派活规则换个模型； butler 把脱敏后的错误摘要填进管家对话；dismiss 关掉提示。不设「查文档」：项目里还没有对应的说明页，不编网址。 |
+| `ErrorActionKind` | 类型 | 13 | 下一步按钮的种类。界面按种类接动作，接不上的种类不出按钮： retry 重试；settings 打开设置；switchModel 打开派活规则换个模型； butler 把脱敏后的错误摘要填进主助手的对话；dismiss 关掉提示。不设「查文档」：项目里还没有对应的说明页，不编网址。 |
 | `ErrorGuidance` | 接口 | 15 |  |
 | `explainError(input)` | 函数 | 153 |  |
 | `QuotaResetInfo` | 接口 | 254 | 额度重置解析结果：window 是能认出的配额周期，认不出时留 undefined；resetAt 是 epoch 毫秒。 |
@@ -354,7 +391,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `MEMBER_ACTIVITY_EVENT` | 常量 | 533 |  |
 | `RENDER_RUN_COMMAND_EVENT` | 常量 | 536 | M6 render-run 插件命令与状态快照事件：经 plugin:event 通道转发到插件。 |
 | `RENDER_RUN_STATE_EVENT` | 常量 | 537 |  |
-| `BUTLER_COMMAND_EVENT` | 常量 | 540 | 管家命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 |
+| `BUTLER_COMMAND_EVENT` | 常量 | 540 | 主助手命令与状态事件：明文不走这两个事件，只走一次性 HTTP + 内存服务。 |
 | `BUTLER_STATE_EVENT` | 常量 | 541 |  |
 | `GEMINI_BRIDGE_COMMAND_EVENT` | 常量 | 544 | 任务中心 MCP 的 Gemini 命令与回执状态：外壳经基座转给 gemini-bridge。 |
 | `GEMINI_BRIDGE_STATE_EVENT` | 常量 | 545 |  |
@@ -459,6 +496,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1371 | 从 ./task-mcp-pipe.js |
 | `*` | 转出 | 1376 | 从 ./task-mcp-pipe.js |
 | `*` | 转出 | 1377 | 从 ./session-scope.js |
+| `*` | 转出 | 1378 | 从 ./session-model.js |
 
 ### `src/local-address.ts`
 
@@ -525,14 +563,14 @@ M9 派活、任务清单与决策门的后端契约：手写类型守卫，沿�
 | `TaskMcpCommandRejection` | 类型 | 17 | 命令校验给出「原因码 + 提示」，网关据此回具体文案，调用方也能按 reason 自查。布尔版 isTaskMcpCommand 保留给现有调用方兼容。 |
 | `TaskMcpCommandCheck` | 类型 | 27 |  |
 | `explainTaskMcpCommand(value)` | 函数 | 87 |  |
-| `isTaskMcpCommand(value)` | 函数 | 200 |  |
-| `KNOWLEDGE_SEARCH_MAX` | 常量 | 205 | 搜索笔记一次最多给几段。 |
-| `TaskMcpKnowledgeCommand` | 类型 | 211 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
-| `isTaskMcpKnowledgeCommand(value)` | 函数 | 230 |  |
-| `GEMINI_PROMPT_MAX` | 常量 | 257 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
-| `TaskMcpGeminiCommand` | 类型 | 263 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
-| `isTaskMcpGeminiCommand(value)` | 函数 | 272 |  |
-| `TASK_CENTER_JOURNAL_FILE` | 常量 | 296 | 风没开时主会话经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
+| `isTaskMcpCommand(value)` | 函数 | 203 |  |
+| `KNOWLEDGE_SEARCH_MAX` | 常量 | 208 | 搜索笔记一次最多给几段。 |
+| `TaskMcpKnowledgeCommand` | 类型 | 214 | 搜索笔记、读原文：外壳自己答，不转给插件；只读设置里选的知识目录。知识目录、按意思找的索引都在外壳里，所以这两样只走本机管道。 |
+| `isTaskMcpKnowledgeCommand(value)` | 函数 | 233 |  |
+| `GEMINI_PROMPT_MAX` | 常量 | 260 | 交给 Gemini 网页版的提示词最长几个字；再长的拆开问。 |
+| `TaskMcpGeminiCommand` | 类型 | 266 | 交给 Gemini 网页版：外壳在自己的 Gemini 窗口里替用户填提示词、点发送、等写完再取回答。一问要几分钟到几十分钟（深度研究），所以分两步：ask 立刻给编号，result 按编号取结果。 |
+| `isTaskMcpGeminiCommand(value)` | 函数 | 275 |  |
+| `TASK_CENTER_JOURNAL_FILE` | 常量 | 299 | 风没开时主助手经任务中心 MCP 记下的改动，放在数据文件夹「设置」下这份文件里，一行一条；风下次打开时外壳按顺序补写进任务中心，补成的行删掉。 |
 
 ### `src/member-feng.ts`
 
@@ -653,7 +691,7 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `MODEL_SERVICE_TYPE_INFO` | 常量 | 19 |  |
 | `ModelService` | 接口 | 33 |  |
 | `MODEL_SERVICES_SETTING_KEY` | 常量 | 47 | 服务清单存成一段 JSON 文本，和「主题覆盖」一样走普通文本设置项。 |
-| `BUTLER_MODEL_SETTING_KEY` | 常量 | 49 | 管家用哪个模型：「服务编号/模型名」，空串是默认。 |
+| `BUTLER_MODEL_SETTING_KEY` | 常量 | 49 | 主助手用哪个模型：「服务编号/模型名」，空串是默认。 |
 | `FENG_MODEL_SETTING_KEY` | 常量 | 51 | 风这个成员用哪个模型：「服务编号/模型名」，空串是默认的 Magpie 路由组。 |
 | `KNOWLEDGE_CHAT_SETTING_KEY` | 常量 | 53 | 知识库问答扩词重排与问答用的对话模型：填 feng 复用风当前模型，也可填「服务编号/模型名」。 |
 | `KNOWLEDGE_CHAT_REUSE_FENG` | 常量 | 55 | 知识库主力对话模型复用风当前模型时填这个值。 |
@@ -676,11 +714,11 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `FengModelLaunch` | 接口 | 306 | 风这个成员改用自己接入的模型时，启动它要的东西。壳在主进程里解出密钥后推给基座，基座只放内存、不落盘；风成员每次启动时取一次，经环境变量交给风的进程（只给这一个子进程，不进日志和状态事件）。 |
 | `FENG_MODEL_LAUNCH_SERVICE` | 常量 | 314 | 基座上的内核服务名：`get(位)` 给那一位当前的启动配置，没选就是 null。 |
 | `FENG_MODEL_LAUNCH_PATH` | 常量 | 316 | 基座的 HTTP 路径：壳带基座令牌 PUT 一份配置、DELETE 清掉，`?role=` 指哪一位。 |
-| `FENG_MODEL_LAUNCH_ROLES` | 常量 | 322 | 风有两个用处，各选各的模型：风这个成员（feng），和管家群里当管家（butler，管家就是用风）。管家没选时用风这个成员的。 |
+| `FENG_MODEL_LAUNCH_ROLES` | 常量 | 322 | 风有两个用处，各选各的模型：风这个成员（feng），和当主助手（butler，就是用风）。主助手没选时用风这个成员的。 |
 | `FengModelLaunchRole` | 类型 | 323 |  |
 | `FENG_MODEL_LAUNCH_SETTING_KEYS` | 常量 | 324 |  |
 | `parseFengModelLaunchRole(value)` | 函数 | 329 |  |
-| `BUTLER_GROUP_ID` | 常量 | 337 | 管家群的编号：首次打开时建，管家群里的风按管家那一位起。 |
+| `BUTLER_GROUP_ID` | 常量 | 337 | 主助手那个群的编号：首次打开时建，群里的风按主助手那一位起。 |
 | `FENG_MODEL_ENV` | 常量 | 340 | 风的进程认的环境变量名，和 apps/风 里读的一一对应。 |
 | `fengModelLaunchOf(service, model, apiKey)` | 函数 | 347 |  |
 | `parseFengModelLaunch(value)` | 函数 | 361 | 推过来的配置先过一遍：接口只认两种、地址模型非空；密钥给了必须是文字，空串是免密启动。 |
@@ -875,6 +913,31 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `sessionRunIsEmpty(run)` | 函数 | 20 | 执行条有没有东西：一条执行条、一步都没有，就是这一路会话没留下记录。 |
 | `renderSessionMarkdown(messages, run, options)` | 函数 | 27 | 会话消息 + 执行条 -> Markdown 正文。 |
 
+### `src/session-model.ts`
+
+会话模型（走查 12、13、14、16、29、69、72、95 的后端和数据部分）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `SESSION_ORIGINS` | 常量 | 21 | 会话来路。 |
+| `SessionOrigin` | 类型 | 22 |  |
+| `isSessionOrigin(value)` | 函数 | 24 |  |
+| `DEFAULT_SESSION_MEMBER_SETTING_KEY` | 常量 | 29 | 设置：新建会话默认接谁（成员编号）。成员是动态的，取值由设置页的成员选择写入。 |
+| `DEFAULT_SESSION_MEMBER` | 常量 | 31 | 没设或设的成员不在岗时接风。 |
+| `SESSION_TITLE_SOURCES` | 常量 | 34 | 标题来源：first-message 是首句截出的临时名，model-summary 是模型总结的，renamed 是人改的。 |
+| `SessionTitleSource` | 类型 | 40 |  |
+| `MODEL_TITLE_MAX` | 常量 | 43 | 模型总结的标题最多几个字（字形簇）。 |
+| `TITLE_SOURCE_LIMIT` | 常量 | 45 | 喂给模型总结的对话最多多少字：只看第一问第一答，够起名。 |
+| `SessionModelFields` | 接口 | 48 | 界面和后端共用的会话视图字段（groups 插件推的 sessions 数组里每条都带）。 |
+| `buildTitleRequest(model, userText, replyText)` | 函数 | 73 | 请模型起标题的请求体（OpenAI 兼容的 /chat/completions）。只给第一问和第一答，要求只回标题本身；回包用 cleanModelTitle 收拾。 |
+| `titleCallFor(type, model, userText, replyText)` | 函数 | 100 | 按服务类型给出起标题的接口路径和请求体：OpenAI 兼容走 /chat/completions， Anthropic 走 /messages（system 单独放，消息里只留用户那一条）。都由外壳代发。 |
+| `titleTextFromResponse(body)` | 函数 | 122 | 从 /chat/completions 或 /messages 的回包里取出正文。 |
+| `cleanModelTitle(raw)` | 函数 | 150 | 收拾模型回的标题：只取第一行，去掉「标题：」、引号、书名号、结尾标点和思考段，截到 MODEL_TITLE_MAX 个字；收拾完是空串就当没起成，调用方保留临时标题。 |
+| `SessionSearchHit` | 接口 | 169 | 搜索命中一句：带前后文和位置，界面高亮 [matchStart, matchEnd)（相对 snippet）。 |
+| `SEARCH_CONTEXT_CHARS` | 常量 | 188 | 搜索前后文各留多少字。 |
+| `SEARCH_RESULT_LIMIT` | 常量 | 190 | 一次搜索最多回多少条。 |
+| `searchSnippet(text, keyword, context)` | 函数 | 196 | 在一条正文里找关键词，给出带前后文的片段和高亮位置；大小写不敏感。没命中回 null。片段尽量从句首开始：往前找到句号、问号、换行就从那里切，不在半个词中间断开。 |
+
 ### `src/session-scope.ts`
 
 会话的权限档和工作区（走查 19、20、28、79 的后端部分）。
@@ -908,51 +971,51 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_VERSION` | 常量 | 11 |  |
-| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 14 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 17 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 24 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 33 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 36 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 37 |  |
-| `QUICK_MEMO_SETTING_KEY` | 常量 | 39 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
-| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 40 |  |
-| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 42 | 随手记的桌面边缘悬浮按钮，默认不开。 |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 48 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 59 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 79 |  |
-| `SettingKind` | 类型 | 80 |  |
-| `THEME_MODES` | 常量 | 83 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 84 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 87 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 88 |  |
-| `ThemePackage` | 类型 | 89 |  |
-| `ThemePackageDefinition` | 接口 | 91 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 98 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 116 |  |
-| `SETTING_DEFINITIONS` | 常量 | 137 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 654 |  |
-| `SettingProblem` | 接口 | 659 |  |
-| `SettingsView` | 接口 | 666 |  |
-| `MemberHealthCheckView` | 接口 | 676 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 685 |  |
-| `MemberHealthReportView` | 接口 | 694 |  |
-| `DispatchMemberView` | 接口 | 699 |  |
-| `DispatchConfigView` | 接口 | 714 |  |
-| `DispatchRestPatch` | 接口 | 724 |  |
-| `DispatchMemberPatch` | 接口 | 732 |  |
-| `SettingsChangeEvent` | 接口 | 747 |  |
-| `SettingsPatchResult` | 接口 | 753 |  |
-| `SettingsRestoreResult` | 接口 | 759 |  |
-| `SettingsRestoreTarget` | 类型 | 764 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 770 |  |
-| `isKnownSetting(key)` | 函数 | 806 |  |
-| `definitionOf(key)` | 函数 | 810 |  |
-| `defaultSettingValues()` | 函数 | 814 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 819 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 837 |  |
-| `isSettingsView(value)` | 函数 | 899 |  |
-| `parseSettingsChange(value)` | 函数 | 914 |  |
+| `SETTINGS_VERSION` | 常量 | 12 |  |
+| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 15 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 18 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 25 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 34 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 37 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 38 |  |
+| `QUICK_MEMO_SETTING_KEY` | 常量 | 40 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
+| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 41 |  |
+| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 43 | 随手记的桌面边缘悬浮按钮，默认不开。 |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 49 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 60 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 80 |  |
+| `SettingKind` | 类型 | 81 |  |
+| `THEME_MODES` | 常量 | 84 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 85 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 88 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 89 |  |
+| `ThemePackage` | 类型 | 90 |  |
+| `ThemePackageDefinition` | 接口 | 92 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 99 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 117 |  |
+| `SETTING_DEFINITIONS` | 常量 | 138 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 663 |  |
+| `SettingProblem` | 接口 | 668 |  |
+| `SettingsView` | 接口 | 675 |  |
+| `MemberHealthCheckView` | 接口 | 685 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 694 |  |
+| `MemberHealthReportView` | 接口 | 703 |  |
+| `DispatchMemberView` | 接口 | 708 |  |
+| `DispatchConfigView` | 接口 | 723 |  |
+| `DispatchRestPatch` | 接口 | 733 |  |
+| `DispatchMemberPatch` | 接口 | 741 |  |
+| `SettingsChangeEvent` | 接口 | 756 |  |
+| `SettingsPatchResult` | 接口 | 762 |  |
+| `SettingsRestoreResult` | 接口 | 768 |  |
+| `SettingsRestoreTarget` | 类型 | 773 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 779 |  |
+| `isKnownSetting(key)` | 函数 | 815 |  |
+| `definitionOf(key)` | 函数 | 819 |  |
+| `defaultSettingValues()` | 函数 | 823 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 828 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 846 |  |
+| `isSettingsView(value)` | 函数 | 908 |  |
+| `parseSettingsChange(value)` | 函数 | 923 |  |
 
 ### `src/slots.ts`
 

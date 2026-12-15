@@ -8,6 +8,12 @@ import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
 import { queueEntries, restoreQueue } from './queue.mjs';
 import { normalizeGroupRoles, upsertInbox } from './state.mjs';
 import { restoreScope, scopeEntries } from './session-scope.mjs';
+import {
+  migrateSessionModel,
+  renameLegacyGroups,
+  restoreSessionModel,
+  sessionModelEntries,
+} from './session-model.mjs';
 
 /** 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 */
 export const GROUPS_STORE_SERVICE = 'groups:store';
@@ -83,6 +89,8 @@ const EXTRA_KINDS = Object.freeze({
       ]),
   /** 会话自己的权限档和工作区（G2）：会话表没有这两列，按会话编号各存一份；没定过的不存。 */
   sessionScope: (state) => scopeEntries(state),
+  /** 会话模型（G3）：来路、成员、主成员、派出方、所属主会话、原小组名，按会话编号各存一份。 */
+  sessionModel: (state) => sessionModelEntries(state),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
@@ -212,6 +220,12 @@ function latestGroupId(state) {
   return latest;
 }
 
+/** 按会话编号存的几类：读回时交给各自的模块，会话不在了就不补。 */
+const SESSION_EXTRA_RESTORE = Object.freeze({
+  sessionScope: restoreScope,
+  sessionModel: restoreSessionModel,
+});
+
 /** 别的状态读回内存：只收形状对得上的；会话不在了的排队、收件箱不要。 */
 function restoreExtras(state, extras) {
   const sessionIds = new Set(state.sessions.map((session) => session.id));
@@ -275,8 +289,8 @@ function restoreExtras(state, extras) {
           session.rewindPending = [...payload['rewindPending']];
         }
       }
-    } else if (extra.kind === 'sessionScope') {
-      restoreScope(
+    } else if (Object.hasOwn(SESSION_EXTRA_RESTORE, extra.kind)) {
+      SESSION_EXTRA_RESTORE[extra.kind](
         state.sessions.find((item) => item.id === extra.id),
         payload,
       );
@@ -493,8 +507,13 @@ export function createGroupsPersistence(store) {
           settled.delete(record.id);
         }
       }
+      // 记下库里原样的那份（角色还是老叫法的照老叫法记），读回时换了名的下面 syncAll 会写回去。
+      const storedGroups = new Map(snapshot.groups.map((record) => [record.id, record]));
       for (const group of state.groups) {
-        written.set(`group:${group.id}`, JSON.stringify(groupRecord(group)));
+        const record = storedGroups.get(group.id);
+        const stored =
+          record === undefined ? group : { ...group, name: record.name, roles: [...record.roles] };
+        written.set(`group:${group.id}`, JSON.stringify(groupRecord(stored)));
       }
       for (const session of state.sessions) {
         written.set(`session:${session.id}`, JSON.stringify(sessionRecord(session)));
@@ -504,6 +523,9 @@ export function createGroupsPersistence(store) {
         extrasWritten.get(extra.kind)?.set(extra.id, JSON.stringify(extra.payload));
       }
       restoreExtras(state, snapshot.extras ?? []);
+      // 老数据升级成会话模型（G3）：首启群换新名，「最近删除」挪进归档、补成员和来路；改过的下面 syncAll 写回库里。
+      renameLegacyGroups(state);
+      migrateSessionModel(state);
       for (const message of expireWaitingApprovals(state)) {
         settled.delete(message.id);
       }

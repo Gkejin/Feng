@@ -35,7 +35,8 @@
     "声明守卫：装载时用 `parseSettingsDeclarations`、`parseSettingsIndex` 校验，不合法就报错不启动，避免坏声明变成空白设置页",
     "服务提供：`provides: [\"declarations\"]`，宿主拿到 `{ groups, index }`；成员组与实时改设计分别由设置页的专门界面读写 `派活配置.json` 和 `theme.overrides`，不进通用 schema",
     "客户端入口：`client/index.mjs` 只占插件入口的位置，导出空的描述表；分组、说明和深链索引都以服务端声明为准，不写第二份",
-    "「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。"
+    "「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。",
+    "新会话默认接谁（G3）：`sessions.defaultMember`（通用组，默认 `feng`），设置页暂不显示，由「接上后端的界面」那个 PR 做成下拉（风或已接入的成员）。`butler.model` 的叫法和说明改成「主助手」，不再用旧名字。"
   ],
   "计划": [
     "成员组和实时改设计还在宿主界面里单独实现，尚未收进本插件的统一声明；新增设置项时要同步改契约定义、这里的 schema 和深链索引。"

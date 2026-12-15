@@ -23,7 +23,7 @@
 | 删除单个对话：先进「最近删除」，7 天内能恢复；提示条出在窗口底部提示栈、不夹在小组列表里，点撤销拿回来并在中栏跳回这条对话 | 左栏对话行「⋯」或右键菜单「删除」 | `groups-bulk-delete.spec.ts` | M-单删撤销 |
 | 勾选删除：对话列表「选择」后勾选多个（可全选）一起删，底部提示条整批撤销；删时正看着的那条在里面，撤销后中栏跳回它 | 左栏对话列表顶上「选择」 | `groups-bulk-delete.spec.ts` | M-勾选删除撤销 |
 | 全部删除：把当前小组的全部对话（连归档的）一次移到最近删除，小组留着，可整批撤销 | 左栏对话列表顶上「全部删除」 | `groups-bulk-delete.spec.ts`、`real-data-open.spec.ts` | M-全部删除 |
-| 最近删除：恢复、单个彻底删、清空当前小组的最近删除，放满 7 天自动彻底删 | 左栏对话列表底部「最近删除 N 个」 | `groups-bulk-delete.spec.ts` | M-清空最近删除 |
+| 最近删除：恢复、单个彻底删、清空当前小组的最近删除；不再按 7 天自动彻底删，下次打开时整批并进归档（G3） | 左栏对话列表底部「最近删除 N 个」 | `groups-bulk-delete.spec.ts` | M-清空最近删除 |
 
 ## 要点
 
@@ -42,10 +42,12 @@
 - 群设置改名最多 40 字；管家群不给删，群里有会话在跑时不删、正在回话的成员不移，被拒的原因原样显示在出错的那一处。
 - 导出只拼 Markdown 正文、按请求编号交回，存到哪由窗口壳的另存为决定，文件由壳覆盖写。后端另有预览、头像命令，和只拍快照不问成员的 `sideQuestion`（界面不用它）。
 - 权限档和会话工作区（G2）：会话可单独定档（`permissionTier`：`read-only` 仅可查看、`workspace-write` 工作区内修改、`full` 完全权限；不定就跟设置 `security.defaultPermissionTier`，默认工作区内修改），可绑一个或几个本机文件夹（`workspaces`，最多 8 个，只收绝对路径）。命令 `setSessionPermission {sessionId, permissionTier}`（传空回到跟默认）、`setSessionWorkspaces {sessionId, workspaces}`；状态里的会话直接带这两项。每次发话给驱动的 `prompt` 带上实际档位、工作区，绑了工作区再带 `cwd`（第一个工作区）。换工作区后，说过话的成员下一句先关掉旧会话、在新文件夹里重开，前情照「收起后接上」补回。两项存 group_extras 的 `sessionScope`，老会话没存就是跟默认、没绑。契约在 `packages/contracts/src/session-scope.ts`。
+- 会话模型（G3）：会话直接带 `origin`（`main` 主会话、`dispatched` 派出会话、`side` 侧边会话）、`members`、`primaryMemberId`（新建时接的成员，没点名先发给它）、`dispatchedBy` 和 `mainSessionId`（派出会话的派出方和所属主会话）、`legacyGroupName`（升级前所在小组）。命令 `newSession {id?, memberId?, title?}` 新建一个会话交给设置 `sessions.defaultMember`（默认风）；`archiveSessions {sessionIds}` 归档；`purgeArchived {sessionIds}` 只删已归档的；`purgeSession` 只删已归档、在最近删除里或一句话都没有的会话。`openDispatchSession` 带 `memberId`、`mainSessionId` 时记成派出会话。第一轮回完用风的模型（设置 `feng.model`）起标题，只试一次，失败留首句截出的临时名，人改过名的不动。`searchSessions` 的状态多带 `hits`：命中句前后文、高亮位置、消息在会话里第几条、在不在归档。字段存 group_extras 的 `sessionModel`；读库时老数据升级：最近删除并进归档（归档时刻取删除时刻）、补成员和来路、首启群名和角色里的旧名字换成「主助手」，可以反复跑，一个会话一条消息都不删。老会话不补 `primaryMemberId`，收件人照旧。小组仍是库里的存放层，界面不再显示。契约在 `packages/contracts/src/session-model.ts`。
 
 ## 计划开发
 
 - 界面接上权限档选择和会话工作区（输入框旁档位、选文件夹、撤掉底栏「禁止改文件」），归「接上后端的界面」那个 PR。
+- 左栏接上会话模型（新建直接开会话、主会话和派出会话分开列、已归档入口、删除改成归档、去掉最近删除列表），归「接上后端的界面」那个 PR。
 - 群状态仍携带全部群和会话元数据，尚未裁剪为当前群并增量推送。
 
 ## 插件清单
@@ -57,7 +59,7 @@
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | 无 |
 | 要用的服务 | `groups:store` |
-| 权限 | `host:saveFile` |
+| 权限 | `host:saveFile`、`host:modelServicesCall` |
 | 插槽 | 无 |
 | 派活命令 | 无 |
 
@@ -65,30 +67,30 @@
 
 发出的事件（`ctx.emit`）：
 
-- `groups/state`（`server/index.mjs:258`）
-- `groups/timeline`（`server/index.mjs:283`）
-- `acp/command`（`server/index.mjs:297`）
-- `dispatch/command`（`server/index.mjs:437`）
-- `groups/preview`（`server/index.mjs:613`）
-- `groups/session-deleted`（`server/index.mjs:678`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:762`）
-- `avatar/updated`（`server/index.mjs:1206`）
-- `member-registry/command`（`server/index.mjs:1462`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/state`（`server/index.mjs:276`）
+- `groups/timeline`（`server/index.mjs:301`）
+- `acp/command`（`server/index.mjs:315`）
+- `dispatch/command`（`server/index.mjs:455`）
+- `groups/preview`（`server/index.mjs:636`）
+- `groups/session-deleted`（`server/index.mjs:701`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+- `groups/running-stale-alert`（`server/index.mjs:823`）
+- `avatar/updated`（`server/index.mjs:1317`）
+- `member-registry/command`（`server/index.mjs:1574`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`server/index.mjs:413`）
-- `groups/command`（`server/index.mjs:778`）
-- `member/update`（`server/index.mjs:1232`）
-- `approvals/decision`（`server/index.mjs:1260`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1290`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1314`）
-- `member/attention`（`server/index.mjs:1335`）
-- `usage/updated`（`server/index.mjs:1406`）
-- `session/env`（`server/index.mjs:1423`）
-- `context/compacted`（`server/index.mjs:1429`）
-- `render-run/state`（`server/index.mjs:1441`）
-- `member-registry/state`（`server/index.mjs:1456`）
+- `dispatch/state`（`server/index.mjs:431`）
+- `groups/command`（`server/index.mjs:839`）
+- `member/update`（`server/index.mjs:1343`）
+- `approvals/decision`（`server/index.mjs:1371`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1401`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1425`）
+- `member/attention`（`server/index.mjs:1446`）
+- `usage/updated`（`server/index.mjs:1518`）
+- `session/env`（`server/index.mjs:1535`）
+- `context/compacted`（`server/index.mjs:1541`）
+- `render-run/state`（`server/index.mjs:1553`）
+- `member-registry/state`（`server/index.mjs:1568`）
 
 ## 文件
 
@@ -286,9 +288,9 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GROUPS_STORE_SERVICE` | 常量 | 13 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
-| `EXPIRED_BY_RESTART` | 常量 | 16 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
-| `createGroupsPersistence(store)` | 函数 | 342 |  |
+| `GROUPS_STORE_SERVICE` | 常量 | 19 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
+| `EXPIRED_BY_RESTART` | 常量 | 22 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
+| `createGroupsPersistence(store)` | 函数 | 356 |  |
 
 ### `queue.mjs`
 
@@ -310,7 +312,25 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 128 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+| `default(ctx, resources)` | 函数 | 143 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+
+### `session-model.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `migrateSessionModel(state, options)` | 函数 | 77 | 老数据升级成会话模型。返回改过的会话（好落盘）。规则： 1. 进过「最近删除」（deletedAt）的会话挪进归档：archived，归档时刻没有就取删除时刻，去掉 deletedAt。 2. 没有 members 的：抄所在小组当前的成员（去掉移出过的），再并上在这个会话里说过话的成员。 3. 没有 origin 的：按 inferOrigin 认；没有 legacyGroupName 的：记下小组名。老会话不补 primaryMemberId：没点名时照旧按分工规则的默认成员、再退到上一位回话的，收件人和升级前一样。运行中（每次推群状态前）用 moveTrash: false 再跑一遍，给老路径新建的会话补上成员和来路；这时不动「最近删除」，老界面的删除、恢复照旧。只看缺字段的会话，都齐了就直接返回。 |
+| `MAIN_SESSION_GROUP_NAME` | 常量 | 121 | 首启那个群的新名字（和 apps/shell/src/first-run.ts 的 BUTLER_GROUP_NAME 同值）。 |
+| `renameLegacyGroups(state)` | 函数 | 131 | 老版本首启建的那个群改用新名字。只认首启建的那个：固定编号的，或名叫旧名、成员只有风的；用户自己起这个名的群不动。名单里成员角色写成旧叫法的，一并换成「主助手」。返回改过的群（好写回库里）。 |
+| `defaultSessionMember(settingValues)` | 函数 | 165 | 新建会话默认接谁：设置里定的成员，没定接风。 |
+| `newSession(state, input, settingValues)` | 函数 | 174 | 新建一个会话，直接交给 memberId（不给就按设置的默认成员）。成员不在群名单里就拉进来，好让群名单、头像这些老逻辑照常认得它。 |
+| `markDispatched(state, session, input)` | 函数 | 198 | 派出会话记下派出方和所属主会话；主会话不存在就只记派出方。 |
+| `addSessionMembers(session, memberIds)` | 函数 | 219 | 这次发给的成员记进会话名单：点名拉进来的人以后也算这个会话的成员。不改 primaryMemberId：没定过接谁的会话照旧跟着分工规则走，规则改了下一条就按新值发。 |
+| `needsModelTitle(session)` | 函数 | 225 | 这个会话还等着模型起标题：只有首句截出的临时名才换，人改过名、应用起的都不动。 |
+| `firstExchange(state, sessionId)` | 函数 | 235 | 第一问第一答：起标题用。 |
+| `applyModelTitle(session, raw)` | 函数 | 246 | 收下模型起的标题；收拾完是空串或期间被人改了名，就不换。回 true 表示换了。 |
+| `searchMessages(state, keyword, limit)` | 函数 | 261 | 正文搜索：每条命中带会话标题、前后文、高亮位置、消息在会话里的第几条和是否归档。最新的在前，最多 SEARCH_RESULT_LIMIT 条。 |
+| `sessionModelEntries(state)` | 函数 | 303 | 落盘用：每个会话的模型字段。 |
+| `restoreSessionModel(session, payload)` | 函数 | 318 | 读回：会话还在、形状对得上才补回内存。 |
 
 ### `session-scope.mjs`
 
@@ -330,73 +350,73 @@ M18 组播点名解析（纯函数）。
 | --- | --- | --- | --- |
 | `PAGE_SIZE` | 常量 | 19 |  |
 | `ROLE_TABLE` | 常量 | 20 |  |
-| `normalizeGroupRoles(roles)` | 函数 | 25 | 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 |
-| `DEFAULT_GROUP_NAME` | 常量 | 30 | 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 |
-| `ACTIVITY_STATES` | 常量 | 35 |  |
-| `MESSAGE_SORTS` | 常量 | 36 |  |
-| `AVATAR_KINDS` | 常量 | 37 |  |
-| `ensureSessionTitles(state)` | 函数 | 89 | 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新对话」。 |
-| `createGroupState(now)` | 函数 | 123 |  |
-| `createGroup(state, input)` | 函数 | 151 | 建群：编号由调用方决定，同一个编号只准有一个群，重复的报错返回、不建。 |
-| `butlerMemberOf(members)` | 函数 | 175 | 名单里哪个是管家：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 |
-| `hasGroupHistory(state)` | 函数 | 189 | 库里建过群没有：现在有群，或者以前自动建过（删光了也不再建）。 |
-| `createDefaultGroup(state, members)` | 函数 | 198 | 第一次打开就有一个能直接打字的对话：成员名单第一次到达、库里从来没建过群时，建「主对话」，只放管家，角色照 createGroup 默认，再建一个空会话设为当前。名单还没到、已经有群、或以前建过，返回 null 什么都不做。 |
-| `switchGroup(state, groupId)` | 函数 | 222 | 换当前群，当前对话跟着换：那个群里有对话就取最近更新的一条（归档的、进了「最近删除」的不算），空群就清空（currentSessionId 为空串），不让页头、消息流和输入框停在上一个群的对话上。 |
-| `latestSessionIn(state, groupId)` | 函数 | 233 | 群里最近更新、还看得见的那条对话；一条没有回空串。 |
-| `activeGroup(state)` | 函数 | 243 |  |
-| `BUTLER_GROUP_ID` | 常量 | 248 | 管家群的群编号：和 packages/contracts 的 BUTLER_GROUP_ID 同值，这个群不许删。 |
-| `GROUP_NAME_LIMIT` | 常量 | 250 | 群名最长多少字：和改会话名同一个上限，直接发命令也拦得住。 |
-| `runningSessionsInGroup(state, groupId)` | 函数 | 253 | 群里还在回话的会话编号：删群、移出正在回话的成员之前先看这里。 |
-| `deleteGroup(state, groupId)` | 函数 | 274 | 删群：管家群不让删；群里有在跑的会话也不删（回错误码，由服务端说给人听）。这里只摘掉群本身，群里的会话编号一并交回，由服务端走既有的删会话路径（连消息、落盘、给别的插件的「会话已删」广播一起清）。删的是当前群时，当前群指针挪到剩下的第一个群。 |
-| `updateGroup(state, groupId, name)` | 函数 | 297 | 改群名：两头空白去掉，最多 GROUP_NAME_LIMIT 字；空名字报错、名字不动。 |
-| `removeMember(state, groupId, memberId)` | 函数 | 315 | 移出成员：群名单和编号表一起去掉，编号记进 removedMembers——点名点到他也不会被悄悄拉回群，之后发给这个群的话不再发给他。这位成员正在群里的会话回话时不移（回错误码），等它说完再移。 |
-| `setGroupRoles(state, groupId, roles)` | 函数 | 343 |  |
-| `createSession(state, input)` | 函数 | 354 |  |
-| `DISPATCH_TITLE_MAX` | 常量 | 372 | 派活起的对话名最多这么多字：超出截断加省略号，全名另存 fullTitle 供悬停看。 |
-| `dispatchSessionTitle(taskTitle)` | 函数 | 375 | 派活对话名：按字形数截到 DISPATCH_TITLE_MAX 个字，超了补「…」；只取任务标题首行。 |
-| `openDispatchSession(state, input)` | 函数 | 388 | 派活新开的对话按任务标题起名：会话已经在（界面建的、之前开过的、老历史）一律原样不动，只有还没建过才新建一条，标题记成应用自产，成员回话和用户首句都不会再把它改回去。任务标题为空时不建，交回 sessionFor 照老规矩建占位会话。 |
-| `renameSession(state, sessionId, title)` | 函数 | 409 |  |
-| `searchSessions(state, keyword)` | 函数 | 427 |  |
-| `archiveSession(state, sessionId)` | 函数 | 443 |  |
-| `TRASH_KEEP_MS` | 常量 | 457 | 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 |
-| `trashSession(state, sessionId, now)` | 函数 | 465 | 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 |
-| `untrashSession(state, sessionId)` | 函数 | 474 | 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 |
-| `expiredTrash(state, now, keepMs)` | 函数 | 483 | 「最近删除」里放满保留期的会话编号，到点彻底删。 |
-| `deleteSession(state, sessionId)` | 函数 | 493 | 彻底删掉一个会话：消息、收件箱、压缩记录、草稿、排队等发、侧边提问快照和预览来源一起删，找不回。成员还在这个会话里回话时不删，返回 null。 |
-| `restoreSession(state, sessionId)` | 函数 | 513 |  |
-| `MESSAGE_TEXT_LIMIT` | 常量 | 548 | 一条消息正文最多留这么多字：一次粘贴整份日志也不会把会话和落盘拖死。 |
-| `appendMessage(state, input)` | 函数 | 559 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
-| `appendHandoff(state, input)` | 函数 | 597 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |
-| `listMessages(state, options)` | 函数 | 613 |  |
-| `forkSession(state, input)` | 函数 | 690 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。 |
-| `forkSessionFromSummary(state, input)` | 函数 | 735 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 |
-| `rewindSession(state, input)` | 函数 | 782 | 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。再收起一次时只把还没标过的标上，messageId 找不到回错。 |
-| `listSessionsByMember(state, memberId)` | 函数 | 832 | M16：按成员列出其说过话的会话，最近更新的排前面。 |
-| `searchHistory(state, keyword)` | 函数 | 846 | M16：按消息正文关键字搜索，命中处前后各留一小段原文。 |
-| `sideQuestion(state, input)` | 函数 | 874 | M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 |
-| `closeSideQuestion(state, sessionId)` | 函数 | 887 | M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 |
-| `relayToSource(state, input)` | 函数 | 912 | 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。 |
-| `relayEntries(state, sourceSessionId)` | 函数 | 944 | 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 |
-| `dropRelays(state, sourceSessionId)` | 函数 | 949 | 捎话已经送进原会话，把攒着的那份清掉。 |
-| `pageMessages(state, options)` | 函数 | 953 |  |
-| `upsertInbox(state, input)` | 函数 | 983 |  |
-| `markInboxRead(state, ids)` | 函数 | 1011 |  |
-| `viewInbox(state)` | 函数 | 1028 |  |
-| `recordUsage(state, input)` | 函数 | 1032 |  |
-| `recordSessionEnv(state, input)` | 函数 | 1074 | 会话环境：acp-driver 发来的 session/env，按成员+会话号各存一份；env 另留每个成员最新一份给状态栏。 |
-| `recordCompaction(state, input)` | 函数 | 1096 |  |
-| `usageView(state)` | 函数 | 1110 |  |
-| `openPreview(state, input)` | 函数 | 1138 | 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 |
-| `previewView(state)` | 函数 | 1157 |  |
-| `uploadAvatar(state, input)` | 函数 | 1165 |  |
-| `avatarView(state, kind, id)` | 函数 | 1187 |  |
-| `isMemberPaused(state, memberId)` | 函数 | 1198 |  |
-| `beginMemberPause(state, memberId, now)` | 函数 | 1210 |  |
-| `recordMemberPauseStop(state, memberId)` | 函数 | 1231 |  |
-| `recordMemberPauseBlocked(state, memberId)` | 函数 | 1238 |  |
-| `memberLabelOf(state, memberId)` | 函数 | 1255 |  |
-| `endMemberPause(state, memberId, now)` | 函数 | 1271 |  |
-| `viewState(state, sessionId)` | 函数 | 1297 |  |
+| `normalizeGroupRoles(roles)` | 函数 | 31 | 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 |
+| `DEFAULT_GROUP_NAME` | 常量 | 37 | 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 |
+| `ACTIVITY_STATES` | 常量 | 45 |  |
+| `MESSAGE_SORTS` | 常量 | 46 |  |
+| `AVATAR_KINDS` | 常量 | 47 |  |
+| `ensureSessionTitles(state)` | 函数 | 99 | 老数据里没有标题的会话，读取时按用户首句补一次；没有用户首句就写「新对话」。 |
+| `createGroupState(now)` | 函数 | 133 |  |
+| `createGroup(state, input)` | 函数 | 161 | 建群：编号由调用方决定，同一个编号只准有一个群，重复的报错返回、不建。 |
+| `butlerMemberOf(members)` | 函数 | 185 | 名单里哪个是主会话那位：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 |
+| `hasGroupHistory(state)` | 函数 | 199 | 库里建过群没有：现在有群，或者以前自动建过（删光了也不再建）。 |
+| `createDefaultGroup(state, members)` | 函数 | 208 | 第一次打开就有一个能直接打字的对话：成员名单第一次到达、库里从来没建过群时，建「主对话」，只放管家，角色照 createGroup 默认，再建一个空会话设为当前。名单还没到、已经有群、或以前建过，返回 null 什么都不做。 |
+| `switchGroup(state, groupId)` | 函数 | 232 | 换当前群，当前对话跟着换：那个群里有对话就取最近更新的一条（归档的、进了「最近删除」的不算），空群就清空（currentSessionId 为空串），不让页头、消息流和输入框停在上一个群的对话上。 |
+| `latestSessionIn(state, groupId)` | 函数 | 243 | 群里最近更新、还看得见的那条对话；一条没有回空串。 |
+| `activeGroup(state)` | 函数 | 253 |  |
+| `BUTLER_GROUP_ID` | 常量 | 258 | 管家群的群编号：和 packages/contracts 的 BUTLER_GROUP_ID 同值，这个群不许删。 |
+| `GROUP_NAME_LIMIT` | 常量 | 260 | 群名最长多少字：和改会话名同一个上限，直接发命令也拦得住。 |
+| `runningSessionsInGroup(state, groupId)` | 函数 | 263 | 群里还在回话的会话编号：删群、移出正在回话的成员之前先看这里。 |
+| `deleteGroup(state, groupId)` | 函数 | 284 | 删群：管家群不让删；群里有在跑的会话也不删（回错误码，由服务端说给人听）。这里只摘掉群本身，群里的会话编号一并交回，由服务端走既有的删会话路径（连消息、落盘、给别的插件的「会话已删」广播一起清）。删的是当前群时，当前群指针挪到剩下的第一个群。 |
+| `updateGroup(state, groupId, name)` | 函数 | 307 | 改群名：两头空白去掉，最多 GROUP_NAME_LIMIT 字；空名字报错、名字不动。 |
+| `removeMember(state, groupId, memberId)` | 函数 | 325 | 移出成员：群名单和编号表一起去掉，编号记进 removedMembers——点名点到他也不会被悄悄拉回群，之后发给这个群的话不再发给他。这位成员正在群里的会话回话时不移（回错误码），等它说完再移。 |
+| `setGroupRoles(state, groupId, roles)` | 函数 | 353 |  |
+| `createSession(state, input)` | 函数 | 364 |  |
+| `DISPATCH_TITLE_MAX` | 常量 | 382 | 派活起的对话名最多这么多字：超出截断加省略号，全名另存 fullTitle 供悬停看。 |
+| `dispatchSessionTitle(taskTitle)` | 函数 | 385 | 派活对话名：按字形数截到 DISPATCH_TITLE_MAX 个字，超了补「…」；只取任务标题首行。 |
+| `openDispatchSession(state, input)` | 函数 | 398 | 派活新开的对话按任务标题起名：会话已经在（界面建的、之前开过的、老历史）一律原样不动，只有还没建过才新建一条，标题记成应用自产，成员回话和用户首句都不会再把它改回去。任务标题为空时不建，交回 sessionFor 照老规矩建占位会话。 |
+| `renameSession(state, sessionId, title)` | 函数 | 419 |  |
+| `searchSessions(state, keyword)` | 函数 | 437 |  |
+| `archiveSession(state, sessionId)` | 函数 | 453 |  |
+| `TRASH_KEEP_MS` | 常量 | 467 | 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 |
+| `trashSession(state, sessionId, now)` | 函数 | 475 | 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 |
+| `untrashSession(state, sessionId)` | 函数 | 484 | 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 |
+| `expiredTrash(state, now, keepMs)` | 函数 | 493 | 「最近删除」里放满保留期的会话编号，到点彻底删。 |
+| `deleteSession(state, sessionId)` | 函数 | 503 | 彻底删掉一个会话：消息、收件箱、压缩记录、草稿、排队等发、侧边提问快照和预览来源一起删，找不回。成员还在这个会话里回话时不删，返回 null。 |
+| `restoreSession(state, sessionId)` | 函数 | 523 |  |
+| `MESSAGE_TEXT_LIMIT` | 常量 | 558 | 一条消息正文最多留这么多字：一次粘贴整份日志也不会把会话和落盘拖死。 |
+| `appendMessage(state, input)` | 函数 | 569 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
+| `appendHandoff(state, input)` | 函数 | 607 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |
+| `listMessages(state, options)` | 函数 | 623 |  |
+| `forkSession(state, input)` | 函数 | 700 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。 |
+| `forkSessionFromSummary(state, input)` | 函数 | 745 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 |
+| `rewindSession(state, input)` | 函数 | 792 | 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。再收起一次时只把还没标过的标上，messageId 找不到回错。 |
+| `listSessionsByMember(state, memberId)` | 函数 | 842 | M16：按成员列出其说过话的会话，最近更新的排前面。 |
+| `searchHistory(state, keyword)` | 函数 | 856 | M16：按消息正文关键字搜索，命中处前后各留一小段原文。 |
+| `sideQuestion(state, input)` | 函数 | 884 | M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 |
+| `closeSideQuestion(state, sessionId)` | 函数 | 897 | M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 |
+| `relayToSource(state, input)` | 函数 | 922 | 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。 |
+| `relayEntries(state, sourceSessionId)` | 函数 | 954 | 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 |
+| `dropRelays(state, sourceSessionId)` | 函数 | 959 | 捎话已经送进原会话，把攒着的那份清掉。 |
+| `pageMessages(state, options)` | 函数 | 963 |  |
+| `upsertInbox(state, input)` | 函数 | 993 |  |
+| `markInboxRead(state, ids)` | 函数 | 1021 |  |
+| `viewInbox(state)` | 函数 | 1038 |  |
+| `recordUsage(state, input)` | 函数 | 1042 |  |
+| `recordSessionEnv(state, input)` | 函数 | 1084 | 会话环境：acp-driver 发来的 session/env，按成员+会话号各存一份；env 另留每个成员最新一份给状态栏。 |
+| `recordCompaction(state, input)` | 函数 | 1106 |  |
+| `usageView(state)` | 函数 | 1120 |  |
+| `openPreview(state, input)` | 函数 | 1148 | 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 |
+| `previewView(state)` | 函数 | 1167 |  |
+| `uploadAvatar(state, input)` | 函数 | 1175 |  |
+| `avatarView(state, kind, id)` | 函数 | 1197 |  |
+| `isMemberPaused(state, memberId)` | 函数 | 1208 |  |
+| `beginMemberPause(state, memberId, now)` | 函数 | 1220 |  |
+| `recordMemberPauseStop(state, memberId)` | 函数 | 1241 |  |
+| `recordMemberPauseBlocked(state, memberId)` | 函数 | 1248 |  |
+| `memberLabelOf(state, memberId)` | 函数 | 1265 |  |
+| `endMemberPause(state, memberId, now)` | 函数 | 1281 |  |
+| `viewState(state, sessionId)` | 函数 | 1307 |  |
 
 ### `timeline.mjs`
 
