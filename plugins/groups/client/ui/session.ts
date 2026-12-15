@@ -593,20 +593,6 @@ export async function trashSessionsAndSwitch(sessionIds: readonly string[]): Pro
   return shown;
 }
 
-/** 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。回值同上。 */
-export async function trashGroupSessionsAndSwitch(groupId: string): Promise<string> {
-  const data = live().store.getState();
-  const ids = new Set(
-    data.sessions
-      .filter((item) => item.groupId === groupId && item.deletedAt === undefined)
-      .map((item) => item.id),
-  );
-  const shown = shownAmong(ids);
-  leaveSessions(ids)();
-  await live().command({ op: 'trashGroupSessions', groupId });
-  return shown;
-}
-
 /** 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 */
 export async function trashSessionAndSwitch(sessionId: string): Promise<void> {
   const switchAway = leaveSession(sessionId);

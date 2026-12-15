@@ -22,7 +22,6 @@ import {
   archiveSessionAndSwitch,
   emptyTrash,
   purgeSession,
-  trashGroupSessionsAndSwitch,
   trashSessionAndSwitch,
   trashSessionsAndSwitch,
   untrashSession,
@@ -278,7 +277,9 @@ export function GroupList() {
       return;
     }
     setBulkBusy(`正在删除 ${ids.length} 个对话…`);
-    void trashGroupSessionsAndSwitch(group.id)
+    // 按确认框里说的这一批编号删（复审第四节）：以前让后台按小组删，正在回话的、确认后才新建的也被删，
+    // 撤销名单却只有界面算的这批，多删的撤不回来。
+    void trashSessionsAndSwitch(ids)
       .finally(() => setBulkBusy(''))
       .then((reopenId) => {
         stopSelecting();
