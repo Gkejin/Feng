@@ -116,17 +116,23 @@ function lastState(harness: Harness): Record<string, unknown> {
 }
 
 describe('dispatch-rules/server 存档与命令', () => {
-  it('默认规则下卡里写「改系统注册表」派给 Marvis', async () => {
+  it('默认不自动挑 Marvis：卡里写「改系统注册表」也派给风，点名才给 Marvis', async () => {
     const harness = await makeHarness(makeStore());
 
     const rules = harness.service.get();
     const plan = harness.service.plan({ text: '改系统注册表里这一项' }, {});
 
-    expect(plan['memberId']).toBe('marvis');
+    expect(plan['memberId']).toBe('feng');
     expect(plan['queued']).toBe(false);
-    expect(plan['ruleId']).toBe('sys-env-only-marvis');
+    expect(plan['ruleId']).toBeNull();
     expect(plan['tags']).toEqual(['sys-env']);
-    expect(rules['defaultMemberOrder']).toEqual(['marvis', 'feng']);
+    expect(rules['defaultMemberOrder']).toEqual(['feng']);
+    const named = harness.service.plan({ text: '改系统注册表里这一项', memberId: 'marvis' }, {});
+    expect(named['memberId']).toBe('marvis');
+    // 风满额时排队等，不转给 Marvis。
+    expect(harness.service.plan({ text: '改一个文件' }, { feng: 99 })['memberId']).not.toBe(
+      'marvis',
+    );
     expect(rules['mainSession']).toBe('butler');
     expect(rules['limits']).toEqual({
       cardMaxChars: 1200,
@@ -268,8 +274,7 @@ describe('dispatch-rules/server 存档与命令', () => {
     );
 
     expect(plan['tags']).toContain('sys-env');
-    expect(plan['memberId']).toBe('marvis');
-    expect(plan['ruleId']).toBe('sys-env-only-marvis');
+    expect(plan['memberId']).toBe('feng');
   });
 
   it('用 where.exe 查 node 装在哪该打系统环境标签', async () => {
@@ -277,8 +282,7 @@ describe('dispatch-rules/server 存档与命令', () => {
     const plan = harness.service.plan({ text: '用 where.exe 查 node 装在哪' }, {});
 
     expect(plan['tags']).toContain('sys-env');
-    expect(plan['memberId']).toBe('marvis');
-    expect(plan['ruleId']).toBe('sys-env-only-marvis');
+    expect(plan['memberId']).toBe('feng');
   });
 
   it('set 存进存档，重启插件后规则还在', async () => {

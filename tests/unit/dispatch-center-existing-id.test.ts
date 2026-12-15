@@ -205,6 +205,35 @@ describe('派活按任务中心里已有的编号派', () => {
     expect(claimed.claim).toMatchObject({ memberId: 'marvis', sessionId: 'm9-off-1' });
   });
 
+  it('要改仓库文件的件：交给任务中心先备工作副本，不直接对着主仓库起会话', async () => {
+    const h = await makeHarness();
+    h.prepublish('repo-1', '改仓库的这件', { repoPath: '/repo', writeScope: ['a.txt'] });
+
+    await h.dispatch({ ...dispatchPayload('repo-1'), sessionId: undefined, memberId: 'feng' });
+
+    expect(h.starts).not.toContain('m9-repo-1');
+    expect(h.kinds('repo-1')).toContain('reassigned');
+    const task = h.center.view().tasks.find((item) => item.id === 'repo-1');
+    expect(task?.dispatchRequested).toBe(true);
+    expect(task?.pinnedMember).toBe('feng');
+  });
+
+  it('要改仓库文件但依赖没过：照旧当场回失败带依赖编号', async () => {
+    const h = await makeHarness();
+    h.prepublish('repo-a', '前面那件');
+    h.prepublish('repo-b', '后面那件', {
+      repoPath: '/repo',
+      writeScope: ['a.txt'],
+      dependsOn: ['repo-a'],
+    });
+
+    const result = await h.dispatch({ ...dispatchPayload('repo-b'), sessionId: undefined });
+
+    expect(result?.ok).toBe(false);
+    expect(String(result?.error)).toContain('repo-a');
+    expect(h.starts).toEqual([]);
+  });
+
   it('依赖没通过：回失败带依赖编号，不起成员会话', async () => {
     const h = await makeHarness();
     h.prepublish('dep-a', '前面那件');

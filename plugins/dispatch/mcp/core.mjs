@@ -1238,6 +1238,27 @@ function blockedOf(task) {
   return `${TASK_CENTER_AWAIT_DISPATCH}：dispatch_task 带编号派出，或用户在任务中心点「派出」`;
 }
 
+/** 派活规则没改过时蜂群卡的字数上限，和派活规则插件的默认值一致。 */
+const DEFAULT_CARD_MAX_CHARS = 1200;
+
+/** 卡片超过蜂群能接的字数：发布当场说出来。不说的话件照样排进队，风却一直不接，看着像没人理。 */
+async function cardTooLongHint(task, reply) {
+  if (!isRecord(task) || task['container'] === true || !Array.isArray(task['steps'])) return '';
+  const rules = pluginState(reply, 'dispatch-rules/state');
+  const limits = [rules?.['limits'], rules?.['rules']?.['limits']].find(isRecord);
+  const limit = Number(limits?.['cardMaxChars']) || DEFAULT_CARD_MAX_CHARS;
+  let length;
+  try {
+    const { taskCard } = await import('../../task-board/center.mjs');
+    length = taskCard(task).length;
+  } catch {
+    return '';
+  }
+  return length <= limit
+    ? ''
+    : `卡片 ${length} 字，超过上限 ${limit} 字，风这类成员接不了、会一直排队：用 task_edit 改短，或拆成几件`;
+}
+
 /** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */
 function summarize(task) {
   return {
@@ -1734,6 +1755,10 @@ export function createMcpServer(options = {}) {
           ? result['overlaps']
           : [];
       const overlapHint = overlaps.length === 0 ? '' : await overlapHintOf(overlaps);
+      const cardHint =
+        (name === 'task_publish' || name === 'task_edit') && isRecord(result) && result.ok === true
+          ? await cardTooLongHint(result.task, reply)
+          : '';
       if (name === 'task_list') {
         const naming = await statusNamingOf();
         const status = taskStatusKey(naming, args['status']);
@@ -1841,6 +1866,7 @@ export function createMcpServer(options = {}) {
             }),
         ...(overlaps.length === 0 ? {} : { overlaps }),
         ...(overlapHint === '' ? {} : { overlapHint }),
+        ...(cardHint === '' ? {} : { cardHint }),
       };
       return { value, isError: !result.ok };
     });

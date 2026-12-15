@@ -487,6 +487,8 @@ export function createCenterDispatcher(deps) {
   const cleanupRetries = new Map();
   /** 连续试满次数还删不掉的：任务号 → 报出去的原因，不再试，等人到数据目录里手动清。 */
   const cleanupGaveUp = new Map();
+  /** 预检没过已经记过的那句（任务号 → 卡片版本加原因）。 */
+  const preflightNoted = new Map();
   /** 没成员能接时已经记过一笔的任务（编号 → 记的时候失败几次），同样的情况不重复记。 */
   const noMemberNoted = new Map();
   /** 点名给名单外名字的件：任务号 → 记说明时的版本号；同一版本只记一次，卡片改过再重新判。 */
@@ -827,6 +829,19 @@ export function createCenterDispatcher(deps) {
     });
   }
 
+  /** 预检没过（卡片太长、步骤太多这类）：把原因写进任务里，同一版卡同一句只记一次。 */
+  function notePreflight(center, task) {
+    const why = String(deps.preflightReason?.(task.id) ?? '');
+    const key = `${Number(task.version ?? 0)}|${why}`;
+    if (why === '' || preflightNoted.get(task.id) === key) return;
+    preflightNoted.set(task.id, key);
+    center.note(DISPATCHER, {
+      taskId: task.id,
+      kind: 'preflight_blocked',
+      text: `派不出去：${why}`,
+    });
+  }
+
   /** 点名给了名单外的名字、已记过说明且卡片没改过：不再进起会话的候选；版本变了就重新判。 */
   function waitingPinnedMissing(task) {
     return (
@@ -888,6 +903,7 @@ export function createCenterDispatcher(deps) {
       }
       noteSkip(task.id, reason);
       noteNoMember(center, task, excluded);
+      notePreflight(center, task);
       // 预检没过先冷着：别每一拍都重新预检一遍、也不要 claim 了再放回来刷状态事件。
       noteStartFailure(task, reason, true);
       return false;
