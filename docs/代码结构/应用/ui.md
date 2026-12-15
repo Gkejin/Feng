@@ -285,7 +285,7 @@
 | `mainKeyName(code)` | 函数 | 64 | 主键的 Electron 名字；认不出是 null。 |
 | `NEED_MODIFIER` | 常量 | 76 |  |
 | `UNKNOWN_KEY` | 常量 | 77 |  |
-| `recordKey(event, platform)` | 函数 | 83 | 一次按键换成快捷键。Windows、Linux 上 Ctrl 写成 CommandOrControl（和默认值一个写法）， Win 键写 Super；macOS 上 ⌘ 写 CommandOrControl，Control 照写。 |
+| `recordKey(event, platform)` | 函数 | 86 |  |
 
 ### `src/components/quick-ask/useQuickAskShortcut.ts`
 

@@ -310,5 +310,6 @@
 }
 
 .settings-control-shortcut[aria-pressed='true'] {
-  border-color: var(--c-info);
+  border-color: var(--c-fg);
+  background: var(--c-surface-selected);
 }

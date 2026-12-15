@@ -80,6 +80,9 @@ export const UNKNOWN_KEY = '这个键认不出来，换一个';
  * 一次按键换成快捷键。Windows、Linux 上 Ctrl 写成 CommandOrControl（和默认值一个写法），
  * Win 键写 Super；macOS 上 ⌘ 写 CommandOrControl，Control 照写。
  */
+/** 存进设置的写法，不在界面上显示（界面用 shortcutLabel 换成按键帽）。 */
+const STORED_CTRL = 'CommandOrControl'; // 文案检查：放行
+
 export function recordKey(event: RecordedKey, platform: KeyPlatform): RecordResult {
   const noModifier = !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
   if (event.key === 'Escape' && noModifier) return { kind: 'cancel' };
@@ -88,10 +91,10 @@ export function recordKey(event: RecordedKey, platform: KeyPlatform): RecordResu
   if (main === null) return { kind: 'invalid', reason: UNKNOWN_KEY };
   const parts: string[] = [];
   if (platform === 'mac') {
-    if (event.metaKey) parts.push('CommandOrControl');
+    if (event.metaKey) parts.push(STORED_CTRL);
     if (event.ctrlKey) parts.push('Control');
   } else {
-    if (event.ctrlKey) parts.push('CommandOrControl');
+    if (event.ctrlKey) parts.push(STORED_CTRL);
     if (event.metaKey) parts.push('Super');
   }
   if (event.altKey) parts.push('Alt');
