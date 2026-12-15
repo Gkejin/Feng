@@ -13,17 +13,17 @@
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
 | 成员管理：查看各成员安装与在岗状态、增删辅助蜂群成员、调节并发上限与定时休息、配置风的外部 MCP 工具 | 设置页「成员」一节 | `s34-member-registry.spec.ts`、`s34a6-shots.spec.ts`、`s34b2-duty.spec.ts`、`s34f2-flash.spec.ts`、`settings-members.spec.ts` | M-设置并发2 |
-| Claude Code、Codex 与 Antigravity 真实命令行成员接入及官方登录入口 | 设置页「成员」一节（打开官方登录与在岗开关）、插件中心「成员」分类 | 无 | M-派活给Antigravity |
+| Claude Code 与 Antigravity 真实命令行成员接入及官方登录入口；Codex 只登记在名单里，注册表没有它的启动配置，还拉不起来接活（见 member-codex 的计划） | 设置页「成员」一节（打开官方登录与在岗开关）、插件中心「成员」分类 | 无 | M-派活给Antigravity |
 
 ## 要点
 
 - 默认成员：登记 `claude`、`codex`、`antigravity`、`antigravity-claude`、`fake`、`fake-member`。Antigravity 拉起官方的 `agy acp`，用户在 Antigravity 里自己登录；谷歌模型和 Claude 模型是它的两个额度池，各登记一个成员、各占一个并发名额，Claude 那池靠 `configDefaults` 开会话时切到 Sonnet 5.5 中档，本次点名的模型盖过默认。Claude 用 `member-claude/launch.mjs` 的 ACP 适配启动参数，并带 `sessionMeta`、登录状态与额度解析；Codex 用 `member-codex/launch.mjs` 的参数构造函数；两个 fake 指向 `tools/fake-agent/index.mjs`，标成只给测试用（`testOnly`），供测试与端到端用例使用
 - 查询与解析：`createRegistry()` 提供 `register`、`get`、`has`、`list`、`onChange`、`resolveLaunch`、`resolveLaunchWithOverrides`；`list()` 只返回编号和显示名，启动参数不外泄给名单订阅者
 - 单次覆盖：`model`、`effort` 只在本次启动生效，不改写注册表默认值。Claude 走 ACP `configOverrides`，Codex 走 `-m`；不支持或忽略的键会明说原因，不静默改命令
-- 服务与消息：`provides: ["registry"]` 供同进程插件取启动配置；`member-registry/command` 收 `list`、`register`，别的插件（如 Marvis）可经消息登记；`member-registry/state` 在装载、有人要名单、名单变化时各报一次
+- 服务与消息：`provides: ["registry"]` 供同进程插件取启动配置；`member-registry/command` 收 `list`、`register`、`unregister`（内置成员不许经消息登记覆盖或撤掉，结果经 `member-registry/command-result` 回），别的插件（如 Marvis）可经消息登记；服务另有 `withdraw`、`reinstate`，给成员插件关掉时撤下、再开时放回；`member-registry/state` 在装载、有人要名单、名单变化时各报一次
 - 正式名单：报出去的名单（建群时能勾的成员）只在端到端换假成员（`FENG_E2E_FAKE_MEMBERS=1`）时带上假成员，正式用的人看不到「假成员（M5）」；风由派活插件装好时登记，所以一开机就勾得到
 - 变化通知与卸载：经消息登记或直接调服务登记都触发 `onChange`；卸载时退订监听、摘掉命令订阅、释放 `registry` 服务
-- 关掉的成员插件：装载时读设置 `plugins.disabled`，按契约里 `MEMBER_PLUGINS` 的对照（`packages/contracts/src/member-registry.ts`）（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回
+- 关掉的成员插件：装载时读设置 `plugins.disabled`，按契约 `packages/contracts/src/member-registry.ts` 里 `MEMBER_PLUGINS` 的对照（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回
 - 装载顺序：清单声明提供 `registry`，装载器把依赖它的插件排在其后，避免目录顺序排在前面的 `acp-driver`、`dispatch` 因缺服务被跳过
 - 成员增删：本插件没有界面：设置页成员组「+ 加一个执行成员」从体检认出的成员里挑，写进 `派活配置.json`，重启后还在；删一个成员时它有会话在跑，先确认、先停会话再移除，历史保留。名单存在派活配置里，注册表只管登记启动配置
 
