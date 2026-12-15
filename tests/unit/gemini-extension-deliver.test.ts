@@ -90,7 +90,10 @@ function loadWorker(opts: { tabStatus?: string } = {}): Harness {
       create: (_info: unknown, cb: (tab: { id: number }) => void) => {
         setTimeout(() => cb({ id: 42 }), 0);
       },
-      get: (id: number, cb: (tab?: { id: number; status: string }) => void) => {
+      get: (
+        id: number,
+        cb: (tab?: { id: number; status: string; discarded?: boolean }) => void,
+      ) => {
         getCalls.push(id);
         setTimeout(() => {
           if (getError) {
