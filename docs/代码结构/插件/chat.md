@@ -15,7 +15,7 @@
 | 群聊发送消息、@ 点名、@idle 呼叫空闲成员与默认发送对象提示切换 | 中栏对话输入框、「@」按钮、输入框下默认对象提示 | `chat-mention-picker.spec.ts`、`chat-default-target.spec.ts`、`m18-orchestration.spec.ts`、`o2-main-chain.spec.ts`、`s34b2-duty.spec.ts`、`m8-chat-header-shots.spec.ts`、`m8-timeline-long-name-shots.spec.ts`、`u47d-timeline-shots.spec.ts` | M-管家收发 |
 | 对话分支与导出：从一句话分出旁支对话或顺便问一句，将对话导出为 Markdown | 中栏对话顶栏按钮、消息操作菜单、命令面板「分出新对话」「导出对话」 | `chat-entries.spec.ts`、`m16-sessions.spec.ts` | 无 |
 | 输入「/」挑选提示词模板填进输入框并继续编辑 | 中栏对话输入框输入「/」 | `chat-entries.spec.ts` | 无 |
-| 对话左右分开：你发的话靠右成气泡，成员的回复靠左、带头像和名字（没有官方图标的成员用名字头一个字当头像）；成员正文一行约 35–45 字，宽屏多出的地方给两边栏和整行，窄窗先收侧栏、不横滚 | 中栏时间线 | `chat-sides.spec.ts`、`visual.spec.ts` | 无 |
+| 对话左右分开：你发的话靠右成气泡，成员的回复靠左、带头像和名字（没有官方图标的成员用名字头一个字当头像）；成员正文一行默认约 40 字（阅读设置里可调 30–50 字），字号不随窗口宽度跳档，宽屏多出的地方给两边栏和整行，窄窗先收侧栏、不横滚 | 中栏时间线 | `chat-sides.spec.ts`、`visual.spec.ts` | 无 |
 | 成员回答带引用标记并可点击取回原文 | 中栏时间线成员消息中的引用标记 | `m19-citations.spec.ts` | 无 |
 
 ## 要点
