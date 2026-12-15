@@ -15,6 +15,7 @@
 | 记忆管理：浏览和编辑核心记忆、规则、经验、项目资料与技能，Markdown 文件打开先按排好版的样子读、点「编辑原文」才露原文（深链带行号时直接进原文选中那行），支持版本回退、冲突保护、按正文搜索跳转和深链定位 | 左栏插件组「记忆管理」、命令面板「打开记忆管理」 | `m11-memory.spec.ts` | M-记忆管理打开 |
 | 首次启动记忆文件夹引导：记忆为空时自动建空白记忆并提示选已有目录，自带数据时原样接管不改旧文件 | 首次打开时中栏顶部记忆选择引导卡 | `first-run-memory-choice.spec.ts`、`first-run-own-memory.spec.ts` | 无 |
 | 记忆检查：规则体检定位原文、对话复查反复结论按需记为便签或忽略、查看 Magpie 待确认建议 | 记忆管理页「检查」分区 | `m11-memory.spec.ts` | 无 |
+| 自动记录要求：按所选频率（关、15 分钟、30 分钟、1 小时、3 小时、每天）在后台跑记忆文件夹里的记录脚本，换档当场生效 | 设置页「记忆」组「自动记录要求」下拉，结果在记忆管理页「检查」分区 | 无 | 无 |
 | 记忆与技能同步到外部客户端：将记忆规则与技能实际同步写入 Claude Code、Codex、Antigravity 等客户端 | 记忆管理页「同步」分区与「设置」分区（记忆同步、技能同步） | `memory-sync.spec.ts` | 无 |
 | 记忆远程 Git 同步：填写个人私有仓库地址，自动或手动推送记忆并按步骤提示错误 | 记忆管理页「同步」分区与「设置」分区（远程同步） | `memory-sync.spec.ts` | 无 |
 
@@ -60,11 +61,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `memory/state`（`server/index.mjs:1414`）
+- `plugin/log`（`server/index.mjs:1429`）
+- `memory/state`（`server/index.mjs:1438`）
 
 订阅的事件（`ctx.on`）：
 
-- `memory/command`（`server/index.mjs:1887`）
+- `memory/command`（`server/index.mjs:1920`）
 
 ## 文件
 
@@ -116,6 +118,12 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `default` | 默认导出 | 49 |  |
+
+### `client/ui/memory-auto-record-text.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `autoRecordLine(status)` | 函数 | 27 | 「检查」里自动记录那一行：关着说在设置里选频率；开着说频率、上次几点新记几条；在跑或上次结果有一句说明（比如缺记忆文件夹）时接在后面。 |
 
 ### `client/ui/memory-hash.ts`
 
@@ -173,10 +181,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 86 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 87 | 从 ./memory-hash |
-| `isMarkdownPath(path)` | 函数 | 125 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
-| `MemoryPage({…})` | 函数 | 356 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 87 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 88 | 从 ./memory-hash |
+| `isMarkdownPath(path)` | 函数 | 126 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
+| `MemoryPage({…})` | 函数 | 357 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -196,8 +204,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MemoryCheckTools({…})` | 函数 | 76 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
-| `MemorySyncTools({…})` | 函数 | 284 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
+| `MemoryCheckTools({…})` | 函数 | 77 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
+| `MemorySyncTools({…})` | 函数 | 288 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
 
 ### `client/ui/model.ts`
 
@@ -209,29 +217,30 @@
 | `MemoryMagpieCandidate` | 类型 | 8 |  |
 | `MemoryClientStatus` | 类型 | 9 |  |
 | `MemoryRemoteSyncResult` | 类型 | 10 |  |
-| `MemoryComposeParts` | 类型 | 16 | 「下次新对话会带上」总览：照服务端 compose 回的拆好清单（composeParts）写，不在界面另拼一遍。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节①。 |
-| `CARRY_TASK_PLACEHOLDER` | 常量 | 19 | 预览第一条时任务正文那段的占位，不发出去。 |
-| `CARRY_TASK_LINE` | 常量 | 22 | 展开后最后一行。 |
-| `CARRY_ASIDE` | 常量 | 25 | 展开后的灰字：哪些不进第一条消息。 |
-| `FENG_PROMPT_ASIDE` | 常量 | 29 | 展开后的灰字：风自己的系统提示词另在一处。 |
-| `carrySummary(parts)` | 函数 | 41 | 收起时那一行。 |
-| `carryRows(parts)` | 函数 | 59 | 展开后分行列的清单，最后一行是任务正文。 |
-| `CarryGroup` | 接口 | 79 |  |
-| `defaultCarryPick(groups, activeGroupId)` | 函数 | 85 | 展开时默认选的小组和成员：主窗口当前打开的小组和它的第一个成员，取不到就选第一个。 |
-| `SavedKind` | 类型 | 94 | 保存的是哪一类文件：便签、通用记忆（进第一条消息）、别的（经验、项目这类不进第一条）。 |
-| `CarryNotice` | 接口 | 96 |  |
-| `savedNotice(kind, loadRules)` | 函数 | 103 | 保存后的提示。 |
-| `toggledNotice(next)` | 函数 | 117 | 切「新对话带上通用记忆」之后的提示。 |
-| `noticeLifetimeMs(notice)` | 函数 | 127 | 提示条几秒后自己收；带「打开」按钮的多留一会儿。 |
-| `DiffLine` | 接口 | 136 | 记忆页文件「修改记录」、清空确认和冲突提示的说法与按行对比。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节②。按行对比的算法和 apps/ui 设置页那份 lineDiff 同一个做法；插件引不到外壳的代码，这里留一份。 |
-| `DiffGap` | 接口 | 142 | 折起来的一段没变的行：只写有几行。 |
-| `lineDiff(before, after)` | 函数 | 152 | 逐行比：照原来的顺序列出没变的、少了的、多了的；改了一行算少一行、多一行。 |
-| `collapseDiff(lines, context)` | 函数 | 189 | 没变的行只留改动前后各 context 行，中间折成一段「没变的 N 行」，跟撤回中心一样。 |
-| `needsClearConfirm(before, after)` | 函数 | 217 | 原来有内容、要存成空的，先确认。 |
-| `clearConfirmText(name)` | 函数 | 221 |  |
-| `SAVE_CONFLICT_TEXT` | 常量 | 226 | 保存时发现被别处改过（文件和便签一样）。 |
-| `RESTORE_VERSION_CONFIRM` | 常量 | 229 | 「回到这一版…」的确认。 |
-| `fileVersionSummary(version)` | 函数 | 232 | 修改记录里一版的摘要：几行几字。 |
+| `MemoryAutoRecordStatus` | 类型 | 11 |  |
+| `MemoryComposeParts` | 类型 | 17 | 「下次新对话会带上」总览：照服务端 compose 回的拆好清单（composeParts）写，不在界面另拼一遍。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节①。 |
+| `CARRY_TASK_PLACEHOLDER` | 常量 | 20 | 预览第一条时任务正文那段的占位，不发出去。 |
+| `CARRY_TASK_LINE` | 常量 | 23 | 展开后最后一行。 |
+| `CARRY_ASIDE` | 常量 | 26 | 展开后的灰字：哪些不进第一条消息。 |
+| `FENG_PROMPT_ASIDE` | 常量 | 30 | 展开后的灰字：风自己的系统提示词另在一处。 |
+| `carrySummary(parts)` | 函数 | 42 | 收起时那一行。 |
+| `carryRows(parts)` | 函数 | 60 | 展开后分行列的清单，最后一行是任务正文。 |
+| `CarryGroup` | 接口 | 80 |  |
+| `defaultCarryPick(groups, activeGroupId)` | 函数 | 86 | 展开时默认选的小组和成员：主窗口当前打开的小组和它的第一个成员，取不到就选第一个。 |
+| `SavedKind` | 类型 | 95 | 保存的是哪一类文件：便签、通用记忆（进第一条消息）、别的（经验、项目这类不进第一条）。 |
+| `CarryNotice` | 接口 | 97 |  |
+| `savedNotice(kind, loadRules)` | 函数 | 104 | 保存后的提示。 |
+| `toggledNotice(next)` | 函数 | 118 | 切「新对话带上通用记忆」之后的提示。 |
+| `noticeLifetimeMs(notice)` | 函数 | 128 | 提示条几秒后自己收；带「打开」按钮的多留一会儿。 |
+| `DiffLine` | 接口 | 137 | 记忆页文件「修改记录」、清空确认和冲突提示的说法与按行对比。规格见记忆仓库 项目/风/调研/界面参考/记忆页/记忆页.md 第 4 节②。按行对比的算法和 apps/ui 设置页那份 lineDiff 同一个做法；插件引不到外壳的代码，这里留一份。 |
+| `DiffGap` | 接口 | 143 | 折起来的一段没变的行：只写有几行。 |
+| `lineDiff(before, after)` | 函数 | 153 | 逐行比：照原来的顺序列出没变的、少了的、多了的；改了一行算少一行、多一行。 |
+| `collapseDiff(lines, context)` | 函数 | 190 | 没变的行只留改动前后各 context 行，中间折成一段「没变的 N 行」，跟撤回中心一样。 |
+| `needsClearConfirm(before, after)` | 函数 | 218 | 原来有内容、要存成空的，先确认。 |
+| `clearConfirmText(name)` | 函数 | 222 |  |
+| `SAVE_CONFLICT_TEXT` | 常量 | 227 | 保存时发现被别处改过（文件和便签一样）。 |
+| `RESTORE_VERSION_CONFIRM` | 常量 | 230 | 「回到这一版…」的确认。 |
+| `fileVersionSummary(version)` | 函数 | 233 | 修改记录里一版的摘要：几行几字。 |
 
 ### `client/ui/note-delete.ts`
 
@@ -276,21 +285,22 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MemoryUiState` | 接口 | 17 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。便签和文档的读写在记忆页自己，不经这里。 |
-| `MemoryBridge` | 接口 | 79 |  |
-| `LocalStore` | 接口 | 86 |  |
-| `createLocalStore()` | 函数 | 93 | 单测也直接用：建一份不经 React 的状态仓。 |
-| `useMemory(bridge)` | 函数 | 112 |  |
-| `refreshHealth()` | 函数 | 141 |  |
-| `refreshSessions()` | 函数 | 146 |  |
-| `dropSuggestion(id)` | 函数 | 155 | 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 |
-| `refreshClients()` | 函数 | 170 |  |
-| `refreshMagpie()` | 函数 | 174 |  |
-| `setRemoteDraft(url, auto)` | 函数 | 197 |  |
-| `remoteRejectReason(url, result)` | 函数 | 208 | 地址被设置拒收时写在地址框下的那句；没被拒回空串。设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。 |
-| `saveRemoteSettings()` | 函数 | 234 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 |
-| `pushRemoteNow()` | 函数 | 250 | 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 |
-| `startMemory(store, bridge)` | 函数 | 307 | 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 |
+| `MemoryUiState` | 接口 | 18 | 记忆页「检查」「同步」两块要的状态：规则体检、对话复查、Magpie 建议、同步到哪些客户端、同步结果和远程仓库。便签和文档的读写在记忆页自己，不经这里。 |
+| `MemoryBridge` | 接口 | 83 |  |
+| `LocalStore` | 接口 | 90 |  |
+| `createLocalStore()` | 函数 | 97 | 单测也直接用：建一份不经 React 的状态仓。 |
+| `useMemory(bridge)` | 函数 | 116 |  |
+| `refreshHealth()` | 函数 | 145 |  |
+| `refreshSessions()` | 函数 | 150 |  |
+| `dropSuggestion(id)` | 函数 | 159 | 忽略一条建议后先在界面上拿掉：后端写忽略记录、重扫都要时间，别让那条字还挂着。 |
+| `refreshAutoRecord()` | 函数 | 175 | 「检查」展开时读自动记录的状态（频率、是否在跑、上次结果）。 |
+| `refreshClients()` | 函数 | 179 |  |
+| `refreshMagpie()` | 函数 | 183 |  |
+| `setRemoteDraft(url, auto)` | 函数 | 206 |  |
+| `remoteRejectReason(url, result)` | 函数 | 217 | 地址被设置拒收时写在地址框下的那句；没被拒回空串。设置回包里拒收的那几项不带键名：看地址这一项有没有落进 applied，没落进又有拒收就算被拒。原因按地址本身说：带账号密码、带空格各一句，别的照设置给的原因写。 |
+| `saveRemoteSettings()` | 函数 | 243 | 只存设置，不上传；上传按钮会把当前输入一并存好再推。地址被拒就不说已保存，原因写在地址框下。 |
+| `pushRemoteNow()` | 函数 | 259 | 手动上传：先存当前地址与开关，再跑一次远程同步；地址被拒就不上传，原因写在地址框下。 |
+| `startMemory(store, bridge)` | 函数 | 317 | 接上状态仓和记忆插件；返回收尾函数。单测也直接用。 |
 
 ### `ignored-conclusions.mjs`
 
@@ -328,11 +338,19 @@
 | --- | --- | --- | --- |
 | `checkRuleDocuments(documents, exists, options)` | 函数 | 464 | options.rootEntries：规则文件所在目录第一层的文件和文件夹名，反引号里的相对路径第一段要对得上才查。 |
 
+### `server/auto-record.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `intervalMsOf(interval)` | 函数 | 37 | 频率档位对应的毫秒数；关着或不认识的档位为 0。 |
+| `parseRunOutput(stdout)` | 函数 | 42 | 脚本标准输出的最后一行是一行 JSON；解析不出来返回 null，不抛错。 |
+| `createAutoRecord({…})` | 函数 | 71 | 建一份自动记录。 - fs(scope)：基座的受控文件能力（ctx.fs）；timer：resources.timer；exec：resources.exec。 - dataDir：插件私有数据文件夹（存上次成功的时刻）；readSettings() 每次现读设置。 - publish()：状态变了就调用，由 index.mjs 发成记忆状态事件；emitLog(level, message) 写 plugin/log。 |
+
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 1080 |  |
+| `default(ctx, resources)` | 函数 | 1082 |  |
 
 ### `session-review.mjs`
 

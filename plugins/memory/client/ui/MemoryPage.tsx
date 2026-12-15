@@ -65,6 +65,7 @@ import {
 import { SEARCH_SCOPE_TEXT, searchSummaryOf } from './search-empty';
 import { searchAllowed, searchesOnKey } from './search-keys';
 import {
+  refreshAutoRecord,
   refreshClients,
   refreshHealth,
   refreshMagpie,
@@ -1092,6 +1093,7 @@ export function MemoryPage({
       refreshHealth();
       refreshSessions();
       refreshMagpie();
+      refreshAutoRecord();
     } else {
       refreshClients();
       void refreshBlocks().catch((cause) => setError(`没能读到便签：${messageOf(cause)}`));

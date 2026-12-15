@@ -11,6 +11,7 @@ import {
   type MemoryUiState,
 } from './session';
 import { RemoteSyncPanel } from './RemoteSync';
+import { autoRecordLine } from './memory-auto-record-text';
 import { memoryHash } from './memory-hash';
 import { SYNC_CLIENTS_EXPLAIN, syncedLine, type SyncedLine } from './memory-sync-text';
 import { baseName, EMPTY_WORKSPACE_STORE, messageOf, useService, useStore, WORKSPACE } from '@host';
@@ -232,6 +233,9 @@ export function MemoryCheckTools({
             ) : null}
           </>
         )}
+      </section>
+      <section className="memory-health" data-testid="memory-auto-record" aria-live="polite">
+        <strong>{autoRecordLine(state.autoRecord)}</strong>
       </section>
       <section className="memory-health" data-testid="memory-magpie-report" aria-live="polite">
         {state.magpieOff ? (

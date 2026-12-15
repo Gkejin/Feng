@@ -19,6 +19,14 @@ export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, stri
   'notify.mode': { never: '从不', background: '在后台时', always: '总是' },
   'update.mode': { auto: '自动', manual: '手动' },
   'backup.schedule': { hourly: '每小时', daily: '每天', weekly: '每周' },
+  'memory.autoRecord': {
+    off: '关',
+    '15m': '每 15 分钟',
+    '30m': '每 30 分钟',
+    '1h': '每小时',
+    '3h': '每 3 小时',
+    '1d': '每天一次',
+  },
   'feng.thinkingLevel': {
     auto: '自动',
     none: '关思考',

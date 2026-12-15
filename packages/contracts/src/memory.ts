@@ -55,6 +55,21 @@ export interface MemoryHomeChoiceResult {
 /** 设置里没开「接入 Magpie 记忆」时，要 Magpie 建议回的出错代码：界面据此提示去开，不当成没做成。 */
 export const MEMORY_MAGPIE_OFF_CODE = 'memory-magpie-off';
 
+/** 自动记录要求的频率档位：设置项和记忆插件共用这一份，顺序即设置页下拉的顺序。 */
+export const MEMORY_AUTO_RECORD_INTERVALS = ['off', '15m', '30m', '1h', '3h', '1d'] as const;
+export type MemoryAutoRecordInterval = (typeof MEMORY_AUTO_RECORD_INTERVALS)[number];
+
+/** 自动记录的状态：「检查」那一行照它拼字；note 是一句大白话，写上次结果或缺什么。 */
+export interface MemoryAutoRecordStatus {
+  readonly interval: MemoryAutoRecordInterval;
+  readonly running: boolean;
+  /** 上次成功（退出码 0）的时刻，毫秒；没成功过为 null。 */
+  readonly lastOkAt: number | null;
+  readonly added: number;
+  readonly reopened: number;
+  readonly note: string;
+}
+
 export type MemoryScope = 'group' | 'member';
 export type MemorySettingKey = 'memory.shareAcrossGroups' | 'memory.loadRules' | 'memory.rulesPath';
 
@@ -373,6 +388,7 @@ export const MEMORY_COMMAND_OPS = [
   'clients',
   'remoteSync',
   'ignoreRepeatedConclusion',
+  'autoRecord',
 ] as const;
 
 export type MemoryCommandOp = (typeof MEMORY_COMMAND_OPS)[number];
@@ -455,6 +471,8 @@ export interface MemoryStateEvent {
     readonly magpie?: readonly MemoryMagpieCandidate[];
     readonly undoHistory?: readonly MemoryUndoItem[];
     readonly ignoredConclusions?: readonly string[];
+    /** 自动记录要求的状态：设置里频率、是否在跑、上次结果；「检查」展开时回这一项。 */
+    readonly autoRecord?: MemoryAutoRecordStatus;
     /** fileHistory 列出的旧版；fileVersion / restoreFileVersion 回包里带整版正文。 */
     readonly fileVersions?: readonly MemoryFileVersion[];
     readonly versionText?: string;
@@ -798,6 +816,18 @@ function isMemoryComposeParts(value: unknown): value is MemoryComposeParts {
   );
 }
 
+function isAutoRecordStatus(value: unknown): value is MemoryAutoRecordStatus {
+  return (
+    isRecord(value) &&
+    (MEMORY_AUTO_RECORD_INTERVALS as readonly unknown[]).includes(value['interval']) &&
+    typeof value['running'] === 'boolean' &&
+    (value['lastOkAt'] === null || typeof value['lastOkAt'] === 'number') &&
+    typeof value['added'] === 'number' &&
+    typeof value['reopened'] === 'number' &&
+    typeof value['note'] === 'string'
+  );
+}
+
 export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
   if (
     !isRecord(value) ||
@@ -979,6 +1009,8 @@ export function parseMemoryStateEvent(value: unknown): MemoryStateEvent | null {
       ...(Array.isArray(state['ignoredConclusions'])
         ? { ignoredConclusions: state['ignoredConclusions'] }
         : {}),
+      // 形状不对只丢这一项，别把整包当格式不对丢掉。
+      ...(isAutoRecordStatus(state['autoRecord']) ? { autoRecord: state['autoRecord'] } : {}),
     },
   };
 }

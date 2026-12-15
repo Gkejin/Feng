@@ -8,6 +8,7 @@ export type MemorySessionReview = NonNullable<MemoryState['review']>;
 export type MemoryMagpieCandidate = NonNullable<MemoryState['magpie']>[number];
 export type MemoryClientStatus = NonNullable<MemoryState['clients']>[number];
 export type MemoryRemoteSyncResult = NonNullable<MemoryState['remoteSync']>;
+export type MemoryAutoRecordStatus = NonNullable<MemoryState['autoRecord']>;
 
 /**
  * 「下次新对话会带上」总览：照服务端 compose 回的拆好清单（composeParts）写，不在界面另拼一遍。
