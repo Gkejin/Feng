@@ -8,6 +8,7 @@ import {
   projectsOf,
   replyOf,
   REPLY_TIMEOUT_MS,
+  TEXT_TOO_LONG_TEXT,
   TIMEOUT_TEXT,
   type Reply,
 } from './api';
@@ -123,5 +124,37 @@ describe('随手记发命令等回执', () => {
     } as unknown as PluginHost;
     const reply = await ask(host, 'memo.add');
     expect(reply).toMatchObject({ ok: false });
+  });
+  it('正文超过两万字：当场回「最多两万字」，不往基座送（送了会撞上单条上限把连接弄断）', async () => {
+    const command = vi.fn(() => Promise.resolve({}));
+    const host = {
+      events: { on: () => () => undefined },
+      backend: { command },
+      log: { error: () => undefined },
+    } as unknown as PluginHost;
+    const reply = await ask(host, 'memo.update', { id: 'm1', text: '长'.repeat(20_001) });
+    expect(reply).toEqual({ ok: false, error: TEXT_TOO_LONG_TEXT });
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it('壳报「内容太大」没发出去：照实告诉用户，不说成「还没准备好」', async () => {
+    const host = {
+      events: { on: () => () => undefined },
+      backend: {
+        command: () =>
+          Promise.reject(
+            new Error(
+              'Error invoking remote method: Error: 这条内容太大（约 70KB），超过和基座之间单条 64KB 的上限，没发出去；删短一点或分几次再发',
+            ),
+          ),
+      },
+      log: { error: () => undefined },
+    } as unknown as PluginHost;
+    const reply = await ask(host, 'memo.add', { text: '甲' });
+    expect(reply).toEqual({
+      ok: false,
+      error:
+        '这条内容太大（约 70KB），超过和基座之间单条 64KB 的上限，没发出去；删短一点或分几次再发',
+    });
   });
 });

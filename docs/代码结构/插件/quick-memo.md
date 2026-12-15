@@ -84,13 +84,17 @@
 | `Reply` | 类型 | 49 |  |
 | `TIMEOUT_TEXT` | 常量 | 67 |  |
 | `NOT_READY_TEXT` | 常量 | 68 |  |
-| `replyOf(event, requestId)` | 函数 | 71 | 从 quick-memo/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
-| `entryOf(value)` | 函数 | 81 | 回执里的一条随手记：只留界面认得的字段，缺 id 或正文的丢掉。 |
-| `entriesOf(value)` | 函数 | 108 |  |
-| `countsOf(value)` | 函数 | 116 |  |
-| `projectsOf(fields)` | 函数 | 126 |  |
-| `changesList(event)` | 函数 | 145 | 这条状态事件是不是「列表变了」：成功的改动操作才算，读操作和失败的不算。 |
-| `ask(host, op, fields, timeoutMs)` | 函数 | 156 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
+| `MAX_TEXT_LENGTH` | 常量 | 71 | 正文上限，和后端 store.mjs 的 MAX_TEXT_LENGTH 一致（按字算）；发之前先拦，超长的不往基座送。 |
+| `TEXT_TOO_LONG_TEXT` | 常量 | 72 |  |
+| `textTooLong(fields)` | 函数 | 75 | 新增、修改带的正文超了上限给提示文字，没超给 null。 |
+| `sendFailureText(error)` | 函数 | 81 | 命令没发出去的原因：壳报「内容太大」就照实给，别的按「没准备好」说。 |
+| `replyOf(event, requestId)` | 函数 | 88 | 从 quick-memo/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 |
+| `entryOf(value)` | 函数 | 98 | 回执里的一条随手记：只留界面认得的字段，缺 id 或正文的丢掉。 |
+| `entriesOf(value)` | 函数 | 125 |  |
+| `countsOf(value)` | 函数 | 133 |  |
+| `projectsOf(fields)` | 函数 | 143 |  |
+| `changesList(event)` | 函数 | 162 | 这条状态事件是不是「列表变了」：成功的改动操作才算，读操作和失败的不算。 |
+| `ask(host, op, fields, timeoutMs)` | 函数 | 173 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
 
 ### `client/ui/index.ts`
 

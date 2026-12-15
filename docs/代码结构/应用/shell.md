@@ -51,9 +51,11 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `HOST_SETTINGS_CHANNEL` | 常量 | 30 |  |
 | `PluginControlAction` | 类型 | 31 |  |
 | `ShellCommand` | 类型 | 32 |  |
-| `toCommandError(error)` | 函数 | 40 |  |
-| `BaseEventController` | 接口 | 65 |  |
-| `connectBaseEvents(port, token, onChange, onPlugins, onEvent, onSettings, onCommandError)` | 函数 | 74 |  |
+| `BASE_MESSAGE_MAX_BYTES` | 常量 | 43 | 基座收单条消息的上限（apps/base/src/request-guard.ts 的 MAX_WS_PAYLOAD_BYTES）：超了基座按协议断开整条连接，所有插件跟着掉线、在等的命令全部超时。壳这边发之前先量，超了当场报错不发。 |
+| `tooLargeText(bytes)` | 函数 | 46 | 超了上限时给界面的话：说清多大、上限多少，连接没断。 |
+| `toCommandError(error)` | 函数 | 51 |  |
+| `BaseEventController` | 接口 | 76 |  |
+| `connectBaseEvents(port, token, onChange, onPlugins, onEvent, onSettings, onCommandError)` | 函数 | 85 |  |
 
 ### `src/butler-secret-push.ts`
 

@@ -67,6 +67,23 @@ function strings(value: unknown): string[] {
 export const TIMEOUT_TEXT = '随手记没有响应，再试一次；一直这样就重启风';
 export const NOT_READY_TEXT = '随手记还没准备好，稍等一下再试；一直这样就重启风';
 
+/** 正文上限，和后端 store.mjs 的 MAX_TEXT_LENGTH 一致（按字算）；发之前先拦，超长的不往基座送。 */
+export const MAX_TEXT_LENGTH = 20_000;
+export const TEXT_TOO_LONG_TEXT = `一条最多 ${String(MAX_TEXT_LENGTH)} 字，先删短一点或拆成几条`;
+
+/** 新增、修改带的正文超了上限给提示文字，没超给 null。 */
+export function textTooLong(fields: Readonly<Record<string, unknown>>): string | null {
+  const text = fields['text'];
+  return typeof text === 'string' && [...text].length > MAX_TEXT_LENGTH ? TEXT_TOO_LONG_TEXT : null;
+}
+
+/** 命令没发出去的原因：壳报「内容太大」就照实给，别的按「没准备好」说。 */
+export function sendFailureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  const at = message.indexOf('这条内容太大');
+  return at >= 0 ? message.slice(at) : NOT_READY_TEXT;
+}
+
 /** 从 quick-memo/state 事件里认出某个 requestId 的回执；不是这一条返回 null。 */
 export function replyOf(event: unknown, requestId: string): Reply | null {
   if (!isRecord(event)) return null;
@@ -159,6 +176,8 @@ export function ask(
   fields: Record<string, unknown> = {},
   timeoutMs: number = REPLY_TIMEOUT_MS,
 ): Promise<Reply> {
+  const tooLong = textTooLong(fields);
+  if (tooLong !== null) return Promise.resolve({ ok: false, error: tooLong });
   sequence += 1;
   const requestId = `quick-memo-page-${Date.now().toString(36)}-${String(sequence)}`;
   return new Promise<Reply>((resolve) => {
@@ -177,7 +196,7 @@ export function ask(
     const timer = setTimeout(() => finish({ ok: false, error: TIMEOUT_TEXT }), timeoutMs);
     host.backend.command({ ...fields, op, requestId }).catch((error: unknown) => {
       host.log.error(`随手记命令 ${op} 没发出去`, error);
-      finish({ ok: false, error: NOT_READY_TEXT });
+      finish({ ok: false, error: sendFailureText(error) });
     });
   });
 }

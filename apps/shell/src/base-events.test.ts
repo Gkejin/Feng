@@ -3,7 +3,8 @@ import { AppError, TOKEN_HEADER, type SettingsView } from '@feng/contracts';
 import type { IncomingMessage } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
-import { connectBaseEvents, toCommandError } from './base-events';
+import { MAX_WS_PAYLOAD_BYTES } from '../../base/src/request-guard';
+import { BASE_MESSAGE_MAX_BYTES, connectBaseEvents, toCommandError } from './base-events';
 
 const TOKEN = 'c'.repeat(64);
 let server: Server | undefined;
@@ -244,5 +245,52 @@ describe('connectBaseEvents 的设置事件', () => {
       connectBaseEvents(address.port, TOKEN, () => undefined, undefined, undefined, resolve);
     });
     expect(await received).toEqual(view);
+  });
+});
+
+describe('connectBaseEvents 的大内容', () => {
+  it('超过基座单条上限的命令当场报「太大」，连接不断，后面的命令照常走', async () => {
+    // 照基座 ws.ts 的设置：单条超上限按协议断开（1009）。壳里量的上限要和基座的同一个数。
+    expect(BASE_MESSAGE_MAX_BYTES).toBe(MAX_WS_PAYLOAD_BYTES);
+    server = createServer();
+    webSocketServer = new WebSocketServer({ server, maxPayload: MAX_WS_PAYLOAD_BYTES });
+    let closes = 0;
+    webSocketServer.on('connection', (socket) => {
+      socket.on('close', () => {
+        closes += 1;
+      });
+      socket.on('error', () => undefined);
+      socket.on('message', (raw: Buffer) => {
+        const payload = JSON.parse(raw.toString()) as { requestId: string };
+        socket.send(
+          JSON.stringify({ type: 'plugins:state', requestId: payload.requestId, plugins: [] }),
+        );
+      });
+    });
+    await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
+    const address = server?.address();
+    if (address === null || address === undefined || typeof address === 'string') {
+      throw new Error('测试服务监听地址不可用');
+    }
+    const changes: boolean[] = [];
+    const controller = connectBaseEvents(address.port, TOKEN, (value) => changes.push(value));
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+
+    // 随手记整页粘进来三万字：比 20000 字的上限还长，界面没拦住也不能把连接弄断。
+    const big = {
+      type: 'plugin:event',
+      pluginId: 'quick-memo',
+      payload: { op: 'memo.add', text: '长'.repeat(30_000) },
+    } as const;
+    await expect(controller.sendCommand(big as never, 2000)).rejects.toMatchObject({
+      code: 'COMMAND_TOO_LARGE',
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+    expect(closes).toBe(0);
+    expect(changes).toEqual([true]);
+    await expect(
+      controller.sendCommand({ type: 'plugin:load', pluginId: 'quick-memo' }, 2000),
+    ).resolves.toEqual([]);
+    controller.close();
   });
 });

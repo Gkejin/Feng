@@ -36,6 +36,17 @@ export type ShellCommand =
 
 const RETRY_DELAY_MS = 500;
 const COMMAND_TIMEOUT_MS = 3000;
+/**
+ * 基座收单条消息的上限（apps/base/src/request-guard.ts 的 MAX_WS_PAYLOAD_BYTES）：超了基座按协议
+ * 断开整条连接，所有插件跟着掉线、在等的命令全部超时。壳这边发之前先量，超了当场报错不发。
+ */
+export const BASE_MESSAGE_MAX_BYTES = 64 * 1024;
+
+/** 超了上限时给界面的话：说清多大、上限多少，连接没断。 */
+export function tooLargeText(bytes: number): string {
+  const kb = (value: number): string => String(Math.ceil(value / 1024));
+  return `这条内容太大（约 ${kb(bytes)}KB），超过和基座之间单条 ${kb(BASE_MESSAGE_MAX_BYTES)}KB 的上限，没发出去；删短一点或分几次再发`;
+}
 
 export function toCommandError(error: unknown): AppError {
   if (error instanceof AppError) {
@@ -200,6 +211,11 @@ export function connectBaseEvents(
     }
     sequence += 1;
     const requestId = `plugin-${sequence}`;
+    const text = JSON.stringify({ ...command, requestId });
+    const bytes = Buffer.byteLength(text, 'utf8');
+    if (bytes > BASE_MESSAGE_MAX_BYTES) {
+      return Promise.reject(new AppError('COMMAND_TOO_LARGE', tooLargeText(bytes)));
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(requestId);
@@ -208,7 +224,7 @@ export function connectBaseEvents(
         );
       }, timeoutMs);
       pending.set(requestId, { resolve, reject, timer, command });
-      active.send(JSON.stringify({ ...command, requestId }));
+      active.send(text);
     });
   };
 

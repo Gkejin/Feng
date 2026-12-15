@@ -338,10 +338,12 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
           attachments: names,
           via: 'capture',
         });
-      } catch {
+      } catch (error: unknown) {
         dropWaiter(requestId);
         await removeWritten(written);
-        return { ok: false, error: NOT_ENABLED };
+        // 内容太大没发出去（连接没断）就照实说；别的发不出去多半是插件没开。
+        const message = error instanceof Error ? error.message : '';
+        return { ok: false, error: message.includes('这条内容太大') ? message : NOT_ENABLED };
       }
       const state = await reply;
       if (state['ok'] !== true) {
