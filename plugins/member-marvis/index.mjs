@@ -34,6 +34,8 @@ export const MARVIS_LIMIT_MESSAGE =
 
 /** 本人直接在 Marvis 里点掉了卡：风这边撤回审批卡时写的原因。 */
 export const MARVIS_HANDLED_IN_APP_REASON = '已在 Marvis 中处理';
+/** 连着几轮没在 Marvis 里看到这张卡才撤回风这边的审批卡（一轮读空可能只是还没渲染完）。 */
+export const VANISHED_ROUNDS_TO_WITHDRAW = 2;
 
 /** 这一轮起不来时给派活发的那帧 attention 的标题：写明没启动或连不上，派活据此当场记失败、把任务放回队里。 */
 const MARVIS_START_FAILED_TITLE = 'Marvis 起不来（没启动或连不上）';
@@ -393,6 +395,11 @@ export function createMarvisService(options = {}) {
   const sessions = new Map();
   const approvals = new Map();
   const decidingApprovals = new Set();
+  /**
+   * 审批卡连续几轮没在 Marvis 里看到：消息列表还没渲染完、切到别的对话时会读出 0 张，
+   * 一轮没看到就撤，下一轮卡又冒出来会被重开、再提醒本人一次。连着两轮都没看到才算真没了。
+   */
+  const vanishedRounds = new Map();
   const autoRetries = new Map();
   // 自动确认点成功的卡：同一张卡还在待确认列表里就不再点，卡从列表消失才清。
   const autoClicked = new Set();
@@ -574,7 +581,7 @@ export function createMarvisService(options = {}) {
   }
 
   /**
-   * 已入队的审批卡在 Marvis 的待确认列表里没了：多半是本人直接在 Marvis 里点掉了。
+   * 已入队的审批卡在 Marvis 的待确认列表里连着两轮都没了：多半是本人直接在 Marvis 里点掉了。
    * 把风这边的审批卡一并撤回、注明已在 Marvis 中处理，免得待批准里留一张点了也没用的卡。
    * 正在定的那张不动：点卡那一轮会自己收尾。
    */
@@ -593,8 +600,15 @@ export function createMarvisService(options = {}) {
       if (pending.sessionId !== sessionId || decidingApprovals.has(approvalId)) continue;
       const fingerprint = str(pending.card?.['fingerprint']);
       if (listedIds.has(pending.cardId) || (fingerprint !== '' && listedPrints.has(fingerprint))) {
+        vanishedRounds.delete(approvalId);
         continue;
       }
+      const rounds = (vanishedRounds.get(approvalId) ?? 0) + 1;
+      if (rounds < VANISHED_ROUNDS_TO_WITHDRAW) {
+        vanishedRounds.set(approvalId, rounds);
+        continue;
+      }
+      vanishedRounds.delete(approvalId);
       approvals.delete(approvalId);
       // 卡真没了：要本人选的那条通知记号一并清掉，同一张卡以后再冒出来还能叫一次。
       humanNotified.delete(sessionId + '|' + pending.cardId);

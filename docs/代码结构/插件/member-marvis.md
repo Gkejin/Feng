@@ -61,7 +61,7 @@
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`index.mjs:371`）
+- `groups/session-deleted`（`index.mjs:373`）
 - `acp/command`（`server/index.mjs:256`）
 - `approvals/decision`（`server/index.mjs:273`）
 - `member-marvis/command`（`server/index.mjs:288`）
@@ -129,10 +129,11 @@ Marvis 启动策略：不访问端口、不查进程、不拉起程序。
 | `MARVIS_DRIVER_OPERATIONS` | 常量 | 22 |  |
 | `MARVIS_LIMIT_MESSAGE` | 常量 | 32 |  |
 | `MARVIS_HANDLED_IN_APP_REASON` | 常量 | 36 | 本人直接在 Marvis 里点掉了卡：风这边撤回审批卡时写的原因。 |
-| `buildApprovalCard({…})` | 函数 | 252 | M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 |
-| `marvisMemberDefinition()` | 函数 | 290 |  |
-| `registerMarvisMember(registry)` | 函数 | 300 |  |
-| `createMarvisService(options)` | 函数 | 329 |  |
+| `VANISHED_ROUNDS_TO_WITHDRAW` | 常量 | 38 | 连着几轮没在 Marvis 里看到这张卡才撤回风这边的审批卡（一轮读空可能只是还没渲染完）。 |
+| `buildApprovalCard({…})` | 函数 | 254 | M7 审批卡带齐五样，同时把 Marvis 卡片原文和选项原样写进命令与理由。 |
+| `marvisMemberDefinition()` | 函数 | 292 |  |
+| `registerMarvisMember(registry)` | 函数 | 302 |  |
+| `createMarvisService(options)` | 函数 | 331 |  |
 
 ### `server/index.mjs`
 

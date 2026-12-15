@@ -111,8 +111,10 @@ describe('Marvis 里点掉的卡，风侧审批卡同步撤回', () => {
       expect(service.approvals.size).toBe(1);
       expect(lastQueue('mine').map((item) => item['status'])).toEqual(['pending']);
 
-      // 本人直接在 Marvis 里挑了方案：这张卡不在待确认列表里了。
+      // 本人直接在 Marvis 里挑了方案：这张卡不在待确认列表里了，连着两轮都没看到才撤。
       driver.conversations.get(conversationId).cards = [];
+      await service.runAutoConfirm();
+      expect(service.approvals.size).toBe(1);
       await service.runAutoConfirm();
 
       expect(service.approvals.size).toBe(0);
@@ -127,6 +129,29 @@ describe('Marvis 里点掉的卡，风侧审批卡同步撤回', () => {
       ]);
       // 风这边一张卡都不点。
       expect(driver.clicks).toHaveLength(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it('一轮读出 0 张（还没渲染完）下一轮卡又在：不撤回、不重开、不再提醒本人', async () => {
+    const { driver, service, emitted } = await harness();
+    try {
+      const conversationId = await runningSession(driver, service, [choiceCard('pick-1')]);
+      await service.runAutoConfirm();
+      expect(service.approvals.size).toBe(1);
+      const noticesBefore = emitted.filter((item) => item.event === 'dispatch/notice').length;
+      driver.conversations.get(conversationId).cards = [];
+      await service.runAutoConfirm();
+      driver.conversations.get(conversationId).cards = [choiceCard('pick-1')];
+      await service.runAutoConfirm();
+      expect(service.approvals.size).toBe(1);
+      expect(
+        emitted.filter(
+          (item) => item.event === 'approvals/command' && item.payload['op'] === 'withdraw',
+        ),
+      ).toHaveLength(0);
+      expect(emitted.filter((item) => item.event === 'dispatch/notice').length).toBe(noticesBefore);
     } finally {
       await service.dispose();
     }
