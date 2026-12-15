@@ -228,11 +228,10 @@ afterEach(async () => {
 });
 
 describe('MCP 配置', () => {
-  it('随包配置列五个端点，默认全关且没有密钥字段', () => {
+  it('随包配置列四个端点，默认全关且没有密钥字段；联网不再随包带 MCP（走查 26）', () => {
     const config = loadMcpConfig();
-    expect(config.servers).toHaveLength(5);
+    expect(config.servers).toHaveLength(4);
     expect(config.servers.map((server) => server.name)).toEqual([
-      'magpie-web-search',
       'magpie-vision',
       'magpie-image',
       'magpie-hub',
@@ -242,7 +241,7 @@ describe('MCP 配置', () => {
     expect(
       config.servers.some((server) => 'apiKey' in server || 'token' in server || 'key' in server),
     ).toBe(false);
-    expect(config.servers[4]).toMatchObject({ url: 'https://mcp.deepwiki.com/mcp' });
+    expect(config.servers[3]).toMatchObject({ url: 'https://mcp.deepwiki.com/mcp' });
   });
 
   it('只挑出打开的服务器', () => {
@@ -250,7 +249,7 @@ describe('MCP 配置', () => {
     const enabled = enabledServers({
       servers: [{ ...config.servers[0], enabled: true }, config.servers[1]],
     });
-    expect(enabled.map((server) => server.name)).toEqual(['magpie-web-search']);
+    expect(enabled.map((server) => server.name)).toEqual(['magpie-vision']);
   });
 
   it('配置结构不合法直接报错', () => {
