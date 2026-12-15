@@ -89,6 +89,10 @@ function createHarness() {
     ctx,
     resources,
     reportQuota,
+    sessionEnvs: (sessionId: string) =>
+      events.filter(
+        (event) => event.type === 'session/env' && event.payload['sessionId'] === sessionId,
+      ),
     memberUpdates: (sessionId: string) =>
       events.filter(
         (event) => event.type === MEMBER_UPDATE_EVENT && event.payload['sessionId'] === sessionId,
@@ -135,5 +139,30 @@ describe('成员报的额度更新交给派活', () => {
     const quota = await quotaForwarded('weekly', resetAt);
     expect(quota['window']).toBe('weekly');
     expect(quota['resetAt']).toBe(resetAt);
+  });
+});
+
+describe('成员自己报配置变了（config_option_update）', () => {
+  it('风回完一句报了实际用的模型：右栏「工作环境」拿到模型名，时间线不多一行（真机复测第 3 条）', async () => {
+    const harness = createHarness();
+    const driver = createAcpDriver(harness.ctx, harness.resources, { cwd: process.cwd() });
+    driver.apply();
+    try {
+      await driver.handle({ op: 'start', memberId: 'feng', sessionId: 'sess-model' });
+      expect(harness.sessionEnvs('sess-model').at(-1)?.payload['model']).toBe('');
+      const before = harness.memberUpdates('sess-model').length;
+      harness.reportQuota({
+        sessionUpdate: 'config_option_update',
+        configOptions: [
+          { id: 'mode', currentValue: 'work' },
+          { id: 'model', currentValue: 'gpt-5.4' },
+        ],
+      });
+      await tick();
+      expect(harness.sessionEnvs('sess-model').at(-1)?.payload['model']).toBe('gpt-5.4');
+      expect(harness.memberUpdates('sess-model').slice(before)).toHaveLength(0);
+    } finally {
+      await driver.dispose();
+    }
   });
 });

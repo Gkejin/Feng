@@ -191,6 +191,7 @@ export function promptText(blocks) {
 }
 
 export function configOptions(session) {
+  const model = text(session.model);
   return [
     {
       id: 'mode',
@@ -200,6 +201,19 @@ export function configOptions(session) {
       currentValue: session.mode,
       options: MODES.map((mode) => ({ id: mode.id, value: mode.id, name: mode.name })),
     },
+    // 模型在风自己的设置里选，这里只报回包里写的那个，给右栏「工作环境」看；不给改。
+    ...(model === ''
+      ? []
+      : [
+          {
+            id: 'model',
+            name: '模型',
+            category: 'model',
+            type: 'select',
+            currentValue: model,
+            options: [{ id: model, value: model, name: model }],
+          },
+        ]),
   ];
 }
 
@@ -262,6 +276,7 @@ export async function runFengAcpAgent(io = {}) {
       cwd: text(params['cwd']) || process.cwd(),
       mcpServers: Array.isArray(params['mcpServers']) ? params['mcpServers'].filter(isRecord) : [],
       mode: 'work',
+      model: '',
       turn: null,
     };
     sessions.set(id, session);
@@ -351,7 +366,19 @@ export async function runFengAcpAgent(io = {}) {
         } catch {
           return;
         }
-        for (const item of translateFengEvent(event, turn.state).updates) update(session, item);
+        for (const item of translateFengEvent(event, turn.state).updates) {
+          if (item['sessionUpdate'] === 'config_option_update') {
+            // 回包里换了模型：记到会话上，整份配置照 ACP 的 config_option_update 报给驱动。
+            if (item['model'] === session.model) continue;
+            session.model = item['model'];
+            update(session, {
+              sessionUpdate: 'config_option_update',
+              configOptions: configOptions(session),
+            });
+            continue;
+          }
+          update(session, item);
+        }
       });
       proc.on('close', (code) => {
         if (session.turn !== turn) return;

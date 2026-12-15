@@ -260,6 +260,24 @@ describe('风成员的 ACP 端', () => {
 });
 
 describe('风的事件翻成会话更新', () => {
+  it('回包写了模型名：第一次和换了模型时各报一次 config_option_update，同一个不重报（真机复测第 3 条）', () => {
+    const turn = createTurnState();
+    const reply = (model: string) => ({
+      type: 'message_end',
+      message: { role: 'assistant', model, content: [{ type: 'text', text: '好' }] },
+    });
+    const modelUpdates = (model: string) =>
+      translateFengEvent(reply(model), turn).updates.filter(
+        (item) => item['sessionUpdate'] === 'config_option_update',
+      );
+    expect(modelUpdates('gpt-5.4')).toEqual([
+      { sessionUpdate: 'config_option_update', model: 'gpt-5.4' },
+    ]);
+    expect(modelUpdates('gpt-5.4')).toEqual([]);
+    expect(modelUpdates('claude-x')).toHaveLength(1);
+    expect(modelUpdates('')).toEqual([]);
+  });
+
   it('用户消息、空正文不出更新；接进来的 MCP 工具去掉前缀', () => {
     const turn = createTurnState();
     expect(

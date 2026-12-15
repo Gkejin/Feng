@@ -3,6 +3,8 @@ export interface FengTurnState {
   error: string;
   sessionId: string;
   size: number;
+  /** 回包里最近写的模型名：换了才再报一次。 */
+  model: string;
 }
 
 export function createTurnState(): FengTurnState;

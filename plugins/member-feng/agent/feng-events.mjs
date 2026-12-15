@@ -30,10 +30,11 @@ function preview(output) {
 
 /**
  * 一轮里要跨事件记的：说没说过话（下一段正文前空一行）、风报的最后一个错、风用的会话编号、
- * 模型的上下文窗口（风在 session 那行报，设置里没写就是 0，不报用量）。
+ * 模型的上下文窗口（风在 session 那行报，设置里没写就是 0，不报用量）、
+ * 回包里写的模型名（换了才报一次给驱动，右栏「工作环境」的「模型」靠它）。
  */
 export function createTurnState() {
-  return { spoke: false, error: '', sessionId: '', size: 0 };
+  return { spoke: false, error: '', sessionId: '', size: 0, model: '' };
 }
 
 function count(value) {
@@ -160,11 +161,16 @@ export function translateFengEvent(event, turn) {
   }
   if (type === 'message_end') {
     const message = isRecord(record['message']) ? record['message'] : {};
+    if (message['role'] !== 'assistant') return { updates: [] };
+    const model = text(message['model']).trim();
+    const modelChanged = model !== '' && model !== turn.model;
+    if (modelChanged) turn.model = model;
     return {
-      updates:
-        message['role'] === 'assistant'
-          ? [...assistantUpdates(message, turn), ...usageUpdate(message, turn)]
-          : [],
+      updates: [
+        ...assistantUpdates(message, turn),
+        ...usageUpdate(message, turn),
+        ...(modelChanged ? [{ sessionUpdate: 'config_option_update', model }] : []),
+      ],
     };
   }
   if (type === 'tool_execution_start') {
