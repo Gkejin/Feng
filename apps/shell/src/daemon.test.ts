@@ -18,6 +18,7 @@ import {
   consumeHandshakeMessage,
   forwardBaseStderr,
   ADOPTED_BASE_PROBE_MS,
+  DETACHED_BASE_START_PATIENCE_MS,
   DETACHED_BASE_START_TIMEOUT_MS,
   FENG_DATA_DIR_ENV_KEY,
   MAX_RESTART_ATTEMPTS,
@@ -273,6 +274,79 @@ describe('buildStandaloneBaseSpawnPlan', () => {
 describe('waitForDetachedBaseAddress', () => {
   it('默认最多等 15 秒', () => {
     expect(DETACHED_BASE_START_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it('15 秒是软时限：到点基座进程还活着就接着等，地址一出来就连，一共最多 60 秒', async () => {
+    vi.useFakeTimers();
+    try {
+      expect(DETACHED_BASE_START_PATIENCE_MS).toBe(60_000);
+      const startedAt = Date.now();
+      const address = {
+        pid: process.pid,
+        port: 52135,
+        token: 'token',
+        version: TEST_APP_VERSION,
+        programRoot: '',
+      };
+      const kept: number[] = [];
+      const found = waitForDetachedBaseAddress('C:data', {
+        expected: { version: TEST_APP_VERSION },
+        timeoutMs: DETACHED_BASE_START_PATIENCE_MS,
+        softTimeoutMs: DETACHED_BASE_START_TIMEOUT_MS,
+        keepWaiting: () => true,
+        onKeepWaiting: (waitedMs) => kept.push(waitedMs),
+        // 冷启动的基座 20 秒才写出地址：老做法 15 秒就判超时、结束它重拉。
+        match: () =>
+          Date.now() - startedAt >= 20_000 ? { kind: 'usable', address } : { kind: 'none' },
+      });
+      await vi.advanceTimersByTimeAsync(20_200);
+      await expect(found).resolves.toEqual(address);
+      expect(kept).toHaveLength(1);
+      expect(kept[0]).toBeGreaterThanOrEqual(DETACHED_BASE_START_TIMEOUT_MS);
+      expect(kept[0]).toBeLessThan(20_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('软时限到点进程已经不在（keepWaiting 为假）：当场报超时，不多等', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      let rejectedAt = 0;
+      const waiting = waitForDetachedBaseAddress('C:data', {
+        timeoutMs: DETACHED_BASE_START_PATIENCE_MS,
+        softTimeoutMs: DETACHED_BASE_START_TIMEOUT_MS,
+        keepWaiting: () => false,
+        match: () => ({ kind: 'none' }),
+      }).catch((error: unknown) => {
+        rejectedAt = Date.now() - startedAt;
+        throw error;
+      });
+      const settled = expect(waiting).rejects.toThrow('15000 毫秒');
+      await vi.advanceTimersByTimeAsync(16_000);
+      await settled;
+      expect(rejectedAt).toBeLessThan(16_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('一直等不到：到 60 秒硬时限报超时', async () => {
+    vi.useFakeTimers();
+    try {
+      const waiting = waitForDetachedBaseAddress('C:data', {
+        timeoutMs: DETACHED_BASE_START_PATIENCE_MS,
+        softTimeoutMs: DETACHED_BASE_START_TIMEOUT_MS,
+        keepWaiting: () => true,
+        match: () => ({ kind: 'none' }),
+      });
+      const settled = expect(waiting).rejects.toThrow('60000 毫秒');
+      await vi.advanceTimersByTimeAsync(61_000);
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('换版后第一次按启动器口径等，认 FENG_LAUNCHER_HEALTH_SECONDS，没设就 300 秒', () => {
