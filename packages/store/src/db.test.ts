@@ -490,8 +490,11 @@ describe('openStore', () => {
 /** 三个命令行会话同一瞬间开同一个库：开库源码从本包 src 加载，切 WAL 前的锁竞争才会被真实复现。 */
 const concurrentOpenChild = String.raw`
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// 回话用同步写：Windows 上管道是异步的，退出前没写出去的话会丢，父进程只看到一句没说。
+const say = (text) => writeSync(1, text);
 
 // 子进程开的是本包源码，不是 dist：CI 上测试先于构建，dist 未必存在。
 const [dbFile, migrationsDir, dbTsPath, contractsTsPath, readyFile, startFile, rowKey] =
@@ -529,11 +532,13 @@ registerHooks({
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const { openStore } = await import(pathToFileURL(dbTsPath).href);
 // 三个进程都加载完源码再一起开库，模拟同一秒起三个命令行会话。
+// 父进程等三个都准备好才发开始信号，这里只等那个信号；上限只防父进程没了一直挂着，
+// 比单条测试的时限还长，不和父进程的等待赛跑（原先两边各数 20 秒，忙机器上会对不上）。
 writeFileSync(readyFile, 'ready');
-const deadline = Date.now() + 20_000;
+const deadline = Date.now() + 150_000;
 while (!existsSync(startFile)) {
   if (Date.now() > deadline) {
-    process.stdout.write('TIMEOUT');
+    say('TIMEOUT');
     process.exit(3);
   }
   await sleep(1);
@@ -544,9 +549,9 @@ try {
     .prepare('INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?)')
     .run(rowKey, 'v', 'v1', Date.now());
   store.close();
-  process.stdout.write('OK');
+  say('OK');
 } catch (error) {
-  process.stdout.write('ERR ' + (error && error.code) + ' ' + (error && error.message));
+  say('ERR ' + (error && error.code) + ' ' + (error && error.message));
   process.exitCode = 1;
 }
 `;
@@ -564,7 +569,7 @@ async function openFromThreeProcesses(
   const readyFiles = [0, 1, 2].map((index) => join(dir, `ready-${index}`));
   const children = readyFiles.map(
     (readyFile, index) =>
-      new Promise<{ readyFile: string; output: string }>((resolve) => {
+      new Promise<{ readyFile: string; output: string; exit: string }>((resolve) => {
         const child = spawn(
           process.execPath,
           [
@@ -585,17 +590,28 @@ async function openFromThreeProcesses(
         child.stderr?.setEncoding('utf8');
         child.stdout?.on('data', (chunk: string) => (output += chunk));
         child.stderr?.on('data', (chunk: string) => (output += chunk));
-        child.on('close', () => resolve({ readyFile, output: output.trim() }));
+        // 子进程一句没说就退了（崩溃、被杀）时，靠退出码和信号认出是哪种。
+        child.on('close', (code, signal) =>
+          resolve({
+            readyFile,
+            output: output.trim(),
+            exit: `退出码 ${String(code)} 信号 ${String(signal)}`,
+          }),
+        );
       }),
   );
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    if (readyFiles.every((file) => existsSync(file))) break;
+  // 等三个都加载完再一起放行，不按秒数放：原先数到 20 秒硬放，和子进程自己数的 20 秒在忙机器上赛跑。
+  // 有子进程没准备好就退了（加载出错），它的 close 先到，不必再等它。
+  let exited = 0;
+  for (const child of children) void child.then(() => (exited += 1));
+  while (!readyFiles.every((file) => existsSync(file)) && exited === 0) {
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
   writeFileSync(startFile, 'go');
   const results = await Promise.all(children);
-  return results.filter((item) => item.output !== 'OK').map((item) => item.output.slice(0, 200));
+  return results
+    .filter((item) => item.output !== 'OK')
+    .map((item) => `${item.output.slice(0, 200)}（${item.exit}）`);
 }
 
 describe('几个进程同时开任务库', () => {
