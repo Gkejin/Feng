@@ -140,6 +140,9 @@ export function ScheduleCenter() {
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  // 「几点」没填完整（清空了、只敲了一半）时先记在这里，不改 cron：以前一清空就按 9:00 拼回，改不了时间（复审第四节）。
+  // null 表示跟着 cron 显示；输入框是必填，空着点保存表单会挡下。
+  const [timeDraft, setTimeDraft] = useState<string | null>(null);
   /** 新建表单里「高级：自己写定时写法」展没展开。 */
   const [advanced, setAdvanced] = useState(false);
   /** 保存没成的那句，写在表单里；表单不关、刚填的字都留着。 */
@@ -299,6 +302,7 @@ export function ScheduleCenter() {
 
   function openDraft(next: Draft): void {
     setDraft(next);
+    setTimeDraft(null);
     setFormProblem('');
     // 「多久一次 + 几点」说不清的时间（例子或以后带进来的）才一开始就展开「高级」。
     setAdvanced(simpleWhenOf(next.cron) === null);
@@ -401,13 +405,16 @@ export function ScheduleCenter() {
                   className="field-input schedule-time-input"
                   aria-label="几点"
                   required
-                  value={simple.time}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      cron: cronOfSimple({ repeat: simple.repeat, time: event.target.value }),
-                    })
-                  }
+                  value={timeDraft ?? simple.time}
+                  onChange={(event) => {
+                    const time = event.target.value;
+                    if (!/^\d{1,2}:\d{2}$/u.test(time)) {
+                      setTimeDraft(time);
+                      return;
+                    }
+                    setTimeDraft(null);
+                    setDraft({ ...draft, cron: cronOfSimple({ repeat: simple.repeat, time }) });
+                  }}
                 />
               ) : null}
             </div>
@@ -422,7 +429,10 @@ export function ScheduleCenter() {
                 aria-label="自定义时间（高级写法）"
                 spellCheck={false}
                 value={draft.cron}
-                onChange={(event) => setDraft({ ...draft, cron: event.target.value })}
+                onChange={(event) => {
+                  setTimeDraft(null);
+                  setDraft({ ...draft, cron: event.target.value });
+                }}
               />
             </details>
             <p className="field-hint" aria-live="polite">

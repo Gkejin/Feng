@@ -53,6 +53,10 @@ test('定时任务中心：新建、暂停、继续、删除前确认', async ()
     });
     await expect(form).toContainText(`工作日 9:00，按这台电脑的时间（${zoneLabel}）`);
     await expect(form).not.toContainText('Asia/');
+    // 先清空「几点」：不能马上被 9:00 填回去（复审第四节），cron 也不跟着变。
+    await form.getByLabel('几点').fill('');
+    await expect(form.getByLabel('几点')).toHaveValue('');
+    await expect(form).toContainText('工作日 9:00');
     await form.getByLabel('几点').fill('18:30');
     await expect(form).toContainText('工作日 18:30');
     // 「高级」点开才是 cron 写法，改了「多久一次」「几点」跟着变；写成说不清的，下拉换成「按高级里写的时间」。
