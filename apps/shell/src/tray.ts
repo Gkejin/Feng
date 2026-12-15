@@ -71,6 +71,8 @@ export interface TrayHandlers {
   currentMode?: StartMode;
   /** 呼出随手记速记小窗；不给就不出这一项。 */
   onQuickMemo?: () => void;
+  /** 随手记插件开着没有：关着时这一项置灰，写明插件没开。不给当开着。 */
+  quickMemoEnabled?: boolean;
 }
 
 /**
@@ -85,7 +87,9 @@ export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstruct
     // 随手记：不开主窗口，直接弹速记小窗记一笔。
     ...(handlers.onQuickMemo === undefined
       ? []
-      : [{ label: '随手记', click: handlers.onQuickMemo }]),
+      : handlers.quickMemoEnabled === false
+        ? [{ label: '随手记（插件没开）', enabled: false }]
+        : [{ label: '随手记', click: handlers.onQuickMemo }]),
     ...(currentMode === 'normal'
       ? []
       : [{ label: '回到正常启动', click: () => handlers.onStartWith('normal') }]),

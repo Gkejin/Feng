@@ -187,6 +187,10 @@ let lastMemoStatus: ShortcutStatus | null = null;
 let currentMemoAccelerator: string | null = null;
 let memoQuitHooked = false;
 let memoHost: QuickMemoShortcutHost = { onPress: () => undefined, getWindow: () => null };
+/** 设置里要的随手记键位：插件关着时不占，装回来按它重新占。 */
+let memoWanted = '';
+/** 随手记插件在不在：关着就不占全局键，免得插件关了还挡着别的软件用这个键。 */
+let memoPluginOn = true;
 
 export function lastQuickMemoShortcutStatus(): ShortcutStatus | null {
   return lastMemoStatus;
@@ -242,6 +246,13 @@ export function installQuickMemoShortcut(
 /** 设置里改了随手记快捷键：先放掉旧键再占新键；新键被占就退回旧键，状态按新键失败记。 */
 export function updateQuickMemoShortcut(accelerator: string): boolean {
   const wanted = accelerator.trim();
+  memoWanted = wanted;
+  if (!memoPluginOn) {
+    // 插件关着：只记下键位不占；状态按「没冲突」报，设置页不显示被占。
+    unregisterQuickMemo();
+    pushQuickMemoStatus(wanted, true);
+    return true;
+  }
   if (shortcutRegistrationSkipped()) {
     currentMemoAccelerator = null;
     pushQuickMemoStatus(wanted, true, true);
@@ -271,4 +282,18 @@ export function updateQuickMemoShortcut(accelerator: string): boolean {
   if (old !== null && registerQuickMemo(old)) currentMemoAccelerator = old;
   pushQuickMemoStatus(wanted, false);
   return false;
+}
+
+/**
+ * 随手记插件装上或关掉：关掉时放掉全局键，装回来按设置里的键位重新占。
+ * 外壳收到插件装载、卸载事件时调；没变就什么都不做。
+ */
+export function setQuickMemoShortcutActive(on: boolean): boolean {
+  if (memoPluginOn === on) return true;
+  memoPluginOn = on;
+  if (!on) {
+    unregisterQuickMemo();
+    return true;
+  }
+  return updateQuickMemoShortcut(memoWanted);
 }

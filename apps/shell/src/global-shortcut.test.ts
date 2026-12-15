@@ -321,6 +321,25 @@ describe('全局快捷键随手记', () => {
     });
   });
 
+  it('随手记插件关掉就放掉键，关着时改键只记不占，装回来按最新的键重新占', async () => {
+    const { updateQuickMemoShortcut, setQuickMemoShortcutActive, lastQuickMemoShortcutStatus } =
+      await import('./global-shortcut');
+    register.mockReturnValue(true);
+    updateQuickMemoShortcut('Alt+Shift+N');
+    register.mockClear();
+    expect(setQuickMemoShortcutActive(false)).toBe(true);
+    expect(unregister).toHaveBeenCalledWith('Alt+Shift+N');
+    expect(updateQuickMemoShortcut('Alt+Shift+K')).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+    expect(lastQuickMemoShortcutStatus()).toEqual({ accelerator: 'Alt+Shift+K', ok: true });
+    expect(setQuickMemoShortcutActive(true)).toBe(true);
+    expect(register).toHaveBeenCalledWith('Alt+Shift+K', expect.any(Function));
+    // 没变就什么都不做。
+    register.mockClear();
+    expect(setQuickMemoShortcutActive(true)).toBe(true);
+    expect(register).not.toHaveBeenCalled();
+  });
+
   it('同一个键再设一遍不重复注册；清空就放掉键', async () => {
     const { updateQuickMemoShortcut, lastQuickMemoShortcutStatus } =
       await import('./global-shortcut');

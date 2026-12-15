@@ -306,9 +306,10 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `QUICK_MEMO_SHORTCUT_STATUS_CHANNEL` | 常量 | 177 |  |
 | `QUICK_MEMO_SHORTCUT_STATUS_GET_CHANNEL` | 常量 | 178 |  |
 | `QuickMemoShortcutHost` | 接口 | 181 | 随手记快捷键要的外壳能力：按下时呼出速记框，状态推给主窗。 |
-| `lastQuickMemoShortcutStatus()` | 函数 | 191 |  |
-| `installQuickMemoShortcut(host, accelerator)` | 函数 | 234 | 按设置注册随手记快捷键；空字符串表示不要这个键，算成功。返回是否占上。 |
-| `updateQuickMemoShortcut(accelerator)` | 函数 | 243 | 设置里改了随手记快捷键：先放掉旧键再占新键；新键被占就退回旧键，状态按新键失败记。 |
+| `lastQuickMemoShortcutStatus()` | 函数 | 195 |  |
+| `installQuickMemoShortcut(host, accelerator)` | 函数 | 238 | 按设置注册随手记快捷键；空字符串表示不要这个键，算成功。返回是否占上。 |
+| `updateQuickMemoShortcut(accelerator)` | 函数 | 247 | 设置里改了随手记快捷键：先放掉旧键再占新键；新键被占就退回旧键，状态按新键失败记。 |
+| `setQuickMemoShortcutActive(on)` | 函数 | 291 | 随手记插件装上或关掉：关掉时放掉全局键，装回来按设置里的键位重新占。外壳收到插件装载、卸载事件时调；没变就什么都不做。 |
 
 ### `src/host-bridge.ts`
 
@@ -693,12 +694,12 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `QuickMemoHostDeps` | 接口 | 94 |  |
 | `InvokeResult` | 类型 | 120 |  |
 | `QuickMemoHost` | 接口 | 124 |  |
-| `thumbnailName` | 常量 | 147 | 缩略图文件名：起名规矩只在 contracts 的 quickMemoThumbnailName。 |
-| `attachmentName(now, random)` | 函数 | 181 | 附件文件名：时间戳加随机段，只有数字、字母和连字符，不带用户给的任何东西。 |
-| `capturePosition(area)` | 函数 | 188 | 速记小窗摆在光标所在屏幕上方偏中，像系统搜索框那样。 |
-| `floatDefaultPosition(area)` | 函数 | 196 | 悬浮按钮第一次出来的位置：主屏右边缘、偏下。 |
-| `snapToEdge(position, area)` | 函数 | 204 | 松手时贴回最近的左右边，上下夹在工作区里。 |
-| `createQuickMemoHost(deps)` | 函数 | 218 |  |
+| `thumbnailName` | 常量 | 152 | 缩略图文件名：起名规矩只在 contracts 的 quickMemoThumbnailName。 |
+| `attachmentName(now, random)` | 函数 | 186 | 附件文件名：时间戳加随机段，只有数字、字母和连字符，不带用户给的任何东西。 |
+| `capturePosition(area)` | 函数 | 193 | 速记小窗摆在光标所在屏幕上方偏中，像系统搜索框那样。 |
+| `floatDefaultPosition(area)` | 函数 | 201 | 悬浮按钮第一次出来的位置：主屏右边缘、偏下。 |
+| `snapToEdge(position, area)` | 函数 | 209 | 松手时贴回最近的左右边，上下夹在工作区里。 |
+| `createQuickMemoHost(deps)` | 函数 | 223 |  |
 
 ### `src/recovery.ts`
 
@@ -859,15 +860,15 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | `TrayHideNoticeDeps` | 接口 | 45 |  |
 | `notifyTrayHideOnce(deps)` | 函数 | 55 | 第一次缩到右下角弹一次系统通知，之后看设置里的标记不再弹。 |
 | `TrayHandlers` | 接口 | 62 |  |
-| `buildTrayMenuTemplate(handlers)` | 函数 | 81 | 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、退出风（含后台）。「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
-| `ShellQuitTrigger` | 类型 | 100 | 哪个出口退到哪一层。 |
-| `ShellQuitScope` | 类型 | 103 |  |
-| `quitScopeOf(trigger)` | 函数 | 109 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
-| `ShellQuitDeps` | 接口 | 113 |  |
-| `SHELL_QUIT_WATCHDOG_MS` | 常量 | 129 | 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 |
-| `createShellQuitter(deps)` | 函数 | 135 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
-| `setTrayMode(tray, handlers, mode)` | 函数 | 178 | 启动档变了就按新档重建菜单：降到安全档、上次可用档时多出「回到正常启动」，经守护换回正常档后这一项要消失，免得再点一次又把刚换好的基座重启一遍。 |
-| `createTray(handlers)` | 函数 | 184 |  |
+| `buildTrayMenuTemplate(handlers)` | 函数 | 83 | 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、退出风（含后台）。「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。 |
+| `ShellQuitTrigger` | 类型 | 104 | 哪个出口退到哪一层。 |
+| `ShellQuitScope` | 类型 | 107 |  |
+| `quitScopeOf(trigger)` | 函数 | 113 | 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。 |
+| `ShellQuitDeps` | 接口 | 117 |  |
+| `SHELL_QUIT_WATCHDOG_MS` | 常量 | 133 | 「含后台」退出链的整体兜底：喊收手、停基座、关界面三步有一处挂着，到点就自己退。 |
+| `createShellQuitter(deps)` | 函数 | 139 | 各退出入口统一走这里：按入口定范围，「含后台」先等基座收手再关停。重复进来（连点托盘、关到一半系统又关机）只走一趟，免得收手和关停交织。 |
+| `setTrayMode(tray, handlers, mode)` | 函数 | 182 | 启动档变了就按新档重建菜单：降到安全档、上次可用档时多出「回到正常启动」，经守护换回正常档后这一项要消失，免得再点一次又把刚换好的基座重启一遍。 |
+| `createTray(handlers)` | 函数 | 188 |  |
 
 ### `src/ui-protocol.ts`
 

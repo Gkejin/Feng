@@ -25,6 +25,7 @@ vi.mock('electron', () => ({
 interface TestMenuItem {
   label?: string;
   type?: string;
+  enabled?: boolean;
   click?: () => void;
 }
 
@@ -58,6 +59,17 @@ describe('托盘菜单', () => {
     ]);
     menu[1]!.click?.();
     expect(onQuickMemo).toHaveBeenCalledTimes(1);
+  });
+
+  it('随手记插件关着：那一项置灰、写明插件没开，点不动', () => {
+    const onQuickMemo = vi.fn();
+    const menu = buildTrayMenuTemplate({
+      ...makeHandlers(),
+      onQuickMemo,
+      quickMemoEnabled: false,
+    }) as TestMenuItem[];
+    expect(menu[1]).toMatchObject({ label: '随手记（插件没开）', enabled: false });
+    expect(menu[1]!.click).toBeUndefined();
   });
 
   it.each(['last-good', 'safe'] as const)('处在 %s 档时多一项回到正常启动', (mode) => {
@@ -237,7 +249,11 @@ function quitAppBody(): string {
 
 describe('握手换档跟着重建托盘菜单（钉住 main.ts 的接线）', () => {
   it('档位变了才按新档重建，托盘还没建就跳过', () => {
-    const call = mainSource.indexOf('setTrayMode(tray, trayMenuHandlers');
+    // 找换档那一处：随手记插件开关也会重建托盘（applyQuickMemoPlugin），那处不归这条管。
+    const call = mainSource.indexOf(
+      'setTrayMode(tray, trayMenuHandlers',
+      mainSource.indexOf('const previousStartMode'),
+    );
     expect(call).toBeGreaterThanOrEqual(0);
     const around = mainSource.slice(call - 300, call + 60);
     expect(around).toContain('previousStartMode');

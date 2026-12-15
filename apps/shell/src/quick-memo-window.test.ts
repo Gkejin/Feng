@@ -475,6 +475,34 @@ describe('随手记悬浮按钮', () => {
     expect(float.visible).toBe(true);
   });
 
+  it('随手记插件关掉：悬浮按钮藏起、小框收起、呼出不再弹；装回来按设置摆回', async () => {
+    const t = setup();
+    await t.host.setFloatingButton(true);
+    const float = t.windows.float[0]!;
+    await t.host.open();
+    const capture = t.windows.capture[0]!;
+    expect(capture.visible).toBe(true);
+    await t.host.setPluginLoaded(false);
+    expect(float.visible).toBe(false);
+    expect(capture.visible).toBe(false);
+    await t.host.open();
+    expect(capture.visible).toBe(false);
+    // 插件关着时设置里再开悬浮按钮：只记下，不摆出来。
+    await t.host.setFloatingButton(true);
+    expect(float.visible).toBe(false);
+    await t.host.setPluginLoaded(true);
+    expect(float.visible).toBe(true);
+    await t.host.open();
+    expect(capture.visible).toBe(true);
+  });
+
+  it('插件关着时悬浮按钮设置是关的：装回来也不摆', async () => {
+    const t = setup();
+    await t.host.setPluginLoaded(false);
+    await t.host.setPluginLoaded(true);
+    expect(t.windows.float).toHaveLength(0);
+  });
+
   it('点一下呼出速记框', async () => {
     const t = setup();
     await t.host.setFloatingButton(true);

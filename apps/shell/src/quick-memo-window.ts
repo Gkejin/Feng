@@ -126,6 +126,11 @@ export interface QuickMemoHost {
   open(): Promise<void>;
   /** 悬浮按钮开关，跟设置走。 */
   setFloatingButton(on: boolean): Promise<void>;
+  /**
+   * 随手记插件装上或关掉：关掉时藏起悬浮按钮、收起小框、快捷键托盘按下也不再弹；
+   * 装回来按设置把悬浮按钮摆回去。外壳收到插件装载、卸载事件时调。
+   */
+  setPluginLoaded(on: boolean): Promise<void>;
   /** 速记小窗的 invoke；sender 不是那扇窗就拒。 */
   handleInvoke(senderId: number, payload: unknown): Promise<InvokeResult>;
   /** 悬浮按钮发来的拖动、点击；sender 不是那扇窗就不理。 */
@@ -227,6 +232,8 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   let captureLoading: Promise<QuickMemoWindow> | null = null;
   let float: QuickMemoWindow | null = null;
   let floatWanted = false;
+  /** 随手记插件在不在：不知道之前当它在（基座还没连上时照旧能呼出），收到插件清单再改。 */
+  let pluginLoaded = true;
   let floatPosition: { x: number; y: number } | null = null;
   let dragStart: { x: number; y: number } | null = null;
   let seq = 0;
@@ -286,7 +293,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   }
 
   async function open(): Promise<void> {
-    if (disposed) return;
+    if (disposed || !pluginLoaded) return;
     const window = await ensureCapture();
     const fresh = !window.isVisible();
     if (fresh) {
@@ -510,7 +517,8 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
   async function setFloatingButton(on: boolean): Promise<void> {
     floatWanted = on;
     if (disposed) return;
-    if (!on) {
+    // 插件关着：只记下设置要不要，按钮先不摆，插件装回来再摆。
+    if (!on || !pluginLoaded) {
       // 只藏不毁：开机只起后台、没有主窗口时，毁掉最后一扇窗会触发「窗口全关」把外壳退掉。
       if (alive(float)) float.hide();
       return;
@@ -528,9 +536,22 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     floatPosition = position;
     window.setPosition(position.x, position.y);
     await window.loadURL(deps.pageUrl('float'));
-    // 加载期间设置又关了：别让它冒出来。
-    if (!floatWanted || float !== window || window.isDestroyed()) return;
+    // 加载期间设置又关了、插件又关了：别让它冒出来。
+    if (!floatWanted || !pluginLoaded || float !== window || window.isDestroyed()) return;
     window.showInactive();
+  }
+
+  async function setPluginLoaded(on: boolean): Promise<void> {
+    if (pluginLoaded === on) return;
+    pluginLoaded = on;
+    if (disposed) return;
+    if (!on) {
+      // 插件关掉：小框开着就收起（草稿丢掉，存不进去了），悬浮按钮藏起来。
+      if (alive(capture) && capture.isVisible()) hideCapture();
+      if (alive(float)) float.hide();
+      return;
+    }
+    if (floatWanted) await setFloatingButton(true);
   }
 
   function acceptEvent(event: unknown): boolean {
@@ -571,5 +592,13 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     images = [];
   }
 
-  return { open, setFloatingButton, handleInvoke, handleFloat, acceptEvent, dispose };
+  return {
+    open,
+    setFloatingButton,
+    setPluginLoaded,
+    handleInvoke,
+    handleFloat,
+    acceptEvent,
+    dispose,
+  };
 }

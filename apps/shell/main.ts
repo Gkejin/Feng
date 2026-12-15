@@ -128,6 +128,7 @@ import { getAppInfo } from './src/app-info';
 import {
   installGlobalShortcut,
   installQuickMemoShortcut,
+  setQuickMemoShortcutActive,
   updateQuickAskShortcut,
   updateQuickMemoShortcut,
   lastShortcutStatus,
@@ -1525,6 +1526,26 @@ ipcMain.on(QUICK_MEMO_FLOAT_CHANNEL, (event, payload: unknown) => {
   quickMemoHost.handleFloat(event.sender.id, payload);
 });
 
+/** 随手记插件此刻在不在：没收到插件清单前当它在，基座还没连上时快捷键、托盘照旧能用。 */
+let quickMemoPluginOn = true;
+
+/**
+ * 随手记插件装上或关掉：关掉时放掉全局快捷键、藏起悬浮按钮、托盘项置灰；装回来全恢复。
+ * 照 AGENTS.md「插件关掉时把它的界面元素全部释放」：插件关了外壳不再替它占着全局键。
+ */
+function applyQuickMemoPlugin(on: boolean): void {
+  if (on === quickMemoPluginOn) return;
+  quickMemoPluginOn = on;
+  setQuickMemoShortcutActive(on);
+  void quickMemoHost.setPluginLoaded(on).catch((error: unknown) => {
+    console.warn('随手记悬浮按钮没跟着插件开关摆好', error);
+  });
+  if (tray !== null && trayMenuHandlers !== null) {
+    trayMenuHandlers = { ...trayMenuHandlers, quickMemoEnabled: on };
+    setTrayMode(tray, trayMenuHandlers, lastStartMode);
+  }
+}
+
 function openQuickMemo(): void {
   void quickMemoHost.open().catch((error: unknown) => {
     console.warn('随手记小窗没打开', error);
@@ -1609,6 +1630,12 @@ const hostBridgeDeps: HostBridgeDeps = {
 function onShellEvent(event: PluginEvent): void {
   // 速记小窗等着的那条回执先交给它；照样往界面转，开着的随手记整页据此刷新列表。
   if (event.type === QUICK_MEMO_STATE_EVENT) quickMemoHost.acceptEvent(event);
+  if (
+    (event.type === 'plugin/loaded' || event.type === 'plugin/unloaded') &&
+    event.pluginId === QUICK_MEMO_PLUGIN_ID
+  ) {
+    applyQuickMemoPlugin(event.type === 'plugin/loaded');
+  }
   if (event.type === KNOWLEDGE_STATE_EVENT) {
     // 资料库命令的回执随后到，先交给转发处按 requestId 认领；认领了的事件不再往下走。
     if (knowledgeForward.acceptEvent(event)) return;
@@ -1854,6 +1881,7 @@ function onHandshake(handshake: Handshake): void {
     },
     (plugins) => {
       dispatchRoster.setLoaded(plugins.map((entry) => entry.pluginId));
+      applyQuickMemoPlugin(plugins.some((entry) => entry.pluginId === QUICK_MEMO_PLUGIN_ID));
       sendToWindow(HOST_PLUGINS_CHANNEL, plugins);
       groupsPluginLoaded = plugins.some((entry) => entry.pluginId === 'groups');
       // 群插件比连上晚装好：等它到了再走首次打开。
@@ -4447,6 +4475,7 @@ async function start(): Promise<void> {
       relaunchToStartMode(mode);
     },
     currentMode: currentHandshake?.startMode ?? initialStartMode,
+    quickMemoEnabled: quickMemoPluginOn,
   };
   tray = createTray(trayMenuHandlers);
   if (dataBlock !== null) {
