@@ -1,3 +1,5 @@
+import type { MemberThinkingSpec } from '@feng/contracts';
+
 export interface MemberLaunch {
   readonly command: string;
   readonly args: readonly string[];
@@ -15,6 +17,11 @@ export interface MemberDefinition {
   readonly overrideCommand?: string;
   readonly overrideKeys?: readonly string[];
   readonly overrideVia?: 'acp';
+  /**
+   * 思考档怎么设：写配置项名和认的档，注册表把派活给的八档（effort）换成它；
+   * 'native' 是成员自己从启动环境读八档（风）；不写就是没有思考档可选。
+   */
+  readonly thinking?: MemberThinkingSpec | 'native';
   /** 开会话时经 ACP 会话配置下发的默认值；本次点名的同名项盖过它。 */
   readonly configDefaults?: Readonly<Record<string, string>>;
   readonly launch?: () => MemberLaunch | null;

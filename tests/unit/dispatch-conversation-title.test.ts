@@ -13,6 +13,7 @@ import {
   dispatchSessionTitle,
   ensureSessionTitles,
   openDispatchSession,
+  appendDispatchPrompt,
   renameSession,
 } from '../../plugins/groups/state.mjs';
 
@@ -170,5 +171,40 @@ describe('派活新开的对话按任务标题起名', () => {
       (item) => item.event === 'acp/command' && item.payload['op'] === 'start',
     );
     expect(startAt).toBeGreaterThan(openAt);
+  });
+});
+
+describe('派活开的对话里看得到派给成员的原话', () => {
+  it('原话记成用户这边的一句，紧挨着重发同一句不记第二遍', () => {
+    const { state } = butlerState();
+    openDispatchSession(state, { sessionId: 'acp-say', taskTitle: '定时：只回一句' });
+    const first = appendDispatchPrompt(state, {
+      sessionId: 'acp-say',
+      prompt: '只回一句「定时任务跑了」加当前时间',
+    });
+    expect(first).toMatchObject({ memberId: 'user', role: 'user', sessionId: 'acp-say' });
+    expect(first?.text).toBe('只回一句「定时任务跑了」加当前时间');
+    expect(
+      appendDispatchPrompt(state, {
+        sessionId: 'acp-say',
+        prompt: '只回一句「定时任务跑了」加当前时间',
+      }),
+    ).toBeNull();
+    appendMessage(state, { sessionId: 'acp-say', memberId: 'feng', role: 'member', text: '跑了' });
+    expect(
+      appendDispatchPrompt(state, {
+        sessionId: 'acp-say',
+        prompt: '只回一句「定时任务跑了」加当前时间',
+      }),
+    ).not.toBeNull();
+    // 会话改名也不被原话顶掉：还是任务标题。
+    expect(state.sessions.find((item) => item.id === 'acp-say')?.title).toBe('定时：只回一句');
+  });
+
+  it('会话不在或话是空的不记', () => {
+    const { state } = butlerState();
+    expect(appendDispatchPrompt(state, { sessionId: 'nope', prompt: '做点什么' })).toBeNull();
+    openDispatchSession(state, { sessionId: 'acp-empty', taskTitle: '空话' });
+    expect(appendDispatchPrompt(state, { sessionId: 'acp-empty', prompt: '  ' })).toBeNull();
   });
 });

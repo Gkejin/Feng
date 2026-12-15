@@ -1036,6 +1036,9 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `normalizeThinkingLevel(value)` | 函数 | 35 | 把任意文字收成八档：认不出（含空串）按自动。 |
 | `normalizeEffort(value)` | 函数 | 45 | 路线的 effort 收成八档：空串保持空（表示没设），其余认不出按自动。派活记录和启动配置都经它，旧自由文字不会带着怪值一路传下去。 |
 | `closestThinkingLevel(chosen, supported, options)` | 函数 | 56 | 挑最接近的档：给定所选档和模型支持的档，返回要发的档。 - auto：返回 undefined，不发任何思考参数。 - none：模型能关就返回 'off'；关不掉就取它支持的最低档；一个档都不支持也返回 undefined。 - 具体档：模型支持就发它；不支持按档位距离取最近的，一样近取低一档。 |
+| `MemberThinkingSpec` | 接口 | 87 | 成员自己的思考档怎么设：派活和设置里选的是八档，外部命令行成员各认各的几档，由成员登记时写明，成员注册表照它把八档换成成员认的值（memberThinkingValue）。 |
+| `MEMBER_THINKING_NATIVE` | 常量 | 103 | 成员自己从启动环境读思考档（风：派活经 FENG_THINKING_LEVEL 交过去，原样认八档）：成员登记里 thinking 写这个，注册表不另发思考配置，也不算不支持。 |
+| `memberThinkingValue(chosen, spec)` | 函数 | 109 | 把八档换成某个成员认的值：自动回 undefined（不发，跟成员自己的默认走）；不思考：成员能关就发 offValue，关不掉发最低档；其余按最接近的档发。成员一档都没写也回 undefined。 |
 
 ### `src/user-extensions.ts`
 

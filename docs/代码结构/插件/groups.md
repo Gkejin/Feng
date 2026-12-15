@@ -41,6 +41,7 @@
 - 左栏提供群、会话和消息搜索、成员状态、暂停恢复和待批数；提供新建群、群设置、新会话和通知命令，支持跨群会话跳转。
 - 群设置改名最多 40 字；管家群不给删，群里有会话在跑时不删、正在回话的成员不移，被拒的原因原样显示在出错的那一处。
 - 导出只拼 Markdown 正文、按请求编号交回，存到哪由窗口壳的另存为决定，文件由壳覆盖写。后端另有预览、头像命令，和只拍快照不问成员的 `sideQuestion`（界面不用它）。
+- 派活开的对话：派活按任务标题开好对话（`openDispatchSession`），带了派给成员的原话就记成用户这边的一句（`appendDispatchPrompt`），紧挨着重发同一句不记两遍，标题仍是任务标题
 
 ## 计划开发
 
@@ -64,30 +65,30 @@
 
 发出的事件（`ctx.emit`）：
 
-- `groups/state`（`server/index.mjs:257`）
-- `groups/timeline`（`server/index.mjs:282`）
-- `acp/command`（`server/index.mjs:296`）
-- `dispatch/command`（`server/index.mjs:424`）
-- `groups/preview`（`server/index.mjs:599`）
-- `groups/session-deleted`（`server/index.mjs:664`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:748`）
-- `avatar/updated`（`server/index.mjs:1179`）
-- `member-registry/command`（`server/index.mjs:1435`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/state`（`server/index.mjs:258`）
+- `groups/timeline`（`server/index.mjs:283`）
+- `acp/command`（`server/index.mjs:297`）
+- `dispatch/command`（`server/index.mjs:425`）
+- `groups/preview`（`server/index.mjs:600`）
+- `groups/session-deleted`（`server/index.mjs:665`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+- `groups/running-stale-alert`（`server/index.mjs:749`）
+- `avatar/updated`（`server/index.mjs:1183`）
+- `member-registry/command`（`server/index.mjs:1439`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`server/index.mjs:400`）
-- `groups/command`（`server/index.mjs:764`）
-- `member/update`（`server/index.mjs:1205`）
-- `approvals/decision`（`server/index.mjs:1233`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1263`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1287`）
-- `member/attention`（`server/index.mjs:1308`）
-- `usage/updated`（`server/index.mjs:1379`）
-- `session/env`（`server/index.mjs:1396`）
-- `context/compacted`（`server/index.mjs:1402`）
-- `render-run/state`（`server/index.mjs:1414`）
-- `member-registry/state`（`server/index.mjs:1429`）
+- `dispatch/state`（`server/index.mjs:401`）
+- `groups/command`（`server/index.mjs:765`）
+- `member/update`（`server/index.mjs:1209`）
+- `approvals/decision`（`server/index.mjs:1237`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1267`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1291`）
+- `member/attention`（`server/index.mjs:1312`）
+- `usage/updated`（`server/index.mjs:1383`）
+- `session/env`（`server/index.mjs:1400`）
+- `context/compacted`（`server/index.mjs:1406`）
+- `render-run/state`（`server/index.mjs:1418`）
+- `member-registry/state`（`server/index.mjs:1433`）
 
 ## 文件
 
@@ -309,7 +310,7 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 127 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+| `default(ctx, resources)` | 函数 | 128 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
 
 ### `state.mjs`
 
@@ -342,48 +343,49 @@ M18 组播点名解析（纯函数）。
 | `DISPATCH_TITLE_MAX` | 常量 | 372 | 派活起的对话名最多这么多字：超出截断加省略号，全名另存 fullTitle 供悬停看。 |
 | `dispatchSessionTitle(taskTitle)` | 函数 | 375 | 派活对话名：按字形数截到 DISPATCH_TITLE_MAX 个字，超了补「…」；只取任务标题首行。 |
 | `openDispatchSession(state, input)` | 函数 | 388 | 派活新开的对话按任务标题起名：会话已经在（界面建的、之前开过的、老历史）一律原样不动，只有还没建过才新建一条，标题记成应用自产，成员回话和用户首句都不会再把它改回去。任务标题为空时不建，交回 sessionFor 照老规矩建占位会话。 |
-| `renameSession(state, sessionId, title)` | 函数 | 409 |  |
-| `searchSessions(state, keyword)` | 函数 | 427 |  |
-| `archiveSession(state, sessionId)` | 函数 | 443 |  |
-| `TRASH_KEEP_MS` | 常量 | 457 | 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 |
-| `trashSession(state, sessionId, now)` | 函数 | 465 | 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 |
-| `untrashSession(state, sessionId)` | 函数 | 474 | 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 |
-| `expiredTrash(state, now, keepMs)` | 函数 | 483 | 「最近删除」里放满保留期的会话编号，到点彻底删。 |
-| `deleteSession(state, sessionId)` | 函数 | 493 | 彻底删掉一个会话：消息、收件箱、压缩记录、草稿、排队等发、侧边提问快照和预览来源一起删，找不回。成员还在这个会话里回话时不删，返回 null。 |
-| `restoreSession(state, sessionId)` | 函数 | 513 |  |
-| `MESSAGE_TEXT_LIMIT` | 常量 | 548 | 一条消息正文最多留这么多字：一次粘贴整份日志也不会把会话和落盘拖死。 |
-| `appendMessage(state, input)` | 函数 | 559 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
-| `appendHandoff(state, input)` | 函数 | 597 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |
-| `listMessages(state, options)` | 函数 | 613 |  |
-| `forkSession(state, input)` | 函数 | 690 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。 |
-| `forkSessionFromSummary(state, input)` | 函数 | 735 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 |
-| `rewindSession(state, input)` | 函数 | 782 | 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。再收起一次时只把还没标过的标上，messageId 找不到回错。 |
-| `listSessionsByMember(state, memberId)` | 函数 | 832 | M16：按成员列出其说过话的会话，最近更新的排前面。 |
-| `searchHistory(state, keyword)` | 函数 | 846 | M16：按消息正文关键字搜索，命中处前后各留一小段原文。 |
-| `sideQuestion(state, input)` | 函数 | 874 | M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 |
-| `closeSideQuestion(state, sessionId)` | 函数 | 887 | M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 |
-| `relayToSource(state, input)` | 函数 | 912 | 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。 |
-| `relayEntries(state, sourceSessionId)` | 函数 | 944 | 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 |
-| `dropRelays(state, sourceSessionId)` | 函数 | 949 | 捎话已经送进原会话，把攒着的那份清掉。 |
-| `pageMessages(state, options)` | 函数 | 953 |  |
-| `upsertInbox(state, input)` | 函数 | 983 |  |
-| `markInboxRead(state, ids)` | 函数 | 1011 |  |
-| `viewInbox(state)` | 函数 | 1028 |  |
-| `recordUsage(state, input)` | 函数 | 1032 |  |
-| `recordSessionEnv(state, input)` | 函数 | 1074 | 会话环境：acp-driver 发来的 session/env，按成员+会话号各存一份；env 另留每个成员最新一份给状态栏。 |
-| `recordCompaction(state, input)` | 函数 | 1096 |  |
-| `usageView(state)` | 函数 | 1110 |  |
-| `openPreview(state, input)` | 函数 | 1138 | 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 |
-| `previewView(state)` | 函数 | 1157 |  |
-| `uploadAvatar(state, input)` | 函数 | 1165 |  |
-| `avatarView(state, kind, id)` | 函数 | 1187 |  |
-| `isMemberPaused(state, memberId)` | 函数 | 1198 |  |
-| `beginMemberPause(state, memberId, now)` | 函数 | 1210 |  |
-| `recordMemberPauseStop(state, memberId)` | 函数 | 1231 |  |
-| `recordMemberPauseBlocked(state, memberId)` | 函数 | 1238 |  |
-| `memberLabelOf(state, memberId)` | 函数 | 1255 |  |
-| `endMemberPause(state, memberId, now)` | 函数 | 1271 |  |
-| `viewState(state, sessionId)` | 函数 | 1297 |  |
+| `appendDispatchPrompt(state, input)` | 函数 | 415 | 派活发给成员的那句话记进这段对话，当用户这边的一句：不然对话里只有成员的回答，看不出当初派了什么（定时任务那段「定时：…」对话就是这样，走查第 80 条）。记的是派活原话，不带派活卡和规则；同一句话紧挨着重发（起会话失败重试）不再记第二遍。会话不在或话是空的回 null。 |
+| `renameSession(state, sessionId, title)` | 函数 | 443 |  |
+| `searchSessions(state, keyword)` | 函数 | 461 |  |
+| `archiveSession(state, sessionId)` | 函数 | 477 |  |
+| `TRASH_KEEP_MS` | 常量 | 491 | 「最近删除」里留多久才彻底删：7 天，够回头找，又不让删掉的东西一直占着。 |
+| `trashSession(state, sessionId, now)` | 函数 | 499 | 删会话先进「最近删除」：列表里不显示，7 天内能恢复。成员还在回话时不删，返回 null。 |
+| `untrashSession(state, sessionId)` | 函数 | 508 | 从「最近删除」拿回来，回到原来所在的列表（归档的还在归档里）。 |
+| `expiredTrash(state, now, keepMs)` | 函数 | 517 | 「最近删除」里放满保留期的会话编号，到点彻底删。 |
+| `deleteSession(state, sessionId)` | 函数 | 527 | 彻底删掉一个会话：消息、收件箱、压缩记录、草稿、排队等发、侧边提问快照和预览来源一起删，找不回。成员还在这个会话里回话时不删，返回 null。 |
+| `restoreSession(state, sessionId)` | 函数 | 547 |  |
+| `MESSAGE_TEXT_LIMIT` | 常量 | 582 | 一条消息正文最多留这么多字：一次粘贴整份日志也不会把会话和落盘拖死。 |
+| `appendMessage(state, input)` | 函数 | 593 | 消息入库后按游标分页：取「早于 cursor」的最近 30 条，再按时间从小到大给出。 |
+| `appendHandoff(state, input)` | 函数 | 631 | S28：换成员接手时先落一条接手提示。它是新成员那一轮的第一块，提要原文与上一位是谁都带在 detail 里，界面照它画，不再另写一份摘要。 |
+| `listMessages(state, options)` | 函数 | 647 |  |
+| `forkSession(state, input)` | 函数 | 724 | M16：从指定消息（含）之前复制出新会话，消息另编号，两边之后互不影响。轮次和细节跟着复制，时间线照旧按轮分块；成员那边是新会话，头一句话由 fork-context.mjs 带上前情。 mode: 'side' 是侧边会话：只带原会话最近一条压缩摘要和它之后到分叉点的全部对话，记 kind: 'side'。 |
+| `forkSessionFromSummary(state, input)` | 函数 | 769 | M16：从调用方给的摘要新开会话，只放一条系统消息，不调模型。 mode: 'side' 是侧边会话：给的摘要当最近一条摘要，后面接原会话摘要之后的全部对话。 |
+| `rewindSession(state, input)` | 函数 | 816 | 帮手小组：把某条消息（含）之后的时间线标成已收起（rewound）。内容不删，只折叠，界面随时能展开；会话记下收起时间、这次新收起的条数和要补上下文的成员编号列表。再收起一次时只把还没标过的标上，messageId 找不到回错。 |
+| `listSessionsByMember(state, memberId)` | 函数 | 866 | M16：按成员列出其说过话的会话，最近更新的排前面。 |
+| `searchHistory(state, keyword)` | 函数 | 880 | M16：按消息正文关键字搜索，命中处前后各留一小段原文。 |
+| `sideQuestion(state, input)` | 函数 | 908 | M16：侧边提问只快照主会话到此刻的消息，不写回、不落盘。 |
+| `closeSideQuestion(state, sessionId)` | 函数 | 921 | M16：清掉侧边提问在内存里的快照；不给会话号就全清，返回清掉的个数。 |
+| `relayToSource(state, input)` | 函数 | 946 | 侧边会话往 sourceSessionId 指向的原会话捎一句话：原会话在跑时先排队，跑完这一轮再收进去。只认 kind: 'side' 的会话，方向只有侧边 → 原会话；正文注明是哪条侧边会话捎来的。 |
+| `relayEntries(state, sourceSessionId)` | 函数 | 978 | 原会话攒着的捎话，先捎的在前；只查看不拿走，发出去了再由 dropRelays 清掉。 |
+| `dropRelays(state, sourceSessionId)` | 函数 | 983 | 捎话已经送进原会话，把攒着的那份清掉。 |
+| `pageMessages(state, options)` | 函数 | 987 |  |
+| `upsertInbox(state, input)` | 函数 | 1017 |  |
+| `markInboxRead(state, ids)` | 函数 | 1045 |  |
+| `viewInbox(state)` | 函数 | 1062 |  |
+| `recordUsage(state, input)` | 函数 | 1066 |  |
+| `recordSessionEnv(state, input)` | 函数 | 1108 | 会话环境：acp-driver 发来的 session/env，按成员+会话号各存一份；env 另留每个成员最新一份给状态栏。 |
+| `recordCompaction(state, input)` | 函数 | 1130 |  |
+| `usageView(state)` | 函数 | 1144 |  |
+| `openPreview(state, input)` | 函数 | 1172 | 预览窗格只认一个实例：多次 open 换源，不 new 第二个，也不崩。 |
+| `previewView(state)` | 函数 | 1191 |  |
+| `uploadAvatar(state, input)` | 函数 | 1199 |  |
+| `avatarView(state, kind, id)` | 函数 | 1221 |  |
+| `isMemberPaused(state, memberId)` | 函数 | 1232 |  |
+| `beginMemberPause(state, memberId, now)` | 函数 | 1244 |  |
+| `recordMemberPauseStop(state, memberId)` | 函数 | 1265 |  |
+| `recordMemberPauseBlocked(state, memberId)` | 函数 | 1272 |  |
+| `memberLabelOf(state, memberId)` | 函数 | 1289 |  |
+| `endMemberPause(state, memberId, now)` | 函数 | 1305 |  |
+| `viewState(state, sessionId)` | 函数 | 1331 |  |
 
 ### `timeline.mjs`
 

@@ -6,6 +6,11 @@
  * 模块顶层不碰 node:fs / node:child_process。
  */
 import { fileURLToPath } from 'node:url';
+import {
+  MEMBER_THINKING_NATIVE,
+  memberThinkingValue,
+  normalizeThinkingLevel,
+} from '@feng/contracts';
 import * as claude from '../member-claude/launch.mjs';
 import * as codex from '../member-codex/launch.mjs';
 
@@ -61,6 +66,37 @@ function overrideRequests(overrides) {
     }
   }
   return requests;
+}
+
+/**
+ * 派活和设置给的是八档（effort），按成员登记的思考档写法换成成员自己认的配置项和值：
+ * - 成员登记了 thinking（配置项名 + 认的档）：换成 { [配置项名]: 最接近的档 }；自动不发，跟成员默认走；
+ * - 成员自己读档（thinking 为 'native'）：这里不发；
+ * - 成员没有思考档：自动照样不发；选了具体档就记成不支持，提醒这一轮按成员默认起。
+ * 回 { requests, ignored }：requests 已去掉 effort、换成成员的配置项；ignored 是没法照办的项。
+ */
+function mapThinking(member, requests) {
+  if (typeof requests.effort !== 'string') return { requests, ignored: [] };
+  const { effort, ...rest } = requests;
+  const spec = member?.thinking;
+  if (spec === MEMBER_THINKING_NATIVE) return { requests: rest, ignored: [] };
+  if (isRecord(spec) && typeof spec.key === 'string' && spec.key !== '') {
+    const value = memberThinkingValue(effort, spec);
+    return { requests: value === undefined ? rest : { ...rest, [spec.key]: value }, ignored: [] };
+  }
+  return {
+    requests: rest,
+    ignored: normalizeThinkingLevel(effort) === 'auto' ? [] : ['effort'],
+  };
+}
+
+/** 没法照办时给用户的话：只差思考档、只差模型、两样都差，说法各不同。 */
+function unsupportedMessage(ignored) {
+  const thinking = ignored.includes('effort');
+  const others = ignored.filter((key) => key !== 'effort');
+  if (thinking && others.length === 0) return '这个成员没有思考档可选';
+  if (!thinking) return '这个成员不支持单设模型';
+  return '这个成员不支持单设模型，也没有思考档可选';
 }
 
 export function createRegistry() {
@@ -119,22 +155,23 @@ export function createRegistry() {
    */
   function resolveLaunchWithOverrides(id, overrides = {}) {
     const base = baseResolveLaunch(id);
-    const requests = overrideRequests(overrides);
-    const keys = Object.keys(requests);
     const member = members.get(id);
+    const mapped = mapThinking(member, overrideRequests(overrides));
+    const requests = mapped.requests;
+    const keys = Object.keys(requests);
     // 成员自带的会话配置（比如 Antigravity 的 Claude 那池默认用 Sonnet）：本次点名的模型盖过它。
     const defaults = isRecord(member?.configDefaults) ? { ...member.configDefaults } : {};
     if (keys.length === 0) {
       return {
         launch: base,
-        unsupported: false,
-        ignored: [],
-        message: '',
+        unsupported: mapped.ignored.length > 0,
+        ignored: [...mapped.ignored],
+        message: mapped.ignored.length > 0 ? unsupportedMessage(mapped.ignored) : '',
         ...(Object.keys(defaults).length > 0 ? { configOverrides: defaults } : {}),
       };
     }
     const supported = Array.isArray(member?.overrideKeys) ? member.overrideKeys : [];
-    const ignored = keys.filter((key) => !supported.includes(key));
+    const ignored = [...mapped.ignored, ...keys.filter((key) => !supported.includes(key))];
     if (member?.overrideVia === 'acp' && ignored.length === 0) {
       return {
         launch: base,
@@ -155,7 +192,7 @@ export function createRegistry() {
         launch: base,
         unsupported: true,
         ignored,
-        message: '这个成员不支持单设模型',
+        message: unsupportedMessage(ignored),
       };
     }
     const options = {};
@@ -163,6 +200,7 @@ export function createRegistry() {
       // Codex 的单次覆盖按任务卡用 -m；headless 默认参数仍保留既有 --model 写法。
       options[id === 'codex' ? 'overrideModel' : 'model'] = requests.model;
     }
+    // 思考档已按成员的写法换好（mapThinking）：Codex 的配置项名就是启动参数的 effort 选项。
     if (typeof requests.effort === 'string') {
       options.effort = requests.effort;
     }
@@ -284,6 +322,15 @@ export function createRegistry() {
   };
 }
 
+/**
+ * Antigravity 两池的思考档：经 ACP 会话配置 thought_level 下发，现有默认用的是 medium、high（agy 模型表里拼成
+ * 「模型名-档」）。agy 实际报的可选值以会话报上来的为准：驱动下发前照会话配置项的可选值再挑一次最接近的。
+ */
+const ANTIGRAVITY_THINKING = Object.freeze({
+  key: 'thought_level',
+  levels: Object.freeze(['low', 'medium', 'high']),
+});
+
 /** 默认注册表：两个真成员（只登记，不启动）+ M5 假成员（标成只给测试用）。 */
 export function defaultRegistry() {
   const registry = createRegistry();
@@ -296,6 +343,7 @@ export function defaultRegistry() {
     overrideVia: 'acp',
     overrideCommand: 'claude',
     overrideKeys: ['model', 'effort'],
+    thinking: claude.THINKING,
     buildAuthStatusArgs: claude.buildAuthStatusArgs,
     parseAuthStatus: claude.parseAuthStatus,
     checkAuth: claude.checkAuth,
@@ -306,6 +354,7 @@ export function defaultRegistry() {
     label: 'Codex',
     overrideCommand: 'codex',
     overrideKeys: ['model', 'effort'],
+    thinking: codex.THINKING,
     buildLaunchArgs: codex.buildLaunchArgs,
     buildAuthStatusArgs: codex.buildAuthStatusArgs,
     parseAuthStatus: codex.parseAuthStatus,
@@ -324,6 +373,7 @@ export function defaultRegistry() {
     args: ['acp'],
     overrideVia: 'acp',
     overrideKeys: ['model', 'thought_level'],
+    thinking: ANTIGRAVITY_THINKING,
     configDefaults: { model: 'gemini-4-neon', thought_level: 'high' },
   });
   registry.register('antigravity-claude', {
@@ -332,6 +382,7 @@ export function defaultRegistry() {
     args: ['acp'],
     overrideVia: 'acp',
     overrideKeys: ['model', 'thought_level'],
+    thinking: ANTIGRAVITY_THINKING,
     configDefaults: { model: 'claude-sonnet-5-5', thought_level: 'medium' },
   });
   // 测试与 e2e 里注册的是 M5 假成员：假成员脚本来自 M5，启动参数从这里取。

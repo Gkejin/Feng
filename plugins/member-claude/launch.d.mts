@@ -1,3 +1,4 @@
+import type { MemberThinkingSpec } from '@feng/contracts';
 export interface MemberLaunchOptions {
   readonly claudeExecutable?: string;
   readonly which?: (command: string) => string | null | undefined;
@@ -39,6 +40,8 @@ export interface QuotaView {
 }
 
 export const MEMBER_ID: string;
+/** 思考档：经 ACP 会话配置 effort 下发，取值是官方 claude --effort 认的几档；关不掉思考。 */
+export const THINKING: MemberThinkingSpec;
 /** 风自己的 ACP 端入口：驱动按 ACP 跟它说话，它拉起原样不改的官方 claude。 */
 export const ACP_AGENT_ENTRY: string;
 /** `where claude` 的输出里挑能直接起的：先 .exe，再 .cmd。 */

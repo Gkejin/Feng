@@ -138,6 +138,47 @@ export function statusSummaryOf(text) {
   return lastParagraph(text).slice(0, FALLBACK_SUMMARY_CHARS);
 }
 
+/**
+ * 交回里给人看的正文：去掉成员按派活规矩写的交回格式——`<think>` 思考段、行首「状态：…」那行
+ * （列表／引用／加粗写法都认）、「说法提醒：…」那一段（到下一个空行为止）。代码块里的原样留。
+ * 「做完了」通知、验收备注取摘要前先过这一遍，免得通知里只剩「状态：做完」或一段思考。
+ * 和定时任务结果去格式的规矩一致（定时那边的同名规矩合进 main 后可合成一份）。
+ * @param {string} [text] 成员最后一条助手回复
+ * @returns {string} 去完是空的回空串
+ */
+export function handoffBodyOf(text) {
+  const withoutThink = String(text ?? '')
+    .replace(/\r\n?/gu, '\n')
+    .replace(/<think[^>]*>[\s\S]*?<\/think[^>]*>/giu, '');
+  const lines = withoutThink.split('\n');
+  const fenced = fenceFlags(lines);
+  const kept = [];
+  let skippingReminder = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (fenced[index]) {
+      skippingReminder = false;
+      kept.push(line);
+      continue;
+    }
+    const bare = withoutMarkers(line);
+    if (/^说法提醒\s*[:：]/u.test(bare)) {
+      skippingReminder = true;
+      continue;
+    }
+    if (skippingReminder) {
+      if (line.trim() === '') skippingReminder = false;
+      continue;
+    }
+    if (/^状态\s*[:：]/u.test(bare)) continue;
+    kept.push(line);
+  }
+  return kept
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim();
+}
+
 /** 交回状态行写着没做成的说法：没做完、未完成、没完成、卡住、做不了。 */
 const NOT_DONE_STATUS = /^状态\s*[:：]\s*(?:没做完|未完成|没完成|卡住|做不了)/u;
 

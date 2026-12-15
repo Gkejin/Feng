@@ -161,7 +161,8 @@ describe('dispatch_task 超时与重试', () => {
     expect(missing.value['status']).toBe('failed');
     expect(String(missing.value['error'])).toContain('没留下任何记录');
 
-    // 送到了：这件在发出之后被点名派出（dispatchRequested、updatedAt 都是新的）。
+    // 送到了：这件在发出之后被点名派出（dispatchRequested、updatedAt 都是新的），还排着等名额：
+    // 照实回「已派出、排队中」，不当失败（走查第 100 条）。
     let polls = 0;
     const arrived = await ready((command) => {
       const payload = command['payload'] as Rpc;
@@ -179,7 +180,7 @@ describe('dispatch_task 超时与重试', () => {
     });
     const sent = await call(arrived, { taskId: 't2501', title: '整理周报', text: '列出来' });
     expect(sent.isError).toBe(false);
-    expect(sent.value['status']).toBe('dispatched');
+    expect(sent.value['status']).toBe('queued');
   });
 
   it('风几秒就做完验收、广播里已没有这件：按编号单独取，发出后动过就回派出，不误报失败', async () => {

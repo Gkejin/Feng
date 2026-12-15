@@ -113,16 +113,17 @@ global process, URL
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMBER_ID` | 常量 | 17 |  |
-| `ACP_AGENT_ENTRY` | 常量 | 41 | 风自己的 ACP 端：驱动按 ACP 跟它说话，它用 claude 的无界面模式收发。它是成员进程，不在插件宿主里跑，所以放在 agent/ 里，和插件代码分开。 |
-| `pickClaudeExecutable(whereOutput)` | 函数 | 55 | `where claude` 的输出里挑能直接起的那个：先 .exe，再 .cmd；npm 装的同名无后缀文件是给 bash 用的，起不了。一个都没有就是 undefined。 |
-| `buildMemberLaunch(options)` | 函数 | 71 | 成员启动配置：用当前 Node 跑风自己的 ACP 端；找到的官方 claude 路径经环境变量交给它。 options.which 由调用方注入，只传命令名，不在本模块查 PATH、启动进程或读用户目录。 |
-| `buildSessionMeta(options)` | 函数 | 83 | ACP session/new 的 _meta：要禁掉的工具；默认禁掉开子会话（同一家模型不给自己开子会话）。 |
-| `buildAuthStatusArgs()` | 函数 | 94 | 登录体检命令：claude auth status（JSON 输出；exit 0 表示已登录，1 表示未登录）。 |
-| `parseAuthStatus(stdout, exitCode)` | 函数 | 99 | 解析 claude auth status 的输出。exit code 是登录与否的权威判据。 |
-| `checkAuth(executor)` | 函数 | 123 | 用注入的执行器跑登录体检。executor(argv) -> { stdout, stderr, exitCode }。 |
-| `parseQuota(authStatus, usageEvents)` | 函数 | 132 | 额度识别：把登录体检与会话用量事件整理成一份额度视图。 usageEvents 形如 { used, size, cost }，与 M5 的 usage/updated 事件对齐。 |
-| `checkQuota(executor, usageEvents)` | 函数 | 147 | 用注入的执行器跑额度识别（登录体检 + 会话用量）。 |
+| `MEMBER_ID` | 常量 | 18 |  |
+| `THINKING` | 常量 | 24 | 思考档：经 ACP 会话配置 effort 下发，取值就是官方 claude --effort 认的那几档（agent/stream-json.mjs 的 EFFORT_CHOICES，default 除外）。官方没有关思考，选「不思考」发最低档。 |
+| `ACP_AGENT_ENTRY` | 常量 | 53 | 风自己的 ACP 端：驱动按 ACP 跟它说话，它用 claude 的无界面模式收发。它是成员进程，不在插件宿主里跑，所以放在 agent/ 里，和插件代码分开。 |
+| `pickClaudeExecutable(whereOutput)` | 函数 | 67 | `where claude` 的输出里挑能直接起的那个：先 .exe，再 .cmd；npm 装的同名无后缀文件是给 bash 用的，起不了。一个都没有就是 undefined。 |
+| `buildMemberLaunch(options)` | 函数 | 83 | 成员启动配置：用当前 Node 跑风自己的 ACP 端；找到的官方 claude 路径经环境变量交给它。 options.which 由调用方注入，只传命令名，不在本模块查 PATH、启动进程或读用户目录。 |
+| `buildSessionMeta(options)` | 函数 | 95 | ACP session/new 的 _meta：要禁掉的工具；默认禁掉开子会话（同一家模型不给自己开子会话）。 |
+| `buildAuthStatusArgs()` | 函数 | 106 | 登录体检命令：claude auth status（JSON 输出；exit 0 表示已登录，1 表示未登录）。 |
+| `parseAuthStatus(stdout, exitCode)` | 函数 | 111 | 解析 claude auth status 的输出。exit code 是登录与否的权威判据。 |
+| `checkAuth(executor)` | 函数 | 135 | 用注入的执行器跑登录体检。executor(argv) -> { stdout, stderr, exitCode }。 |
+| `parseQuota(authStatus, usageEvents)` | 函数 | 144 | 额度识别：把登录体检与会话用量事件整理成一份额度视图。 usageEvents 形如 { used, size, cost }，与 M5 的 usage/updated 事件对齐。 |
+| `checkQuota(executor, usageEvents)` | 函数 | 159 | 用注入的执行器跑额度识别（登录体检 + 会话用量）。 |
 
 ### `server/index.mjs`
 
