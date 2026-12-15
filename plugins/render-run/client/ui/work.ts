@@ -294,7 +294,11 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
       ? plan.filter((entry) => entry.status === 'completed').length
       : steps.filter((step) => step.status === 'completed').length;
   const times = [...block.steps, ...(block.plan === null ? [] : [block.plan])];
-  const startedAt = Math.min(...times.map((item) => item.at));
+  // 从这一轮起算（模型先想的那段也算），没给就退回第一步开始的时刻。
+  const startedAt = Math.min(
+    ...times.map((item) => item.at),
+    ...(block.startedAt === undefined || block.startedAt <= 0 ? [] : [block.startedAt]),
+  );
   const endedAt = Math.max(...times.map((item) => item.updatedAt));
   const waiting = steps.find((step) => step.approval === 'pending');
   const failed = steps.find(isFailure);

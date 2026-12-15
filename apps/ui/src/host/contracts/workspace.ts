@@ -38,6 +38,8 @@ export interface SessionView {
   readonly sourceSessionId?: string;
   /** 派活按任务标题起名、标题被截断时的任务全名：左栏悬停显示它；没截断就没有。 */
   readonly fullTitle?: string;
+  /** 建对话的时刻：派活起的对话没有「你说的话」，执行条用时从这里起算。 */
+  readonly createdAt?: number;
 }
 
 /** 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 */
