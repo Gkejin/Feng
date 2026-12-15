@@ -77,7 +77,8 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
       .getByRole('button', { name: '删除' })
       .click();
     const deletedNote = page.getByText('已把「单删对话」移到最近删除，7 天内可以恢复');
-    await expect(deletedNote).toBeVisible();
+    // 真机复测第 7 条：提示条一点删除就出，不等后台回话（以前删完 2 秒还没出来）。
+    await expect(deletedNote).toBeVisible({ timeout: 1_000 });
     // 提示条在窗口底部的提示栈里，不夹在左栏小组列表中间。
     await expect(page.getByTestId('notice-stack').getByText('移到最近删除')).toBeVisible();
     await expect(page.getByText('移到最近删除')).toHaveCount(1);

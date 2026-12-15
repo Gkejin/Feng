@@ -54,6 +54,8 @@ export function parseSession(value: unknown): SessionView | null {
     title: text(record['title']),
     archived: record['archived'] === true,
     updatedAt: count(record['updatedAt'], count(record['createdAt'])),
+    // 派活起的对话没有「你说的话」，执行条用时从建对话的时刻起算（真机复测第 2 条）。
+    ...(count(record['createdAt']) > 0 ? { createdAt: count(record['createdAt']) } : {}),
     ...(record['archivedAt'] === undefined ? {} : { archivedAt: count(record['archivedAt']) }),
     ...(typeof record['deletedAt'] === 'number' ? { deletedAt: count(record['deletedAt']) } : {}),
     ...(text(record['sourceSessionId']) === ''

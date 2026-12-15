@@ -330,3 +330,35 @@ describe('回到这句之前：收起的连成一段', () => {
     expect(counts.get('u2')).toBe(0);
   });
 });
+
+describe('执行条用时起点（真机复测第 2 条）', () => {
+  const workOf = (entries: readonly Entry[]) =>
+    turnsOf(entries.at(-1) ?? entries[0]!)[0]?.blocks.find((block) => block.kind === 'work');
+
+  it('有你说的话：从那句话起算，模型先想的那段也算进去', () => {
+    const entries = buildEntries([
+      item({ id: 'u1', memberId: 'user', role: 'user', at: 1_000, seq: 1 }),
+      item({ id: 't1', role: 'thought', at: 14_000, seq: 2 }),
+      item({ id: 'c1', role: 'tool_call', at: 15_000, updatedAt: 15_500, seq: 3 }),
+    ]);
+    expect(workOf(entries)).toMatchObject({ kind: 'work', startedAt: 1_000 });
+  });
+
+  it('派活起的对话没有你说的话：从建对话的时刻起算；第二轮从上一轮回完起算', () => {
+    const items = [
+      item({ id: 'c1', role: 'tool_call', at: 15_000, seq: 1 }),
+      item({ id: 'm1', at: 16_000, seq: 2, text: '做完' }),
+    ];
+    expect(workOf(buildEntries(items, 2_000))).toMatchObject({ startedAt: 2_000 });
+    const second = buildEntries(
+      [...items, item({ id: 'c2', role: 'tool_call', at: 30_000, seq: 3, round: 2 })],
+      2_000,
+    );
+    expect(workOf(second)).toMatchObject({ startedAt: 16_000 });
+  });
+
+  it('不知道起点（建对话时刻是 0、也没你说的话）：退回这一轮第一条', () => {
+    const entries = buildEntries([item({ id: 'c1', role: 'tool_call', at: 15_000, seq: 1 })]);
+    expect(workOf(entries)).toMatchObject({ startedAt: 15_000 });
+  });
+});

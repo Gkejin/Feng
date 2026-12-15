@@ -28,6 +28,11 @@ export interface WorkBlock {
   readonly key: string;
   readonly steps: readonly TimelineItem[];
   readonly plan: TimelineItem | null;
+  /**
+   * 这一轮从什么时候起算：触发它的那句话、同一成员上一轮回完，或派活建对话的时刻，取最晚的；
+   * 执行条的用时从这里数，模型先想的那段也算进去（真机复测：只数命令首尾，16 秒显示成 0 秒）。
+   */
+  readonly startedAt?: number;
 }
 
 export function isUserItem(item: TimelineItem): boolean {

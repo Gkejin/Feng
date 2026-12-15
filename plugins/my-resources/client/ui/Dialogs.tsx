@@ -42,6 +42,16 @@ function DialogShell({
         <Dialog.Content
           className={wide ? 'dialog dialog-wide mr-dialog' : 'dialog mr-dialog'}
           aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            // 有输入框的先落到第一个输入框：默认会落到右上角 ×，一按回车对话框就关了（真机复测第 4 条）。
+            const first =
+              event.currentTarget instanceof HTMLElement
+                ? event.currentTarget.querySelector<HTMLElement>('input, textarea, select')
+                : null;
+            if (first === null) return;
+            event.preventDefault();
+            first.focus();
+          }}
         >
           <Dialog.Title className="dialog-title">{title}</Dialog.Title>
           <DialogCloseX />

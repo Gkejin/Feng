@@ -974,7 +974,19 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
     const method = String(message.method);
     if (method === 'session/update') {
-      projectUpdate(session, asRecord(asRecord(message.params)['update']));
+      const update = asRecord(asRecord(message.params)['update']);
+      // ACP 的 config_option_update：成员自己报配置变了（风回完一句报实际用的模型），
+      // 整份换掉、更新右栏「工作环境」，不进时间线（不然每轮多一行「成员配置已更新」）。
+      if (update['sessionUpdate'] === 'config_option_update') {
+        if (Array.isArray(update['configOptions'])) {
+          session.configOptions = update['configOptions'].map((option) => ({
+            ...asRecord(option),
+          }));
+          emitSessionEnv(session);
+        }
+        return {};
+      }
+      projectUpdate(session, update);
       return {};
     }
     if (method === 'session/request_permission') {

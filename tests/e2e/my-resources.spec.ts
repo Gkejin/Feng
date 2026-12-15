@@ -28,12 +28,19 @@ test('我的资源：空状态、新增两条快到期的排前面、编辑、�
     const view = page.getByTestId('plugin-page-my-resources-main');
     await expect(view.getByRole('heading', { name: '我的资源' })).toBeVisible();
     await expect(view.getByText('还没记任何资源')).toBeVisible();
+    // 真机复测第 4 条：空状态那块跟页面同底色，不是一块白底方块。
+    const emptyBg = await view
+      .locator('.mr-state.is-empty')
+      .evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(emptyBg, '空状态不铺底色').toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/u);
 
     // 先记一条远的，再记一条两天后到期的。
     const add = async (name: string, date: string, kind: '续费日' | '到期日') => {
       await view.getByRole('button', { name: '新增资源' }).click();
       const dialog = page.getByRole('dialog', { name: '新增资源' });
       await expect(dialog).toBeVisible();
+      // 真机复测第 4 条：一打开焦点在「名称」，不在右上角 ×（按回车不会把对话框关掉）。
+      await expect(dialog.getByLabel('名称')).toBeFocused();
       await dialog.getByLabel('名称').fill(name);
       await dialog.getByLabel('日子是').selectOption({ label: kind });
       await dialog.getByLabel(/^(续费日|到期日)（可不填）$/u).fill(date);

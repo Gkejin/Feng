@@ -65,6 +65,8 @@ interface TurnDraft {
   memberId: string;
   round: number;
   at: number;
+  /** 这一轮从什么时候起算，见 WorkBlock.startedAt。 */
+  startedAt: number;
   blocks: Block[];
   usage: TimelineItem | null;
   work: { steps: TimelineItem[]; plan: TimelineItem | null } | null;
@@ -73,7 +75,13 @@ interface TurnDraft {
 }
 
 /** 排好序的条目分成时间线的行：你说的每句话一行，成员每一轮一行。 */
-export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
+export function buildEntries(
+  items: readonly TimelineItem[],
+  sessionCreatedAt = 0,
+): readonly Entry[] {
+  /** 最近一句你说的话的时刻；各成员上一轮最后一条的时刻。 */
+  let lastUserAt = 0;
+  const lastOfMember = new Map<string, number>();
   const rows: (UserEntry | AppEntry | TurnDraft)[] = [];
   const turns = new Map<string, TurnDraft>();
   /** 各成员最近一条接手提示所在的轮：成员随后开口时并进这一轮，不另起一行。 */
@@ -81,12 +89,17 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
   /** 只有接手提示的那些轮：成员真开口前，轮次口径可能对不上（0 与 1），照样并进来。 */
   const noticeOnly = (turn: TurnDraft): boolean =>
     turn.blocks.length > 0 && turn.blocks.every((block) => block.kind === 'handoff');
+  const kickoff = (memberId: string, at: number): number => {
+    const start = Math.max(sessionCreatedAt, lastUserAt, lastOfMember.get(memberId) ?? 0);
+    return start > 0 && start <= at ? start : at;
+  };
   const startTurn = (key: string, memberId: string, round: number, at: number): TurnDraft => {
     const turn: TurnDraft = {
       key,
       memberId,
       round,
       at,
+      startedAt: kickoff(memberId, at),
       blocks: [],
       usage: null,
       work: null,
@@ -99,6 +112,7 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
   let spoken = 0;
   for (const item of items) {
     if (isUserItem(item)) {
+      lastUserAt = Math.max(lastUserAt, item.at);
       spoken += 1;
       rows.push({ kind: 'user', key: item.id, at: item.at, item });
       continue;
@@ -124,6 +138,7 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
       turn = startTurn(`turn:${turnKey}`, item.memberId, item.round, item.at);
       turns.set(turnKey, turn);
     }
+    lastOfMember.set(item.memberId, Math.max(lastOfMember.get(item.memberId) ?? 0, item.at));
     if (item.role === 'handoff') {
       turn.blocks.push({ kind: 'handoff', item });
       handoffs.set(item.memberId, turn);
@@ -140,7 +155,13 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
       if (turn.work === null) {
         turn.work = { steps: [], plan: null };
         turn.workIndex = turn.blocks.length;
-        turn.blocks.push({ kind: 'work', key: `${turn.key}:work`, steps: [], plan: null });
+        turn.blocks.push({
+          kind: 'work',
+          key: `${turn.key}:work`,
+          steps: [],
+          plan: null,
+          startedAt: turn.startedAt,
+        });
       }
       if (item.role === 'plan') {
         turn.work.plan = item;
@@ -152,6 +173,7 @@ export function buildEntries(items: readonly TimelineItem[]): readonly Entry[] {
         key: `${turn.key}:work`,
         steps: [...turn.work.steps],
         plan: turn.work.plan,
+        startedAt: turn.startedAt,
       };
     } else if (item.role === 'usage') {
       turn.usage = item;

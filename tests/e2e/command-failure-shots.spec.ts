@@ -54,7 +54,9 @@ async function arrange(
     await page.evaluate(() =>
       window.fengApp.patchSettings({ 'plugins.disabled': ['sample-panel'] }),
     );
-    await expect(page.locator('[data-kind="no-plugin-panel"]')).toBeVisible();
+    // 真机复测第 5 条：用户自己关的插件不出「这次没打开插件」卡（那是启动出岔子才出的）。
+    await expect(page.locator('.col-left').getByText('插件面板', { exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-kind="no-plugin-panel"]')).toHaveCount(0);
   } else {
     await sendStorageFault(electronApp);
     await expect(page.getByText(/移动硬盘断开了：先停下了写入/)).toBeVisible();

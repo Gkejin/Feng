@@ -154,7 +154,12 @@ export async function switchGroup(groupId: string): Promise<void> {
   if (data.activeGroupId !== groupId) {
     const remembered = lastOpened.get(groupId) ?? '';
     const usable = data.sessions.some(
-      (session) => session.id === remembered && session.groupId === groupId && !session.archived,
+      (session) =>
+        session.id === remembered &&
+        session.groupId === groupId &&
+        !session.archived &&
+        // 删进「最近删除」的不再算「最后打开的」（真机复测第 8 条）。
+        session.deletedAt === undefined,
     );
     store.setState({ activeSessionId: usable ? remembered : '', newSessionPending: false });
   }

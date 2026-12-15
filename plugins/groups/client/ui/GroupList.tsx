@@ -160,6 +160,8 @@ export function GroupList() {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
+  /** 还没等到后台回话的删除：撤销要排在它后面发。 */
+  const trashing = useRef(new Map<string, Promise<void>>());
   const now = Date.now();
   const needle = keyword.trim();
   const current = shownSessionId(data);
@@ -358,36 +360,46 @@ export function GroupList() {
       });
   }
 
-  /** 删除：先进「最近删除」，7 天内能恢复；提示条带撤销，过后去「最近删除」里也找得回。 */
+  /**
+   * 删除：先进「最近删除」，7 天内能恢复；提示条带撤销，过后去「最近删除」里也找得回。
+   * 提示条一点就出，不等后台回话（真机复测第 7 条：删完 2 秒还没出来）；后台没删成再换成报错。
+   */
   function doDelete(session: SessionView): void {
     setMenuFor(null);
-    void trashSessionAndSwitch(session.id)
-      .then(() => {
-        setNotice({
-          kind: 'deleted',
-          text: `已把「${session.title}」移到最近删除，7 天内可以恢复`,
-          undoId: session.id,
-        });
-      })
+    const done = trashSessionAndSwitch(session.id);
+    trashing.current.set(session.id, done);
+    setNotice({
+      kind: 'deleted',
+      text: `已把「${session.title}」移到最近删除，7 天内可以恢复`,
+      undoId: session.id,
+    });
+    void done
       .catch((error: unknown) => {
         setNotice({
           kind: 'error',
           text: `没能删除「${session.title}」：${failureReason(error).text}`,
           retry: () => doDelete(session),
         });
+      })
+      .finally(() => {
+        if (trashing.current.get(session.id) === done) trashing.current.delete(session.id);
       });
   }
 
-  /** 撤销删除：拿回来后中栏跳回这条对话。 */
+  /** 撤销删除：拿回来后中栏跳回这条对话；删的那条命令还没回话就先等它，免得撤销抢在删除前面。 */
   function undoDelete(sessionId: string): void {
     setNotice(null);
-    void untrashSessionAndOpen(sessionId).catch((error: unknown) => {
-      setNotice({
-        kind: 'error',
-        text: `没能撤销删除：${failureReason(error).text}`,
-        retry: () => undoDelete(sessionId),
+    const pending = trashing.current.get(sessionId) ?? Promise.resolve();
+    void pending
+      .catch(() => undefined)
+      .then(() => untrashSessionAndOpen(sessionId))
+      .catch((error: unknown) => {
+        setNotice({
+          kind: 'error',
+          text: `没能撤销删除：${failureReason(error).text}`,
+          retry: () => undoDelete(sessionId),
+        });
       });
-    });
   }
 
   function doUntrash(session: SessionView): void {

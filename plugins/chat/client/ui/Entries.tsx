@@ -378,10 +378,13 @@ export function TurnRow({
             {Array.from(shortName(look.label))[0] ?? '?'}
           </span>
         )}
-        <b style={{ color: look.color }} title={look.label}>
-          <SenderName name={shortName(look.label)} />
-        </b>
-        <span>{clock(entry.at)}</span>
+        {/* 名字和时刻放在头像右边同一行（真机复测：头像、名字、时刻竖着挤一列像重复）。 */}
+        <span className="entry-head">
+          <b style={{ color: look.color }} title={look.label}>
+            <SenderName name={shortName(look.label)} />
+          </b>
+          <span>{clock(entry.at)}</span>
+        </span>
       </div>
       <div className="entry-body">
         {entry.blocks.map((block) => {

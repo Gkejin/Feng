@@ -42,6 +42,8 @@ interface Geometry {
   turnChars: number;
   hasAvatar: boolean;
   hasName: boolean;
+  /** 名字在头像右边同一行（不是竖排在头像下面），时刻跟名字一行。 */
+  nameBesideAvatar: boolean;
   noHorizontalScroll: boolean;
 }
 
@@ -78,6 +80,18 @@ async function geometry(page: Page): Promise<Geometry> {
       turnChars: turnBox.width / fontSize,
       hasAvatar: turn.querySelector('.entry-avatar') !== null,
       hasName: (turn.querySelector('.entry-side b')?.textContent ?? '').trim() !== '',
+      nameBesideAvatar: (() => {
+        const avatar = turn.querySelector('.entry-avatar')?.getBoundingClientRect();
+        const name = turn.querySelector('.entry-side b')?.getBoundingClientRect();
+        const time = turn.querySelector('.entry-head > span')?.getBoundingClientRect();
+        if (avatar === undefined || name === undefined || time === undefined) return false;
+        return (
+          name.left >= avatar.right &&
+          name.top < avatar.bottom &&
+          Math.abs(time.top - name.top) <= 4 &&
+          name.bottom <= turnBox.top + 1
+        );
+      })(),
       noHorizontalScroll:
         document.documentElement.scrollWidth <= document.documentElement.clientWidth,
     };
@@ -111,6 +125,8 @@ test('对话左右与留白：你的话靠右，成员靠左带头像名字；�
       // 成员靠左、带头像和名字
       expect(g.hasAvatar, `${width} 成员有头像`).toBe(true);
       expect(g.hasName, `${width} 成员有名字`).toBe(true);
+      // 真机复测：名字、时刻和头像别竖着挤一列；名字在头像右边、正文上面，时刻同一行
+      expect(g.nameBesideAvatar, `${width} 名字在头像旁一行`).toBe(true);
       // 你的气泡贴整行右边，成员正文从左边名字槽后面开始，气泡右边比成员正文更靠右
       expect(Math.abs(g.userRight - g.rowRight), `${width} 你的话贴右`).toBeLessThanOrEqual(2);
       expect(g.turnLeft - g.rowLeft, `${width} 成员正文在名字槽后`).toBeLessThanOrEqual(100);

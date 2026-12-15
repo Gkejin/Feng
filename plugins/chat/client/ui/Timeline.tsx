@@ -113,7 +113,13 @@ export function Timeline({
   // 「已经到最早的了」只在真往前翻过一页之后才说；刚打开对话、还没有更早消息可翻时不说。
   const [loadedOlderOnce, setLoadedOlderOnce] = useState(false);
   const [hasNew, setHasNew] = useState(false);
-  const entries = useMemo(() => buildEntries(timeline.items), [timeline.items]);
+  const createdAt = useWorkspace(
+    (store) => store.sessions.find((session) => session.id === sessionId)?.createdAt ?? 0,
+  );
+  const entries = useMemo(
+    () => buildEntries(timeline.items, createdAt),
+    [timeline.items, createdAt],
+  );
   // 「回到这句之前」收起的那几段默认折成一行，点「展开看」才铺开
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const rows = useMemo(() => foldRows(entries, opened), [entries, opened]);

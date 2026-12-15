@@ -371,3 +371,33 @@ describe('每一步的证据', () => {
     expect(bare.output).toBe('{\n  "exitCode": 0\n}');
   });
 });
+
+describe('执行条用时（真机复测第 2 条）', () => {
+  it('给了这一轮起点就从起点数：命令只跑了半秒、整轮 16 秒，算 16 秒', () => {
+    const steps = [
+      item({
+        id: 'c1',
+        role: 'tool_call',
+        at: 15_548,
+        updatedAt: 16_044,
+        detail: { status: 'completed' },
+      }),
+    ];
+    const view = describeWork({ ...work(steps), startedAt: 25 }, false);
+    expect(view.endedAt - view.startedAt).toBe(16_044 - 25);
+  });
+
+  it('没给起点（老数据）照旧从第一步算', () => {
+    const steps = [
+      item({
+        id: 'c1',
+        role: 'tool_call',
+        at: 15_548,
+        updatedAt: 16_044,
+        detail: { status: 'completed' },
+      }),
+    ];
+    const view = describeWork(work(steps), false);
+    expect(view.startedAt).toBe(15_548);
+  });
+});

@@ -13,7 +13,10 @@ export function fengSessionIdOf(id: string): string;
 export function taskRoleEnvOf(mcpServers: unknown): Record<string, string>;
 
 export function promptText(blocks: unknown): string;
-export function configOptions(session: { readonly mode: string }): Record<string, unknown>[];
+export function configOptions(session: {
+  readonly mode: string;
+  readonly model?: string;
+}): Record<string, unknown>[];
 
 /** 非 Windows 给成员进程开新进程组；Windows 的选项原样返回。 */
 export function agentSpawnOptions(
