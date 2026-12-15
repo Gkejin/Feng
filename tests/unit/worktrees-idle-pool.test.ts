@@ -60,7 +60,7 @@ function makeRepo(): { root: string; repo: string; idleRoot: string; copies: str
   git(['init', '-q', '-b', 'main'], repo);
   git(['config', 'user.email', 'test@example.invalid'], repo);
   git(['config', 'user.name', 'test'], repo);
-  writeFileSync(join(repo, '.gitignore'), 'build/\n');
+  writeFileSync(join(repo, '.gitignore'), 'build/\nnode_modules/\n');
   writeFileSync(join(repo, 'a.txt'), '一\n');
   git(['add', '.'], repo);
   git(['commit', '-q', '-m', 'init'], repo);
@@ -79,6 +79,8 @@ describe('空闲工作副本', () => {
     writeFileSync(join(first, '临时.txt'), '没跟踪\n');
     mkdirSync(join(first, 'build'));
     writeFileSync(join(first, 'build', '产物.txt'), '被忽略的构建产物\n');
+    mkdirSync(join(first, 'node_modules', 'pkg'), { recursive: true });
+    writeFileSync(join(first, 'node_modules', 'pkg', 'index.js'), '依赖\n');
     // 主线又往前走了一步：下一件要从新起点开工。
     writeFileSync(join(repo, 'b.txt'), '二\n');
     git(['add', '.'], repo);
@@ -95,7 +97,9 @@ describe('空闲工作副本', () => {
     expect(sortIdleNames(readdirSync(idleRoot))).toEqual([basename(parked)]);
     expect(readFileSync(join(parked, 'a.txt'), 'utf8')).toBe('一\n');
     expect(existsSync(join(parked, '临时.txt'))).toBe(false);
-    expect(existsSync(join(parked, 'build', '产物.txt'))).toBe(true);
+    // 只留依赖目录：上一件被忽略的构建产物清掉，不让下一件的验收拿旧产物虚过。
+    expect(existsSync(join(parked, 'build', '产物.txt'))).toBe(false);
+    expect(existsSync(join(parked, 'node_modules', 'pkg', 'index.js'))).toBe(true);
     // 收进来后原分支可以删（挪前已切到分离头指针）。
     git(['branch', '-D', 'pa/task-1'], repo);
 
@@ -115,7 +119,8 @@ describe('空闲工作副本', () => {
     expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], second).trim()).toBe('pa/task-2');
     expect(git(['rev-parse', 'HEAD'], second).trim()).toBe(head);
     expect(readFileSync(join(second, 'b.txt'), 'utf8')).toBe('二\n');
-    expect(existsSync(join(second, 'build', '产物.txt'))).toBe(true);
+    expect(existsSync(join(second, 'build', '产物.txt'))).toBe(false);
+    expect(existsSync(join(second, 'node_modules', 'pkg', 'index.js'))).toBe(true);
     // git 自己的登记跟着挪了：列出来的是新位置。
     expect(git(['worktree', 'list', '--porcelain'], repo)).toContain('task-2');
   });

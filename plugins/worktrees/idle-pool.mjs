@@ -5,10 +5,14 @@
  * 放在插件数据目录的「工作副本-空闲」下，不放「工作副本」里：那里没登记的目录启动对账会当孤儿删。
  * 目录名以收进来的时间打头，按名字排就是从旧到新。留着的副本在源仓库里仍是 git 登记的工作树，
  * 停在分离头指针上、没有自己的分支；拿去用时 `git worktree move` 挪回「工作副本」下新任务的目录，
- * 再从起点提交建这件的分支。依赖链接（node_modules）和被忽略的构建产物跟着留下，这正是复用省时间的地方。
+ * 再从起点提交建这件的分支。只留依赖目录（node_modules，复用省时间就省在这里）；上一件被忽略的构建产物、
+ * 测试结果（dist、.cache 这类）一律清掉，不让新任务的验收拿旧产物虚过或虚挂。
  */
 import { join } from 'node:path';
 import { sameGitPath } from './git.mjs';
+
+/** 清副本时留下的：只有依赖目录。别的没跟踪、被忽略的一律清掉（git clean -x 只认 -e 给的规则）。 */
+const CLEAN_KEEPING_DEPS = ['clean', '-fdx', '-e', 'node_modules'];
 
 /** 插件数据目录下放空闲副本的目录名。 */
 export const IDLE_DIRECTORY = '工作副本-空闲';
@@ -35,7 +39,7 @@ export function overCap(names, cap = IDLE_CAP) {
 }
 
 /**
- * 把并回过、撤回期也过了的副本收成空闲：扔掉没提交的东西（被忽略的依赖、构建产物留着），
+ * 把并回过、撤回期也过了的副本收成空闲：扔掉没提交的东西和被忽略的产物（只留依赖目录），
  * 切到分离头指针，挪进空闲目录。原来的 pa/ 分支由调用方挪完后删（已并回，删了不丢东西）。
  * 挪之前哪一步失败就抛，调用方照老办法整份删掉。
  * idleRoot 要已经建好（git 挪目录不建上层）。deps.runGit(args, { cwd })。
@@ -43,7 +47,7 @@ export function overCap(names, cap = IDLE_CAP) {
 export async function parkWorktree({ row, idleRoot, runGit, now = Date.now() }) {
   const target = join(idleRoot, idleName(now));
   await runGit(['reset', '--hard'], { cwd: row.worktreePath });
-  await runGit(['clean', '-fd'], { cwd: row.worktreePath });
+  await runGit(CLEAN_KEEPING_DEPS, { cwd: row.worktreePath });
   await runGit(['checkout', '--detach'], { cwd: row.worktreePath });
   await runGit(['worktree', 'move', row.worktreePath, target], { cwd: row.repoPath });
   return target;
@@ -81,10 +85,10 @@ export async function takeIdleWorktree({
       continue;
     }
     try {
-      // 空闲期间可能被人动过：-f 丢掉跟踪文件上的改动，clean 去掉多出来的文件，
+      // 空闲期间可能被人动过：-f 丢掉跟踪文件上的改动，clean 去掉多出来的文件和产物（留依赖），
       // 再确认一遍是干净的，不让新任务接着用别人留下的半成品。
       await runGit(['checkout', '-f', '-b', branch, baseRef], { cwd: worktreePath });
-      await runGit(['clean', '-fd'], { cwd: worktreePath });
+      await runGit(CLEAN_KEEPING_DEPS, { cwd: worktreePath });
       const left = String((await runGit(['status', '--porcelain'], { cwd: worktreePath })) ?? '');
       if (left.trim() !== '') throw new Error(`洗完还不干净：${left.trim().slice(0, 200)}`);
     } catch (error) {

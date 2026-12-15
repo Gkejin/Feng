@@ -16,7 +16,7 @@
 
 ## 要点
 
-- 开工建副本：按任务建一条 `pa/` 分支和一份独立目录，同一任务重复建只会拿回已有登记；同仓库有空闲副本就 `git worktree move` 挪过来、从起点提交建这件的分支接着用，没有才新检出一份；建完顺手把主仓库各包已装的 node_modules 链进去，免得每次离线重装。出处：`server/index.mjs` 的 `createRecord`（563 行起）、`git.mjs` 的 `addWorktree`（182 行起）和 `linkWorktreeDependencies`（193 行起）。
+- 开工建副本：按任务建一条 `pa/` 分支和一份独立目录，同一任务重复建只会拿回已有登记；同仓库有空闲副本就 `git worktree move` 挪过来、从起点提交建这件的分支接着用（强制检出、再清一遍只留依赖目录、确认干净才给新任务），没有才新检出一份；建完顺手把主仓库各包已装的 node_modules 链进去，免得每次离线重装。出处：`server/index.mjs` 的 `createRecord`（563 行起）、`git.mjs` 的 `addWorktree`（182 行起）和 `linkWorktreeDependencies`（193 行起）。
 - 看改动与预演：能列文件清单和逐文件增删行数；合并前先用 `git merge-tree` 预演，有冲突就把冲突文件写出来、把登记标成待决定，不真并。出处：`server/index.mjs` 的 `listRecords`（629 行起）、`previewRecord`（948 行起）和 `diff` 命令分支（1350 行起），`git.mjs` 的 `diffChanges`（352 行起）、`previewMerge`（320 行起）。
 - 并回原项目：只在预演干净、主仓库当前分支就是要并回的分支、且没有未提交改动时才 `merge --no-ff`，不替用户暂存提交；并完记下并回前后版本和 24 小时撤回截止。出处：`server/index.mjs` 的 `mergeRecord`（968 行起），`git.mjs` 的 `mergeWorktree`（366 行起）和 `workingTreeChanges`（343 行起）。
 - 撤回并回：24 小时内、原项目在并回后没有新提交才 `reset --keep` 退回并回前；条件不满足就拒绝，不猜用户新改动。出处：`server/index.mjs` 的 `undoRecord`（998 行起），`git.mjs` 的 `undoMerge`（391 行起）。
@@ -28,7 +28,7 @@
 - 路径白名单与越界披露：副本内还要命中任务给的白名单才让写；白名单外要求在审批队列弹披露卡，批准后才写，这类越界写只登记不可撤回，不假装能退。出处：`server/index.mjs` 的 `checkRecordPath`（1207 行起）、`requestDisclosure`（1119 行起），`paths.mjs` 的 `checkWritePath`（261 行起），`server/index.mjs` 的 `recordNonUndoableRecord`（365 行起）。
 - 启动对账：启动时清掉数据目录里库上已无登记的副本目录，清前先记下它指着的源仓库，删完跑 `git worktree prune`；表读不出来、表是空的就不删，只报提示。对账在后台排进命令队列跑，不挡插件装载；对账里的 git 遇到 `.git/index.lock` 立刻放弃、下次启动再试，平时的命令照旧最多等 10 分钟。出处：`server/index.mjs` 的 `reconcileWorktreeDirectories`（1340 行起）、`runStartupReconcile`（2647 行起），`git.mjs` 的 `withGitLockRetry`（96 行起），`state.mjs` 的 `reconcileRecords`（24 行起）。
 - 清死登记：建副本半路被中止会留下目录已没、却带着 `initializing` 锁的 git 登记，`prune` 跳过锁定项，`git worktree list` 越堆越多。启动对账时只对「在副本数据目录里、目录已不在、锁定原因正好是 initializing」的登记先 `unlock` 再 `prune`，发一行提示；目录还在或别的锁定原因一律不动。出处：`dead-registrations.mjs` 的 `pruneDeadInitializingWorktrees`（23 行起），`server/index.mjs` 的 `reconcileDeadRegistrations`（2615 行起）。
-- 到期收副本：启动时和每小时各查一次，并回副本过了撤回期先洗干净（扔掉没提交的东西、被忽略的依赖链接和构建产物留着）挪进数据目录的「工作副本-空闲」留给同仓库的下一件活，原 `pa/` 分支删掉；主仓依赖链接指着它或挪不动的照老办法整份删。成功都清登记并把撤回记录标失效；删失败留原因下一拍再试。空闲的最多留 3 份（所有仓库合计），超了收最旧的。出处：`server/index.mjs` 的 `expireMergedWorktrees`、`parkExpiredWorktree`、`trimIdleWorktrees` 和末尾定时器，`idle-pool.mjs`。
+- 到期收副本：启动时和每小时各查一次，并回副本过了撤回期先洗干净（扔掉没提交的东西和被忽略的构建产物、测试结果，只留依赖目录 node_modules）挪进数据目录的「工作副本-空闲」留给同仓库的下一件活，原 `pa/` 分支删掉；主仓依赖链接指着它或挪不动的照老办法整份删。成功都清登记并把撤回记录标失效；删失败留原因下一拍再试。空闲的最多留 3 份（所有仓库合计），超了收最旧的。出处：`server/index.mjs` 的 `expireMergedWorktrees`、`parkExpiredWorktree`、`trimIdleWorktrees` 和末尾定时器，`idle-pool.mjs`。
 - 串行命令与卸载收尾：命令统一排队跑，避免连点删除时几个 git 抢锁；等审批的 promise、监听和到期定时器在插件卸载时都收掉。出处：`server/index.mjs` 的 `enqueueCommand`（1309 行起）、审批监听清理（174 行起）、定时器清理（1456 行起）。
 
 ## 计划开发
@@ -131,13 +131,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `IDLE_DIRECTORY` | 常量 | 14 | 插件数据目录下放空闲副本的目录名。 |
-| `IDLE_CAP` | 常量 | 16 | 最多留几份空闲副本（所有仓库合计）：超了收最旧的。 |
-| `idleName(now)` | 函数 | 21 | 新收进来的空闲副本的目录名：时间打头，同一毫秒收多份时靠序号分开。 |
-| `sortIdleNames(names)` | 函数 | 27 | 目录名从旧到新排；不是本模块起的名字（时间打头）不认，原样不碰。 |
-| `overCap(names, cap)` | 函数 | 32 | 超了上限要收掉的那几份（最旧的在前）。 |
-| `parkWorktree({…})` | 函数 | 43 | 把并回过、撤回期也过了的副本收成空闲：扔掉没提交的东西（被忽略的依赖、构建产物留着），切到分离头指针，挪进空闲目录。原来的 pa/ 分支由调用方挪完后删（已并回，删了不丢东西）。挪之前哪一步失败就抛，调用方照老办法整份删掉。 idleRoot 要已经建好（git 挪目录不建上层）。deps.runGit(args, { cwd })。 |
-| `takeIdleWorktree({…})` | 函数 | 58 | 给新任务找一份同仓库的空闲副本挪过去用：从新到旧试，挪成了就在那里从起点提交建这件的分支。找不到同仓库的或都挪不动给 null，调用方照老办法新建。挪过去之后建分支失败就抛（带上已挪到的位置），调用方把那个目录按删副本处理掉再新建。 deps：list(idleRoot) 列目录名、sourceRepoOf(dir) 读它属于哪个源仓库、runGit(args, { cwd })。 |
+| `IDLE_DIRECTORY` | 常量 | 18 | 插件数据目录下放空闲副本的目录名。 |
+| `IDLE_CAP` | 常量 | 20 | 最多留几份空闲副本（所有仓库合计）：超了收最旧的。 |
+| `idleName(now)` | 函数 | 25 | 新收进来的空闲副本的目录名：时间打头，同一毫秒收多份时靠序号分开。 |
+| `sortIdleNames(names)` | 函数 | 31 | 目录名从旧到新排；不是本模块起的名字（时间打头）不认，原样不碰。 |
+| `overCap(names, cap)` | 函数 | 36 | 超了上限要收掉的那几份（最旧的在前）。 |
+| `parkWorktree({…})` | 函数 | 47 | 把并回过、撤回期也过了的副本收成空闲：扔掉没提交的东西和被忽略的产物（只留依赖目录），切到分离头指针，挪进空闲目录。原来的 pa/ 分支由调用方挪完后删（已并回，删了不丢东西）。挪之前哪一步失败就抛，调用方照老办法整份删掉。 idleRoot 要已经建好（git 挪目录不建上层）。deps.runGit(args, { cwd })。 |
+| `takeIdleWorktree({…})` | 函数 | 62 | 给新任务找一份同仓库的空闲副本挪过去用：从新到旧试，挪成了就在那里从起点提交建这件的分支。找不到同仓库的或都挪不动给 null，调用方照老办法新建。挪过去之后建分支失败就抛（带上已挪到的位置），调用方把那个目录按删副本处理掉再新建。 deps：list(idleRoot) 列目录名、sourceRepoOf(dir) 读它属于哪个源仓库、runGit(args, { cwd })。 |
 
 ### `paths.mjs`
 
