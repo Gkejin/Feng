@@ -78,28 +78,32 @@ describe('Gemini 助手 ai-mode-content.js · answerReady', () => {
   });
 });
 
-describe('Gemini 助手 ai-mode-content.js · pageProblemReason', () => {
-  const { pageProblemReason } = loadContext();
+describe('Gemini 助手 ai-mode-content.js · pageProblemReason / errorBubbleReason', () => {
+  const { pageProblemReason, errorBubbleReason } = loadContext();
 
-  it('服务器负载上限：哪怕带着「请稍后再试」也先认成服务器负载，不当限流', () => {
-    expect(pageProblemReason('我们的服务器已达负载上限。请稍后再试。', false)).toMatch(
+  it('提示条：服务器负载上限哪怕带着「请稍后再试」也先认成服务器负载，不当限流', () => {
+    expect(pageProblemReason('我们的服务器已达负载上限。请稍后再试。')).toMatch(
       /^server-busy：.*负载上限/,
     );
-    expect(pageProblemReason('Our servers are at capacity right now.', false)).toMatch(
-      /^server-busy：/,
-    );
+    expect(pageProblemReason('Our servers are at capacity right now.')).toMatch(/^server-busy：/);
   });
 
-  it('限流、网络中断、出错了各有各的原因；平常的话不算报错', () => {
-    expect(pageProblemReason('请求过于频繁，请稍后再试', false)).toBe('rate-limited');
-    expect(pageProblemReason('网络连接已中断', false)).toMatch(/^network-error：/);
-    expect(pageProblemReason('Something went wrong', false)).toMatch(/^page-error：/);
-    expect(pageProblemReason('出了点问题', false)).toMatch(/^page-error：/);
-    expect(pageProblemReason('这是一段普通的回答。', false)).toBe('');
+  it('提示条：限流、网络中断、出错了各有各的原因；平常的话不算报错', () => {
+    expect(pageProblemReason('请求过于频繁，请稍后再试')).toBe('rate-limited');
+    expect(pageProblemReason('网络连接已中断')).toMatch(/^network-error：/);
+    expect(pageProblemReason('Something went wrong')).toMatch(/^page-error：/);
+    expect(pageProblemReason('出了点问题')).toMatch(/^page-error：/);
+    expect(pageProblemReason('这是一段普通的回答。')).toBe('');
+    // 单说 overloaded 不算：只认「服务器 is/are overloaded」这类整句。
+    expect(pageProblemReason('What does overloaded mean?')).toBe('');
   });
 
-  it('回答里不认泛泛的「请稍后再试」，只认明确的报错', () => {
-    expect(pageProblemReason('高峰期请稍后再试即可', true)).toBe('');
-    expect(pageProblemReason('出了点问题', true)).toMatch(/^page-error：/);
+  it('整条回答：从头就是一句报错才算，聊到这些词的正常回答不算', () => {
+    expect(errorBubbleReason('我们的服务器已达负载上限。请稍后再试。')).toMatch(/^server-busy：/);
+    expect(errorBubbleReason('Something went wrong. Please try again.')).toMatch(/^page-error：/);
+    expect(errorBubbleReason('服务器 overloaded 是什么意思？就是负载太高。')).toBe('');
+    expect(errorBubbleReason('Overloaded 指的是服务器超载，页面会说出错了。')).toBe('');
+    expect(errorBubbleReason('高峰期请稍后再试即可')).toBe('');
+    expect(errorBubbleReason('出了点问题' + '，后面还有很长的正文'.repeat(20))).toBe('');
   });
 });

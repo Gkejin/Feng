@@ -20,39 +20,66 @@ function answerReady({ textLength, stopping, stableMs, complete }) {
 }
 
 /* 页面报错的说法（纯函数，顶层定义好让单测直接拿到）：命中就当场判失败、写明原因，不再干等。
- * Gemini 页面脚本 content.js 里有同名同内容的一份：两个脚本各自单独装进页面、互相看不见，
- * 改说法两处一起改，单测 content.test.js 会比对两份认得是否一致。
- * 按顺序认：服务器负载 → 限流 → 网络中断 → 笼统的出错。inAnswer 为真表示这段字在回答气泡里，
- * 回答里不认限流那类泛泛的「请稍后再试」，免得回答正文里提到就误判。 */
+ * 2026-12-14 深度研究页面报「我们的服务器已达负载上限。请稍后再试。」，连接器却一直报在写。
+ * 另一个页面脚本（content.js / ai-mode-content.js）里有同名同内容的一份：两个脚本各自单独装进页面、互相看不见，
+ * 改说法两处一起改，单测 content.test.js 会比对两份是否一字不差。
+ * 回答正文从不按这些说法扫：正常回答里提到 overloaded、出错了就被判失败（2026-12-15 云端复审）。
+ * 只在三处认：页面上的提示条（role=alert、snack-bar 这类）；还没出回答、停止键也不在时的整页短字；
+ * 回答写完后整条回答从头就是一句报错（ERROR_BUBBLE_RULES，锚在开头、限长）。
+ * 按顺序认：服务器负载 → 限流 → 网络中断 → 笼统的出错。 */
 const PAGE_PROBLEM_RULES = [
   {
-    re: /(已达负载上限|负载上限|服务器(目前|现在)?(太|很|过于)?(繁忙|忙碌|过载|超载)|服务器容量不足|servers?\s+(are|is)\s+(busy|overloaded|at\s+capacity)|at\s+(full\s+)?capacity|overloaded)/i,
+    re: /(已达负载上限|负载上限|服务器(目前|现在)?(太|很|过于)?(繁忙|忙碌|过载|超载)|服务器容量不足|servers?\s+(are|is)\s+(currently\s+)?(busy|overloaded|at\s+capacity))/i,
     reason: 'server-busy：页面提示服务器已达负载上限，这件没在跑，请稍后再交',
-    inAnswer: true,
   },
   {
     re: /(额度(已)?用完|配额(已)?用完|用量(已)?用完|超出(了)?额度|额度不足|已达上限|达到(了)?上限|请稍后再试|请稍后重试|稍后再试|请求(过于)?频繁|操作(过于)?频繁|太频繁|rate\s*limit|quota\s*exceeded|too\s*many\s*requests|resource_exhausted|try\s*again\s*later)/i,
     reason: 'rate-limited',
-    inAnswer: false,
   },
   {
     re: /(网络(连接)?(已)?(中断|断开|错误|异常)|连接(已)?(中断|断开)|无法连接到(网络|服务器)|network\s+error|connection\s+(lost|error|interrupted)|you(?:'|’)?re\s+offline|check\s+your\s+(internet\s+)?connection)/i,
     reason: 'network-error：页面提示网络中断，这件没在跑',
-    inAnswer: true,
   },
   {
     re: /(出了点问题|出了点状况|出错了|发生(了)?错误|something\s+went\s+wrong|an\s+error\s+occurred|unexpected\s+error)/i,
     reason: 'page-error：页面提示出错了（出了点问题），这件没在跑',
-    inAnswer: true,
   },
 ];
 
-/** 一段页面文字是不是报错：是就回失败原因（rate-limited 或「代码：中文说明」），不是回空串。 */
-function pageProblemReason(text, inAnswer) {
+/** 整条回答就是一句报错：从开头就是报错原话、总共不超过这么多字。回答里聊到这些词的不算。 */
+const ERROR_BUBBLE_MAX = 120;
+const ERROR_BUBBLE_RULES = [
+  {
+    re: /^((很)?抱歉[，,]?\s*)?(我们的)?服务器(目前|现在)?(已达|达到(了)?)负载上限|^(sorry,?\s*)?(our\s+)?servers?\s+(are|is)\s+(currently\s+)?(busy|overloaded|at\s+capacity)/i,
+    reason: PAGE_PROBLEM_RULES[0].reason,
+  },
+  {
+    re: /^(网络(连接)?(已)?(中断|断开)|network\s+error|connection\s+(lost|interrupted))/i,
+    reason: PAGE_PROBLEM_RULES[2].reason,
+  },
+  {
+    re: /^((很)?抱歉[，,]?\s*)?(出了点问题|出了点状况|出错了|发生(了)?错误)|^(sorry,?\s*)?(something\s+went\s+wrong|an\s+error\s+occurred)/i,
+    reason: PAGE_PROBLEM_RULES[3].reason,
+  },
+];
+
+/** 一段提示文字是不是报错：是就回失败原因（rate-limited 或「代码：中文说明」），不是回空串。 */
+function pageProblemReason(text) {
   const t = String(text || '');
   if (t === '') return '';
   for (const rule of PAGE_PROBLEM_RULES) {
-    if (inAnswer && !rule.inAnswer) continue;
+    if (rule.re.test(t)) return rule.reason;
+  }
+  return '';
+}
+
+/** 写完的整条回答是不是一句报错（报错气泡）：是就回失败原因，不是回空串。 */
+function errorBubbleReason(text) {
+  const t = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (t === '' || t.length > ERROR_BUBBLE_MAX) return '';
+  for (const rule of ERROR_BUBBLE_RULES) {
     if (rule.re.test(t)) return rule.reason;
   }
   return '';
@@ -107,6 +134,17 @@ function pageProblemReason(text, inAnswer) {
     sources: ['[data-container-id="rhs-col"]'],
     // 不是报错的地方：来源栏里的网页标题和摘要（可能正好叫「服务器繁忙怎么办」）、导航，扫报错时跳过
     notProblem: ['[data-container-id="rhs-col"]', 'nav', '[role="navigation"]'],
+    // 页面上的提示条：报错、限流常以这种小条弹出来；只有它们在回答出来以后还会被扫
+    problemNotice: [
+      '[role="alert"]',
+      '[role="status"]',
+      'mat-snack-bar-container',
+      '.mat-mdc-snack-bar-container',
+      'simple-snack-bar',
+      '[class*="error" i]',
+      '[class*="snack" i]',
+      '[class*="toast" i]',
+    ],
     // 写完标志：底部出现点赞/反馈按钮
     feedback: [
       'button svg[viewBox="3 3 18 18"]',
@@ -122,8 +160,6 @@ function pageProblemReason(text, inAnswer) {
   const ACCEPT_TIMEOUT_MS = 15000;
   const CITATION_WAIT_MS = 300;
   const MAX_CITATIONS = 30;
-  // 报错要么是单独的提示条，要么是回答里只有一句报错；回答超过这么多字就是正经回答，里面提到也不算。
-  const ERROR_BUBBLE_MAX = 200;
   // 页面不动了：停止键不在、回答一个字也没涨这么久，就判失败，不等满 5 分钟总时限。
   const IDLE_FAIL_MS = 90 * 1000;
   // 账号或地区用不了 AI 模式时页面上的提示；早点报清楚，别干等五分钟。
@@ -251,13 +287,17 @@ function pageProblemReason(text, inAnswer) {
 
   /**
    * 扫一遍页面找报错：服务器负载上限、限流、网络中断、出错了。回失败原因，没有回空串。
-   * 每种元素都看，只认短文字，跳过输入框；回答里只认整条回答就是一句报错的。
+   * 回答正文一律不扫（正常回答里会聊到 overloaded、出错了）：提示条随时都扫；
+   * 整页短字只在还没出回答、停止键也不在时扫。写完的整条回答是一句报错的，由等写完的循环收。
    */
   function findPageProblem() {
     const body = document.body;
     if (!body) return '';
     const respSel = SELECTORS.response.join(',');
     const skipSel = SELECTORS.notProblem.join(',');
+    const noticeSel = SELECTORS.problemNotice.join(',');
+    const last = lastResponse();
+    const pageQuiet = (last ? answerText(last).length : 0) === 0 && !stopVisible();
     for (const el of body.querySelectorAll('*')) {
       if (PROBLEM_SKIP_TAG_RE.test(String(el.tagName || ''))) continue;
       if (el.tagName && /^textarea$/i.test(el.tagName)) continue;
@@ -265,17 +305,15 @@ function pageProblemReason(text, inAnswer) {
       if (raw === '' || raw.length > 1000) continue;
       const text = norm(raw);
       if (text === '' || text.length > 300) continue;
-      if (pageProblemReason(text, false) === '' && pageProblemReason(text, true) === '') continue;
-      if (el.closest && (el.closest('[contenteditable="true"]') || el.closest(skipSel))) continue;
-      const turn = el.closest ? el.closest(respSel) : null;
-      let reason;
-      if (turn) {
-        if (answerText(turn).length > ERROR_BUBBLE_MAX) continue;
-        reason = pageProblemReason(text, true);
-      } else {
-        reason = pageProblemReason(text, false);
-      }
+      const reason = pageProblemReason(text);
       if (reason === '') continue;
+      if (!el.closest) continue;
+      if (el.closest(respSel)) continue;
+      if (el.closest('[contenteditable="true"]') || el.closest(skipSel)) continue;
+      if (!pageQuiet) {
+        const notice = el.closest(noticeSel);
+        if (!notice || norm(notice.textContent || notice.innerText || '').length > 300) continue;
+      }
       if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
       if (!isVisible(el)) continue;
       return reason;
@@ -620,6 +658,12 @@ function pageProblemReason(text, inAnswer) {
           complete: complete,
         })
       ) {
+        // 整条回答从头就是一句报错（报错气泡）：判失败，不当回答交回。
+        const bubble = errorBubbleReason(lastText);
+        if (bubble !== '') {
+          fail(id, bubble);
+          return;
+        }
         progress(id, '取回答');
         const links = container ? await collectLinks(container) : [];
         post({ type: 'answer', id: id, text: lastText, links: links });

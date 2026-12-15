@@ -1067,8 +1067,11 @@ describe('Gemini 助手 content.js：网页报错和页面不动了要当场判�
     h.send.onClick = () => h.addResponse('我们的服务器已达负载上限。请稍后再试。');
     h.fire({ type: 'ask', id: 'busy-2', prompt: '问一句', deepResearch: false });
     await untilWaiting(h);
-    h.advance(1_100);
-    await until(() => errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer'));
+    // 回答出来以后不再按正文扫报错：等它按写完收尾时，整条回答就是一句报错，才判失败。
+    await until(() => {
+      h.advance(2_000);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
 
     expect(h.posted.filter((m) => m.type === 'answer')).toEqual([]);
     expect(errorsOf(h)[0].reason).toMatch(/^server-busy：/);
@@ -1092,6 +1095,88 @@ describe('Gemini 助手 content.js：网页报错和页面不动了要当场判�
 
     expect(errorsOf(h)).toEqual([]);
     expect(h.posted.filter((m) => m.type === 'answer')[0].text).toBe(long);
+  });
+
+  it('短回答开头就聊「服务器 overloaded 是什么意思」：照常交回，不判失败', async () => {
+    // 2026-12-15 云端复审：回答开头提到 overloaded、出错了，整页扫报错就把正常回答判成失败。
+    const h = loadContent({ autoStepMs: 0 });
+    const reply =
+      '服务器 overloaded 是什么意思？就是服务器负载太高、忙不过来，这时页面常说出错了。';
+    h.send.onClick = () => {
+      const resp = h.addResponse(reply);
+      resp.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+    };
+    h.fire({ type: 'ask', id: 'overload-ok', prompt: 'overloaded 什么意思', deepResearch: false });
+    await untilWaiting(h);
+    await until(() => {
+      h.advance(500);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+
+    expect(errorsOf(h)).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer')[0].text).toBe(reply);
+  });
+
+  it('回答流式写到一半、开头是「Overloaded 指的是……出错了」：一直写完都不判失败', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    let body = null;
+    let stop = null;
+    h.send.onClick = () => {
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+      body = h.addResponse('Overloaded 指的是').querySelector('.markdown');
+    };
+    h.fire({ type: 'ask', id: 'overload-stream', prompt: '解释一下', deepResearch: false });
+    await untilWaiting(h);
+    h.advance(1_100);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    body.textContent = 'Overloaded 指的是服务器超载，Something went wrong 是它常见的提示。';
+    h.advance(1_100);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(errorsOf(h)).toEqual([]);
+
+    stop.isConnected = false;
+    await until(() => {
+      h.advance(1_000);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+    expect(errorsOf(h)).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer')[0].text).toMatch(/^Overloaded 指的是/);
+  });
+
+  it('回答已经在写，页面弹出报错提示条：照样当场判失败', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    h.send.onClick = () => {
+      h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+      h.addResponse('第一节：');
+    };
+    h.fire({ type: 'ask', id: 'notice-busy', prompt: '问一句', deepResearch: false });
+    await untilWaiting(h);
+    // 同样的话写在普通 div 里、回答已出来时不扫；放进 role=alert 的提示条才算。
+    h.root.append(new El('div', { text: 'Our servers are overloaded' }));
+    h.advance(1_100);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(errorsOf(h)).toEqual([]);
+
+    h.root.append(new El('div', { attrs: { role: 'alert' }, text: '我们的服务器已达负载上限。' }));
+    h.advance(1_100);
+    await until(() => errorsOf(h).length > 0);
+    expect(errorsOf(h)[0].reason).toMatch(/^server-busy：/);
+  });
+
+  it('附件卡片的文件名叫「出错了.txt」：不算页面报错', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    h.inputArea.append(new El('div', { cls: 'input-area', text: '出错了.txt' }));
+    h.send.onClick = () => {
+      const resp = h.addResponse('收到附件。');
+      resp.append(new El('button', { attrs: { 'aria-label': 'Regenerate response' } }));
+    };
+    h.fire({ type: 'ask', id: 'chip-1', prompt: '看看附件', deepResearch: false });
+    await untilWaiting(h);
+    await until(() => {
+      h.advance(500);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+    expect(errorsOf(h)).toEqual([]);
   });
 
   it('左侧栏的历史会话标题叫「服务器繁忙排查」：不算页面报错，照常交回', async () => {
