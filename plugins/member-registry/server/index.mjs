@@ -1,6 +1,6 @@
 /** 成员注册表插件：把共享注册表登记为服务，供驱动从注册表取启动参数。 */
 // 内置成员名单在 registry.mjs 一处定义：外部消息不许借 register 盖掉、也不许借 unregister 撤掉它们。
-import { membersOfDisabledPlugins } from '../members.mjs';
+import { membersOfDisabledPlugins } from '@feng/contracts';
 import { configureClaudeFromWhere, isBuiltinMemberId, sharedRegistry } from '../registry.mjs';
 
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';

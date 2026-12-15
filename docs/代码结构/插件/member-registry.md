@@ -23,7 +23,7 @@
 - 服务与消息：`provides: ["registry"]` 供同进程插件取启动配置；`member-registry/command` 收 `list`、`register`，别的插件（如 Marvis）可经消息登记；`member-registry/state` 在装载、有人要名单、名单变化时各报一次
 - 正式名单：报出去的名单（建群时能勾的成员）只在端到端换假成员（`FENG_E2E_FAKE_MEMBERS=1`）时带上假成员，正式用的人看不到「假成员（M5）」；风由派活插件装好时登记，所以一开机就勾得到
 - 变化通知与卸载：经消息登记或直接调服务登记都触发 `onChange`；卸载时退订监听、摘掉命令订阅、释放 `registry` 服务
-- 关掉的成员插件：装载时读设置 `plugins.disabled`，按 `members.mjs` 的对照（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回
+- 关掉的成员插件：装载时读设置 `plugins.disabled`，按契约里 `MEMBER_PLUGINS` 的对照（`packages/contracts/src/member-registry.ts`）（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回
 - 装载顺序：清单声明提供 `registry`，装载器把依赖它的插件排在其后，避免目录顺序排在前面的 `acp-driver`、`dispatch` 因缺服务被跳过
 - 成员增删：本插件没有界面：设置页成员组「+ 加一个执行成员」从体检认出的成员里挑，写进 `派活配置.json`，重启后还在；删一个成员时它有会话在跑，先确认、先停会话再移除，历史保留。名单存在派活配置里，注册表只管登记启动配置
 
@@ -62,13 +62,6 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `mount()` | 函数 | 2 | M6 注册表不做界面：客户端入口留空，后续成员管理面板从这里挂。 |
-
-### `members.mjs`
-
-| 导出 | 种类 | 行号 | 说明 |
-| --- | --- | --- | --- |
-| `MEMBER_PLUGINS` | 常量 | 6 | 哪个成员插件管哪几位成员：插件关着时这几位不该在派活名单里。成员注册表装载时按设置里关掉的插件撤出；插件开着时它自己 apply 会放回（reinstate）。只放常量，不带副作用，成员插件和注册表都从这里取，免得各写一份。 |
-| `membersOfDisabledPlugins(disabledPluginIds)` | 函数 | 14 | 关掉的这些插件管的成员编号（去重，保持出现顺序）。 |
 
 ### `registry.mjs`
 

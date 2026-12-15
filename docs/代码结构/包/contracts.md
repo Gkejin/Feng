@@ -441,21 +441,22 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1346 | 从 ./schedules.js |
 | `*` | 转出 | 1347 | 从 ./schedule-plugin.js |
 | `*` | 转出 | 1348 | 从 ./dispatch-rules.js |
-| `*` | 转出 | 1349 | 从 ./task-center.js |
-| `*` | 转出 | 1350 | 从 ./member-feng.js |
-| `*` | 转出 | 1351 | 从 ./member-marvis.js |
-| `*` | 转出 | 1352 | 从 ./host-bridge.js |
-| `*` | 转出 | 1353 | 从 ./feng-prompt.js |
-| `*` | 转出 | 1354 | 从 ./dispatch-quota.js |
-| `*` | 转出 | 1355 | 从 ./dispatch-session.js |
-| `*` | 转出 | 1356 | 从 ./portable.js |
-| `*` | 转出 | 1357 | 从 ./local-address.js |
-| `*` | 转出 | 1358 | 从 ./task-delivery.js |
-| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1360 | 从 ./task-delivery.js |
-| `*` | 转出 | 1367 | 从 ./user-extensions.js |
-| `*` | 转出 | 1368 | 从 ./user-mcp.js |
-| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1369 | 从 ./task-mcp-pipe.js |
-| `*` | 转出 | 1374 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1349 | 从 ./member-registry.js |
+| `*` | 转出 | 1350 | 从 ./task-center.js |
+| `*` | 转出 | 1351 | 从 ./member-feng.js |
+| `*` | 转出 | 1352 | 从 ./member-marvis.js |
+| `*` | 转出 | 1353 | 从 ./host-bridge.js |
+| `*` | 转出 | 1354 | 从 ./feng-prompt.js |
+| `*` | 转出 | 1355 | 从 ./dispatch-quota.js |
+| `*` | 转出 | 1356 | 从 ./dispatch-session.js |
+| `*` | 转出 | 1357 | 从 ./portable.js |
+| `*` | 转出 | 1358 | 从 ./local-address.js |
+| `*` | 转出 | 1359 | 从 ./task-delivery.js |
+| `MAX_NEW_FILE_BYTES、MAX_TOTAL_DIFF_CHARS、buildArtifacts、diffText、safeRelativePath` | 转出 | 1361 | 从 ./task-delivery.js |
+| `*` | 转出 | 1368 | 从 ./user-extensions.js |
+| `*` | 转出 | 1369 | 从 ./user-mcp.js |
+| `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1370 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1375 | 从 ./task-mcp-pipe.js |
 
 ### `src/local-address.ts`
 
@@ -559,6 +560,19 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MEMBER_MARVIS_COMMAND_EVENT` | 常量 | 7 | Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打开的 Marvis 带着调试端口，风才看得见它、帮你自动点确认卡；你直接双击打开的 Marvis 风连不上。结果不回在命令里，插件发一条 dispatch/notice 说打开了没有、没打开为什么。 |
+
+### `src/member-registry.ts`
+
+成员注册表：服务名、取注册表的小函数、哪个成员插件管哪几位成员。成员插件和成员注册表都从这里取，免得各写一份（插件之间不互相 import）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MEMBER_REGISTRY_SERVICE` | 常量 | 7 | 成员注册表服务名：成员插件在清单里记成可选依赖，注册表没装时照常起，只是不撤不放。 |
+| `MEMBER_PLUGINS` | 常量 | 13 | 哪个成员插件管哪几位成员：插件关着时这几位不该在派活名单里。成员注册表装载时按设置里关掉的插件撤出；插件开着时它自己 apply 会放回（reinstate）。 |
+| `membersOfPlugin(pluginId)` | 函数 | 21 | 某个成员插件管的成员编号（拷一份，调用方改了不影响这里）。 |
+| `membersOfDisabledPlugins(disabledPluginIds)` | 函数 | 26 | 关掉的这些插件管的成员编号（去重，保持出现顺序）。 |
+| `MemberRegistryWithdrawable` | 接口 | 37 | 注册表上成员插件要用的两样：关掉时撤下、再开时放回。 |
+| `memberRegistryOf(ctx)` | 函数 | 43 | 取成员注册表：没装、没起来或不认 withdraw/reinstate 的老注册表都给 null。 |
 
 ### `src/memory.ts`
 

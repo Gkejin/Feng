@@ -1346,6 +1346,7 @@ export * from './worktrees.js';
 export * from './schedules.js';
 export * from './schedule-plugin.js';
 export * from './dispatch-rules.js';
+export * from './member-registry.js';
 export * from './task-center.js';
 export * from './member-feng.js';
 export * from './member-marvis.js';

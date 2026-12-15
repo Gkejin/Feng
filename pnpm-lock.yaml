@@ -627,7 +627,11 @@ importers:
 
   plugins/member-marvis: {}
 
-  plugins/member-registry: {}
+  plugins/member-registry:
+    dependencies:
+      '@feng/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
 
   plugins/memory:
     dependencies:

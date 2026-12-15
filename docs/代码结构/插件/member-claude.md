@@ -49,11 +49,11 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:67`）
+- `plugin/log`（`server/index.mjs:47`）
 
 订阅的事件（`ctx.on`）：
 
-- `groups/session-deleted`（`server/index.mjs:94`）
+- `groups/session-deleted`（`server/index.mjs:74`）
 
 ## 文件
 
@@ -128,7 +128,7 @@ global process, URL
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PLUGIN_ID` | 常量 | 15 |  |
-| `MEMBER_IDS` | 常量 | 17 | 本插件认的成员编号。 |
-| `sessionDirOf(dataDir, sessionId)` | 函数 | 22 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
-| `default(ctx, resources)` | 函数 | 55 |  |
+| `PLUGIN_ID` | 常量 | 17 |  |
+| `MEMBER_IDS` | 常量 | 19 | 本插件认的成员编号。 |
+| `sessionDirOf(dataDir, sessionId)` | 函数 | 24 | 这个会话的独立工作目录：<数据文件夹>/会话/<编号>，和 acp-driver 的 t559 口径一致。 |
+| `default(ctx, resources)` | 函数 | 35 |  |

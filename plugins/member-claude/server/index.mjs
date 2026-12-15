@@ -7,14 +7,16 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   GROUPS_SESSION_DELETED_EVENT,
-  PLUGIN_LOG_EVENT,
+  memberRegistryOf,
+  membersOfPlugin,
   parseGroupsSessionDeletedEvent,
+  PLUGIN_LOG_EVENT,
 } from '@feng/contracts';
 import { removeClaudeSessionRecords } from '../history.mjs';
 
 export const PLUGIN_ID = 'member-claude';
 /** 本插件认的成员编号。 */
-export const MEMBER_IDS = ['claude'];
+export const MEMBER_IDS = membersOfPlugin(PLUGIN_ID);
 /** 会话编号里有不安全字符时换成 h-<sha256 前 40 位>，和 acp-driver 建会话目录同一规则。 */
 const SAFE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
@@ -24,28 +26,6 @@ export function sessionDirOf(dataDir, sessionId) {
     ? sessionId
     : `h-${createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, 40)}`;
   return join(dataDir, '会话', safe);
-}
-
-/** 成员注册表服务名：清单里记成可选依赖，注册表没装时本插件照常起，只是不撤不放。 */
-const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
-
-/** 取成员注册表：没装、没起来或不认 withdraw/reinstate 的老注册表都给 null。 */
-function memberRegistryOf(ctx) {
-  try {
-    const reflect = ctx?.reflect;
-    const registry =
-      typeof reflect?.get === 'function'
-        ? reflect.get(MEMBER_REGISTRY_SERVICE, false)
-        : ctx?.[MEMBER_REGISTRY_SERVICE];
-    return registry !== null &&
-      typeof registry === 'object' &&
-      typeof registry.withdraw === 'function' &&
-      typeof registry.reinstate === 'function'
-      ? registry
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 function isRecord(value) {

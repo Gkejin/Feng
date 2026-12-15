@@ -21,5 +21,7 @@
     "slots": [],
     "permissions": []
   },
-  "dependencies": {}
+  "dependencies": {
+    "@feng/contracts": "workspace:*"
+  }
 }
