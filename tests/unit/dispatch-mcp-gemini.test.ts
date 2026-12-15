@@ -1,7 +1,6 @@
 // 覆盖：派活插件（给群聊成员和主会话挂 Gemini 连接器 MCP）
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type * as NodeOs from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
@@ -13,9 +12,12 @@ import { createCenterService } from '../../plugins/task-board/center-service.mjs
  * （2026-12-06 查到：同一份用例三次里挂一次，挂的那次可用内存 1.78GB）。
  * 这里把可用内存固定成够起好几件的量，用例只看派活自己的行为，不看当时机器剩多少内存。
  */
-vi.mock('node:os', async (importOriginal) => ({
-  ...(await importOriginal<typeof NodeOs>()),
-  freemem: () => 8 * 1024 ** 3,
+// 插件经 process.getBuiltinModule 取 node:os，Windows 上还另起 PowerShell 读 GlobalMemoryStatusEx，
+// mock node:os 拦不住（以前这么写，固定 8GB 从没生效过，忙机上照样随机挂、单跑也会卡在 PowerShell 上超时）：
+// 直接把读可用内存的那个模块换掉（2026-12-15）。
+vi.mock('../../plugins/dispatch/available-memory.mjs', () => ({
+  availableMemoryBytes: () => 8 * 1024 ** 3,
+  clearAvailableMemoryCache: () => undefined,
 }));
 
 /**
