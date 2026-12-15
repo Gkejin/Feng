@@ -104,6 +104,11 @@
   margin: 0;
 }
 
+.mr-state.is-empty {
+  /* 全局的 .is-empty 给容器铺白底；这里是整页上的一段说明，跟页面同底色（真机复测第 4 条）。 */
+  background: transparent;
+}
+
 .mr-state.is-error {
   color: var(--c-danger-fg);
 }
