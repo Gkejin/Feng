@@ -12,6 +12,7 @@ import {
   folderName,
   isInsideRoot,
   memoryProjectsRoot,
+  memoryProjectsRootsFromRules,
   normalizeRoot,
   pathKey,
 } from './paths.mjs';
@@ -72,12 +73,38 @@ export default function apply(ctx, resources) {
     isRecord(resources) && typeof resources['fengDataRoot'] === 'string'
       ? normalizeRoot(resources['fengDataRoot'])
       : fengDataRootOf(dataDir);
-  const memoryRoot =
+  // 测试可经 resources.memoryProjectsRoot 指定；不指定就每次现算（设置里的记忆文件夹可能随时改）。
+  const fixedMemoryRoot =
     isRecord(resources) && typeof resources['memoryProjectsRoot'] === 'string'
       ? normalizeRoot(resources['memoryProjectsRoot'])
-      : dataRoot === null
-        ? null
-        : memoryProjectsRoot(dataDir);
+      : undefined;
+
+  /** 从 ctx 取设置服务；单元测试可经 resources.settingsService 注入。 */
+  function settingsValues() {
+    const injected = isRecord(resources) ? resources['settingsService'] : undefined;
+    const service = isRecord(injected) ? injected : ctx?.['settings:service'];
+    if (!isRecord(service) || typeof service['all'] !== 'function') return {};
+    try {
+      const view = service['all']();
+      return isRecord(view) && isRecord(view['values']) ? view['values'] : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * 记忆仓库里项目资料的上一层，按先后找：设置里选了记忆文件夹（memory.rulesPath）就先看那里的「项目」，
+   * 再看风数据里默认的「我的/项目」（复审 2026-12-15：选了别处的记忆文件夹就找不到同名资料）。
+   */
+  function memoryRoots() {
+    if (fixedMemoryRoot !== undefined) return fixedMemoryRoot === null ? [] : [fixedMemoryRoot];
+    const roots = memoryProjectsRootsFromRules(settingsValues()['memory.rulesPath']);
+    if (dataRoot !== null) {
+      const fallback = memoryProjectsRoot(dataDir);
+      if (fallback !== null) roots.push(fallback);
+    }
+    return roots;
+  }
   const store =
     scopedFs === null
       ? null
@@ -144,8 +171,11 @@ export default function apply(ctx, resources) {
       ]);
       Object.assign(info, { isGit, hasReadme, hasAgents });
     }
-    if (memoryRoot !== null && (await existsIn(memoryRoot, join(memoryRoot, name)))) {
-      info.memoryProject = name;
+    for (const memoryRoot of memoryRoots()) {
+      if (await existsIn(memoryRoot, join(memoryRoot, name))) {
+        info.memoryProject = name;
+        break;
+      }
     }
     return info;
   }

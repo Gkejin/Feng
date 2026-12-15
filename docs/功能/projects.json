@@ -12,7 +12,7 @@
   ],
   "要点": [
     "左栏入口与整页：`client/ui/index.ts` 把项目页挂到左栏插件组，和画布、资料库并排；关掉插件入口跟着消失，不动帮手小组和对话。",
-    "登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并在记忆仓库 `我的/项目/` 下找同名资料目录；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。",
+    "登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并找记忆仓库里的同名资料目录（设置里选了记忆文件夹就先看它的 `项目/`，选的是其中一份文件就看所在文件夹的 `项目/`，再看风数据里默认的 `我的/项目/`）；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。",
     "不搬动源码：读项目文件夹只用 `ctx.fs({ readonlyAllow: [项目根] })`，只读不写；整块磁盘和风自己的数据文件夹里的路径不让登记，免得源码进记忆仓库。",
     "清单持久化：`server/store.mjs` 把清单存成插件私有数据目录下的 `项目清单.json`，经 ScopedFs 原子写、写入排队；文件坏了先改名留底再从空清单开始，不悄悄盖掉；同一文件夹不许登记两次（Windows 盘符路径不分大小写）。",
     "增删改查：`projects.add`、`projects.update`、`projects.remove`、`projects.check`、`projects.list` 都在 `server/index.mjs`；编辑能改名字、分类、一句话说明、资料目录、并回前门禁开关和只读保护开关，换分类时门禁开关回到新分类的默认。",

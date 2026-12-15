@@ -16,6 +16,9 @@
       "registry"
     ],
     "requires": [],
+    "optional": [
+      "settings:service"
+    ],
     "slots": [],
     "permissions": [
       "host:pickFolder",

@@ -17,7 +17,7 @@
 ## 要点
 
 - 左栏入口与整页：`client/ui/index.ts` 把项目页挂到左栏插件组，和画布、资料库并排；关掉插件入口跟着消失，不动帮手小组和对话。
-- 登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并在记忆仓库 `我的/项目/` 下找同名资料目录；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。
+- 登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并找记忆仓库里的同名资料目录（设置里选了记忆文件夹就先看它的 `项目/`，选的是其中一份文件就看所在文件夹的 `项目/`，再看风数据里默认的 `我的/项目/`）；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。
 - 不搬动源码：读项目文件夹只用 `ctx.fs({ readonlyAllow: [项目根] })`，只读不写；整块磁盘和风自己的数据文件夹里的路径不让登记，免得源码进记忆仓库。
 - 清单持久化：`server/store.mjs` 把清单存成插件私有数据目录下的 `项目清单.json`，经 ScopedFs 原子写、写入排队；文件坏了先改名留底再从空清单开始，不悄悄盖掉；同一文件夹不许登记两次（Windows 盘符路径不分大小写）。
 - 增删改查：`projects.add`、`projects.update`、`projects.remove`、`projects.check`、`projects.list` 都在 `server/index.mjs`；编辑能改名字、分类、一句话说明、资料目录、并回前门禁开关和只读保护开关，换分类时门禁开关回到新分类的默认。
@@ -55,12 +55,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:35`）
-- `projects/state`（`server/index.mjs:246`）
+- `plugin/log`（`server/index.mjs:36`）
+- `projects/state`（`server/index.mjs:276`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:405`）
+- `projects/command`（`server/index.mjs:435`）
 
 ## 文件
 
@@ -162,22 +162,24 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 62 |  |
+| `default(ctx, resources)` | 函数 | 63 |  |
 
 ### `server/paths.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MAX_PATH_LENGTH` | 常量 | 8 | 一条路径最长多少字；再长多半是粘错了。 |
-| `normalizeRoot(value)` | 函数 | 19 | 把用户给的路径整理成登记用的样子：去掉首尾空白和结尾的分隔符，按本机规则解析成绝对路径。不是字符串、空串、相对路径、带控制字符、太长的一律回 null。 |
-| `pathKey(value, platform)` | 函数 | 37 | 比对用的键：分隔符统一成 /，盘符路径和 Windows 上一律转小写。 |
-| `isInsideRoot(root, target, platform)` | 函数 | 43 | target 是不是 root 本身或在 root 里面。 |
-| `relativeInRoot(root, target, platform)` | 函数 | 52 | target 相对 root 的路径，统一用 /；不在里面回 null。 |
-| `folderName(root)` | 函数 | 60 | 文件夹名当项目名的默认值。 |
-| `fengDataRootOf(pluginDataDir)` | 函数 | 69 | 从插件私有数据目录推出风的数据文件夹：插件数据放在「数据/设置/插件数据/<插件>」，往上三层就是「数据」。目录名对不上（测试、改过位置）就回 null，不瞎猜。 |
-| `defaultPrivateWordsFile(pluginDataDir)` | 函数 | 78 | 本机私人词表默认放在「数据/设置/私人词.txt」，不进任何 Git 仓库。 |
-| `memoryProjectsRoot(pluginDataDir)` | 函数 | 84 | 记忆仓库里各项目资料的上一层：「数据/我的/项目」。 |
-| `memoryProjectNameOf(value)` | 函数 | 90 | 记忆仓库里的项目子目录名：一层、不带路径符和 ..，最长 80 字；空串当没填。 |
+| `MAX_PATH_LENGTH` | 常量 | 9 | 一条路径最长多少字；再长多半是粘错了。 |
+| `normalizeRoot(value)` | 函数 | 20 | 把用户给的路径整理成登记用的样子：去掉首尾空白和结尾的分隔符，按本机规则解析成绝对路径。不是字符串、空串、相对路径、带控制字符、太长的一律回 null。 |
+| `pathKey(value, platform)` | 函数 | 38 | 比对用的键：分隔符统一成 /，盘符路径和 Windows 上一律转小写。 |
+| `isInsideRoot(root, target, platform)` | 函数 | 44 | target 是不是 root 本身或在 root 里面。 |
+| `relativeInRoot(root, target, platform)` | 函数 | 53 | target 相对 root 的路径，统一用 /；不在里面回 null。 |
+| `folderName(root)` | 函数 | 61 | 文件夹名当项目名的默认值。 |
+| `fengDataRootOf(pluginDataDir)` | 函数 | 70 | 从插件私有数据目录推出风的数据文件夹：插件数据放在「数据/设置/插件数据/<插件>」，往上三层就是「数据」。目录名对不上（测试、改过位置）就回 null，不瞎猜。 |
+| `defaultPrivateWordsFile(pluginDataDir)` | 函数 | 79 | 本机私人词表默认放在「数据/设置/私人词.txt」，不进任何 Git 仓库。 |
+| `MY_DIR_NAME` | 常量 | 85 | 风数据文件夹里放用户自己东西的那一格：没在设置里选别处的记忆文件夹时，记忆文件夹就是它。 |
+| `memoryProjectsRoot(pluginDataDir)` | 函数 | 88 | 没选别处记忆文件夹时，各项目资料的上一层：「数据/我的/项目」。 |
+| `memoryProjectsRootsFromRules(rulesPath)` | 函数 | 98 | 设置里选了记忆文件夹（memory.rulesPath，完整路径）时，项目资料的上一层可能在哪：选的是文件夹就是「它/项目」，选的是其中一份文件就是「它所在的文件夹/项目」，两个都列，按先后找。没选或不是完整路径回空数组，调用方退回 memoryProjectsRoot。 |
+| `memoryProjectNameOf(value)` | 函数 | 109 | 记忆仓库里的项目子目录名：一层、不带路径符和 ..，最长 80 字；空串当没填。 |
 
 ### `server/rules.mjs`
 

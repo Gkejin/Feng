@@ -48,7 +48,7 @@ function write(root: string, relative: string, text: string): void {
 }
 
 /** 搭一个插件运行环境：事件总线、真实的作用域文件能力、假的外壳代办。 */
-function boot(options: { picks?: (string | null)[] } = {}) {
+function boot(options: { picks?: (string | null)[]; rulesPath?: string } = {}) {
   const fengData = tempDir('feng-data');
   const dataDir = join(fengData, '设置', '插件数据', 'projects');
   mkdirSync(dataDir, { recursive: true });
@@ -85,6 +85,12 @@ function boot(options: { picks?: (string | null)[] } = {}) {
   const dispose = apply(ctx, {
     dataDir,
     privateWordsFile: wordsFile,
+    ...(options.rulesPath === undefined
+      ? {}
+      : {
+          // 照基座设置服务的真实形状：all() 回 { values }。
+          settingsService: { all: () => ({ values: { 'memory.rulesPath': options.rulesPath } }) },
+        }),
     askHost: (op: string, args: Record<string, unknown>) => {
       hostCalls.push({ op, args });
       if (op === 'pickFolder') {
@@ -140,6 +146,30 @@ function boot(options: { picks?: (string | null)[] } = {}) {
 }
 
 describe('projects 插件后端', () => {
+  it('设置里选了别处的记忆文件夹：同名资料按那里的「项目」找，选的是其中一份文件也认（复审 2026-12-15）', async () => {
+    const memory = tempDir('memory');
+    const root = tempDir('repo');
+    const name = root.split(/[\\/]/u).at(-1) ?? '';
+    mkdirSync(join(memory, '项目', name), { recursive: true });
+    writeFileSync(join(memory, '通用记忆.md'), '# 记忆\n');
+
+    const byFolder = boot({ rulesPath: memory });
+    const a = await byFolder.command('projects.inspect', { path: root });
+    expect((a['folder'] as { memoryProject: string | null }).memoryProject).toBe(name);
+    byFolder.close();
+
+    const byFile = boot({ rulesPath: join(memory, '通用记忆.md') });
+    const b = await byFile.command('projects.inspect', { path: root });
+    expect((b['folder'] as { memoryProject: string | null }).memoryProject).toBe(name);
+    byFile.close();
+
+    // 没选记忆文件夹、默认「我的/项目」里也没有：不认。
+    const none = boot();
+    const c = await none.command('projects.inspect', { path: root });
+    expect((c['folder'] as { memoryProject: string | null }).memoryProject).toBeNull();
+    none.close();
+  });
+
   it('选文件夹登记：自动填名字、认出版本库和说明文件、匹配记忆仓库同名资料', async () => {
     const root = tempDir('repo');
     const env = boot({ picks: [root] });

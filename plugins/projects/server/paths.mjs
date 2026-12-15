@@ -3,6 +3,7 @@
  * 登记表里存的是规范化后的本机绝对路径；比对时 Windows 盘符路径不分大小写、正反斜杠一样。
  */
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { MEMORY_PROJECTS_DIR_NAME } from '@feng/contracts';
 
 /** 一条路径最长多少字；再长多半是粘错了。 */
 export const MAX_PATH_LENGTH = 1024;
@@ -80,10 +81,28 @@ export function defaultPrivateWordsFile(pluginDataDir) {
   return root === null ? null : join(root, '设置', '私人词.txt');
 }
 
-/** 记忆仓库里各项目资料的上一层：「数据/我的/项目」。 */
+/** 风数据文件夹里放用户自己东西的那一格：没在设置里选别处的记忆文件夹时，记忆文件夹就是它。 */
+export const MY_DIR_NAME = '我的';
+
+/** 没选别处记忆文件夹时，各项目资料的上一层：「数据/我的/项目」。 */
 export function memoryProjectsRoot(pluginDataDir) {
   const root = fengDataRootOf(pluginDataDir);
-  return root === null ? null : join(root, '我的', '项目');
+  return root === null ? null : join(root, MY_DIR_NAME, MEMORY_PROJECTS_DIR_NAME);
+}
+
+/**
+ * 设置里选了记忆文件夹（memory.rulesPath，完整路径）时，项目资料的上一层可能在哪：
+ * 选的是文件夹就是「它/项目」，选的是其中一份文件就是「它所在的文件夹/项目」，两个都列，按先后找。
+ * 没选或不是完整路径回空数组，调用方退回 memoryProjectsRoot。
+ */
+export function memoryProjectsRootsFromRules(rulesPath) {
+  if (typeof rulesPath !== 'string') return [];
+  const trimmed = rulesPath.trim();
+  if (trimmed === '' || !isAbsolute(trimmed)) return [];
+  return [
+    join(trimmed, MEMORY_PROJECTS_DIR_NAME),
+    join(dirname(trimmed), MEMORY_PROJECTS_DIR_NAME),
+  ];
 }
 
 /** 记忆仓库里的项目子目录名：一层、不带路径符和 ..，最长 80 字；空串当没填。 */
