@@ -144,6 +144,7 @@
     "lint:copy": "node scripts/check-copy.mjs",
     "check:spec-copy": "node scripts/check-spec-copy.mjs",
     "lint:tokens": "stylelint \"apps/ui/src/**/*.css\" \"plugins/**/*.css\" --config config/.stylelintrc.json --allow-empty-input && node scripts/check-tokens.mjs",
+    "合并前检查": "node scripts/merge-check.mjs",
     "test:unit": "vitest run --config config/vitest.config.ts --coverage",
     "build:ui": "vite build --config apps/ui/vite.config.ts",
     "build:tools": "tsc -p tools/design-shot/tsconfig.json",
