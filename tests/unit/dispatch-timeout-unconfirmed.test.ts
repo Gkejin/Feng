@@ -142,6 +142,46 @@ describe('dispatch_task 超时与重试', () => {
     expect(polls).toBe(3);
   });
 
+  it('先发布再带编号派：任务中心里本来就有这件不算数，发出后它动过（派出、被领）才回派出', async () => {
+    const centerWith = (task: Rpc): Rpc => ({
+      states: {
+        ...(EMPTY_SNAPSHOT['states'] as Rpc),
+        'task-board/state': { state: { center: { tasks: [task] }, tasks: [] } },
+      },
+    });
+    const before = Date.now() - 60_000;
+    // 派活命令半路丢了：任务中心里只有发布时那份，20 秒都没动过。
+    const lost = await ready(() =>
+      Promise.resolve(
+        centerWith({ id: 't2500', status: 'open', dispatchRequested: false, updatedAt: before }),
+      ),
+    );
+    const missing = await call(lost, { taskId: 't2500', title: '整理周报', text: '列出来' });
+    expect(missing.isError).toBe(true);
+    expect(missing.value['status']).toBe('failed');
+    expect(String(missing.value['error'])).toContain('没留下任何记录');
+
+    // 送到了：这件在发出之后被点名派出（dispatchRequested、updatedAt 都是新的）。
+    let polls = 0;
+    const arrived = await ready((command) => {
+      const payload = command['payload'] as Rpc;
+      if (payload['op'] === 'state') polls += 1;
+      return Promise.resolve(
+        polls < 2
+          ? centerWith({ id: 't2501', status: 'open', dispatchRequested: false, updatedAt: before })
+          : centerWith({
+              id: 't2501',
+              status: 'open',
+              dispatchRequested: true,
+              updatedAt: Date.now() + 1,
+            }),
+      );
+    });
+    const sent = await call(arrived, { taskId: 't2501', title: '整理周报', text: '列出来' });
+    expect(sent.isError).toBe(false);
+    expect(sent.value['status']).toBe('dispatched');
+  });
+
   it('不是写超时的错照旧报失败', async () => {
     const server = await ready(() => Promise.reject(new Error('风关了，管道断了')));
     const { isError, value } = await call(server, { title: '整理周报', text: '列出来' });

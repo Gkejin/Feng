@@ -1307,6 +1307,17 @@ function failureAt(value) {
 }
 
 /** 派活的结果：派出去了、排着等名额，还是被规则拦下。sentAt 是发命令的时刻，只认这之后记下的失败。 */
+/**
+ * 任务中心里这件在派活命令发出之后动过没有（新建、点名派出、被领走都会改 updatedAt）：
+ * 先发布、再带编号派的件本来就在任务中心，光看「在不在」认不出这次派活送没送到。
+ */
+function movedSince(task, sentAt) {
+  if (!isRecord(task)) return false;
+  const updatedAt = Number(task['updatedAt']);
+  if (!Number.isFinite(updatedAt) || updatedAt < sentAt) return false;
+  return task['status'] !== 'open' || task['dispatchRequested'] === true;
+}
+
 function dispatchOutcome(reply, taskId, sentAt = 0) {
   const state = pluginState(reply, 'dispatch/state');
   if (state === null)
@@ -1999,7 +2010,8 @@ export function createMcpServer(options = {}) {
       if (reply !== null && reply !== DISPATCH_BACKEND_DOWN) {
         const outcome = dispatchOutcome(reply, taskId, sentAt);
         if (outcome.value.status !== 'sent') return outcome;
-        if (taskFromReply(reply, taskId).fromCenter === true) {
+        const found = taskFromReply(reply, taskId);
+        if (found.fromCenter === true && movedSince(found.task, sentAt)) {
           return { value: { taskId, status: 'dispatched' }, isError: false };
         }
       }
