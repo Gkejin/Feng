@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createKernel } from '../../apps/base/src/kernel';
 import { createPluginLoader, scanPluginManifests } from '../../apps/base/src/kernel/loader';
 import { createKernelServices } from '../../apps/base/src/kernel/services';
-import { optionalService } from '../../plugins/novel/src/feng/server.ts';
 
 /**
  * 清单 optional 里的服务基座不 inject（apps/base/src/kernel/loader.ts 只 inject requires）：
@@ -85,11 +84,12 @@ describe('可选服务走真实内核取', () => {
       const probe = globalThis.optionalProbe;
       expect(probe?.directThrew).toBe(true);
       expect(typeof (probe?.viaReflect as { list?: unknown } | undefined)?.list).toBe('function');
-      // 写小说用的取法：同一个真上下文里拿得到服务、能调。
-      const service = optionalService(probe?.ctx as never, 'prov:svc');
-      expect(await (service?.['list'] as () => Promise<unknown>)()).toEqual({ services: ['甲'] });
-      // 没人提供的服务给 null，不抛。
-      expect(optionalService(probe?.ctx as never, 'nobody:svc')).toBeNull();
+      // 借 reflect 取到的就是提供方那份，能调（写小说的 optionalService 走的就是这条，见 plugins/novel/test/feng.test.ts）。
+      const viaReflect = probe?.viaReflect as { list: () => Promise<unknown> };
+      expect(await viaReflect.list()).toEqual({ services: ['甲'] });
+      // 没人提供的服务：reflect 给 undefined，不抛。
+      const ctx = probe?.ctx as { reflect: { get: (name: string, strict: boolean) => unknown } };
+      expect(ctx.reflect.get('nobody:svc', false)).toBeUndefined();
       await loader.unloadAll('测试可选服务');
     } finally {
       await kernel.dispose();
