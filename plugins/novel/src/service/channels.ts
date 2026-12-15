@@ -36,6 +36,11 @@ export const METHODS: Record<string, Handler> = {
   /** 界面上的「删除作品」：进「最近删除」，能撤销。 */
   trashNovel: (_s, st, p) => st.trashNovel(id(p)),
   restoreNovel: (_s, st, p) => st.restoreNovel(id(p)),
+  /** 作品列表底部「最近删除」：先把放满 7 天的彻底删掉再列。 */
+  listTrashedNovels: (_s, st) => {
+    st.purgeTrashedNovels();
+    return st.listTrashedNovels();
+  },
   /** 打开一部作品时一次拿全：设定、大纲、伏笔。正文按场景另取。 */
   loadNovel: (_s, st, p) => {
     const nid = id(p);

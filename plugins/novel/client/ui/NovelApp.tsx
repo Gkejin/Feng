@@ -44,14 +44,31 @@ export function NovelApp(props: NovelAppProps) {
 
 const NO_OVERRIDES: ContextOverrides = { pinned: [], excluded: [] };
 
+/** 「最近删除」里的一部：后端带上 purgeAt（到这个时刻彻底删）。 */
+type TrashedNovel = Novel & { readonly purgeAt: string };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** 离彻底删除还剩几天，不足一天按 1 天说。 */
+export function daysLeft(purgeAt: string, now: number): number {
+  const at = Date.parse(purgeAt);
+  if (!Number.isFinite(at)) return 1;
+  return Math.max(1, Math.ceil((at - now) / DAY_MS));
+}
+
 function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
   const client = useClient();
   const [novelId, setNovelId] = useState<Id | null>(initialNovelId);
   const [novels, setNovels] = useState<Novel[] | null>(null);
+  const [trashedNovels, setTrashedNovels] = useState<TrashedNovel[]>([]);
   const [settings, setSettings] = useState(false);
   const { run, error } = useAction();
   const loadList = useCallback(
-    () => run(async () => setNovels(await client.call<Novel[]>('listNovels'))),
+    () =>
+      run(async () => {
+        setNovels(await client.call<Novel[]>('listNovels'));
+        setTrashedNovels(await client.call<TrashedNovel[]>('listTrashedNovels'));
+      }),
     [run, client],
   );
   useEffect(() => {
@@ -91,6 +108,7 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
       ) : (
         <NovelList
           novels={novels ?? []}
+          trashedNovels={trashedNovels}
           onOpen={setNovelId}
           onCreated={(id) => setNovelId(id)}
           onChanged={() => void loadList()}
@@ -103,11 +121,14 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
 
 function NovelList({
   novels,
+  trashedNovels,
   onOpen,
   onCreated,
   onChanged,
 }: {
   novels: Novel[];
+  /** 「最近删除」里的作品：列表底部折叠着，每部能恢复（复审 R13）。 */
+  trashedNovels: TrashedNovel[];
   onOpen: (id: Id) => void;
   onCreated: (id: Id) => void;
   /** 删了、撤销了：重读作品列表。 */
@@ -131,10 +152,11 @@ function NovelList({
   const restore = (n: Novel): void => {
     void run(async () => {
       await client.call('restoreNovel', { id: n.id });
-      setTrashed(null);
+      setTrashed((shown) => (shown?.id === n.id ? null : shown));
       onChanged();
     });
   };
+  const now = Date.now();
   const [title, setTitle] = useState('');
   const [logline, setLogline] = useState('');
   return (
@@ -191,7 +213,7 @@ function NovelList({
                   aria-label={`确认删除「${n.title}」`}
                 >
                   <span className="flex-1 text-[length:var(--text-label)]">
-                    删除「{n.title}」？设定、大纲和正文一起移到最近删除，7 天内能撤销
+                    删除「{n.title}」？设定、大纲和正文一起移到下面的「最近删除」，7 天内能恢复
                   </span>
                   <Button kind="danger" disabled={busy} onClick={() => trash(n)}>
                     删除
@@ -213,9 +235,34 @@ function NovelList({
           </div>
         ))
       )}
+      {trashedNovels.length > 0 ? (
+        <details className="novel-trash mt-[var(--space-4)]" data-testid="novel-trash">
+          <summary className="cursor-pointer text-[length:var(--text-label)] text-muted-foreground">
+            最近删除 {trashedNovels.length} 部
+          </summary>
+          <ul className="mt-[var(--space-2)]" aria-label="最近删除的作品">
+            {trashedNovels.map((n) => (
+              <li
+                key={n.id}
+                className="flex items-center gap-[var(--space-2)] border-b border-border py-[var(--space-2)]"
+              >
+                <span className="min-w-0 flex-1 truncate">{n.title}</span>
+                <span className="text-[length:var(--text-sm)] text-muted-foreground">
+                  {daysLeft(n.purgeAt, now)} 天后彻底删除
+                </span>
+                <Button small disabled={busy} onClick={() => restore(n)}>
+                  恢复
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {trashed !== null ? (
         <NoticeFrame className="app-notice" role="status">
-          <span className="app-notice-text">已删除「{trashed.title}」，7 天内可以撤销</span>
+          <span className="app-notice-text">
+            已删除「{trashed.title}」，7 天内可以撤销，也能在「最近删除」里恢复
+          </span>
           <button
             type="button"
             className="link-btn"

@@ -619,6 +619,20 @@ export class NovelStore {
     );
   }
 
+  /**
+   * 「最近删除」里的作品，删得晚的在前；每部带 purgeAt（到这个时刻彻底删），界面写「还剩几天」，
+   * 7 天这个数只在 NOVEL_TRASH_MS 一处（复审 R13：以前只有提示条能撤销，关掉就找不回）。
+   */
+  listTrashedNovels(): (Novel & { readonly purgeAt: string })[] {
+    return stableSort(
+      this.novels.filter((n) => typeof n.trashedAt === 'string'),
+      (a, b) => byStr(b.trashedAt ?? '', a.trashedAt ?? ''),
+    ).map((n) => ({
+      ...n,
+      purgeAt: new Date(Date.parse(n.trashedAt ?? '') + NOVEL_TRASH_MS).toISOString(),
+    }));
+  }
+
   updateNovel(id: Id, patch: NewNovel): Novel {
     const cur = this.getNovel(id);
     const { settings, ...rest } = patch;

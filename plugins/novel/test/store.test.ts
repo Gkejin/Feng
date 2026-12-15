@@ -18,6 +18,10 @@ describe('NovelStore', () => {
     expect(st.restoreNovel(a.id).trashedAt).toBeNull();
     expect(st.listNovels()).toHaveLength(2);
     st.trashNovel(a.id);
+    // 「最近删除」列得出来，带着彻底删除的时刻（复审 R13）。
+    expect(st.listTrashedNovels().map((x) => [x.title, x.purgeAt])).toEqual([
+      ['要删的', new Date(t + NOVEL_TRASH_MS).toISOString()],
+    ]);
     t += NOVEL_TRASH_MS - 1000;
     expect(st.purgeTrashedNovels()).toBe(0);
     expect(st.getNovel(a.id).title).toBe('要删的');

@@ -45,7 +45,7 @@ test('写小说：「新建作品」是带遮罩、够宽的弹窗，作品页�
     await card.getByRole('button', { name: '「测试长篇」的操作' }).click();
     await card.getByRole('button', { name: '删除作品' }).click();
     const confirm = card.getByRole('group', { name: '确认删除「测试长篇」' });
-    await expect(confirm).toContainText('7 天内能撤销');
+    await expect(confirm).toContainText('7 天内能恢复');
     await confirm.getByRole('button', { name: '不删' }).click();
     await expect(confirm).toHaveCount(0);
     // 右键卡片也出同一个菜单。
@@ -59,6 +59,20 @@ test('写小说：「新建作品」是带遮罩、够宽的弹窗，作品页�
     await notice.getByRole('button', { name: '撤销' }).click();
     await expect(notice).toHaveCount(0);
     await expect(novel.locator('.novel-card').filter({ hasText: '测试长篇' })).toHaveCount(1);
+
+    // 复审 R13：关上提示条以后还能从列表底部的「最近删除」恢复。
+    await card.click({ button: 'right' });
+    await card.getByRole('button', { name: '删除作品' }).click();
+    await card.getByRole('button', { name: '删除', exact: true }).click();
+    await notice.getByRole('button', { name: '关上' }).click();
+    await expect(notice).toHaveCount(0);
+    const trash = novel.getByTestId('novel-trash');
+    await trash.getByText('最近删除 1 部').click();
+    const row = trash.getByRole('listitem').filter({ hasText: '测试长篇' });
+    await expect(row).toContainText('7 天后彻底删除');
+    await row.getByRole('button', { name: '恢复' }).click();
+    await expect(novel.locator('.novel-card').filter({ hasText: '测试长篇' })).toHaveCount(1);
+    await expect(trash).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

@@ -4,7 +4,7 @@
   "是什么": "左栏一个「写小说」入口，打开是一整页写作台：先定设定集和大纲，再按场景卡一场一场写，写完自动查前后矛盾和 AI 腔，定稿后把这一章带来的变化记回设定集。模型用风「设置 → 模型服务」里已经配好的服务，插件自己不碰密钥。",
   "功能": [
     {
-      "功能": "删除作品：作品列表里卡片「⋯」或右键选「删除作品」，二次确认后移到最近删除，列表下的提示条能撤销，放满 7 天才彻底删",
+      "功能": "删除作品：作品列表里卡片「⋯」或右键选「删除作品」，二次确认后移到最近删除，列表下的提示条能撤销；提示条关了也能在作品列表底部「最近删除」里逐部恢复，写着几天后彻底删除，放满 7 天才彻底删",
       "入口": "写小说作品列表卡片「⋯」菜单、右键菜单",
       "端到端": ["novel-page.spec.ts"],
       "手测": []
@@ -31,7 +31,7 @@
     "定稿回写：一章写完，记录员列出这一章带来的变化（摘要、人物状态、新条目、伏笔推进或回收），确认后才写进设定集。",
     "版本：每次生成、改写、恢复都存一版（每场留最近 50 版），可查看和恢复。",
     "用量和预算：每次调用记 token；配置里填了价格就算花费，可设每日上限，到了就停。",
-    "删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）",
+    "删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销，`listTrashedNovels` 列「最近删除」并带彻底删除时刻 `purgeAt`；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、listTrashedNovels、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）",
     "存档：`src/store/store.ts` 只经 `ctx.fs()` 写插件数据目录下的「写小说/」：`meta.json`（模型配置、用量）、`novels/`（作品和设定）、`chapters/`（每章的场景正文）、`versions/`（历史版本）。先写临时文件再改名；改动停 0.8 秒合并写一次，关插件前写完。读到坏文件挪进 `broken/` 并记日志，其余照常打开。",
     "装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。"
   ],
