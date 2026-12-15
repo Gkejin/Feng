@@ -19,9 +19,9 @@ function block(selector: string): string {
 }
 
 describe('对话流居中限宽', () => {
-  it('整行宽 = 名字槽 80 + 正文宽 + 四分之一正文宽：成员贴左，你的话靠右', () => {
+  it('整行宽 = 名字槽 80 + 正文宽 + 半个正文宽：成员贴左，你的话靠右', () => {
     expect(block('.col-center .flow > *')).toContain(
-      'max-width: calc(var(--reading-measure) * 1.25 + 80px)',
+      'max-width: calc(var(--reading-measure) * 1.5 + 80px)',
     );
   });
 
@@ -33,7 +33,7 @@ describe('对话流居中限宽', () => {
   it('输入框和整行共用左右边：和整行同宽的轨道，框子让出名字槽、伸到整行右边', () => {
     const rule = block('.col-center .composer');
     expect(rule).toContain(
-      'grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.25 + 80px))',
+      'grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.5 + 80px))',
     );
     expect(rule).toContain('justify-content: center');
     // 两边和消息流一样留出滚动条位，出不出滚动条都对得上
@@ -44,11 +44,10 @@ describe('对话流居中限宽', () => {
     expect(inner).toContain('margin-left: var(--entry-fold-indent)');
   });
 
-  it('整行和输入框按同一档字号算行宽，字号随窗口分档放大', () => {
+  it('整行和输入框按同一档字号算行宽，字号不随窗口宽度跳档', () => {
     expect(block('.col-center .flow > *')).toContain('font-size: var(--text-flow)');
     expect(block('.col-center .composer')).toContain('font-size: var(--text-flow)');
-    expect(css).toContain('@media (min-width: 1440px)');
-    expect(css).toContain('@media (min-width: 1920px)');
+    expect(css).not.toMatch(/--text-flow\s*:/u);
   });
 
   it('表格和代码块以正文为中心对称放宽，不伸出主区', () => {
@@ -56,7 +55,7 @@ describe('对话流居中限宽', () => {
     expect(rule).toContain('left: 50%');
     expect(rule).toContain('translate: -50% 0');
     expect(rule).toContain(
-      'max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 4 - 80px))',
+      'max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 2 - 80px))',
     );
     expect(block('.col-center .flow')).toContain('container-type: inline-size');
   });
@@ -70,25 +69,25 @@ describe('对话流居中限宽', () => {
     [1300, 720],
     [1600, 816],
   ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
-    const row = Math.min(flow, measure * 1.25 + 80);
+    const row = Math.min(flow, measure * 1.5 + 80);
     const body = Math.min(measure, row - 80);
     const start = (flow - row) / 2;
     const center = start + 80 + body / 2;
-    const cap = flow - 80 - Math.max(0, measure / 4 - 80);
+    const cap = flow - 80 - Math.max(0, measure / 2 - 80);
     expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(cap - 0.001);
   });
 });
 
-// 行宽默认 680（每行最多约 45 字），去掉写死的 40em 上限，只认设置里的值；设置页说明跟着滑杆换算字数。
+// 行宽默认 600（每行最多约 40 字），去掉写死的 40em 上限，只认设置里的值；设置页说明跟着滑杆换算字数。
 describe('行宽只认设置里的值', () => {
   const read = (file: string): string =>
     readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
-  it('默认 680，约 45 字', () => {
-    expect(defaultMaxWidth()).toBe(680);
-    expect(measureHint(undefined)).toBe('每行最多约 45 字，窗口窄时自动收窄');
-    expect(readingMeasure(undefined)).toBe(`${680 / 15}em`);
-    expect(read('apps/ui/src/styles/tokens.css')).toContain('--reading-measure: calc(680em / 15);');
+  it('默认 600，约 40 字', () => {
+    expect(defaultMaxWidth()).toBe(600);
+    expect(measureHint(undefined)).toBe('每行最多约 40 字，窗口窄时自动收窄');
+    expect(readingMeasure(undefined)).toBe('40em');
+    expect(read('apps/ui/src/styles/tokens.css')).toContain('--reading-measure: calc(600em / 15);');
   });
 
   it('滑杆拖到别的数，说明里的字数跟着变', () => {

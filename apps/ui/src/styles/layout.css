@@ -79,9 +79,9 @@
   padding: 0 0 var(--space-2);
 }
 
-/* 宽屏多出来的地方先给两边栏（左栏最宽 280、右栏最宽 360），中栏不留大片空白；1280 时还是 232 / 272。 */
+/* 宽屏多出来的地方先给两边栏（左栏最宽 280、右栏最宽 400），中栏不留大片空白；1280 时还是 232 / 272。 */
 .app[data-layout='wide'] .main {
-  grid-template-columns: clamp(232px, 15vw, 280px) minmax(0, 1fr) clamp(272px, 18vw, 360px);
+  grid-template-columns: clamp(232px, 15vw, 280px) minmax(0, 1fr) clamp(272px, 20vw, 400px);
 }
 
 .app[data-layout='medium'] .main {

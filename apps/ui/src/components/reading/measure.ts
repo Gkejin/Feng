@@ -1,12 +1,12 @@
 import { definitionOf } from '@feng/contracts';
 
-/** 行宽设置按像素存，换成 em 时一个汉字约占 15 像素：680 像素约 45 字。 */
+/** 行宽设置按像素存，换成 em 时一个汉字约占 15 像素：600 像素约 40 字。 */
 export const MEASURE_PX_PER_CHAR = 15;
 
-/** 设置里行宽的默认值，取不到时按 680（约 45 字）。 */
+/** 设置里行宽的默认值，取不到时按 600（约 40 字）。 */
 export function defaultMaxWidth(): number {
   const value = definitionOf('reading.maxWidth')?.defaultValue;
-  return typeof value === 'number' && value > 0 ? value : 680;
+  return typeof value === 'number' && value > 0 ? value : 600;
 }
 
 /** 写给 --reading-measure 的值：设置里填了就按它，没填按默认值。 */

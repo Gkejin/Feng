@@ -145,7 +145,7 @@ describe('坏值回退与快照', () => {
     settings.setMany({
       theme: 'dark',
       'reading.fontSize': 150,
-      'reading.maxWidth': 900,
+      'reading.maxWidth': 700,
       'notify.sound': false,
     });
 
@@ -155,7 +155,7 @@ describe('坏值回退与快照', () => {
 
     const reset = settings.resetGroup('阅读');
     expect(reset).toContain('reading.maxWidth');
-    expect(settings.get('reading.maxWidth')).toBe(680);
+    expect(settings.get('reading.maxWidth')).toBe(600);
     expect(settings.get('notify.sound')).toBe(false);
     expect(settings.resetGroup('不存在的组')).toEqual([]);
   });

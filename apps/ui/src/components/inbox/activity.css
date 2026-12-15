@@ -408,7 +408,7 @@
  * 对话流在主区里居中限宽（t1990，design-manual 场景/10「对话流在主区里居中限宽，表格和代码可以放宽」）：
  * 正文栏宽度跟阅读设置里的「行宽」走（和 reading.css 里 .entry-text 同一个算法，只认设置里的值，不另设上限），
  * 正文那一栏的中线就是中栏中线：左边「你/风和时间」那一栏（64 + 间距 16）挂在正文左边、不算进居中，
- * 整行宽 = 80 + 阅读宽度 + 四分之一阅读宽度：成员的话贴左、正文最宽一个阅读宽度，你的话是靠右的气泡。
+ * 整行宽 = 80 + 阅读宽度 + 半个阅读宽度：成员的话贴左、正文最宽一个阅读宽度，你的话是靠右的气泡。
  * 输入框去掉左边那一格、伸到整行右边；提示条按输入框框子对齐。中栏比整行窄时整行撑满、正文跟着收窄。
  * 令牌检查只认 tokens.css 里的变量，所以这里直接写式子。
  */
@@ -422,24 +422,11 @@
   scrollbar-gutter: stable both-edges;
 }
 
-/* 字号随窗口分档放大（design-manual 02 2.9）：1440 起大一档，1920 起再大一档。
-   整行和输入框都按这个字号算 em，所以行宽（--reading-measure）换算出的字数不变、正文列跟着变宽。 */
-@media (min-width: 1440px) {
-  .col-center {
-    --text-flow: var(--text-lg);
-  }
-}
-
-@media (min-width: 1920px) {
-  .col-center {
-    --text-flow: var(--text-xl);
-  }
-}
-
-/* 整行（2026-12-14 起）：左边名字槽 80 + 成员正文最宽一个阅读宽度，再往右留四分之一阅读宽度给靠右的「你说的话」，
-   你的气泡贴整行右边、成员的话贴左边，宽屏时对话铺开、不在两边留大片空框；正文行长照旧是阅读宽度（35–45 字）。 */
+/* 整行：左边名字槽 80 + 成员正文最宽一个阅读宽度，再往右留半个阅读宽度给靠右的「你说的话」，
+   你的气泡贴整行右边、成员的话贴左边，宽屏时对话铺开、不在两边留大片空框；正文行长是阅读宽度（默认 40 字）。
+   正文字号固定（2026-12-15 起不再按窗口宽度跳档），宽屏多出的地方给整行和两边栏。 */
 .col-center .flow > * {
-  max-width: calc(var(--reading-measure) * 1.25 + 80px);
+  max-width: calc(var(--reading-measure) * 1.5 + 80px);
   margin-inline: auto;
   font-size: var(--text-flow);
 }
@@ -456,7 +443,7 @@
   box-sizing: border-box;
   width: 100%;
   font-size: var(--text-flow);
-  grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.25 + 80px));
+  grid-template-columns: minmax(0, calc(var(--reading-measure) * 1.5 + 80px));
   justify-content: center;
   /* 输入框里的弹出层都走门户，不会被裁。 */
   overflow: hidden;
@@ -483,8 +470,8 @@
 /*
  * 表格、代码块可以比正文宽，最多 1100，以正文为中心对称放宽，横向放不下就滚。
  * 100cqw 是消息流内容宽。窗口窄、整行撑满时正文中心偏右 40，离近的一边 50cqw - 40；
- * 宽屏整行（80 + 阅读宽度 + 四分之一阅读宽度）居中时正文中心偏左 阅读宽度/8 - 40。
- * 所以对称最宽 100cqw - 80 再减掉 max(0, 阅读宽度/4 - 80)，两种情况都不伸出主区。
+ * 宽屏整行（80 + 阅读宽度 + 半个阅读宽度）居中时正文中心偏左 阅读宽度/4 - 40。
+ * 所以对称最宽 100cqw - 80 再减掉 max(0, 阅读宽度/2 - 80)，两种情况都不伸出主区。
  * 收起成 8 行的长消息会裁掉伸出去的部分，一问多答的卡片本身就窄，这两处不放宽。
  */
 .col-center .flow .entry-text:not(.is-folded) .md :is(table, pre) {
@@ -493,7 +480,7 @@
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 4 - 80px));
+  max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 2 - 80px));
   translate: -50% 0;
 }
 

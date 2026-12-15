@@ -217,10 +217,10 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     key: 'reading.maxWidth',
     group: '阅读',
     kind: 'number',
-    // 680 ÷ 15 ≈ 每行最多 45 字；窗口窄时正文跟着中栏收窄。
-    defaultValue: 680,
-    min: 320,
-    max: 800,
+    // 600 ÷ 15 = 每行最多 40 字（WCAG 1.4.8、jlreq 中日韩每行不超过 40 字），可调 30–50 字；窗口窄时正文跟着中栏收窄。
+    defaultValue: 600,
+    min: 450,
+    max: 750,
     aliases: ['行宽', '行长', '每行字数', '正文宽度'],
     description: '正文行宽上限像素',
   },
