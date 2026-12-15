@@ -2,11 +2,7 @@
  * 外部插件的 iframe 面板：照基座 /slots 的声明挂上，排进左栏、右栏和时间线末尾。
  * 它们走 postMessage 桥（bridge.ts），跟进程内的界面插件分开；这里只管取声明、排位置。
  */
-import {
-  DISABLED_PLUGINS_SETTING_KEY,
-  type IframePanelDeclaration,
-  type StartMode,
-} from '@feng/contracts';
+import { type IframePanelDeclaration, type StartMode } from '@feng/contracts';
 import { PluginFrame } from '../components/PluginFrame';
 import { ChangesSection } from '../components/side-panel/ChangesSection';
 import { ContextSection } from '../components/side-panel/ContextSection';
@@ -22,8 +18,19 @@ interface FramesState {
   readonly panels: readonly IframePanelDeclaration[];
   /** 插件热更新一次加一，面板跟着重载。 */
   readonly reloadKey: number;
-  /** 启动退档或插件被停用才出「没有已加载的插件面板」；正常空面板不打扰。 */
+  /** 启动退档或启动时跳过了插件才出「没有已加载的插件面板」；正常空面板、用户自己关的都不打扰。 */
   readonly degraded: boolean;
+}
+
+/**
+ * 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。
+ * 用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。
+ */
+export function pluginsDegraded(status: {
+  readonly startMode: StartMode;
+  readonly skippedPlugins: number;
+}): boolean {
+  return status.startMode !== 'normal' || status.skippedPlugins > 0;
 }
 
 export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDefinition {
@@ -99,37 +106,28 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
           });
       };
       loadSlots();
-      // 「没加载」是退档/停用的状态，不是「恰好没有面板插件」；只有这时才出错误卡。
+      // 「没加载」是退档启动的状态，不是「恰好没有面板插件」，也不是用户自己关的；只有这时才出错误卡。
       // safe 档的管家、体检、设置在名单内，只凭跳过清单会把它判成正常态，所以档位本身也算降级。
-      let currentStartMode: StartMode = 'normal';
-      let skippedByStart = false;
-      let disabledPlugins: unknown = [];
-      const syncDegraded = (): void => {
-        const hasDisabled = Array.isArray(disabledPlugins) && disabledPlugins.length > 0;
+      const syncDegraded = (status: {
+        readonly startMode: StartMode;
+        readonly skippedPlugins: readonly unknown[];
+      }): void => {
         if (active) {
           store.setState({
-            degraded: currentStartMode !== 'normal' || skippedByStart || hasDisabled,
+            degraded: pluginsDegraded({
+              startMode: status.startMode,
+              skippedPlugins: status.skippedPlugins.length,
+            }),
           });
         }
       };
-      void Promise.all([
-        window.fengApp.getHostStatus().catch(() => null),
-        window.fengApp.getSettings().catch(() => null),
-      ]).then(([status, settings]) => {
-        currentStartMode = status?.startMode ?? 'normal';
-        skippedByStart = (status?.skippedPlugins.length ?? 0) > 0;
-        disabledPlugins = settings?.values[DISABLED_PLUGINS_SETTING_KEY];
-        syncDegraded();
-      });
-      const offStartMode = window.fengApp.onHostStartModeChange((status) => {
-        currentStartMode = status.startMode;
-        skippedByStart = status.skippedPlugins.length > 0;
-        syncDegraded();
-      });
-      const offSettings = window.fengApp.onSettingsChange((view) => {
-        disabledPlugins = view.values[DISABLED_PLUGINS_SETTING_KEY];
-        syncDegraded();
-      });
+      void window.fengApp
+        .getHostStatus()
+        .catch(() => null)
+        .then((status) => {
+          if (status !== null) syncDegraded(status);
+        });
+      const offStartMode = window.fengApp.onHostStartModeChange(syncDegraded);
       const offPlugins = bridge.onHostPluginsChange(() => loadSlots());
       const offHmr = bridge.onHostPluginHmr(() => {
         store.setState((state) => ({ reloadKey: state.reloadKey + 1 }));
@@ -137,7 +135,6 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
       });
       return () => {
         active = false;
-        offSettings();
         offPlugins();
         offHmr();
         offStartMode();
