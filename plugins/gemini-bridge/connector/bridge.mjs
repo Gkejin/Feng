@@ -24,6 +24,7 @@ import {
   reloadPageUrl,
   saveAnswer,
   savePairedExtension,
+  sameCodeBuild,
   saveRunningBuild,
   syncExtension,
   writeBootstrap,
@@ -549,7 +550,7 @@ export async function createBridge(options) {
       } catch {
         confirmed = '';
       }
-      if (confirmed !== expectedBuild) startUrl = reloadPageUrl(extensionDir);
+      if (!sameCodeBuild(confirmed, expectedBuild)) startUrl = reloadPageUrl(extensionDir);
     }
     Promise.resolve()
       .then(() => browser.ensureOpen({ startUrl }))
@@ -859,7 +860,8 @@ export async function createBridge(options) {
             // 或对不上的，都让它重载。
             const hasBuild = typeof payload['build'] === 'string';
             const build = hasBuild ? payload['build'] : '';
-            const stale = expectedBuild !== '' && build !== expectedBuild;
+            // 只比代码指纹：清单版本号对不上、指纹一样的是同一份代码（见 sameCodeBuild）。
+            const stale = expectedBuild !== '' && !sameCodeBuild(build, expectedBuild);
             const startedWithReload = launchedWithReload;
             launchedWithReload = false;
             traceOpen(

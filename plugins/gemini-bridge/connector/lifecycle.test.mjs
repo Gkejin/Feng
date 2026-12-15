@@ -200,6 +200,16 @@ describe('Gemini 连接器：后台开浏览器', () => {
     expect(browser.calls.ensureOpen[0]).toEqual({ startUrl: '' });
   });
 
+  it('生效过的代码指纹一样、只是清单版本号不同：也不带换新代码页', async () => {
+    const browser = fakeBrowser();
+    const ctx = await makeBridge({ browser });
+    const fingerprint = ctx.expected.slice(ctx.expected.lastIndexOf('+') + 1);
+    saveRunningBuild(ctx.saveDir, '1.0.0.4+' + fingerprint);
+    ctx.bridge.ask('再问一句');
+    await until(() => browser.calls.ensureOpen.length === 1);
+    expect(browser.calls.ensureOpen[0]).toEqual({ startUrl: '' });
+  });
+
   it('开浏览器出错：排着的题当场报错，带上原因', async () => {
     const browser = fakeBrowser({ launched: false, error: '没找到 Chrome：装好谷歌浏览器' });
     const ctx = await makeBridge({ browser });
@@ -485,6 +495,21 @@ describe('Gemini 连接器：扩展换新代码', () => {
       version: ctx.expected,
     });
     expect(loadRunningBuild(ctx.saveDir)).toBe('');
+  });
+
+  it('代码指纹一样、清单版本号不同（稳定目录清单被重写、计数回退）：算新代码，不重载、不提示重启（2026-12-15）', async () => {
+    const ctx = await makeBridge({ browser: fakeBrowser() });
+    const fingerprint = ctx.expected.slice(ctx.expected.lastIndexOf('+') + 1);
+    const cached = '1.0.0.4+' + fingerprint;
+    expect(cached).not.toBe(ctx.expected);
+    const ext = await connectExtension(ctx, { version: '1.0.0.4', build: cached });
+    await frameOf(ext, (f) => f.type === 'hello-ok');
+    ctx.bridge.ask('问一句');
+    await frameOf(ext, (f) => f.type === 'ask');
+    await sleep(150);
+    expect(ext.frames.some((f) => f.type === 'reload')).toBe(false);
+    expect(ctx.bridge.status(true)).not.toHaveProperty('notice');
+    expect(loadRunningBuild(ctx.saveDir)).toBe(cached);
   });
 
   it('刚带着换新代码页后台开的 Chrome：扩展连上还是旧代码时不另发 reload，那一页重载不成到点写提示', async () => {

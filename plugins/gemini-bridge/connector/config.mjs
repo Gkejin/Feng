@@ -330,6 +330,25 @@ export function buildStamp(version, fingerprint) {
   return tail === '' ? head : head + '+' + tail;
 }
 
+/**
+ * 两个代码版本（「清单版本+代码指纹」）是不是同一份代码：两边都带指纹就只比指纹，不比清单版本。
+ * 清单版本只是逼 Chrome 重新注册用的计数，会因为稳定目录的清单被重写而回退
+ * （2026-12-15 冷启动：Chrome 报 1.0.0.4+b998d42a6b47，稳定目录是 1.0.0.1+b998d42a6b47，
+ * 同一份代码被当成旧代码，白白重载一次，还提示用户重启 Chrome）。缺指纹的老写法照旧整串比。
+ */
+export function sameCodeBuild(a, b) {
+  const left = String(a ?? '');
+  const right = String(b ?? '');
+  if (left === right) return true;
+  const fingerprintOf = (build) => {
+    const at = build.lastIndexOf('+');
+    return at < 0 ? '' : build.slice(at + 1);
+  };
+  const l = fingerprintOf(left);
+  const r = fingerprintOf(right);
+  return l !== '' && l === r;
+}
+
 /** 写稳定目录的 src/build.js：self.FENG_BUILD = '<版本>+<指纹>'。内容没变不重写。 */
 export function writeBuildFile(extensionDir, build) {
   const file = join(extensionDir, BUILD_REL);
