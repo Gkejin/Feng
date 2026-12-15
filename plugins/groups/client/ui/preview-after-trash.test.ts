@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentSessionId, EMPTY_WORKSPACE, type WorkspaceData } from '@host';
+import { currentSessionId, EMPTY_WORKSPACE, shownSessionId, type WorkspaceData } from '@host';
 import { parseSession } from './parse';
 
 const group = { id: 'g-butler', name: '管家', members: [], roles: [], createdAt: 1 };
@@ -36,6 +36,24 @@ describe('小组预览跟剩下的对话走（真机复测第 6 条）', () => {
       },
     ];
     expect(currentSessionId(data(sessions), 'g-butler')).toBe('');
+  });
+});
+
+describe('重启风后默认打开哪条（真机复测第 8 条）', () => {
+  it('没点开过哪条时跟随小组最新的：跳过删进「最近删除」的，打开剩下最新的', () => {
+    const sessions = [
+      { id: 's-old', groupId: 'g-butler', title: '旧的', archived: false, updatedAt: 10 },
+      {
+        id: 's-del',
+        groupId: 'g-butler',
+        title: '删了',
+        archived: false,
+        updatedAt: 20,
+        deletedAt: 30,
+      },
+    ];
+    // 刚启动：activeSessionId 为空，中栏跟随小组最近那条。
+    expect(shownSessionId({ ...data(sessions), activeSessionId: '' })).toBe('s-old');
   });
 });
 
