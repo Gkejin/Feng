@@ -22,7 +22,7 @@ import {
   type Page,
 } from '@playwright/test';
 import { acquireMachineE2ELock, releaseMachineE2ELock } from './e2eLock.mjs';
-import { SLOT_PARTS, resetSlot, slotDir, slotOfDataDir } from './e2eSlots.mjs';
+import { SLOT_PARTS, claimSlotDir, resetSlot, slotOfDataDir } from './e2eSlots.mjs';
 import { exportPageHtml } from './exportHtml';
 import { makeFengHome } from './fengHome';
 import { REAL_DISPATCH_CONFIG } from './realFiles.mjs';
@@ -244,7 +244,8 @@ function claimSlot(): string {
     slotLaunches = 0;
   }
   slotLaunches += 1;
-  const slot = slotDir(process.env['TEST_PARALLEL_INDEX'] ?? '0', slotLaunches);
+  // 认领到的格要么没人用、要么是自己或已经退了的进程留下的：这时才停格里留下的后台、清空重用。
+  const slot = claimSlotDir(process.env['TEST_PARALLEL_INDEX'] ?? '0', slotLaunches);
   const dataDir = join(slot, SLOT_PARTS.data);
   const left = readAddressPid(dataDir);
   if (left !== null) stopBasePids(new Set([left]));

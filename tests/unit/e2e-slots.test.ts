@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   SLOT_PARTS,
+  claimSlotDir,
   fixedFixture,
   resetSlot,
   slotDir,
@@ -72,5 +73,28 @@ describe('端到端固定格', () => {
     writeFileSync(join(dir, '多出来.md'), 'x');
     fixedFixture('notes', { 'a.md': '改了' }, root);
     expect(existsSync(join(dir, '多出来.md'))).toBe(false);
+  });
+  it('几个会话同时跑：别的活进程占着的格不碰，换备用格；占着的进程退了才收回来用', () => {
+    const root = base();
+    const alive = new Set([100, 200]);
+    const isAlive = (pid: number) => alive.has(pid);
+    const mine = claimSlotDir(0, 1, { pid: 100, isAlive, root });
+    expect(mine).toBe(slotDir(0, 1, root));
+    // 同一个工位进程下一条用例再认：还是这一格。
+    expect(claimSlotDir(0, 1, { pid: 100, isAlive, root })).toBe(mine);
+    // 另一个会话的工位 0 也来认：主格被 100 占着，拿备用格。
+    const other = claimSlotDir(0, 1, { pid: 200, isAlive, root });
+    expect(other).toBe(`${mine}~2`);
+    // 100 退了：主格让给后来的。
+    alive.delete(100);
+    expect(claimSlotDir(0, 1, { pid: 300, isAlive, root })).toBe(mine);
+    // 备用格全被活进程占着就报错，不去清别人的格。
+    const all = new Set<number>();
+    for (let pid = 1000; pid < 1100; pid += 1) all.add(pid);
+    let next = 1000;
+    const busy = (pid: number) => all.has(pid);
+    expect(() => {
+      for (;;) claimSlotDir(1, 1, { pid: next++, isAlive: busy, root });
+    }).toThrow('都被别的进程占着');
   });
 });

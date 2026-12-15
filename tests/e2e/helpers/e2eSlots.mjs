@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import process from 'node:process';
 import { basename, dirname, join, resolve } from 'node:path';
 
 /**
@@ -47,6 +48,57 @@ export function slotOfDataDir(dataDir, root = tmpdir()) {
   if (basename(full) !== SLOT_PARTS.data) return null;
   const slot = dirname(full);
   return resolve(dirname(slot)) === resolve(slotRoot(root)) ? slot : null;
+}
+
+/** 一格的主格被占着时最多再试几个备用格（w0-1~2 …）。 */
+export const SLOT_ALTERNATES = 8;
+
+/** 谁在用这一格：放在格旁边（格里的东西每次整格清空），内容是占用它的工位进程号。 */
+function ownerFile(dir) {
+  return `${dir}.owner`;
+}
+
+function readOwner(dir) {
+  try {
+    const pid = Number(readFileSync(ownerFile(dir), 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+/**
+ * 认领一格：同一台机器上可能有几个会话同时跑端到端，工位号都从 0 数，固定格会撞上。
+ * 主格没人占、是自己占的、或占着的进程已经没了，就记上自己用它；被别的活进程占着就换备用格，
+ * 不去清别人正在用的格、更不停别人格里的应用。备用格都被占就抛。
+ */
+export function claimSlotDir(
+  worker,
+  launch,
+  { pid = process.pid, isAlive = pidAlive, root = tmpdir() } = {},
+) {
+  const first = slotDir(worker, launch, root);
+  mkdirSync(slotRoot(root), { recursive: true });
+  for (let n = 1; n <= SLOT_ALTERNATES; n += 1) {
+    const dir = n === 1 ? first : `${first}~${String(n)}`;
+    const owner = readOwner(dir);
+    if (owner !== null && owner !== pid && isAlive(owner)) continue;
+    writeFileSync(ownerFile(dir), String(pid));
+    // 两个进程同时认同一格：后写的赢，先写的读回来不是自己就换下一格。
+    if (readOwner(dir) === pid) return dir;
+  }
+  throw new Error(
+    `端到端固定格 ${first} 和 ${String(SLOT_ALTERNATES - 1)} 个备用格都被别的进程占着`,
+  );
 }
 
 /**
