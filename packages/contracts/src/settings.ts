@@ -8,6 +8,14 @@ import {
   PERMISSION_TIERS,
 } from './session-scope.js';
 import { DEFAULT_SESSION_MEMBER, DEFAULT_SESSION_MEMBER_SETTING_KEY } from './session-model.js';
+import {
+  DEFAULT_GOAL_MAX_ROUNDS,
+  DEFAULT_QUESTION_SKIP_SECONDS,
+  GOAL_MAX_ROUNDS_LIMIT,
+  GOAL_MAX_ROUNDS_SETTING_KEY,
+  QUESTION_SKIP_SECONDS_MAX,
+  QUESTION_SKIP_SECONDS_SETTING_KEY,
+} from './chat-mode.js';
 
 export const SETTINGS_VERSION = 'v1';
 
@@ -603,6 +611,28 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     defaultValue: DEFAULT_SESSION_MEMBER,
     aliases: ['新会话默认成员', '默认接话成员', '新会话接谁'],
     description: '新建会话默认交给哪位成员',
+  },
+  {
+    key: GOAL_MAX_ROUNDS_SETTING_KEY,
+    group: '通用',
+    kind: 'number',
+    defaultValue: DEFAULT_GOAL_MAX_ROUNDS,
+    min: 1,
+    max: GOAL_MAX_ROUNDS_LIMIT,
+    aliases: ['目标最多几轮', '目标模式轮数', '自动推进轮数'],
+    advanced: true,
+    description: '目标模式默认最多自动推进几轮',
+  },
+  {
+    key: QUESTION_SKIP_SECONDS_SETTING_KEY,
+    group: '通用',
+    kind: 'number',
+    defaultValue: DEFAULT_QUESTION_SKIP_SECONDS,
+    min: 0,
+    max: QUESTION_SKIP_SECONDS_MAX,
+    aliases: ['问答卡超时', '问答卡静默跳过', '没人答多久跳过'],
+    advanced: true,
+    description: '问答卡多少秒没人答就跳过，0 一直等',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,

@@ -1376,3 +1376,4 @@ export {
 export * from './task-mcp-pipe.js';
 export * from './session-scope.js';
 export * from './session-model.js';
+export * from './chat-mode.js';

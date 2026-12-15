@@ -7,6 +7,7 @@
 import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
 import { queueEntries, restoreQueue } from './queue.mjs';
 import { normalizeGroupRoles, upsertInbox } from './state.mjs';
+import { modeEntries, restoreMode } from './session-mode.mjs';
 import { restoreScope, scopeEntries } from './session-scope.mjs';
 import {
   migrateSessionModel,
@@ -91,6 +92,8 @@ const EXTRA_KINDS = Object.freeze({
   sessionScope: (state) => scopeEntries(state),
   /** 会话模型（G3）：来路、成员、主成员、派出方、所属主会话、原小组名，按会话编号各存一份。 */
   sessionModel: (state) => sessionModelEntries(state),
+  /** 会话模式（G8）：计划或目标模式、目标进度、在等批的计划卡；普通模式不存。 */
+  sessionMode: (state) => modeEntries(state),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
@@ -224,6 +227,7 @@ function latestGroupId(state) {
 const SESSION_EXTRA_RESTORE = Object.freeze({
   sessionScope: restoreScope,
   sessionModel: restoreSessionModel,
+  sessionMode: restoreMode,
 });
 
 /** 别的状态读回内存：只收形状对得上的；会话不在了的排队、收件箱不要。 */

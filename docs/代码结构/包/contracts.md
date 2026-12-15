@@ -137,36 +137,42 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CHAT_MODES` | 常量 | 16 | 会话模式和问答卡的约定（走查 97、99 的契约与后端部分）。 |
-| `ChatMode` | 类型 | 17 |  |
-| `CHAT_MODE_LABELS` | 常量 | 19 |  |
-| `CHAT_MODE_DESCRIPTIONS` | 常量 | 25 |  |
-| `isChatMode(value)` | 函数 | 31 |  |
-| `normalizeChatMode(value)` | 函数 | 35 |  |
-| `GOAL_MAX_ROUNDS_SETTING_KEY` | 常量 | 40 | 设置：目标模式默认最多跑几轮。 |
-| `DEFAULT_GOAL_MAX_ROUNDS` | 常量 | 41 |  |
-| `GOAL_MAX_ROUNDS_LIMIT` | 常量 | 42 |  |
-| `GOAL_OBJECTIVE_LIMIT` | 常量 | 44 | 目标正文最多多少字。 |
-| `GOAL_STATUSES` | 常量 | 47 | 目标跑到哪了：running 在跑；achieved 达成；exhausted 用完轮数；blocked 成员说卡住要你定；stopped 你叫停。 |
-| `GoalStatus` | 类型 | 48 |  |
-| `GoalState` | 接口 | 50 |  |
-| `normalizeGoalMaxRounds(value, fallback)` | 函数 | 61 | 收最大轮数：1 到上限的整数；认不出用 fallback（设置里的默认）。 |
-| `GOAL_MARK_ACHIEVED` | 常量 | 70 | 成员每轮结尾写的判定行：方括号里的字固定，群服务按它判。 |
-| `GOAL_MARK_CONTINUE` | 常量 | 71 |  |
-| `GOAL_MARK_BLOCKED` | 常量 | 72 |  |
-| `GoalVerdict` | 类型 | 74 |  |
-| `parseGoalVerdict(reply)` | 函数 | 77 | 读一轮回复的判定：只看最后几行里最后出现的那个标记；一个都没有算 unknown。 |
-| `GoalStep` | 类型 | 97 | 一轮结束后目标往哪走：continue 接着发下一轮；stop 停下并把状态改成 status。 |
-| `nextGoalStep(goal, verdict)` | 函数 | 105 | 判下一步：达成、卡住就停；轮数用完停在 exhausted；没写标记也按继续算（成员常忘写），但同样占一轮，到上限一样停，不会无限跑。 |
-| `PLAN_PREAMBLE` | 常量 | 117 | 计划模式发话前带的说明（成员没有自带计划档时用）。 |
-| `goalPreamble(objective, maxRounds)` | 函数 | 122 | 目标模式第一句前带的说明。 |
-| `goalContinuePrompt(goal, rounds)` | 函数 | 132 | 自动接着发的那一句。 |
-| `GOAL_END_TEXT` | 常量 | 140 | 目标停下时在时间线里留的一句。 |
-| `QUESTION_SKIP_SECONDS_SETTING_KEY` | 常量 | 149 | 设置：问答卡没人答多少秒后静默跳过；0 是一直等。 |
-| `DEFAULT_QUESTION_SKIP_SECONDS` | 常量 | 150 |  |
-| `QUESTION_SKIP_SECONDS_MAX` | 常量 | 151 |  |
-| `questionDeadline(createdAt, skipSeconds)` | 函数 | 154 | 问答卡到点的时刻；不跳过（0 或认不出）回 null。 |
-| `QUESTION_SKIPPED_REASON` | 常量 | 162 | 问答卡跳过时回成员的理由（成员那边收到 cancel）。 |
+| `CHAT_MODES` | 常量 | 17 | 会话模式和问答卡的约定（走查 97、99 的契约与后端部分）。 |
+| `ChatMode` | 类型 | 18 |  |
+| `CHAT_MODE_LABELS` | 常量 | 20 |  |
+| `CHAT_MODE_DESCRIPTIONS` | 常量 | 26 |  |
+| `isChatMode(value)` | 函数 | 32 |  |
+| `normalizeChatMode(value)` | 函数 | 36 |  |
+| `GOAL_MAX_ROUNDS_SETTING_KEY` | 常量 | 41 | 设置：目标模式默认最多跑几轮。 |
+| `DEFAULT_GOAL_MAX_ROUNDS` | 常量 | 42 |  |
+| `GOAL_MAX_ROUNDS_LIMIT` | 常量 | 43 |  |
+| `GOAL_OBJECTIVE_LIMIT` | 常量 | 45 | 目标正文最多多少字。 |
+| `GOAL_STATUSES` | 常量 | 48 | 目标跑到哪了：running 在跑；achieved 达成；exhausted 用完轮数；blocked 成员说卡住要你定；stopped 你叫停。 |
+| `GoalStatus` | 类型 | 49 |  |
+| `GoalState` | 接口 | 51 |  |
+| `normalizeGoalMaxRounds(value, fallback)` | 函数 | 62 | 收最大轮数：1 到上限的整数；认不出用 fallback（设置里的默认）。 |
+| `GOAL_MARK_ACHIEVED` | 常量 | 71 | 成员每轮结尾写的判定行：方括号里的字固定，群服务按它判。 |
+| `GOAL_MARK_CONTINUE` | 常量 | 72 |  |
+| `GOAL_MARK_BLOCKED` | 常量 | 73 |  |
+| `GoalVerdict` | 类型 | 75 |  |
+| `parseGoalVerdict(reply)` | 函数 | 78 | 读一轮回复的判定：只看最后几行里最后出现的那个标记；一个都没有算 unknown。 |
+| `GoalStep` | 类型 | 98 | 一轮结束后目标往哪走：continue 接着发下一轮；stop 停下并把状态改成 status。 |
+| `nextGoalStep(goal, verdict)` | 函数 | 106 | 判下一步：达成、卡住就停；轮数用完停在 exhausted；没写标记也按继续算（成员常忘写），但同样占一轮，到上限一样停，不会无限跑。 |
+| `PLAN_PREAMBLE` | 常量 | 118 | 计划模式发话前带的说明（成员没有自带计划档时用）。 |
+| `PLAN_APPROVED_PROMPT` | 常量 | 123 | 计划卡批准后，群服务替你回成员的那句。 |
+| `planRevisePrompt(reason)` | 函数 | 126 | 计划卡让改时，你写的意见前面带的一句。 |
+| `goalPreamble(objective, maxRounds)` | 函数 | 131 | 目标模式第一句前带的说明。 |
+| `goalContinuePrompt(goal, rounds)` | 函数 | 141 | 自动接着发的那一句。 |
+| `GOAL_END_TEXT` | 常量 | 149 | 目标停下时在时间线里留的一句。 |
+| `GOAL_ERROR_TEXT` | 常量 | 158 | 成员回话出错时目标停下留的一句（状态记 blocked，等你看过再发话接着推进）。 |
+| `CHAT_MODE_AUTO_SOURCES` | 常量 | 161 | 模式替你发的那句话在消息 detail.auto 里标是谁发的：目标自动推进或计划批改。 |
+| `ChatModeAutoSource` | 类型 | 162 |  |
+| `SessionModeFields` | 接口 | 165 | 群会话记录上 G8 加的字段（groups 插件 sessions 里每条会话可带）。 |
+| `QUESTION_SKIP_SECONDS_SETTING_KEY` | 常量 | 182 | 设置：问答卡没人答多少秒后静默跳过；0 是一直等。 |
+| `DEFAULT_QUESTION_SKIP_SECONDS` | 常量 | 183 |  |
+| `QUESTION_SKIP_SECONDS_MAX` | 常量 | 184 |  |
+| `questionDeadline(createdAt, skipSeconds)` | 函数 | 187 | 问答卡到点的时刻；不跳过（0 或认不出）回 null。 |
+| `QUESTION_SKIPPED_REASON` | 常量 | 195 | 问答卡跳过时回成员的理由（成员那边收到 cancel）。 |
 
 ### `src/csp.ts`
 
@@ -497,6 +503,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1376 | 从 ./task-mcp-pipe.js |
 | `*` | 转出 | 1377 | 从 ./session-scope.js |
 | `*` | 转出 | 1378 | 从 ./session-model.js |
+| `*` | 转出 | 1379 | 从 ./chat-mode.js |
 
 ### `src/local-address.ts`
 
@@ -834,10 +841,10 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `QuestionOption` | 接口 | 9 | 成员问你问题（ACP 的 elicitation/create，表单写法照 MCP 的 requestedSchema）：把表单拆成签条上画得出来的几栏，再把你填的、选的核一遍，交回成员。驱动和界面用同一份。 |
-| `QuestionField` | 接口 | 15 |  |
-| `questionFieldsFrom(schema)` | 函数 | 54 | 表单 → 签条上的几栏；看不懂的字段照文字框处理，不丢。 |
-| `questionAnswers(fields, answers)` | 函数 | 112 | 你填的答案按栏核一遍：必答的没答、数字写成字、选了表外的（又不许自己写）都算不对，给人话原因。没答的选答栏不交。 |
+| `QuestionOption` | 接口 | 10 | 成员问你问题（ACP 的 elicitation/create，表单写法照 MCP 的 requestedSchema）：把表单拆成签条上画得出来的几栏，再把你填的、选的核一遍，交回成员。驱动和界面用同一份。 |
+| `QuestionField` | 接口 | 18 |  |
+| `questionFieldsFrom(schema)` | 函数 | 73 | 表单 → 签条上的几栏；看不懂的字段照文字框处理，不丢。 |
+| `questionAnswers(fields, answers)` | 函数 | 131 | 你填的答案按栏核一遍：必答的没答、数字写成字、选了表外的（又不许自己写）都算不对，给人话原因。没答的选答栏不交。 |
 
 ### `src/quick-memo.ts`
 
@@ -971,51 +978,51 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_VERSION` | 常量 | 12 |  |
-| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 15 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 18 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 25 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 34 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 37 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 38 |  |
-| `QUICK_MEMO_SETTING_KEY` | 常量 | 40 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
-| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 41 |  |
-| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 43 | 随手记的桌面边缘悬浮按钮，默认不开。 |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 49 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 60 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 80 |  |
-| `SettingKind` | 类型 | 81 |  |
-| `THEME_MODES` | 常量 | 84 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 85 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 88 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 89 |  |
-| `ThemePackage` | 类型 | 90 |  |
-| `ThemePackageDefinition` | 接口 | 92 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 99 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 117 |  |
-| `SETTING_DEFINITIONS` | 常量 | 138 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 663 |  |
-| `SettingProblem` | 接口 | 668 |  |
-| `SettingsView` | 接口 | 675 |  |
-| `MemberHealthCheckView` | 接口 | 685 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 694 |  |
-| `MemberHealthReportView` | 接口 | 703 |  |
-| `DispatchMemberView` | 接口 | 708 |  |
-| `DispatchConfigView` | 接口 | 723 |  |
-| `DispatchRestPatch` | 接口 | 733 |  |
-| `DispatchMemberPatch` | 接口 | 741 |  |
-| `SettingsChangeEvent` | 接口 | 756 |  |
-| `SettingsPatchResult` | 接口 | 762 |  |
-| `SettingsRestoreResult` | 接口 | 768 |  |
-| `SettingsRestoreTarget` | 类型 | 773 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 779 |  |
-| `isKnownSetting(key)` | 函数 | 815 |  |
-| `definitionOf(key)` | 函数 | 819 |  |
-| `defaultSettingValues()` | 函数 | 823 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 828 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 846 |  |
-| `isSettingsView(value)` | 函数 | 908 |  |
-| `parseSettingsChange(value)` | 函数 | 923 |  |
+| `SETTINGS_VERSION` | 常量 | 20 |  |
+| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 23 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 26 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 33 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 42 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 45 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 46 |  |
+| `QUICK_MEMO_SETTING_KEY` | 常量 | 48 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
+| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 49 |  |
+| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 51 | 随手记的桌面边缘悬浮按钮，默认不开。 |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 57 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 68 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 88 |  |
+| `SettingKind` | 类型 | 89 |  |
+| `THEME_MODES` | 常量 | 92 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 93 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 96 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 97 |  |
+| `ThemePackage` | 类型 | 98 |  |
+| `ThemePackageDefinition` | 接口 | 100 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 107 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 125 |  |
+| `SETTING_DEFINITIONS` | 常量 | 146 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 693 |  |
+| `SettingProblem` | 接口 | 698 |  |
+| `SettingsView` | 接口 | 705 |  |
+| `MemberHealthCheckView` | 接口 | 715 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 724 |  |
+| `MemberHealthReportView` | 接口 | 733 |  |
+| `DispatchMemberView` | 接口 | 738 |  |
+| `DispatchConfigView` | 接口 | 753 |  |
+| `DispatchRestPatch` | 接口 | 763 |  |
+| `DispatchMemberPatch` | 接口 | 771 |  |
+| `SettingsChangeEvent` | 接口 | 786 |  |
+| `SettingsPatchResult` | 接口 | 792 |  |
+| `SettingsRestoreResult` | 接口 | 798 |  |
+| `SettingsRestoreTarget` | 类型 | 803 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 809 |  |
+| `isKnownSetting(key)` | 函数 | 845 |  |
+| `definitionOf(key)` | 函数 | 849 |  |
+| `defaultSettingValues()` | 函数 | 853 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 858 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 876 |  |
+| `isSettingsView(value)` | 函数 | 938 |  |
+| `parseSettingsChange(value)` | 函数 | 953 |  |
 
 ### `src/slots.ts`
 

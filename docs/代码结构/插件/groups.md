@@ -43,12 +43,14 @@
 - 导出只拼 Markdown 正文、按请求编号交回，存到哪由窗口壳的另存为决定，文件由壳覆盖写。后端另有预览、头像命令，和只拍快照不问成员的 `sideQuestion`（界面不用它）。
 - 权限档和会话工作区（G2）：会话可单独定档（`permissionTier`：`read-only` 仅可查看、`workspace-write` 工作区内修改、`full` 完全权限；不定就跟设置 `security.defaultPermissionTier`，默认工作区内修改），可绑一个或几个本机文件夹（`workspaces`，最多 8 个，只收绝对路径）。命令 `setSessionPermission {sessionId, permissionTier}`（传空回到跟默认）、`setSessionWorkspaces {sessionId, workspaces}`；状态里的会话直接带这两项。每次发话给驱动的 `prompt` 带上实际档位、工作区，绑了工作区再带 `cwd`（第一个工作区）。换工作区后，说过话的成员下一句先关掉旧会话、在新文件夹里重开，前情照「收起后接上」补回。两项存 group_extras 的 `sessionScope`，老会话没存就是跟默认、没绑。契约在 `packages/contracts/src/session-scope.ts`。
 - 会话模型（G3）：会话直接带 `origin`（`main` 主会话、`dispatched` 派出会话、`side` 侧边会话）、`members`、`primaryMemberId`（新建时接的成员，没点名先发给它）、`dispatchedBy` 和 `mainSessionId`（派出会话的派出方和所属主会话）、`legacyGroupName`（升级前所在小组）。命令 `newSession {id?, memberId?, title?}` 新建一个会话交给设置 `sessions.defaultMember`（默认风）；`archiveSessions {sessionIds}` 归档；`purgeArchived {sessionIds}` 只删已归档的；`purgeSession` 只删已归档、在最近删除里或一句话都没有的会话。`openDispatchSession` 带 `memberId`、`mainSessionId` 时记成派出会话。第一轮回完用风的模型（设置 `feng.model`）起标题，只试一次，失败留首句截出的临时名，人改过名的不动。`searchSessions` 的状态多带 `hits`：命中句前后文、高亮位置、消息在会话里第几条、在不在归档。字段存 group_extras 的 `sessionModel`；读库时老数据升级：最近删除并进归档（归档时刻取删除时刻）、补成员和来路、首启群名和角色里的旧名字换成「主助手」，可以反复跑，一个会话一条消息都不删。老会话不补 `primaryMemberId`，收件人照旧。小组仍是库里的存放层，界面不再显示。契约在 `packages/contracts/src/session-model.ts`。
+- 会话模式（G8）：会话带 `mode`（`normal` 普通、`plan` 计划、`goal` 目标；没有就是普通）。命令 `setSessionMode {sessionId, mode, objective?, maxRounds?}`，下一句发话起生效。计划模式：你发的每句话交给成员前带上计划说明（`PLAN_PREAMBLE`），这一轮回完把成员报的计划（ACP plan 更新；没报就从回话里认「1. …」「- …」这样的分步）用审批的 `plan` 命令出计划卡，会话记 `planCard`；你批准（审批发 `allowed: true` 的决定）就替你回「按计划做」，要改就把意见发回成员并在下一轮回完再交一张卡。目标模式：没设目标时你发的第一句就是目标，第一句前带目标说明（每轮结尾写「[目标已达成]」「[继续]」「[需要你决定]」），一轮回完按判定自动接着发下一轮，达成、要你决定、到最大轮数（默认设置 `chat.goalMaxRounds`，20 轮）、你点停止或成员出错就停，并在时间线留一句。模式替你发的话照你发话的路记进时间线，消息 `detail.auto` 标 `goal` 或 `plan`。会话里的 `goal` 带目标、最大轮数、已跑几轮和状态（`running`/`achieved`/`exhausted`/`blocked`/`stopped`）。字段存 group_extras 的 `sessionMode`，重启前还在推进的目标读回记成停下。契约在 `packages/contracts/src/chat-mode.ts`。
 
 ## 计划开发
 
 - 界面接上权限档选择和会话工作区（输入框旁档位、选文件夹、撤掉底栏「禁止改文件」），归「接上后端的界面」那个 PR。
 - 左栏接上会话模型（新建直接开会话、主会话和派出会话分开列、已归档入口、删除改成归档、去掉最近删除列表），归「接上后端的界面」那个 PR。
 - 群状态仍携带全部群和会话元数据，尚未裁剪为当前群并增量推送。
+- 模式切换、目标进度、计划卡和问答卡的界面归「接上后端的界面」那个 PR（走查 97、99）。
 
 ## 插件清单
 
@@ -67,30 +69,31 @@
 
 发出的事件（`ctx.emit`）：
 
-- `groups/state`（`server/index.mjs:276`）
-- `groups/timeline`（`server/index.mjs:301`）
-- `acp/command`（`server/index.mjs:315`）
-- `dispatch/command`（`server/index.mjs:455`）
-- `groups/preview`（`server/index.mjs:636`）
-- `groups/session-deleted`（`server/index.mjs:701`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:823`）
-- `avatar/updated`（`server/index.mjs:1317`）
-- `member-registry/command`（`server/index.mjs:1574`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/state`（`server/index.mjs:280`）
+- `groups/timeline`（`server/index.mjs:305`）
+- `acp/command`（`server/index.mjs:319`）
+- `dispatch/command`（`server/index.mjs:459`）
+- `approvals/command`（`server/index.mjs:670`）
+- `groups/preview`（`server/index.mjs:732`）
+- `groups/session-deleted`（`server/index.mjs:797`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+- `groups/running-stale-alert`（`server/index.mjs:919`）
+- `avatar/updated`（`server/index.mjs:1418`）
+- `member-registry/command`（`server/index.mjs:1679`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`server/index.mjs:431`）
-- `groups/command`（`server/index.mjs:839`）
-- `member/update`（`server/index.mjs:1343`）
-- `approvals/decision`（`server/index.mjs:1371`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1401`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1425`）
-- `member/attention`（`server/index.mjs:1446`）
-- `usage/updated`（`server/index.mjs:1518`）
-- `session/env`（`server/index.mjs:1535`）
-- `context/compacted`（`server/index.mjs:1541`）
-- `render-run/state`（`server/index.mjs:1553`）
-- `member-registry/state`（`server/index.mjs:1568`）
+- `dispatch/state`（`server/index.mjs:435`）
+- `groups/command`（`server/index.mjs:935`）
+- `member/update`（`server/index.mjs:1444`）
+- `approvals/decision`（`server/index.mjs:1472`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1503`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1527`）
+- `member/attention`（`server/index.mjs:1548`）
+- `usage/updated`（`server/index.mjs:1623`）
+- `session/env`（`server/index.mjs:1640`）
+- `context/compacted`（`server/index.mjs:1646`）
+- `render-run/state`（`server/index.mjs:1658`）
+- `member-registry/state`（`server/index.mjs:1673`）
 
 ## 文件
 
@@ -288,9 +291,9 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GROUPS_STORE_SERVICE` | 常量 | 19 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
-| `EXPIRED_BY_RESTART` | 常量 | 22 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
-| `createGroupsPersistence(store)` | 函数 | 356 |  |
+| `GROUPS_STORE_SERVICE` | 常量 | 20 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
+| `EXPIRED_BY_RESTART` | 常量 | 23 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
+| `createGroupsPersistence(store)` | 函数 | 360 |  |
 
 ### `queue.mjs`
 
@@ -312,7 +315,22 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 143 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+| `default(ctx, resources)` | 函数 | 147 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+
+### `session-mode.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PLAN_STEP_LIMIT` | 常量 | 34 | 计划最多收这么多步：再多的界面也列不下，成员写的计划照原文留在时间线里。 |
+| `sessionModeOf(session)` | 函数 | 37 | 会话当前模式：没设过就是普通。 |
+| `setSessionMode(state, sessionId, input, settingValues)` | 函数 | 59 | 改模式。返回改过的会话；会话不在或模式认不出回 null。 - 切到目标模式：带了 objective 就当场立目标（还没发话，等下一句话发出时带上目标说明）； maxRounds 不给按设置「目标模式默认最多几轮」。 - 切走目标模式：还在推进的目标记成你叫停的。 - 切走计划模式：还没批的计划卡留在审批里，只是这个会话不再等它。 |
+| `promptTextFor(session, text, settingValues)` | 函数 | 87 | 你说的一句话发给成员前按模式带上说明。返回要发给成员的正文；时间线里记的还是你原话。计划模式：每句都带计划说明，并记下「这轮回完要交计划卡」。目标模式：没有在推进的目标时，这句话就是目标；目标第一次发出时带上目标说明。 |
+| `planStepsFromText(text)` | 函数 | 138 | 成员没报计划条目时从回话里认分步：「1. …」「1、…」「- …」开头的行。 |
+| `roundEnd(state, session, memberId)` | 函数 | 154 | 一轮回完（这个会话里没人还在回话）看下一步。返回： - { kind: 'plan', steps, reply }：计划模式，把计划交给审批的计划卡； - { kind: 'continue', prompt, rounds }：目标模式还没达成，接着发下一轮； - { kind: 'stop', status, text }：目标停下，text 留在时间线里； - null：不用做什么。 |
+| `stopGoal(session)` | 函数 | 179 | 你点了停止：还在推进的目标停下。返回要留在时间线里的一句，没有在推进的回 null。 |
+| `failGoal(session)` | 函数 | 186 | 成员回话出错：还在推进的目标停在「要你定」，不再自动发。返回要留的一句，没有在推进的回 null。 |
+| `modeEntries(state)` | 函数 | 193 | 落盘用：设过模式的会话各存一份模式、目标进度和计划卡。 |
+| `restoreMode(session, payload)` | 函数 | 209 | 读回：会话还在、形状对得上才补回内存。重启前在推进的目标停下（成员那一轮跟着应用一起断了）。 |
 
 ### `session-model.mjs`
 

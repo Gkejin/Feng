@@ -109,6 +109,8 @@ export interface CreateAcpDriverOptions {
    * initialize 和其他 ACP 调用仍走 10 秒；起不来时不复用原会话号，下次派活必须重新起。
    */
   readonly sessionNewTimeoutMs?: number;
+  /** 问答卡没人答多少秒静默跳过：每张卡现读，0 或不给就一直等（设置「问答卡静默跳过」）。 */
+  readonly questionSkipSeconds?: () => unknown;
 }
 
 export interface AcpDriver {

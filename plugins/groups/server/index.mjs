@@ -13,6 +13,8 @@ import {
   DISPATCH_SERVICE,
   MEMORY_COMPOSE_SERVICE,
   PLUGIN_TARGET_FIELD,
+  PLAN_APPROVED_PROMPT,
+  planRevisePrompt,
   renderSessionMarkdown,
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
@@ -91,6 +93,7 @@ import {
   newSession,
   searchMessages,
 } from '../session-model.mjs';
+import { failGoal, promptTextFor, roundEnd, setSessionMode, stopGoal } from '../session-mode.mjs';
 
 const BUTLER_MAIN_SESSION = 'butler';
 const BUTLER_GROUP_MEMBER_ID = 'feng';
@@ -104,6 +107,7 @@ const DISPATCH_COMMAND_EVENT = 'dispatch/command';
 const DISPATCH_STATE_EVENT = 'dispatch/state';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_PAUSE_EVENT = 'acp/pause';
+const APPROVAL_COMMAND_EVENT = 'approvals/command';
 const APPROVAL_DECISION_EVENT = 'approvals/decision';
 const APPROVAL_STATE_EVENT = 'approvals/state';
 const AVATAR_UPDATED_EVENT = 'avatar/updated';
@@ -607,10 +611,102 @@ export default async function apply(ctx, resources) {
     }
     sessions.set(sent.session.id, sent.session);
     addSessionMembers(sent.session, sent.memberIds);
-    void promptMembers(sent.session.id, sent.memberIds, sent.text, sent.message.id);
+    // G8：计划、目标模式按模式带上说明再交给成员；时间线里记的还是你的原话。
+    const said = promptTextFor(sent.session, sent.text, settingValues());
+    void promptMembers(sent.session.id, sent.memberIds, said, sent.message.id);
     emitTimeline(sent.session.id, [sent.message]);
     touchRunning(sent.session.id);
     return sent.session.id;
+  }
+
+  /**
+   * 模式替你接着说的一句（目标自动推进、计划批了接着做、计划要改）：照你发话的路记进时间线，
+   * 消息 detail.auto 标是哪种模式替你发的，界面据此和你亲手发的分开画。text 记进时间线，prompt 交给成员。
+   */
+  function autoPrompt(session, memberId, text, prompt, auto) {
+    const sent = sendMessage(state, { sessionId: session.id, text, memberIds: [memberId] });
+    if (sent === null || (typeof sent.error === 'string' && sent.error !== '')) return false;
+    sent.message.detail = { ...sent.message.detail, auto };
+    void promptMembers(sent.session.id, sent.memberIds, prompt, sent.message.id);
+    emitTimeline(sent.session.id, [sent.message]);
+    touchRunning(sent.session.id);
+    return true;
+  }
+
+  /** 时间线里留一句应用说的话（目标停下、计划交去批了）。 */
+  function modeNote(session, text, detail) {
+    const line = appendMessage(state, {
+      sessionId: session.id,
+      groupId: session.groupId,
+      memberId: 'app',
+      role: 'app',
+      text,
+      detail,
+    });
+    emitTimeline(session.id, [line]);
+  }
+
+  /**
+   * 一轮回完（没人还在回话）按模式走下一步。返回 true 表示模式已经起了下一轮，排着的话留到再下一轮。
+   * 你点了停止就只停目标，不再自动发。
+   */
+  function afterModeRound(session, memberId, stoppedByYou, memberError) {
+    if (stoppedByYou || memberError) {
+      const text = memberError ? failGoal(session) : stopGoal(session);
+      if (text !== null) modeNote(session, text, { goal: { ...session.goal } });
+      return false;
+    }
+    const step = roundEnd(state, session, memberId);
+    if (step === null) return false;
+    if (step.kind === 'plan') {
+      const planId = `plan-${session.id}-${Date.now().toString(36)}`;
+      const approvalSession = memberSessionKey(session.id, memberId);
+      session.planCard = {
+        id: planId,
+        memberId,
+        approvalSessionId: approvalSession,
+        at: Date.now(),
+      };
+      ctx.emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: 'plan',
+        sessionId: approvalSession,
+        id: planId,
+        taskId: session.id,
+        goal: str(session.title, '这一轮要做的事'),
+        memberId,
+        steps: step.steps,
+      });
+      modeNote(session, '计划交给你批了：批准就按计划做，要改就写上意见', {
+        planCard: { ...session.planCard },
+      });
+      return false;
+    }
+    if (step.kind === 'continue') {
+      return autoPrompt(session, memberId, step.prompt, step.prompt, 'goal');
+    }
+    modeNote(session, step.text, { goal: { ...session.goal } });
+    return false;
+  }
+
+  /** 计划卡定了：批准替你回「按计划做」，要改把意见发回成员。认不出是哪个会话的计划卡就不管。 */
+  function planDecision(record) {
+    const approvalId = str(record['approvalId']);
+    const session = state.sessions.find((item) => item.planCard?.id === approvalId);
+    if (session === undefined) return false;
+    const memberId = str(session.planCard.memberId);
+    delete session.planCard;
+    if (record['allowed'] === true) {
+      autoPrompt(session, memberId, '按计划做', PLAN_APPROVED_PROMPT, 'plan');
+    } else {
+      const reason = str(record['reason']).trim() || '计划要改';
+      // 要改：再拆一遍计划，这一轮回完照样交卡。
+      session.planPending = true;
+      autoPrompt(session, memberId, reason, planRevisePrompt(reason), 'plan');
+    }
+    emitState(session.id);
+    return true;
   }
 
   /**
@@ -929,6 +1025,11 @@ export default async function apply(ctx, resources) {
         if (setSessionPermission(state, target, typeof raw === 'string' ? raw : '') === null) {
           return;
         }
+        sessionId = target;
+      } else if (op === 'setSessionMode') {
+        // G8：普通、计划、目标三种模式；目标模式可带目标和最大轮数。下一句发话起生效。
+        const target = str(record['sessionId']);
+        if (setSessionMode(state, target, record, settingValues()) === null) return;
         sessionId = target;
       } else if (op === 'setSessionWorkspaces') {
         // G2：这个会话绑的文件夹；说过话的成员下次发话在新文件夹里重开，前情带上接着聊。
@@ -1370,6 +1471,7 @@ export default async function apply(ctx, resources) {
     // 拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
     const stopDecision = ctx.on(APPROVAL_DECISION_EVENT, (payload) => {
       const record = isRecord(payload) ? payload : {};
+      if (planDecision(record)) return;
       const reason = str(record['reason']).trim();
       if (record['allowed'] !== false || reason === '') {
         return;
@@ -1487,7 +1589,10 @@ export default async function apply(ctx, resources) {
         // 没有能接话的成员了，排着的下一句照常发；你点了停止（aborted 且它本来就在回话）就不自动发，
         // 排着的话留给你决定。
         const stoppedByYou = reason === 'aborted' && wasRunning;
-        if (!stoppedByYou && acceptingMembers(session.id).length === 0) {
+        const modeContinued =
+          acceptingMembers(session.id).length === 0 &&
+          afterModeRound(session, memberId, stoppedByYou, memberError);
+        if (!stoppedByYou && !modeContinued && acceptingMembers(session.id).length === 0) {
           // 侧边捎话排在队首：这一轮完了先送进去，作为下一轮开头的一句（轮次接着 lastRound 数）。
           // 它起了新一轮，用户排队的话留到再下一轮。
           if (flushRelays(session.id) === 0) {

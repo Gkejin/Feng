@@ -4,12 +4,15 @@
  *
  * 认的写法：字符串（可带 enum / enumNames 当选项）、数字、整数、是非；字符串数组带 enum 当多选。
  * x-feng-other 为 true 时选项外还能自己写一句（Claude 的提问工具都带一个「其他」）。
+ * x-feng-recommended 标推荐项：单个选项值或一组选项值；x-feng-descriptions 给每个选项一句说明。
  */
 
 export interface QuestionOption {
   readonly value: string;
   readonly label: string;
   readonly description?: string;
+  /** 成员推荐的选项，卡片上标「推荐」。 */
+  readonly recommended?: boolean;
 }
 
 export interface QuestionField {
@@ -35,7 +38,10 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function optionsOf(source: Record<string, unknown>): QuestionOption[] {
+function optionsOf(
+  source: Record<string, unknown>,
+  recommended: ReadonlySet<string>,
+): QuestionOption[] {
   const values = Array.isArray(source['enum']) ? source['enum'].map(String) : [];
   const names = Array.isArray(source['enumNames']) ? source['enumNames'].map(String) : [];
   const descriptions = Array.isArray(source['x-feng-descriptions'])
@@ -47,7 +53,20 @@ function optionsOf(source: Record<string, unknown>): QuestionOption[] {
     ...(descriptions[index] !== undefined && descriptions[index] !== ''
       ? { description: descriptions[index] }
       : {}),
+    ...(recommended.has(value) ? { recommended: true } : {}),
   }));
+}
+
+/** 推荐项可以写在字段上，也可以写在多选的 items 上；一个值或一组值都认。 */
+function recommendedOf(...sources: Record<string, unknown>[]): Set<string> {
+  const picked = new Set<string>();
+  for (const source of sources) {
+    const raw = source['x-feng-recommended'];
+    for (const value of Array.isArray(raw) ? raw : [raw]) {
+      if (typeof value === 'string' || typeof value === 'number') picked.add(String(value));
+    }
+  }
+  return picked;
 }
 
 /** 表单 → 签条上的几栏；看不懂的字段照文字框处理，不丢。 */
@@ -71,7 +90,7 @@ export function questionFieldsFrom(schema: unknown): QuestionField[] {
         ...base,
         kind: 'choice' as const,
         multiple: true,
-        options: optionsOf(field['items']),
+        options: optionsOf(field['items'], recommendedOf(field, field['items'])),
         ...(Array.isArray(fallback) ? { defaultValue: fallback.map(String) } : {}),
       };
     }
@@ -79,7 +98,7 @@ export function questionFieldsFrom(schema: unknown): QuestionField[] {
       return {
         ...base,
         kind: 'choice' as const,
-        options: optionsOf(field),
+        options: optionsOf(field, recommendedOf(field)),
         ...(typeof fallback === 'string' ? { defaultValue: fallback } : {}),
       };
     }

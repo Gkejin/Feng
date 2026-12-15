@@ -61,6 +61,23 @@ export interface SessionRecord {
   legacyGroupName?: string;
   /** G3：模型起标题试过没有（只试一次）。 */
   modelTitleTried?: boolean;
+  /** G8：会话模式；没有就是普通。 */
+  mode?: 'normal' | 'plan' | 'goal';
+  /** G8：目标模式的目标和进度。 */
+  goal?: {
+    objective: string;
+    maxRounds: number;
+    rounds: number;
+    status: 'running' | 'achieved' | 'exhausted' | 'blocked' | 'stopped';
+    startedAt: number;
+    endedAt?: number;
+  };
+  /** G8：计划模式这一轮回完要交计划卡。 */
+  planPending?: boolean;
+  /** G8：交给审批、还没定的计划卡。 */
+  planCard?: { id: string; memberId: string; approvalSessionId: string; at: number };
+  /** G8：目标说明发过没有（只在目标第一句前带）。 */
+  goalAnnounced?: boolean;
 }
 
 export interface SideQuestionRecord {

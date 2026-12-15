@@ -9,7 +9,9 @@ import {
   GROUPS_SESSION_DELETED_EVENT,
   isPluginCommandForTarget,
   parseGroupsSessionDeletedEvent,
+  QUESTION_SKIPPED_REASON,
   questionAnswers,
+  questionDeadline,
   questionFieldsFrom,
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
@@ -489,6 +491,11 @@ export function createAcpDriver(ctx, resources, options = {}) {
     options.idleTimeoutMs > 0
       ? options.idleTimeoutMs
       : IDLE_TIMEOUT_MS;
+  /** 问答卡没人答多少秒静默跳过：服务入口按设置「问答卡静默跳过」现读；没给就一直等。 */
+  const questionSkipSeconds =
+    typeof options.questionSkipSeconds === 'function' ? options.questionSkipSeconds : () => 0;
+  /** 问答卡的跳过计时：卸载时一并清掉，热重载不留计时器。 */
+  const questionTimers = new Set();
   /** 会话号 → 起会话时用的目录；界面或任务显式给了 cwd 的记成 explicit，删会话时不替用户删。 */
   const sessionDirs = new Map();
   // 所有起进程/发话路径的唯一暂停权威。UI 插件只保留这份状态的投影。
@@ -1158,7 +1165,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
   }
 
   /**
-   * 成员问你一个问题（ACP 的 elicitation/create）：和危险动作一样进审批，不替你答，也不限时。
+   * 成员问你一个问题（ACP 的 elicitation/create）：和危险动作一样进审批，不替你答。
+   * 默认一直等；设置里定了静默跳过秒数，到点没人答就回成员「取消」，卡片记已失效并写明按设置跳过。
    * 同意回 accept，按成员要的表单填：有默认值的用默认值，是非题填「是」，别的不填；
    * 不同意回 decline，写了理由的由群服务作为你的下一句话发给成员。
    * 问题不是工具调用，执行条里没有现成的那一步，这里补画一步，签条挂在它下面。
@@ -1230,7 +1238,35 @@ export function createAcpDriver(ctx, resources, options = {}) {
         sessionId: session.sessionId,
         card,
       });
+      armQuestionSkip(session, approvalId);
     });
+  }
+
+  /** 到点还在等的问答卡静默跳过；已经答了、撤回了的不动。 */
+  function armQuestionSkip(session, approvalId) {
+    const now = Date.now();
+    const deadline = questionDeadline(now, questionSkipSeconds());
+    if (deadline === null) return;
+    const pending = session.permissions.get(approvalId);
+    const timer = setTimeout(() => {
+      questionTimers.delete(timer);
+      if (session.permissions.get(approvalId) !== pending) return;
+      session.permissions.delete(approvalId);
+      if (session.permissions.size === 0) session.onIdlePause?.(false);
+      pending.resolve(pending.cancelled);
+      emit(APPROVAL_COMMAND_EVENT, {
+        type: APPROVAL_COMMAND_EVENT,
+        pluginId: 'approvals',
+        op: 'expire',
+        sessionId: session.sessionId,
+        approvalId,
+        reason: QUESTION_SKIPPED_REASON,
+        actor: 'acp-driver',
+      });
+      settleStep(session, pending, approvalId, 'expired');
+      emitState(session);
+    }, deadline - now);
+    questionTimers.add(timer);
   }
 
   /** 审批进度并进执行条那一步。问你的那一步是驱动补画的，成员不会再更新它，定下来就收尾。 */
@@ -2673,6 +2709,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
   }
 
   async function dispose() {
+    for (const timer of questionTimers) clearTimeout(timer);
+    questionTimers.clear();
     stopListening(commandDispose);
     commandDispose = null;
     stopListening(decisionDispose);

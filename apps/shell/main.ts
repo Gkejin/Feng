@@ -2617,6 +2617,7 @@ ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'purgeArchived',
     'setSessionPermission',
     'setSessionWorkspaces',
+    'setSessionMode',
     'saveDraft',
     'restoreSession',
     'send',

@@ -27,6 +27,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 - 客户端入口：`client/index.mjs` 只占插件入口的位置，导出空的描述表；分组、说明和深链索引都以服务端声明为准，不写第二份
 - 「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。
 - 新会话默认接谁（G3）：`sessions.defaultMember`（通用组，默认 `feng`），设置页暂不显示，由「接上后端的界面」那个 PR 做成下拉（风或已接入的成员）。`butler.model` 的叫法和说明改成「主助手」，不再用旧名字。
+- 会话模式和问答卡（G8）：`chat.goalMaxRounds`（目标模式默认最多几轮，1–100，默认 20）、`questions.silentSkipSeconds`（问答卡多少秒没人答就静默跳过，0–86400，默认 0 一直等），都在通用组的「高级」里。
 
 ## 计划开发
 
