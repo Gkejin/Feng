@@ -108,7 +108,8 @@ test('S27 任务中心六组接真实状态', async () => {
             progress: { text: '改到第二处', at: now - 60_000 },
             steps: ['改第一处', '改第二处', '改第三处'],
           }),
-          centerTask('queue-1', '补文档'),
+          // 任务中心不自动派（12-14 起）：点名派过的那件写「等空位」，没派过的写「等主助手或你派」。
+          centerTask('queue-1', '补文档', { dispatchRequested: true }),
           centerTask('queue-2', '修侧栏'),
           centerTask('stuck-1', '选改法', {
             status: 'stuck',
@@ -190,7 +191,12 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(queued.locator('.tc-head .tc-count')).toHaveText('2');
     await expect(queued).toContainText('补文档');
     await expect(queued).toContainText('修侧栏');
-    await expect(queued.locator('.tc-row-meta').first()).toContainText('等空位');
+    await expect(
+      queued.locator('.tc-row', { hasText: '补文档' }).locator('.tc-row-meta'),
+    ).toContainText('等空位');
+    await expect(
+      queued.locator('.tc-row', { hasText: '修侧栏' }).locator('.tc-row-meta'),
+    ).toContainText('等主助手或你派');
     await expect(queued).not.toContainText('选改法');
 
     // 拍审查截图前把状态再灌一次：整页被关过再开是重新挂上的，组和展开状态都会丢

@@ -118,6 +118,15 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 800 });
     await seedSession(page);
+    // 成员回一句：「定了：」那行要和成员正文左对齐（你说的话 12-14 起靠右成气泡，不再拿它比）。
+    await groups(page, 'message', {
+      id: 's27b-reply',
+      sessionId: SESSION_ID,
+      memberId: 'fake-member',
+      role: 'member',
+      text: '有两种改法，等你定。',
+      at: 1500,
+    });
     await queueDecision(page, 't-dec', 'd-dec', 2000, [SESSION_ID]);
 
     const card = page.locator('.flow [data-kind="decision-card"]');
@@ -156,7 +165,7 @@ test('S27b 决策卡默认不预选，真点击与真命令完成决策', async 
     await expect(page.locator('.flow [data-kind="decision-done"]')).toContainText(/定了：短版/);
     const messageBox = await page
       .locator('.flow .entry-text')
-      .filter({ hasText: '这事该怎么做？' })
+      .filter({ hasText: '有两种改法，等你定。' })
       .first()
       .boundingBox();
     const doneBox = await page.locator('.flow [data-kind="decision-done"]').boundingBox();

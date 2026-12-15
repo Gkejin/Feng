@@ -151,8 +151,11 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     });
     for (const left of edges.nameLefts) expect(Math.abs(left - edges.titleLeft)).toBeLessThan(1.5);
     expect(edges.rightGap).toBeGreaterThanOrEqual(11.5);
+    // 你说的话靠右成气泡（12-14 起），还原弹层也开在右边、盖着这句的正中：悬停落在这一行左上角的空白处，
+    // 仍算停在这句上，不会被弹层挡住（悬停正中会一直等弹层让开，等满 30 秒）。
+    const hoverCorner = () => user.hover({ position: { x: 4, y: 4 } });
     await snap('还原菜单-打开', async () => {
-      await user.hover();
+      await hoverCorner();
       await expect(menu).toBeVisible();
     });
 
@@ -163,7 +166,7 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     const confirmTalk = confirm.getByRole('button', { name: /^收起 \d+ 条$/u });
     await expect(confirm.getByRole('button', { name: '先不还原' })).toBeVisible();
     await snap('还原菜单-确认', async () => {
-      await user.hover();
+      await hoverCorner();
       await expect(confirm).toBeVisible();
     });
     await confirmTalk.click();
