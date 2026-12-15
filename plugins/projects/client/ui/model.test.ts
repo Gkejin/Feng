@@ -60,9 +60,16 @@ describe('项目页数据整理', () => {
     expect(statusText('missing')).toBe('路径找不到');
     const open = projectOf(raw[1])!;
     expect(gateLine(open.lastGate, '昨天')).toBe('上次体检（昨天）：2 条问题');
-    expect(gateLine({ at: 1, ok: true, total: 0, scanned: 12, truncated: false }, '')).toBe(
-      '上次体检：通过，查了 12 个文件',
-    );
+    expect(
+      gateLine({ at: 1, ok: true, total: 0, scanned: 12, truncated: false, incomplete: false }, ''),
+    ).toBe('上次体检：通过，查了 12 个文件');
+    // 没走完：一条问题没有也不说通过（复审 R15）。
+    expect(
+      gateLine({ at: 1, ok: false, total: 0, scanned: 12, truncated: true, incomplete: true }, ''),
+    ).toBe('上次体检：没查完（文件太多或目录太深），不算通过');
+    expect(
+      gateLine({ at: 1, ok: false, total: 2, scanned: 12, truncated: true, incomplete: true }, ''),
+    ).toBe('上次体检：2 条问题，而且没查完');
     expect(gateLine(null, '')).toBe('还没做过公开体检');
     expect(gateModeText('private', false)).toBe('并回前只查密钥和令牌');
     expect(gateModeText('open-source', true)).toContain('本机用户目录');
@@ -97,5 +104,9 @@ describe('项目页数据整理', () => {
     expect(result?.issues.map(issueLocation)).toEqual(['a.ts 第 2 行', 'app.db']);
     expect(result && gateHeadline(result)).toBe('有 5 条问题，下面列出前 2 条');
     expect(gateResultOf({ ok: true })).toBeNull();
+    const unfinished = gateResultOf({ passed: false, scanned: 7, total: 0, incomplete: true });
+    expect(unfinished && gateHeadline(unfinished)).toBe(
+      '没查完：文件太多或目录太深，只查了 7 个文件，不算通过',
+    );
   });
 });

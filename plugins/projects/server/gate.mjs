@@ -15,6 +15,27 @@ export const SKIP_DIRS = Object.freeze(
 );
 /** 单个文本文件超过这个大小就不读内容（和本仓库密钥扫描一致）。 */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+/**
+ * 超过读取上限时按扩展名认二进制：插件的只读文件口子对超过上限的文件整个拒读、不能只读开头，
+ * 所以图片、压缩包、字体、音视频、可执行文件这些按名字跳过，其余一律当文本报「内容没查到」。
+ */
+const BINARY_EXTENSIONS = new Set(
+  (
+    'png jpg jpeg gif webp bmp ico icns tif tiff psd heic avif svgz ' +
+    'zip 7z rar gz tgz bz2 xz zst tar jar war nupkg vsix asar ' +
+    'woff woff2 ttf otf eot ' +
+    'mp3 mp4 m4a wav ogg flac aac mov avi mkv webm wmv ' +
+    'exe dll so dylib node bin dat pak msi dmg iso img wasm pdb lib a o obj class pyc ' +
+    'pdf doc docx xls xlsx ppt pptx odt ods odp ' +
+    'sqlite sqlite3 db mdb parquet onnx pt pth safetensors gguf ckpt h5 npy npz'
+  ).split(' '),
+);
+
+function binaryByName(relative) {
+  const dot = relative.lastIndexOf('.');
+  if (dot < 0 || dot < relative.lastIndexOf('/')) return false;
+  return BINARY_EXTENSIONS.has(relative.slice(dot + 1).toLowerCase());
+}
 /** 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 */
 export const LARGE_FILE_BYTES = 5 * 1024 * 1024;
 /** 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 */
@@ -72,6 +93,7 @@ export const ISSUE_TEXT = Object.freeze({
   'private-profile': '出现个人隐私设定',
   'user-data': '用户数据目录或数据库文件不该进公开仓库',
   'large-file': '文件超过 5 MB',
+  'too-large-to-scan': '文本文件超过 2 MB，内容没查到',
   unreadable: '这个文件读不了，没查到',
 });
 
@@ -429,10 +451,17 @@ export async function runGateScan(fs, root, options = {}) {
       push(issueOf('unreadable', file.relative, null));
       continue;
     }
-    if (!incremental && mode === 'full' && file.size > LARGE_FILE_BYTES) {
-      push(issueOf('large-file', file.relative, null));
+    const reportedLarge = !incremental && mode === 'full' && file.size > LARGE_FILE_BYTES;
+    if (reportedLarge) push(issueOf('large-file', file.relative, null));
+    if (file.size === 0) continue;
+    if (file.size > MAX_TEXT_BYTES) {
+      // 超过读取上限的内容查不到：图片、压缩包这类二进制照旧跳过，文本文件一律报一条，
+      // 别让 2 到 5 MB、或增量和只查密钥模式下的大文本整个漏过去（复审 R15）。
+      if (!reportedLarge && !binaryByName(file.relative)) {
+        push(issueOf('too-large-to-scan', file.relative, null));
+      }
+      continue;
     }
-    if (file.size === 0 || file.size > MAX_TEXT_BYTES) continue;
     let bytes;
     try {
       bytes = await fs.readBytes(file.path, { maxBytes: MAX_TEXT_BYTES });
@@ -450,12 +479,14 @@ export async function runGateScan(fs, root, options = {}) {
   }
 
   return {
-    ok: total === 0,
+    // 文件太多或目录太深没走完（incomplete）就不算通过：没查到的地方可能正有问题（复审 R15）。
+    ok: total === 0 && !walked.truncated,
     mode,
     scanned,
     files: walked.files.length,
     total,
     truncated: walked.truncated || total > issues.length,
+    incomplete: walked.truncated,
     issues,
   };
 }
@@ -469,5 +500,6 @@ export function gateSummaryOf(result, at) {
     total: typeof result.total === 'number' ? result.total : 0,
     scanned: typeof result.scanned === 'number' ? result.scanned : 0,
     truncated: result.truncated === true,
+    incomplete: result.incomplete === true,
   };
 }

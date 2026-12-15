@@ -13,6 +13,8 @@ export interface GateSummary {
   readonly total: number;
   readonly scanned: number;
   readonly truncated: boolean;
+  /** 文件太多或目录太深，没走完整个文件夹：这时不算通过。 */
+  readonly incomplete: boolean;
 }
 
 export interface ProjectView {
@@ -53,6 +55,8 @@ export interface GateResult {
   readonly files: number;
   readonly total: number;
   readonly truncated: boolean;
+  /** 文件太多或目录太深，没走完整个文件夹：这时不算通过。 */
+  readonly incomplete: boolean;
   readonly issues: readonly GateIssue[];
 }
 
@@ -90,6 +94,7 @@ export function gateSummaryOf(value: unknown): GateSummary | null {
     total: count(value['total']),
     scanned: count(value['scanned']),
     truncated: value['truncated'] === true,
+    incomplete: value['incomplete'] === true,
   };
 }
 
@@ -162,6 +167,7 @@ export function gateResultOf(value: unknown): GateResult | null {
     files: count(value['files']),
     total: count(value['total']),
     truncated: value['truncated'] === true,
+    incomplete: value['incomplete'] === true,
     issues,
   };
 }
@@ -217,7 +223,9 @@ export function gateLine(summary: GateSummary | null, when: string): string {
   if (summary === null) return '还没做过公开体检';
   const prefix = when === '' ? '上次体检' : `上次体检（${when}）`;
   if (summary.ok) return `${prefix}：通过，查了 ${summary.scanned} 个文件`;
-  return `${prefix}：${summary.total} 条问题`;
+  if (summary.incomplete && summary.total === 0)
+    return `${prefix}：没查完（文件太多或目录太深），不算通过`;
+  return `${prefix}：${summary.total} 条问题` + (summary.incomplete ? '，而且没查完' : '');
 }
 
 /** 门禁怎么查的一句话：开源默认查全套，私人默认只查密钥。 */
@@ -236,6 +244,9 @@ export function issueLocation(issue: GateIssue): string {
 /** 体检结果的标题句。 */
 export function gateHeadline(result: GateResult): string {
   if (result.passed) return `通过：查了 ${result.scanned} 个文件，没发现要处理的问题`;
+  // 没走完整个文件夹：没查到的地方可能正有问题，不能当通过（复审 R15）。
+  if (result.incomplete && result.total === 0)
+    return `没查完：文件太多或目录太深，只查了 ${result.scanned} 个文件，不算通过`;
   const shown = result.issues.length;
   return result.total > shown
     ? `有 ${result.total} 条问题，下面列出前 ${shown} 条`

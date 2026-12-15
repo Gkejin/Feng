@@ -24,7 +24,7 @@
 - 分类筛选与搜索：`client/ui/model.ts` 按「全部 / 开源 / 私人」筛、按名字、说明和路径搜，标签写着分类名，不只靠颜色。
 - 路径有效性检查：每次读清单都查一遍文件夹：找不到、变成文件、没权限分开说；卡片标「路径找不到」并把「重新定位」放到最前，不自动删记录（`projects.relocate`）。
 - 移出清单不伤文件：确认框明说「只从风的项目清单移出，不删除电脑上的项目文件夹」，`projects.remove` 只改清单。
-- 公开体检：开源项目卡上的「公开体检」跑 `server/gate.mjs` 全仓扫描：密钥令牌、本机用户目录、私人词、聊天原话、用户数据目录和数据库文件、超过 5 MB 的文件，逐条给文件和行号，绝不回显命中的原文；跳过依赖、构建产物、版本库自身、链接和根 `.gitignore` 忽略的路径，最多看 20000 个文件；结果摘要记进清单显示在卡片上。
+- 公开体检：开源项目卡上的「公开体检」跑 `server/gate.mjs` 全仓扫描：密钥令牌、本机用户目录、私人词、聊天原话、用户数据目录和数据库文件、超过 5 MB 的文件，逐条给文件和行号，绝不回显命中的原文；跳过依赖、构建产物、版本库自身、链接和根 `.gitignore` 忽略的路径，最多看 20000 个文件、40 层目录，没走完就不算通过、卡片和结果都写明「没查完」；超过 2 MB 读不了内容的文本文件（图片、压缩包这类按扩展名跳过）报一条「内容没查到」，增量和只查密钥模式也报；结果摘要记进清单显示在卡片上。
 - 门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、门禁档位和派活首句（`server/rules.mjs`）。
 - 私人词表与忽略清单：私人词默认读风数据文件夹的 `设置/私人词.txt`，环境变量 `FENG_PRIVATE_WORDS` 能指别处；项目根目录可放 `.secrets-allow`，写进去的文件不做密钥检查。
 - 命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。
@@ -110,25 +110,25 @@
 | `Filter` | 类型 | 7 |  |
 | `FolderStatus` | 类型 | 8 |  |
 | `GateSummary` | 接口 | 10 |  |
-| `ProjectView` | 接口 | 18 |  |
-| `FolderInfo` | 接口 | 32 |  |
-| `GateIssue` | 接口 | 43 |  |
-| `GateResult` | 接口 | 50 |  |
-| `gateSummaryOf(value)` | 函数 | 85 |  |
-| `projectOf(value)` | 函数 | 96 |  |
-| `projectsOf(value)` | 函数 | 119 | 清单按名字排（中文按拼音习惯排不了就按字符），同名按路径。 |
-| `folderInfoOf(value)` | 函数 | 131 |  |
-| `gateResultOf(value)` | 函数 | 147 |  |
-| `filterProjects(projects, filter, query)` | 函数 | 170 | 按分类和关键字筛：关键字不分大小写，查名字、一句话说明和路径。 |
-| `countsOf(projects)` | 函数 | 185 |  |
-| `FILTERS` | 常量 | 191 |  |
-| `visibilityLabel(visibility)` | 函数 | 197 |  |
-| `statusText(status)` | 函数 | 202 | 文件夹不能用时项目卡上那句；能用回空串。 |
-| `gateLine(summary, when)` | 函数 | 216 | 项目卡上「上次体检」那一句；时间文字由调用方给（用宿主的日期格式）。 |
-| `gateModeText(visibility, gateEnabled)` | 函数 | 224 | 门禁怎么查的一句话：开源默认查全套，私人默认只查密钥。 |
-| `issueLocation(issue)` | 函数 | 232 | 一条问题落在哪：文件和行号。 |
-| `gateHeadline(result)` | 函数 | 237 | 体检结果的标题句。 |
-| `folderFacts(info)` | 函数 | 246 | 登记前文件夹的情况，拼成几句短话。 |
+| `ProjectView` | 接口 | 20 |  |
+| `FolderInfo` | 接口 | 34 |  |
+| `GateIssue` | 接口 | 45 |  |
+| `GateResult` | 接口 | 52 |  |
+| `gateSummaryOf(value)` | 函数 | 89 |  |
+| `projectOf(value)` | 函数 | 101 |  |
+| `projectsOf(value)` | 函数 | 124 | 清单按名字排（中文按拼音习惯排不了就按字符），同名按路径。 |
+| `folderInfoOf(value)` | 函数 | 136 |  |
+| `gateResultOf(value)` | 函数 | 152 |  |
+| `filterProjects(projects, filter, query)` | 函数 | 176 | 按分类和关键字筛：关键字不分大小写，查名字、一句话说明和路径。 |
+| `countsOf(projects)` | 函数 | 191 |  |
+| `FILTERS` | 常量 | 197 |  |
+| `visibilityLabel(visibility)` | 函数 | 203 |  |
+| `statusText(status)` | 函数 | 208 | 文件夹不能用时项目卡上那句；能用回空串。 |
+| `gateLine(summary, when)` | 函数 | 222 | 项目卡上「上次体检」那一句；时间文字由调用方给（用宿主的日期格式）。 |
+| `gateModeText(visibility, gateEnabled)` | 函数 | 232 | 门禁怎么查的一句话：开源默认查全套，私人默认只查密钥。 |
+| `issueLocation(issue)` | 函数 | 240 | 一条问题落在哪：文件和行号。 |
+| `gateHeadline(result)` | 函数 | 245 | 体检结果的标题句。 |
+| `folderFacts(info)` | 函数 | 257 | 登记前文件夹的情况，拼成几句短话。 |
 
 ### `client/ui/ProjectsPage.tsx`
 
@@ -142,21 +142,21 @@
 | --- | --- | --- | --- |
 | `SKIP_DIRS` | 常量 | 13 | 全仓体检跳过的目录：依赖、构建产物、版本库自身和缓存。 |
 | `MAX_TEXT_BYTES` | 常量 | 17 | 单个文本文件超过这个大小就不读内容（和本仓库密钥扫描一致）。 |
-| `LARGE_FILE_BYTES` | 常量 | 19 | 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 |
-| `MAX_FILES` | 常量 | 21 | 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 |
-| `MAX_DEPTH` | 常量 | 22 |  |
-| `MAX_ISSUES` | 常量 | 24 | 一次最多回多少条问题；再多也只说总数，界面不至于被撑爆。 |
-| `ISSUE_TEXT` | 常量 | 67 | 问题类别的中文说明；界面直接显示这一句，后面跟文件和行号。 |
-| `lineHasLocalUserDir(line)` | 函数 | 92 | 一行里有没有不是占位的本机用户目录。 |
-| `parsePrivateWords(text)` | 函数 | 106 | 读私人词表的文本：一行一个，`#` 开头是注释，少于两个字的不算，统一转小写。 |
-| `globToRegExp(glob)` | 函数 | 115 | 和本仓库 scan-secrets 一样的 glob：`*` 不跨目录，`**` 跨目录，`?` 一个字。 |
-| `parseAllowList(text)` | 函数 | 137 | 项目根目录 `.secrets-allow`：一行一个 glob，`#` 开头是注释；命中的文件不做密钥检查。 |
-| `parseGitignore(text)` | 函数 | 150 | 根目录 `.gitignore` 的简化读法：只为全仓体检少看 Git 本来就不收的文件。规则里有 `!` 反选就整份不用（宁可多查也不漏查）；只认根目录这一份。 |
-| `ignoredByGitignore(rules, relative)` | 函数 | 170 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
-| `isUserDataPath(relative)` | 函数 | 184 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
-| `scanText(text, {…})` | 函数 | 222 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
-| `runGateScan(fs, root, options)` | 函数 | 402 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
-| `gateSummaryOf(result, at)` | 函数 | 464 | 体检结果的摘要，存进清单给项目卡显示。 |
+| `LARGE_FILE_BYTES` | 常量 | 40 | 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 |
+| `MAX_FILES` | 常量 | 42 | 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 |
+| `MAX_DEPTH` | 常量 | 43 |  |
+| `MAX_ISSUES` | 常量 | 45 | 一次最多回多少条问题；再多也只说总数，界面不至于被撑爆。 |
+| `ISSUE_TEXT` | 常量 | 88 | 问题类别的中文说明；界面直接显示这一句，后面跟文件和行号。 |
+| `lineHasLocalUserDir(line)` | 函数 | 114 | 一行里有没有不是占位的本机用户目录。 |
+| `parsePrivateWords(text)` | 函数 | 128 | 读私人词表的文本：一行一个，`#` 开头是注释，少于两个字的不算，统一转小写。 |
+| `globToRegExp(glob)` | 函数 | 137 | 和本仓库 scan-secrets 一样的 glob：`*` 不跨目录，`**` 跨目录，`?` 一个字。 |
+| `parseAllowList(text)` | 函数 | 159 | 项目根目录 `.secrets-allow`：一行一个 glob，`#` 开头是注释；命中的文件不做密钥检查。 |
+| `parseGitignore(text)` | 函数 | 172 | 根目录 `.gitignore` 的简化读法：只为全仓体检少看 Git 本来就不收的文件。规则里有 `!` 反选就整份不用（宁可多查也不漏查）；只认根目录这一份。 |
+| `ignoredByGitignore(rules, relative)` | 函数 | 192 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
+| `isUserDataPath(relative)` | 函数 | 206 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
+| `scanText(text, {…})` | 函数 | 244 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
+| `runGateScan(fs, root, options)` | 函数 | 424 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
+| `gateSummaryOf(result, at)` | 函数 | 495 | 体检结果的摘要，存进清单给项目卡显示。 |
 
 ### `server/index.mjs`
 

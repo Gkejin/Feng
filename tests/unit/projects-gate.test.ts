@@ -18,6 +18,7 @@ interface GateResult {
   files: number;
   total: number;
   truncated: boolean;
+  incomplete: boolean;
   issues: Issue[];
 }
 
@@ -153,7 +154,7 @@ describe('projects 门禁纯函数', () => {
   it('gateSummaryOf 只留时间、过没过和计数', () => {
     expect(
       gate.gateSummaryOf({ ok: false, total: 3, scanned: 9, truncated: false, issues: [{}] }, 42),
-    ).toEqual({ at: 42, ok: false, total: 3, scanned: 9, truncated: false });
+    ).toEqual({ at: 42, ok: false, total: 3, scanned: 9, truncated: false, incomplete: false });
   });
 });
 
@@ -261,6 +262,39 @@ describe('projects 门禁扫真实目录', () => {
       files: ['数据/设置/settings.json'],
     });
     expect(result.issues.map((issue) => issue.kind)).toEqual(['user-data']);
+  });
+
+  it('超过 2 MB 读取上限的文本文件报一条「内容没查到」，图片压缩包这类照旧跳过；增量、只查密钥模式也报（复审 R15）', async () => {
+    const root = tempDir('big');
+    const big = 'x'.repeat(3 * 1024 * 1024) + `\nconst t = '${FAKE_TOKEN}';\n`;
+    write(root, 'big.txt', big);
+    write(root, 'big.zip', Buffer.concat([Buffer.alloc(3 * 1024 * 1024, 0), Buffer.from('x')]));
+    const full = await gate.runGateScan(readFsOf(root), root, { mode: 'full' });
+    expect(full.issues.map((issue) => `${issue.kind}@${issue.file}`)).toEqual([
+      'too-large-to-scan@big.txt',
+    ]);
+    expect(full.ok).toBe(false);
+
+    const secrets = await gate.runGateScan(readFsOf(root), root, { mode: 'secrets' });
+    expect(secrets.issues.map((issue) => issue.kind)).toEqual(['too-large-to-scan']);
+    const incremental = await gate.runGateScan(readFsOf(root), root, {
+      mode: 'secrets',
+      files: ['big.txt', 'big.zip'],
+    });
+    expect(incremental.issues.map((issue) => `${issue.kind}@${issue.file}`)).toEqual([
+      'too-large-to-scan@big.txt',
+    ]);
+  });
+
+  it('目录太深没走完：一条问题都没有也不算通过，标出没查完（复审 R15）', async () => {
+    const root = tempDir('deep');
+    const deep = Array.from({ length: 45 }, (_, i) => `d${i}`).join('/');
+    write(root, `${deep}/leaf.md`, '# 叶子\n');
+    write(root, 'README.md', '# 示例\n');
+    const result = await gate.runGateScan(readFsOf(root), root, { mode: 'full' });
+    expect(result.total).toBe(0);
+    expect(result.incomplete).toBe(true);
+    expect(result.ok).toBe(false);
   });
 
   it('二进制文件不按文本扫，skipRoots 里的目录不进去，链接不跟', async () => {
