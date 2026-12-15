@@ -6,6 +6,7 @@
  * 两样没装或关着都照常能用，只是少了那份清单或那个按钮。
  */
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { extname, join } from 'node:path';
 import { MEMO_DIR, attachmentPathOf, createMemoStore, projectOf } from './store.mjs';
 import { buildSummary, buildTaskDraft, TASK_TITLE_MAX } from './summary.mjs';
@@ -100,9 +101,21 @@ function taskCenterOf(ctx) {
   return service !== null && typeof service.publish === 'function' ? service : null;
 }
 
+/**
+ * 发布的请求号：同几条、同标题、同补充说明算出同一个号。任务中心按请求号去重，
+ * 发出去了却没收到回话（写盘失败、界面等超时）再点一次，只会是同一件；改了内容才是新的一件。
+ */
+export function publishRequestId(ids, title, goal) {
+  const digest = createHash('sha256')
+    .update(JSON.stringify({ ids: [...ids].sort(), title, goal }))
+    .digest('hex')
+    .slice(0, 32);
+  return `quick-memo-publish-${digest}`;
+}
+
 /** 草稿发进任务中心：按用户身份发，标题、补充说明都是脱敏后的。 */
-function publishDraft(center, title, goal) {
-  const result = center.publish({ role: 'user' }, { title, goal });
+function publishDraft(center, title, goal, requestId) {
+  const result = center.publish({ role: 'user' }, { title, goal }, requestId);
   if (isRecord(result) && result['ok'] === true) {
     const task = isRecord(result['task']) ? result['task'] : {};
     return { ok: true, taskId: typeof task['id'] === 'string' ? task['id'] : '' };
@@ -226,10 +239,35 @@ export default function apply(ctx, resources) {
           typeof record['goal'] === 'string' && record['goal'].trim() !== ''
             ? record['goal'].trim()
             : draft.goal;
-        const published = publishDraft(center, title, goal);
+        // 已派活的不再发：再发就是任务中心里两件一样的。真要重发，先归档再放回待处理。
+        const sent = picked.filter((entry) => entry.status === 'dispatched').length;
+        if (sent > 0) {
+          return {
+            ok: false,
+            error: `选中的有 ${String(sent)} 条已经发过任务中心（在「已派活」里），没再发；真要重发，先归档再放回待处理`,
+          };
+        }
+        const ids = picked.map((entry) => entry.id);
+        const published = publishDraft(center, title, goal, publishRequestId(ids, title, goal));
         if (!published.ok) return published;
-        await store.setStatus({ ids: picked.map((entry) => entry.id), status: 'dispatched' });
-        return { ok: true, published: true, taskId: published.taskId, count: picked.length };
+        // 任务已经发出：标「已派活」没成也回成功，说清还差哪一步，免得用户以为没发、再发一件。
+        let marked;
+        try {
+          const result = await store.setStatus({ ids, status: 'dispatched' });
+          marked = result?.ok !== false;
+        } catch (error) {
+          log(ctx, 'warn', `随手记发到任务中心后没标上已派活：${errorTextOf(error)}`);
+          marked = false;
+        }
+        return {
+          ok: true,
+          published: true,
+          taskId: published.taskId,
+          count: picked.length,
+          ...(marked
+            ? {}
+            : { warning: '任务已经发到任务中心，但这几条没标上「已派活」，到列表里手动归档就行' }),
+        };
       }
       default:
         return { ok: false, error: '这个版本的随手记还不认得这个操作，更新风后再试' };

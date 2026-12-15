@@ -519,7 +519,14 @@ function TaskDialog({
       setError(reply.error);
       return;
     }
-    onClose({ text: '已发到任务中心，这几条标为已派活', tone: 'neutral' }, true);
+    // 发出去了但没标上已派活：照实说还差哪步，别让人以为没发、再发一件。
+    const warning = reply.fields['warning'];
+    onClose(
+      typeof warning === 'string' && warning !== ''
+        ? { text: warning, tone: 'warning' }
+        : { text: '已发到任务中心，这几条标为已派活', tone: 'neutral' },
+      true,
+    );
   };
 
   const titleChars = [...title.trim()].length;

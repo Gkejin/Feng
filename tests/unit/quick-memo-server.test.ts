@@ -694,3 +694,41 @@ describe('正文和图至少有一样（复审 R14）', () => {
     app.dispose();
   });
 });
+
+describe('发到任务中心不重复（复审 R21）', () => {
+  it('发出后没标上已派活：回成功带提示；同样内容再点一次，真任务中心里仍只有一件', async () => {
+    const center = createCenterService({ now: () => 5_000, backgroundTasks: false });
+    const app = makeCtx({ 'task-board:center': center });
+    const added = await app.send('memo.add', { text: '修登录页' });
+    const id = (added['entry'] as Entry).id;
+    app.fs.failWrites = true;
+    const first = await app.send('memo.taskDraft', { ids: [id], publish: true });
+    expect(first).toMatchObject({ ok: true, published: true });
+    expect(String(first['warning'])).toContain('没标上「已派活」');
+    // 条目还在待处理（没标上），用户以为没发、又点一次：同样内容只算同一件。
+    const again = await app.send('memo.taskDraft', { ids: [id], publish: true });
+    expect(again).toMatchObject({ ok: true, published: true, taskId: first['taskId'] });
+    expect(center.view().tasks).toHaveLength(1);
+    // 改了标题就是新的一件。
+    const edited = await app.send('memo.taskDraft', { ids: [id], publish: true, title: '另一件' });
+    expect(edited).toMatchObject({ ok: true });
+    expect(center.view().tasks).toHaveLength(2);
+    app.fs.failWrites = false;
+    app.dispose();
+  });
+
+  it('已派活的条目不再发，说清怎么重发', async () => {
+    const center = createCenterService({ now: () => 5_000, backgroundTasks: false });
+    const app = makeCtx({ 'task-board:center': center });
+    const added = await app.send('memo.add', { text: '修登录页' });
+    const id = (added['entry'] as Entry).id;
+    expect(await app.send('memo.taskDraft', { ids: [id], publish: true })).toMatchObject({
+      ok: true,
+    });
+    const twice = await app.send('memo.taskDraft', { ids: [id], publish: true, title: '换个标题' });
+    expect(twice).toMatchObject({ ok: false });
+    expect(String(twice['error'])).toContain('已经发过任务中心');
+    expect(center.view().tasks).toHaveLength(1);
+    app.dispose();
+  });
+});
