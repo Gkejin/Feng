@@ -232,12 +232,33 @@ export async function listWorktrees(repoPath) {
   return parseWorktreeList(await runGit(['worktree', 'list', '--porcelain'], { cwd: repoPath }));
 }
 
+/**
+ * 新检出一份要写几千个文件，机器忙时普通 git 命令的 30 秒不够：到点被掐断会留下只有一半文件、
+ * 还锁着的副本，后面的派活就卡在它上面。给足时间；真没建成就把半截的目录和分支一起收掉。
+ */
+export const ADD_WORKTREE_TIMEOUT_MS = 150_000;
+
 export async function addWorktree(options) {
   const worktreePath = (await resolvePathForRepo(options.worktreePath)).path;
   await ensureDir(dirname(options.worktreePath));
-  await runGit(['worktree', 'add', '-b', options.branch, worktreePath, options.baseRef], {
-    cwd: options.repoPath,
-  });
+  try {
+    await runGit(['worktree', 'add', '-b', options.branch, worktreePath, options.baseRef], {
+      cwd: options.repoPath,
+      timeoutMs: ADD_WORKTREE_TIMEOUT_MS,
+    });
+  } catch (error) {
+    const left = await listWorktrees(options.repoPath).catch(() => []);
+    // 只收这次自己建的那份：按分支名认，同名目录早就在的不碰。
+    if (left.some((item) => item.branch === options.branch)) {
+      await runGitWithStatus(['worktree', 'remove', '--force', '--force', worktreePath], {
+        cwd: options.repoPath,
+      }).catch(() => undefined);
+      await runGitWithStatus(['branch', '-D', options.branch], { cwd: options.repoPath }).catch(
+        () => undefined,
+      );
+    }
+    throw error;
+  }
   // 建好后再解一次：新 worktree 已是 git 工作树，能把短路径映射成长路径。
   await resolvePathForRepo(options.worktreePath);
 }

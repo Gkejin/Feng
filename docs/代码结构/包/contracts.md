@@ -898,28 +898,28 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `THEME_PACKAGE_DEFINITIONS` | 常量 | 92 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
 | `SettingDefinition` | 接口 | 110 |  |
 | `SETTING_DEFINITIONS` | 常量 | 131 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 629 |  |
-| `SettingProblem` | 接口 | 634 |  |
-| `SettingsView` | 接口 | 641 |  |
-| `MemberHealthCheckView` | 接口 | 651 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 660 |  |
-| `MemberHealthReportView` | 接口 | 669 |  |
-| `DispatchMemberView` | 接口 | 674 |  |
-| `DispatchConfigView` | 接口 | 689 |  |
-| `DispatchRestPatch` | 接口 | 699 |  |
-| `DispatchMemberPatch` | 接口 | 707 |  |
-| `SettingsChangeEvent` | 接口 | 722 |  |
-| `SettingsPatchResult` | 接口 | 728 |  |
-| `SettingsRestoreResult` | 接口 | 734 |  |
-| `SettingsRestoreTarget` | 类型 | 739 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 745 |  |
-| `isKnownSetting(key)` | 函数 | 781 |  |
-| `definitionOf(key)` | 函数 | 785 |  |
-| `defaultSettingValues()` | 函数 | 789 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 794 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 812 |  |
-| `isSettingsView(value)` | 函数 | 874 |  |
-| `parseSettingsChange(value)` | 函数 | 889 |  |
+| `SettingVerdict` | 接口 | 630 |  |
+| `SettingProblem` | 接口 | 635 |  |
+| `SettingsView` | 接口 | 642 |  |
+| `MemberHealthCheckView` | 接口 | 652 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 661 |  |
+| `MemberHealthReportView` | 接口 | 670 |  |
+| `DispatchMemberView` | 接口 | 675 |  |
+| `DispatchConfigView` | 接口 | 690 |  |
+| `DispatchRestPatch` | 接口 | 700 |  |
+| `DispatchMemberPatch` | 接口 | 708 |  |
+| `SettingsChangeEvent` | 接口 | 723 |  |
+| `SettingsPatchResult` | 接口 | 729 |  |
+| `SettingsRestoreResult` | 接口 | 735 |  |
+| `SettingsRestoreTarget` | 类型 | 740 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 746 |  |
+| `isKnownSetting(key)` | 函数 | 782 |  |
+| `definitionOf(key)` | 函数 | 786 |  |
+| `defaultSettingValues()` | 函数 | 790 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 795 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 813 |  |
+| `isSettingsView(value)` | 函数 | 875 |  |
+| `parseSettingsChange(value)` | 函数 | 890 |  |
 
 ### `src/slots.ts`
 

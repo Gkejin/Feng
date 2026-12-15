@@ -267,6 +267,33 @@ export function createRunCommands(shared) {
     return { ok: false, error: reason };
   }
 
+  /** 排队中、要改仓库文件的件按点名放行给任务中心派；不是这种件、或中心不收就回 false，照旧直接起会话。 */
+  function handToCenter(taskId, memberId) {
+    const center = shared.centerOf();
+    if (center === null || typeof center['reassign'] !== 'function') return false;
+    const task = shared.centerTaskOf(center, taskId);
+    if (!isRecord(task) || task['status'] !== 'open' || task['readOnly'] === true) return false;
+    if (str(task['repoPath']) === '') return false;
+    // 依赖没过、写范围被占：走原来那条路当场回失败带原因；中断了的除外，点名派就是接着做。
+    const seen = (center['view']?.()?.tasks ?? []).find((item) => item?.id === taskId);
+    const blocked = str(seen?.['blocked']);
+    if (blocked !== '' && !blocked.startsWith('中断了')) return false;
+    const moved = center['reassign'](shared.SCHEDULER_ACTOR, {
+      taskId,
+      memberId: memberId === '' ? str(task['pinnedMember']) : memberId,
+    });
+    if (moved?.ok !== true) return false;
+    logLine('info', `派活转任务中心：${taskId} 要改仓库文件，先备工作副本再起会话`);
+    void shared.stateEmit.tickCenter().catch((error) => {
+      logLine(
+        'warn',
+        `任务中心派活这一轮出错：${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    shared.stateEmit.emitState();
+    return true;
+  }
+
   async function dispatchTask(payload) {
     const record = isRecord(payload) ? payload : {};
     if (shared.shutdownOrphans.isStoppingForShutdown()) {
@@ -325,8 +352,18 @@ export function createRunCommands(shared) {
       });
     }
     const text = str(record['text']);
-    const rulePlan = planOf(record, text);
     const requestedMemberId = str(record['memberId']);
+    // 任务中心里排着的写代码的件：交给任务中心那条路派，它会先备好工作副本。
+    // 这里直接起会话没有副本，成员会对着主仓库改。
+    if (
+      selfStartedSession &&
+      record['worktree'] === undefined &&
+      record['decision'] === undefined &&
+      handToCenter(taskId, requestedMemberId)
+    ) {
+      return;
+    }
+    const rulePlan = planOf(record, text);
 
     if (rulePlan === null && requestedMemberId === '') {
       shared.notices.emitNotice('dispatch_rules_missing', '派活规则没开，这件没点名，照默认派给风');

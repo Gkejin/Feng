@@ -107,25 +107,26 @@
 | `listBranches(repoPath)` | 函数 | 179 |  |
 | `parseWorktreeList(output)` | 函数 | 199 |  |
 | `listWorktrees(repoPath)` | 函数 | 231 |  |
-| `addWorktree(options)` | 函数 | 235 |  |
-| `workspaceDirectories(repoPath)` | 函数 | 246 | 仓库里登记了 package.json 的各个目录（根目录记成 ''），即各包 node_modules 所在处。 |
-| `linkWorktreeDependencies(options)` | 函数 | 261 | 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 |
-| `removeWorktree(options)` | 函数 | 325 |  |
-| `previewMerge(repoPath, targetBranch, worktreeBranch, options)` | 函数 | 443 | 合并前预演：0 干净，1 冲突，其他退出码按出错处理。 --name-only 下，冲突文件在第一行 tree 之后、第一个空行之前。 |
-| `mergeTargetIntoWorktree(worktreePath, targetBranch)` | 函数 | 469 | 并回预演撞冲突时，把目标分支的最新提交合进这份工作副本（合到副本当前分支）。退出码 1 是预期里的冲突：冲突标记正好留给原成员去解，返回 { merged: false, conflicts: true }；其他退出码（副本里已有没结的合并等）才抛错，由调用方把原因带回去。只在副本里跑，不碰主仓。 |
-| `workingTreeChanges(repoPath, paths)` | 函数 | 482 | 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 |
-| `filesChangedInBranch(repoPath, targetBranch, branch)` | 函数 | 495 | 这次并回会动到的文件：主线...分支 三点差，正好是分支相对主线改过的路径。 |
-| `mergeBlockingChanges(repoPath, targetBranch, branch)` | 函数 | 509 | 会挡住这次并回的未提交改动：只看主线...分支列出的那几个文件在主仓里脏没脏。主仓别处常年有别的活留下的改动（docs/代码结构/ 等），按整个仓库判就一件都合不进去。 |
-| `branchExtraCommits(repoPath, mainBranch, branch)` | 函数 | 521 | 分支里有没有主线之外的提交：git rev-list 主线..分支 有输出就算有。命令失败按“有”算（保守不清），调用方据此保留旧副本并提醒。 |
-| `diffChanges(repoPath, targetBranch, worktreeBranch)` | 函数 | 532 | 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 |
-| `mergeWorktree(options)` | 函数 | 546 | 真合并：只在不脏且预演干净时调用，不替用户提交或暂存。 |
-| `undoMerge(options)` | 函数 | 598 | 撤销：24 小时窗口内且目标分支没有新提交，才 reset --keep 回合并前。 |
-| `snapshotWorktree(worktreePath)` | 函数 | 636 | 把工作副本当前内容写成一棵 git tree：暂存区、已修改和未跟踪文件都收，忽略文件不收。先记下原索引再 add -A，写完 finally 读回原索引；检查点不偷改成员本来准备提交的暂存状态。 |
-| `diffWorktreeTrees(worktreePath, leftTree, rightTree)` | 函数 | 647 | 两棵工作副本快照的差异文件；-z 避免空格和中文路径被截断。 |
-| `restoreWorktreeCheckpoint(worktreePath, tree)` | 函数 | 662 | 回到检查点：工作区换成检查点那棵树，之后新建、没被忽略的文件删掉，被忽略的不动；最后把暂存区退回 HEAD，免得检查点里原本没跟踪的文件变成「已暂存」。 |
-| `worktreeHasConflicts(worktreePath)` | 函数 | 668 |  |
-| `gitTreeExists(worktreePath, tree)` | 函数 | 673 |  |
-| `sameGitPath(left, right)` | 函数 | 680 |  |
+| `ADD_WORKTREE_TIMEOUT_MS` | 常量 | 239 | 新检出一份要写几千个文件，机器忙时普通 git 命令的 30 秒不够：到点被掐断会留下只有一半文件、还锁着的副本，后面的派活就卡在它上面。给足时间；真没建成就把半截的目录和分支一起收掉。 |
+| `addWorktree(options)` | 函数 | 241 |  |
+| `workspaceDirectories(repoPath)` | 函数 | 267 | 仓库里登记了 package.json 的各个目录（根目录记成 ''），即各包 node_modules 所在处。 |
+| `linkWorktreeDependencies(options)` | 函数 | 282 | 把主仓库各包已装的依赖链进工作副本，避免每次派活离线安装一遍。 |
+| `removeWorktree(options)` | 函数 | 346 |  |
+| `previewMerge(repoPath, targetBranch, worktreeBranch, options)` | 函数 | 464 | 合并前预演：0 干净，1 冲突，其他退出码按出错处理。 --name-only 下，冲突文件在第一行 tree 之后、第一个空行之前。 |
+| `mergeTargetIntoWorktree(worktreePath, targetBranch)` | 函数 | 490 | 并回预演撞冲突时，把目标分支的最新提交合进这份工作副本（合到副本当前分支）。退出码 1 是预期里的冲突：冲突标记正好留给原成员去解，返回 { merged: false, conflicts: true }；其他退出码（副本里已有没结的合并等）才抛错，由调用方把原因带回去。只在副本里跑，不碰主仓。 |
+| `workingTreeChanges(repoPath, paths)` | 函数 | 503 | 主仓库工作区未提交文件； porcelain 的每一行就是一个条目。给了 paths 就只查这些路径。 |
+| `filesChangedInBranch(repoPath, targetBranch, branch)` | 函数 | 516 | 这次并回会动到的文件：主线...分支 三点差，正好是分支相对主线改过的路径。 |
+| `mergeBlockingChanges(repoPath, targetBranch, branch)` | 函数 | 530 | 会挡住这次并回的未提交改动：只看主线...分支列出的那几个文件在主仓里脏没脏。主仓别处常年有别的活留下的改动（docs/代码结构/ 等），按整个仓库判就一件都合不进去。 |
+| `branchExtraCommits(repoPath, mainBranch, branch)` | 函数 | 542 | 分支里有没有主线之外的提交：git rev-list 主线..分支 有输出就算有。命令失败按“有”算（保守不清），调用方据此保留旧副本并提醒。 |
+| `diffChanges(repoPath, targetBranch, worktreeBranch)` | 函数 | 553 | 改动对比：文件清单和逐文件增删行数，交主脑看，不改工作区。 |
+| `mergeWorktree(options)` | 函数 | 567 | 真合并：只在不脏且预演干净时调用，不替用户提交或暂存。 |
+| `undoMerge(options)` | 函数 | 619 | 撤销：24 小时窗口内且目标分支没有新提交，才 reset --keep 回合并前。 |
+| `snapshotWorktree(worktreePath)` | 函数 | 657 | 把工作副本当前内容写成一棵 git tree：暂存区、已修改和未跟踪文件都收，忽略文件不收。先记下原索引再 add -A，写完 finally 读回原索引；检查点不偷改成员本来准备提交的暂存状态。 |
+| `diffWorktreeTrees(worktreePath, leftTree, rightTree)` | 函数 | 668 | 两棵工作副本快照的差异文件；-z 避免空格和中文路径被截断。 |
+| `restoreWorktreeCheckpoint(worktreePath, tree)` | 函数 | 683 | 回到检查点：工作区换成检查点那棵树，之后新建、没被忽略的文件删掉，被忽略的不动；最后把暂存区退回 HEAD，免得检查点里原本没跟踪的文件变成「已暂存」。 |
+| `worktreeHasConflicts(worktreePath)` | 函数 | 689 |  |
+| `gitTreeExists(worktreePath, tree)` | 函数 | 694 |  |
+| `sameGitPath(left, right)` | 函数 | 701 |  |
 
 ### `idle-pool.mjs`
 

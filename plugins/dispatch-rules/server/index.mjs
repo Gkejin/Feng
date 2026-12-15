@@ -159,7 +159,7 @@ export function defaultDispatchRules() {
       {
         memberId: 'marvis',
         enabled: true,
-        strengths: '擅长系统环境、Windows 本机操作和需要连续对话的活。',
+        strengths: '擅长系统环境和 Windows 本机操作；只在点名时派给它。',
         tags: ['sys-env'],
         maxConcurrent: 2,
         defaultModel: null,
@@ -185,7 +185,8 @@ export function defaultDispatchRules() {
         when: { tags: ['sys-env'] },
         prefer: ['marvis'],
         exclusive: true,
-        enabled: true,
+        // 默认不自动挑 Marvis：干活慢，点名才派；要恢复在派活规则里打开。
+        enabled: false,
       },
       {
         id: 'security-audit-backend-to-codex',
@@ -240,7 +241,7 @@ export function defaultDispatchRules() {
       maxMinutes: 30,
       totalMaxConcurrent: 8,
     },
-    defaultMemberOrder: ['marvis', 'feng'],
+    defaultMemberOrder: ['feng'],
     mainSession: 'butler',
     chatDefaultTarget: 'feng',
   };

@@ -24,6 +24,8 @@ const HEALTH_REPORT_EVENT = 'health/report';
 /** 工作副本的任务号前面加这一段，和普通派活建的工作副本分开。 */
 const WORKTREE_PREFIX = 'center-';
 const WORKTREE_WAIT_MS = 30_000;
+/** 等新副本建好：比建副本那条 git 命令自己的时限（150 秒）多留一点，别在它快建好时先放弃。 */
+const WORKTREE_CREATE_WAIT_MS = 170_000;
 const MERGE_WAIT_MS = 120_000;
 const POLL_MS = 500;
 /** 派活代成员报会话动静：模型请求、思考、输出事件才算。 */
@@ -295,6 +297,8 @@ export function wireCenterDispatcher(deps) {
   const healthQuotaIssues = new Map();
   /** 上一轮挑人时被额度挡住的详情：排队原因据此改写，派成了就清掉。 */
   const quotaBlockedTasks = new Map();
+  /** 预检没过的原因（任务号 → 那句话）：派活程序把它写进这件的动静，派活方不用翻日志。 */
+  const preflightReasons = new Map();
   const stopQuotaReport =
     typeof ctx?.on === 'function'
       ? ctx.on(HEALTH_REPORT_EVENT, (payload) => {
@@ -609,7 +613,7 @@ export function wireCenterDispatcher(deps) {
       memberId,
       allowedPaths: task.writeScope,
     });
-    for (let waited = 0; waited <= WORKTREE_WAIT_MS; waited += POLL_MS) {
+    for (let waited = 0; waited <= WORKTREE_CREATE_WAIT_MS; waited += POLL_MS) {
       const row = worktreeRow(task);
       if (isRecord(row) && typeof row.worktreePath === 'string' && row.worktreePath !== '') {
         const path = row.worktreePath;
@@ -644,7 +648,7 @@ export function wireCenterDispatcher(deps) {
       }
       await wait(POLL_MS);
     }
-    return { ok: false, error: `${WORKTREE_WAIT_MS / 1000} 秒内没建好工作副本` };
+    return { ok: false, error: `${WORKTREE_CREATE_WAIT_MS / 1000} 秒内没建好工作副本` };
   }
 
   /**
@@ -951,8 +955,11 @@ export function wireCenterDispatcher(deps) {
       } else if (taskId !== '') {
         quotaBlockedTasks.delete(taskId);
       }
+      if (checked.ok !== false) preflightReasons.delete(taskId);
       if (checked.ok === false) {
-        const text = `任务中心预检未通过：${(checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接'}`;
+        const why = (checked.blockers ?? checked.problems ?? []).join('；') || '没有成员能接';
+        if (taskId !== '') preflightReasons.set(taskId, why);
+        const text = `任务中心预检未通过：${why}`;
         const at = Date.now();
         for (const [old, time] of preflightLogTimes) {
           if (at - time >= MEMORY_LOG_WINDOW_MS) preflightLogTimes.delete(old);
@@ -965,6 +972,7 @@ export function wireCenterDispatcher(deps) {
       }
       return chosen;
     },
+    preflightReason: (taskId) => preflightReasons.get(taskId) ?? '',
     freeSlots: (memberId) => {
       const blocked = quotaIssues();
       return freeSlotsOf(memberId, { ...deps, quotaBlocked: (id) => blocked.has(id) });

@@ -152,7 +152,8 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     advanced: true,
     group: '通用',
     kind: 'boolean',
-    defaultValue: false,
+    // 默认开：关着时点名给风的活没人起会话，一直排队。
+    defaultValue: true,
     aliases: ['内置派活接管点名风', '内置派活接管点名给风的活', '不再交给派满风'],
     description: '内置派活接管点名风，不再交给派满风',
   },

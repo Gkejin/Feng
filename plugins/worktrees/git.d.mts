@@ -76,6 +76,8 @@ export function currentBranch(repoPath: string): Promise<string>;
 export function listBranches(repoPath: string): Promise<readonly string[]>;
 export function parseWorktreeList(output: string): readonly GitWorktree[];
 export function listWorktrees(repoPath: string): Promise<readonly GitWorktree[]>;
+/** 建副本那条 git 命令的时限（毫秒）。 */
+export const ADD_WORKTREE_TIMEOUT_MS: number;
 export function addWorktree(options: {
   readonly repoPath: string;
   readonly worktreePath: string;
