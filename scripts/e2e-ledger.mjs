@@ -842,10 +842,15 @@ export function ledgerReporterEnv(reportPath) {
 /** 逐条 JSONL 归成和 JSON 报告一样的 { failed, count, incomplete }。
  * plan 行记每套计划用例数；跑完的条数不够就标 incomplete（没跑完，不记过、要重跑）。
  * 收尾报错、工作进程崩了都只丢没跑完的那些，跑完的一条不丢；坏行跳过。
+ * 同一用例（同文件、同 testId）重试过的只认 retry 最大的那一次：云端 retries 为 1，
+ * 头一次失败、重试过了的整体是绿的，不能记成没过（复审 R19）。没带 testId 的老行各算一条。
  */
 export function resultsFromJsonl(text) {
   const byFile = new Map();
   const planned = new Map();
+  // 同一用例的最后一次：键是「文件 + testId」，值是 { file, retry, status }。
+  const lastTry = new Map();
+  let anonymous = 0;
   for (const line of String(text ?? '').split('\n')) {
     if (line.trim() === '') continue;
     let entry;
@@ -864,6 +869,13 @@ export function resultsFromJsonl(text) {
       continue;
     }
     const status = String(entry?.status ?? '');
+    const testId = String(entry?.testId ?? '');
+    const retry = Number(entry?.retry ?? 0) || 0;
+    const key = testId === '' ? '\u0000' + String(anonymous++) : file + '\u0000' + testId;
+    const prev = lastTry.get(key);
+    if (prev === undefined || retry >= prev.retry) lastTry.set(key, { file, retry, status });
+  }
+  for (const { file, status } of lastTry.values()) {
     const prev = byFile.get(file) ?? { failed: false, count: 0 };
     byFile.set(file, {
       failed: prev.failed || (status !== 'passed' && status !== 'skipped'),
@@ -920,15 +932,18 @@ export function clearReports(reportPath) {
   rmSync(ledgerJsonlPath(reportPath), { force: true });
 }
 
-/** 从 Playwright 的 JSON 报告里按测试文件归出过没过：文件里有一条失败或超时就算没过。 */
+/** 从 Playwright 的 JSON 报告里按测试文件归出过没过：文件里有一条失败或超时就算没过。
+ * 每条用例只看最后一次结果（results 按重试先后排）：重试才过的算过，条数按用例数算（复审 R19）。
+ */
 export function resultsFromReport(report) {
   const byFile = new Map();
   const walk = (suite) => {
     for (const spec of suite.specs ?? []) {
       const file = `tests/e2e/${String(spec.file ?? suite.file ?? '').replaceAll('\\', '/')}`;
-      const statuses = (spec.tests ?? []).flatMap((test) =>
-        (test.results ?? []).map((r) => r.status),
-      );
+      const statuses = (spec.tests ?? []).flatMap((test) => {
+        const results = test.results ?? [];
+        return results.length === 0 ? [] : [results[results.length - 1].status];
+      });
       const failed = statuses.some((s) => s !== 'passed' && s !== 'skipped');
       const prev = byFile.get(file) ?? { failed: false, count: 0 };
       byFile.set(file, { failed: prev.failed || failed, count: prev.count + statuses.length });

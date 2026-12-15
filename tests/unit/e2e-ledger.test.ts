@@ -139,6 +139,32 @@ describe('测过账本的指纹', () => {
     expect(byFile.get('tests/e2e/a.spec.ts')?.failed).toBe(true);
     expect(byFile.get('tests/e2e/b.spec.ts')?.failed).toBe(false);
   });
+  it('报告里重试才过的用例算过，条数按用例数算（复审 R19）', () => {
+    const byFile = resultsFromReport({
+      suites: [
+        {
+          file: 'a.spec.ts',
+          specs: [
+            {
+              file: 'a.spec.ts',
+              tests: [{ results: [{ status: 'failed' }, { status: 'passed' }] }],
+            },
+          ],
+        },
+        {
+          file: 'b.spec.ts',
+          specs: [
+            {
+              file: 'b.spec.ts',
+              tests: [{ results: [{ status: 'failed' }, { status: 'failed' }] }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(byFile.get('tests/e2e/a.spec.ts')).toEqual({ failed: false, count: 1 });
+    expect(byFile.get('tests/e2e/b.spec.ts')).toEqual({ failed: true, count: 1 });
+  });
 });
 
 describe('并入副本账本', () => {

@@ -5,6 +5,9 @@
  *
  * 每个文件先写一行 plan（这个文件的计划用例数）：只跑了一两条就半途退出时，
  * 逐条结果里全是 passed 也会因为条数不够判成「没跑完」，不记过、触发重跑（2026-12-11 t2141）。
+ *
+ * 每条带用例编号 testId 和第几次重试 retry：云端 retries 为 1，同一条用例失败后重跑一次会写两行，
+ * 汇总时同一用例只认最后一次（scripts/e2e-ledger.mjs 的 resultsFromJsonl），重试才过的不算没过（复审 R19）。
  */
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
@@ -73,6 +76,8 @@ export default class LedgerReporter {
     this.writeEntry({
       kind: 'test',
       file: specFileOf(this.rootDir, String(test?.location?.file ?? '')),
+      testId: String(test?.id ?? ''),
+      retry: Number(result?.retry ?? 0) || 0,
       status: String(result?.status ?? ''),
     });
   }

@@ -22,7 +22,10 @@ afterEach(() => {
 
 interface ReporterInstance {
   onBegin(config: unknown, suite: unknown): void;
-  onTestEnd(test: { location?: { file?: string } }, result: { status: string }): void;
+  onTestEnd(
+    test: { id?: string; location?: { file?: string } },
+    result: { status: string; retry?: number },
+  ): void;
 }
 type ReporterClass = new () => ReporterInstance;
 
@@ -113,11 +116,46 @@ describe('台账逐条结果的真实 reporter', () => {
     expect(lines).toEqual([
       { kind: 'plan', file: a, planned: 2 },
       { kind: 'plan', file: b, planned: 1 },
-      { kind: 'test', file: a, status: 'passed' },
+      { kind: 'test', file: a, testId: '', retry: 0, status: 'passed' },
     ]);
     const byFile = resultsFromJsonl(text);
     expect(byFile.get(a)).toEqual({ failed: false, count: 1, incomplete: true });
     expect(byFile.get(b)).toEqual({ failed: false, count: 0, incomplete: true });
+  });
+
+  it('云端重试：同一用例先失败、重试一次过了，按最后一次记过；重试还挂才算没过（复审 R19）', async () => {
+    const file = 'tests/e2e/a.spec.ts';
+    const flaky = resultsFromJsonl(
+      [
+        JSON.stringify({ kind: 'plan', file, planned: 2 }),
+        JSON.stringify({ kind: 'test', file, testId: 't1', retry: 0, status: 'failed' }),
+        JSON.stringify({ kind: 'test', file, testId: 't2', retry: 0, status: 'passed' }),
+        JSON.stringify({ kind: 'test', file, testId: 't1', retry: 1, status: 'passed' }),
+      ].join('\n'),
+    );
+    expect(flaky.get(file)).toEqual({ failed: false, count: 2 });
+
+    const broken = resultsFromJsonl(
+      [
+        JSON.stringify({ kind: 'plan', file, planned: 1 }),
+        JSON.stringify({ kind: 'test', file, testId: 't1', retry: 0, status: 'failed' }),
+        JSON.stringify({ kind: 'test', file, testId: 't1', retry: 1, status: 'timedOut' }),
+      ].join('\n'),
+    );
+    expect(broken.get(file)).toEqual({ failed: true, count: 1 });
+
+    // reporter 真的把用例编号和第几次重试写进行里。
+    const Reporter = await reporterClass();
+    const reporter = new Reporter() as ReporterInstance & { writeEntry: (entry: unknown) => void };
+    const lines: unknown[] = [];
+    reporter.writeEntry = (entry: unknown) => {
+      lines.push(entry);
+    };
+    reporter.onTestEnd(
+      { id: 'abc', location: { file: 'D:/x/tests/e2e/a.spec.ts' } },
+      { status: 'passed', retry: 1 },
+    );
+    expect(lines).toEqual([{ kind: 'test', file, testId: 'abc', retry: 1, status: 'passed' }]);
   });
 
   it('合并按保守口径：报告里的失败盖不成过，条数取大，没跑完也留着', () => {
