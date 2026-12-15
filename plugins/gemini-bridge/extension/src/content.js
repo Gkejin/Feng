@@ -1667,7 +1667,13 @@ function errorBubbleReason(text) {
         idleSince = now;
       }
       if (stopping) idleSince = now;
-      const stalled = stalledReason(deep, now - idleSince, stopping, now - changedAt);
+      const stalled = stalledReason(
+        deep,
+        now - idleSince,
+        stopping,
+        now - changedAt,
+        sawStop && list.length === 0,
+      );
       if (stalled !== '') {
         trace(
           id,
@@ -1690,12 +1696,14 @@ function errorBubbleReason(text) {
   }
 
   /**
-   * 页面卡住了没有：停止键不在、正文久不涨（普通 2 分钟、深度研究 5 分钟），
-   * 或普通问答停止键一直在、正文 3 分钟一个字不涨，回失败原因；没卡住回空串。
+   * 页面卡住了没有：停止键不在、正文久不涨（普通 2 分钟），或普通问答停止键一直在、正文 3 分钟一个字不涨，
+   * 回失败原因；没卡住回空串。
+   * 深度研究点了「开始研究」后页面可能几十分钟不出新字，只在「见过停止键、它又消失、页面上一个回答块都没有」
+   * 时（deepEmptied，2026-12-14 负载上限那次就是这样）才套 5 分钟；别的情况只靠 60 分钟总时限。
    */
-  function stalledReason(deep, idleMs, stopping, unchangedMs) {
+  function stalledReason(deep, idleMs, stopping, unchangedMs, deepEmptied) {
     const idleLimit = deep ? DEEP_IDLE_FAIL_MS : IDLE_FAIL_MS;
-    if (!stopping && idleMs >= idleLimit) {
+    if (!stopping && idleMs >= idleLimit && (!deep || deepEmptied)) {
       return (
         'stalled：页面不动了（停止键不在、回答 ' +
         Math.round(idleLimit / 60000) +
