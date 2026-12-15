@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { MEMORY_MAGPIE_OFF_CODE, parseMemoryStateEvent } from '@feng/contracts';
 import { messageOf } from '@host';
 import type {
+  MemoryAutoRecordStatus,
   MemoryClientStatus,
   MemoryHealthReport,
   MemoryMagpieCandidate,
@@ -19,6 +20,8 @@ export interface MemoryUiState {
   readonly health: MemoryHealthReport | null;
   readonly reviewLoading: boolean;
   readonly review: MemorySessionReview | null;
+  /** 自动记录要求的状态，「检查」展开时读一次；还没读到为 null。 */
+  readonly autoRecord: MemoryAutoRecordStatus | null;
   readonly magpieLoading: boolean;
   readonly magpie: readonly MemoryMagpieCandidate[] | null;
   /** 设置里没开「接入 Magpie 记忆」：插件不读，界面提示去开。 */
@@ -40,6 +43,7 @@ const EMPTY: MemoryUiState = {
   health: null,
   reviewLoading: false,
   review: null,
+  autoRecord: null,
   magpieLoading: false,
   magpie: null,
   magpieOff: false,
@@ -167,6 +171,11 @@ export function dropSuggestion(id: string): void {
   );
 }
 
+/** 「检查」展开时读自动记录的状态（频率、是否在跑、上次结果）。 */
+export function refreshAutoRecord(): void {
+  void command({ op: 'autoRecord' });
+}
+
 export function refreshClients(): void {
   void command({ op: 'clients' });
 }
@@ -287,6 +296,7 @@ function receive(event: Dict): void {
     magpieLoading: state.op === 'magpieCandidates' ? false : before.magpieLoading,
     remoteLoading: state.op === 'remoteSync' ? false : before.remoteLoading,
     ...(state.health === undefined ? {} : { health: state.health }),
+    ...(state.autoRecord === undefined ? {} : { autoRecord: state.autoRecord }),
     ...(review === undefined ? {} : { review }),
     ...(state.magpie === undefined ? {} : { magpie: state.magpie }),
     ...(state.op === 'magpieCandidates' ? { magpieOff } : {}),

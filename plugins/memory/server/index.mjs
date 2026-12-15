@@ -50,8 +50,10 @@ import {
   syncMemoryToRemote,
 } from '../remote-sync.mjs';
 import { buildSyncContent, detectClients, disabledSync, syncMemory } from '../local-sync.mjs';
+import { createAutoRecord } from './auto-record.mjs';
 
 const PLUGIN_ID = 'memory';
+const PLUGIN_LOG_EVENT = 'plugin/log';
 const DEFAULT_LABEL = '默认便签';
 // 项目资料在界面上按项目分组、默认收起，几百份也找得到；再多的只列前这么多，其余用全文搜索。
 const MAX_PROJECT_FILES = 1000;
@@ -1408,7 +1410,29 @@ export default async function apply(ctx, resources) {
     armDailyReview();
   }
   armDailyReview();
-  const stopReviewSettingsWatch = watchSettings(settings, resources, rearmIfReviewSettingsChanged);
+  // 自动记录要求：定时、起进程都在 auto-record.mjs；这里只接上发状态和写日志。
+  const dataDirPath = str(resources?.dataDir) === '' ? '' : resolve(str(resources.dataDir));
+  const autoRecord = createAutoRecord({
+    fs: (scope) => ctx.fs(scope),
+    timer: resources?.timer,
+    exec: resources?.exec,
+    dataDir: dataDirPath,
+    readSettings: latestValues,
+    publish: () =>
+      emit({
+        op: 'autoRecord',
+        autoRecord: autoRecord.status(),
+        blocks: memoryStore.list(),
+        changes: [],
+      }),
+    emitLog: (level, message) =>
+      ctx.emit(PLUGIN_LOG_EVENT, { type: PLUGIN_LOG_EVENT, pluginId: PLUGIN_ID, level, message }),
+  });
+  // 复查的设置和自动记录的设置都由这一条订阅照看：改了哪项，各自按新值重排。
+  const stopSettingsWatch = watchSettings(settings, resources, () => {
+    rearmIfReviewSettingsChanged();
+    autoRecord.refresh();
+  });
 
   function emit(state) {
     ctx.emit(MEMORY_STATE_EVENT, {
@@ -1823,6 +1847,15 @@ export default async function apply(ctx, resources) {
       }));
     }
 
+    if (op === 'autoRecord') {
+      return {
+        op,
+        autoRecord: autoRecord.status(),
+        blocks: memoryStore.list(),
+        changes: [],
+      };
+    }
+
     if (op === 'health') {
       return healthMemory(ctx, memoryStore, latestValues(), Date.now()).then((health) => ({
         op,
@@ -1922,10 +1955,12 @@ export default async function apply(ctx, resources) {
   // 开机时这条到不了壳（基座装完全部插件才接上事件桥），只在热重载后给界面换新；
   // 界面打开记忆页时自己会问 list 和 clients，不靠它。
   emit({ op: 'ready', blocks: memoryStore.list(), changes: [], clients: knownClients });
+  await autoRecord.start();
   return async () => {
     disposed = true;
-    // 卸载时退订设置、清掉复查定时器，不留到点还在跑的回调。
-    stopReviewSettingsWatch();
+    // 卸载时退订设置、清掉复查和自动记录的定时器，不留到点还在跑的回调。
+    stopSettingsWatch();
+    autoRecord.dispose();
     clearDailyReview();
     disposeTimer(bootReviewTimer);
     bootReviewTimer = null;

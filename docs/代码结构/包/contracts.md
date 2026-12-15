@@ -595,47 +595,50 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `MemoryHomeChoice` | 类型 | 43 | existing：选一个自己已有的记忆文件夹；blank：在「我的」建一份空白的。 |
 | `MemoryHomeChoiceResult` | 接口 | 45 |  |
 | `MEMORY_MAGPIE_OFF_CODE` | 常量 | 56 | 设置里没开「接入 Magpie 记忆」时，要 Magpie 建议回的出错代码：界面据此提示去开，不当成没做成。 |
-| `MemoryScope` | 类型 | 58 |  |
-| `MemorySettingKey` | 类型 | 59 |  |
-| `MemoryBlock` | 接口 | 61 |  |
-| `MemoryChange` | 接口 | 74 |  |
-| `MemoryCapacity` | 接口 | 84 |  |
-| `MemoryWriteInput` | 接口 | 93 |  |
-| `MemoryWriteResult` | 接口 | 105 |  |
-| `MemoryUndoResult` | 接口 | 115 |  |
-| `MemoryProjectFile` | 接口 | 128 | 项目资料：记忆文件夹里有「项目」时列它下面各层的普通文件，没有时只列最外层一层；不展开别的子文件夹。路径只用于展示，不提供写入口。 |
-| `MemoryRuleFile` | 接口 | 135 |  |
-| `MemoryDocument` | 接口 | 142 |  |
-| `MemorySearchResult` | 接口 | 150 |  |
-| `MemoryHealthLocation` | 接口 | 157 |  |
-| `MemoryHealthIssue` | 接口 | 162 |  |
-| `MemoryHealthReport` | 接口 | 173 |  |
-| `MEMORY_SYNC_CLIENTS` | 常量 | 184 | 记忆同步客户端只在这一处登记；目录名相对用户目录或 memory.clientHome。 |
-| `MemoryClientId` | 类型 | 218 |  |
-| `MemoryClientStatus` | 接口 | 220 |  |
-| `MemorySyncResult` | 接口 | 230 |  |
-| `MEMORY_LOCAL_STEP_IDS` | 常量 | 240 |  |
-| `MemoryLocalSyncStepId` | 类型 | 241 |  |
-| `MEMORY_LOCAL_STEP_LABELS` | 常量 | 242 |  |
-| `MemoryLocalSyncStep` | 接口 | 249 |  |
-| `MEMORY_GIT_STEP_IDS` | 常量 | 258 | 远程 Git 同步按顺序走的六步；界面照这份顺序显示哪一步失败、怎么修。 |
-| `MemoryGitStepId` | 类型 | 266 |  |
-| `MEMORY_GIT_STEP_LABELS` | 常量 | 268 |  |
-| `MemoryRemoteSyncStep` | 接口 | 277 |  |
-| `MemoryRemoteSyncResult` | 接口 | 286 | 远程同步结果：地址已确认不带凭据才回填；失败时 error 说明第几步，hint 说明怎么修。 |
-| `MemorySessionReview` | 接口 | 297 |  |
-| `MemoryMagpieCandidate` | 接口 | 309 |  |
-| `MemoryUndoItem` | 接口 | 318 |  |
-| `MemoryFileVersion` | 接口 | 339 | 记忆页保存的文件留下的一版旧内容；fileHistory 按新到旧列。 |
-| `MEMORY_COMMAND_OPS` | 常量 | 349 | 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 |
-| `MemoryCommandOp` | 类型 | 378 |  |
-| `MemoryCommandPayload` | 接口 | 380 |  |
-| `MemoryComposeNote` | 接口 | 394 | compose 回包里的一张便签：编号给引用用，名字给总览显示。 |
-| `MemoryComposeParts` | 接口 | 403 | compose 的拆好清单：只说这次拼首条实际用了什么，给「下次新对话会带上」总览和只读预览用。界面照这份显示，不再照 plugins/memory/state.mjs composeFirstMessage 另拼一遍。 |
-| `MemoryStateEvent` | 接口 | 418 |  |
-| `isMemoryCommandOp(value)` | 函数 | 492 |  |
-| `parseMemoryStateEvent(value)` | 函数 | 801 |  |
-| `parseMemoryCommandPayload(value)` | 函数 | 987 | 命令只认已声明的字段；多出来的字段不往存储层送。 |
+| `MEMORY_AUTO_RECORD_INTERVALS` | 常量 | 59 | 自动记录要求的频率档位：设置项和记忆插件共用这一份，顺序即设置页下拉的顺序。 |
+| `MemoryAutoRecordInterval` | 类型 | 60 |  |
+| `MemoryAutoRecordStatus` | 接口 | 63 | 自动记录的状态：「检查」那一行照它拼字；note 是一句大白话，写上次结果或缺什么。 |
+| `MemoryScope` | 类型 | 73 |  |
+| `MemorySettingKey` | 类型 | 74 |  |
+| `MemoryBlock` | 接口 | 76 |  |
+| `MemoryChange` | 接口 | 89 |  |
+| `MemoryCapacity` | 接口 | 99 |  |
+| `MemoryWriteInput` | 接口 | 108 |  |
+| `MemoryWriteResult` | 接口 | 120 |  |
+| `MemoryUndoResult` | 接口 | 130 |  |
+| `MemoryProjectFile` | 接口 | 143 | 项目资料：记忆文件夹里有「项目」时列它下面各层的普通文件，没有时只列最外层一层；不展开别的子文件夹。路径只用于展示，不提供写入口。 |
+| `MemoryRuleFile` | 接口 | 150 |  |
+| `MemoryDocument` | 接口 | 157 |  |
+| `MemorySearchResult` | 接口 | 165 |  |
+| `MemoryHealthLocation` | 接口 | 172 |  |
+| `MemoryHealthIssue` | 接口 | 177 |  |
+| `MemoryHealthReport` | 接口 | 188 |  |
+| `MEMORY_SYNC_CLIENTS` | 常量 | 199 | 记忆同步客户端只在这一处登记；目录名相对用户目录或 memory.clientHome。 |
+| `MemoryClientId` | 类型 | 233 |  |
+| `MemoryClientStatus` | 接口 | 235 |  |
+| `MemorySyncResult` | 接口 | 245 |  |
+| `MEMORY_LOCAL_STEP_IDS` | 常量 | 255 |  |
+| `MemoryLocalSyncStepId` | 类型 | 256 |  |
+| `MEMORY_LOCAL_STEP_LABELS` | 常量 | 257 |  |
+| `MemoryLocalSyncStep` | 接口 | 264 |  |
+| `MEMORY_GIT_STEP_IDS` | 常量 | 273 | 远程 Git 同步按顺序走的六步；界面照这份顺序显示哪一步失败、怎么修。 |
+| `MemoryGitStepId` | 类型 | 281 |  |
+| `MEMORY_GIT_STEP_LABELS` | 常量 | 283 |  |
+| `MemoryRemoteSyncStep` | 接口 | 292 |  |
+| `MemoryRemoteSyncResult` | 接口 | 301 | 远程同步结果：地址已确认不带凭据才回填；失败时 error 说明第几步，hint 说明怎么修。 |
+| `MemorySessionReview` | 接口 | 312 |  |
+| `MemoryMagpieCandidate` | 接口 | 324 |  |
+| `MemoryUndoItem` | 接口 | 333 |  |
+| `MemoryFileVersion` | 接口 | 354 | 记忆页保存的文件留下的一版旧内容；fileHistory 按新到旧列。 |
+| `MEMORY_COMMAND_OPS` | 常量 | 364 | 记忆插件认的命令：类型、解析和壳的白名单都从这一份来，加命令只改这里。 |
+| `MemoryCommandOp` | 类型 | 394 |  |
+| `MemoryCommandPayload` | 接口 | 396 |  |
+| `MemoryComposeNote` | 接口 | 410 | compose 回包里的一张便签：编号给引用用，名字给总览显示。 |
+| `MemoryComposeParts` | 接口 | 419 | compose 的拆好清单：只说这次拼首条实际用了什么，给「下次新对话会带上」总览和只读预览用。界面照这份显示，不再照 plugins/memory/state.mjs composeFirstMessage 另拼一遍。 |
+| `MemoryStateEvent` | 接口 | 434 |  |
+| `isMemoryCommandOp(value)` | 函数 | 510 |  |
+| `parseMemoryStateEvent(value)` | 函数 | 831 |  |
+| `parseMemoryCommandPayload(value)` | 函数 | 1019 | 命令只认已声明的字段；多出来的字段不往存储层送。 |
 
 ### `src/model-services.ts`
 
@@ -875,51 +878,51 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_VERSION` | 常量 | 5 |  |
-| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 8 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 11 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 18 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 27 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 30 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 31 |  |
-| `QUICK_MEMO_SETTING_KEY` | 常量 | 33 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
-| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 34 |  |
-| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 36 | 随手记的桌面边缘悬浮按钮，默认不开。 |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 42 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 53 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 73 |  |
-| `SettingKind` | 类型 | 74 |  |
-| `THEME_MODES` | 常量 | 77 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 78 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 81 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 82 |  |
-| `ThemePackage` | 类型 | 83 |  |
-| `ThemePackageDefinition` | 接口 | 85 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 92 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 110 |  |
-| `SETTING_DEFINITIONS` | 常量 | 131 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 630 |  |
-| `SettingProblem` | 接口 | 635 |  |
-| `SettingsView` | 接口 | 642 |  |
-| `MemberHealthCheckView` | 接口 | 652 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 661 |  |
-| `MemberHealthReportView` | 接口 | 670 |  |
-| `DispatchMemberView` | 接口 | 675 |  |
-| `DispatchConfigView` | 接口 | 690 |  |
-| `DispatchRestPatch` | 接口 | 700 |  |
-| `DispatchMemberPatch` | 接口 | 708 |  |
-| `SettingsChangeEvent` | 接口 | 723 |  |
-| `SettingsPatchResult` | 接口 | 729 |  |
-| `SettingsRestoreResult` | 接口 | 735 |  |
-| `SettingsRestoreTarget` | 类型 | 740 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 746 |  |
-| `isKnownSetting(key)` | 函数 | 782 |  |
-| `definitionOf(key)` | 函数 | 786 |  |
-| `defaultSettingValues()` | 函数 | 790 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 795 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 813 |  |
-| `isSettingsView(value)` | 函数 | 875 |  |
-| `parseSettingsChange(value)` | 函数 | 890 |  |
+| `SETTINGS_VERSION` | 常量 | 6 |  |
+| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 9 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 12 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 19 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 28 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 31 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 32 |  |
+| `QUICK_MEMO_SETTING_KEY` | 常量 | 34 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
+| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 35 |  |
+| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 37 | 随手记的桌面边缘悬浮按钮，默认不开。 |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 43 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 54 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 74 |  |
+| `SettingKind` | 类型 | 75 |  |
+| `THEME_MODES` | 常量 | 78 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 79 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 82 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 83 |  |
+| `ThemePackage` | 类型 | 84 |  |
+| `ThemePackageDefinition` | 接口 | 86 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 93 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 111 |  |
+| `SETTING_DEFINITIONS` | 常量 | 132 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 640 |  |
+| `SettingProblem` | 接口 | 645 |  |
+| `SettingsView` | 接口 | 652 |  |
+| `MemberHealthCheckView` | 接口 | 662 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 671 |  |
+| `MemberHealthReportView` | 接口 | 680 |  |
+| `DispatchMemberView` | 接口 | 685 |  |
+| `DispatchConfigView` | 接口 | 700 |  |
+| `DispatchRestPatch` | 接口 | 710 |  |
+| `DispatchMemberPatch` | 接口 | 718 |  |
+| `SettingsChangeEvent` | 接口 | 733 |  |
+| `SettingsPatchResult` | 接口 | 739 |  |
+| `SettingsRestoreResult` | 接口 | 745 |  |
+| `SettingsRestoreTarget` | 类型 | 750 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 756 |  |
+| `isKnownSetting(key)` | 函数 | 792 |  |
+| `definitionOf(key)` | 函数 | 796 |  |
+| `defaultSettingValues()` | 函数 | 800 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 805 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 823 |  |
+| `isSettingsView(value)` | 函数 | 885 |  |
+| `parseSettingsChange(value)` | 函数 | 900 |  |
 
 ### `src/slots.ts`
 

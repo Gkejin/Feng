@@ -1,4 +1,5 @@
 import type { ResolvedExternalPath } from './portable.js';
+import { MEMORY_AUTO_RECORD_INTERVALS } from './memory.js';
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVELS } from './thinking-level.js';
 import { THEME_CUSTOM_SETTING_KEY, USER_PLUGINS_APPROVED_SETTING_KEY } from './user-extensions.js';
 
@@ -320,6 +321,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     // 说明限 20 字：打开后新对话的第一条消息带上通用记忆（记忆文件夹里的规则文本），便签不归这个开关管。
     aliases: ['新对话带上通用记忆', '加载记忆规则', '勾选规则文本', '规则文本'],
     description: '通用记忆即规则文本，便签始终带上',
+  },
+  {
+    key: 'memory.autoRecord',
+    group: '记忆',
+    kind: 'enum',
+    defaultValue: 'off',
+    allowed: MEMORY_AUTO_RECORD_INTERVALS,
+    aliases: ['自动记录要求', '自动记录', '自动记忆', '记录频率'],
+    description: '按所选频率后台自动记录要求',
   },
   {
     key: 'memory.rulesPath',
