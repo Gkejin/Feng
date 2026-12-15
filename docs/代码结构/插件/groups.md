@@ -41,10 +41,11 @@
 - 左栏提供群、会话和消息搜索、成员状态、暂停恢复和待批数；提供新建群、群设置、新会话和通知命令，支持跨群会话跳转。
 - 群设置改名最多 40 字；管家群不给删，群里有会话在跑时不删、正在回话的成员不移，被拒的原因原样显示在出错的那一处。
 - 导出只拼 Markdown 正文、按请求编号交回，存到哪由窗口壳的另存为决定，文件由壳覆盖写。后端另有预览、头像命令，和只拍快照不问成员的 `sideQuestion`（界面不用它）。
+- 权限档和会话工作区（G2）：会话可单独定档（`permissionTier`：`read-only` 仅可查看、`workspace-write` 工作区内修改、`full` 完全权限；不定就跟设置 `security.defaultPermissionTier`，默认工作区内修改），可绑一个或几个本机文件夹（`workspaces`，最多 8 个，只收绝对路径）。命令 `setSessionPermission {sessionId, permissionTier}`（传空回到跟默认）、`setSessionWorkspaces {sessionId, workspaces}`；状态里的会话直接带这两项。每次发话给驱动的 `prompt` 带上实际档位、工作区，绑了工作区再带 `cwd`（第一个工作区）。换工作区后，说过话的成员下一句先关掉旧会话、在新文件夹里重开，前情照「收起后接上」补回。两项存 group_extras 的 `sessionScope`，老会话没存就是跟默认、没绑。契约在 `packages/contracts/src/session-scope.ts`。
 
 ## 计划开发
 
-- 支持按群设置工作目录；当前群聊会话使用基座进程目录。
+- 界面接上权限档选择和会话工作区（输入框旁档位、选文件夹、撤掉底栏「禁止改文件」），归「接上后端的界面」那个 PR。
 - 群状态仍携带全部群和会话元数据，尚未裁剪为当前群并增量推送。
 
 ## 插件清单
@@ -64,30 +65,30 @@
 
 发出的事件（`ctx.emit`）：
 
-- `groups/state`（`server/index.mjs:257`）
-- `groups/timeline`（`server/index.mjs:282`）
-- `acp/command`（`server/index.mjs:296`）
-- `dispatch/command`（`server/index.mjs:424`）
-- `groups/preview`（`server/index.mjs:599`）
-- `groups/session-deleted`（`server/index.mjs:664`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-- `groups/running-stale-alert`（`server/index.mjs:748`）
-- `avatar/updated`（`server/index.mjs:1179`）
-- `member-registry/command`（`server/index.mjs:1435`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `groups/state`（`server/index.mjs:258`）
+- `groups/timeline`（`server/index.mjs:283`）
+- `acp/command`（`server/index.mjs:297`）
+- `dispatch/command`（`server/index.mjs:437`）
+- `groups/preview`（`server/index.mjs:613`）
+- `groups/session-deleted`（`server/index.mjs:678`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+- `groups/running-stale-alert`（`server/index.mjs:762`）
+- `avatar/updated`（`server/index.mjs:1206`）
+- `member-registry/command`（`server/index.mjs:1462`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`server/index.mjs:400`）
-- `groups/command`（`server/index.mjs:764`）
-- `member/update`（`server/index.mjs:1205`）
-- `approvals/decision`（`server/index.mjs:1233`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1263`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1287`）
-- `member/attention`（`server/index.mjs:1308`）
-- `usage/updated`（`server/index.mjs:1379`）
-- `session/env`（`server/index.mjs:1396`）
-- `context/compacted`（`server/index.mjs:1402`）
-- `render-run/state`（`server/index.mjs:1414`）
-- `member-registry/state`（`server/index.mjs:1429`）
+- `dispatch/state`（`server/index.mjs:413`）
+- `groups/command`（`server/index.mjs:778`）
+- `member/update`（`server/index.mjs:1232`）
+- `approvals/decision`（`server/index.mjs:1260`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1290`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1314`）
+- `member/attention`（`server/index.mjs:1335`）
+- `usage/updated`（`server/index.mjs:1406`）
+- `session/env`（`server/index.mjs:1423`）
+- `context/compacted`（`server/index.mjs:1429`）
+- `render-run/state`（`server/index.mjs:1441`）
+- `member-registry/state`（`server/index.mjs:1456`）
 
 ## 文件
 
@@ -285,9 +286,9 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GROUPS_STORE_SERVICE` | 常量 | 12 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
-| `EXPIRED_BY_RESTART` | 常量 | 15 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
-| `createGroupsPersistence(store)` | 函数 | 334 |  |
+| `GROUPS_STORE_SERVICE` | 常量 | 13 | 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 |
+| `EXPIRED_BY_RESTART` | 常量 | 16 | 重启时还挂着等你批的那一步：提它的成员那一轮已经断了，签条改成已失效，记下是重启弄的，界面照它说。 |
+| `createGroupsPersistence(store)` | 函数 | 342 |  |
 
 ### `queue.mjs`
 
@@ -309,7 +310,19 @@ M18 组播点名解析（纯函数）。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 127 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+| `default(ctx, resources)` | 函数 | 128 | apply 的第二个参数是内核下发的 resources；头像写到插件私有数据目录（dirs.pluginData/groups）。开发态是 运行数据/缓存/插件数据/groups，打包后是 exe 旁的 数据/缓存/插件数据/groups。 |
+
+### `session-scope.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `sessionScopeOf(session)` | 函数 | 23 | 会话自己的档（没定回 ''）和工作区。 |
+| `setSessionPermission(state, sessionId, tier, now)` | 函数 | 31 | 定这个会话的档；传 '' / null 回到「跟默认」。认不出的档不改，回 null。 |
+| `setSessionWorkspaces(state, sessionId, workspaces, now)` | 函数 | 49 | 换这个会话的工作区。回 { session, changed, restart }：restart 是要在新文件夹里重开的成员。清单原样（规整后）一样就不算改，不重开。 |
+| `scopePayloadFor(session, settingValues)` | 函数 | 78 | 发话时带给驱动的三项：实际档位（会话的，或设置里的默认）、工作区、工作目录（第一个工作区）。没绑工作区不带 cwd，驱动照旧每个会话一个自己的文件夹。 |
+| `scopeView(session, settingValues)` | 函数 | 93 | 界面要的视图：会话自己的档、实际生效的档和来源、工作区。 |
+| `scopeEntries(state)` | 函数 | 109 | 落盘用：没定档也没绑工作区的会话不存。 |
+| `restoreScope(session, payload)` | 函数 | 119 | 读回：会话还在、形状对得上才补回内存。 |
 
 ### `state.mjs`
 

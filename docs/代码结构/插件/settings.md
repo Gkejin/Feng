@@ -25,6 +25,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 - 声明守卫：装载时用 `parseSettingsDeclarations`、`parseSettingsIndex` 校验，不合法就报错不启动，避免坏声明变成空白设置页
 - 服务提供：`provides: ["declarations"]`，宿主拿到 `{ groups, index }`；成员组与实时改设计分别由设置页的专门界面读写 `派活配置.json` 和 `theme.overrides`，不进通用 schema
 - 客户端入口：`client/index.mjs` 只占插件入口的位置，导出空的描述表；分组、说明和深链索引都以服务端声明为准，不写第二份
+- 「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。
 
 ## 计划开发
 

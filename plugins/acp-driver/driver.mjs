@@ -14,6 +14,7 @@ import {
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
 import { createTrafficRecorder } from './traffic.mjs';
+import { scopeCardFields, scopeFromPayload, scopeNeedsAskMode, scopeVerdictFor } from './scope.mjs';
 
 const ACP_COMMAND_EVENT = 'acp/command';
 /** 派活起新会话时带 true：会话号只是派活的编号，不是成员的旧会话，不能走续接。 */
@@ -1093,10 +1094,30 @@ export function createAcpDriver(ctx, resources, options = {}) {
         ? { outcome: { outcome: 'cancelled' } }
         : { outcome: { outcome: 'selected', optionId: once['optionId'] } };
     }
+    // 会话自己的权限档和工作区（G2）：总开关没开时按档判，能放行的直接回「这一次允许」。
+    const scope = readOnly ? null : (session.scope ?? null);
+    const verdict = scopeVerdictFor(
+      scope,
+      kind,
+      pathsOf(toolCall, asRecord(toolCall['rawInput'])),
+      session.cwd,
+    );
+    if (verdict !== null && verdict.decision === 'allow') {
+      const once = options.find(
+        (option) => option['kind'] === 'allow_once' && typeof option['optionId'] === 'string',
+      );
+      // 同样不替人点「总是允许」：换档或换工作区后成员还得照新规矩报上来。
+      if (once !== undefined) {
+        return { outcome: { outcome: 'selected', optionId: once['optionId'] } };
+      }
+    }
     permissionSeq += 1;
     const toolCallId = firstText(toolCall['toolCallId']) || `permission-${permissionSeq}`;
     const approvalId = `acp-${session.sessionId}-${toolCallId}-${bootTag}-${permissionSeq.toString(36)}`;
-    const card = permissionCard(session, { ...toolCall, toolCallId }, approvalId);
+    const card = {
+      ...permissionCard(session, { ...toolCall, toolCallId }, approvalId),
+      ...scopeCardFields(scope, verdict),
+    };
     if (readOnly) {
       card.readOnly = true;
       card.why = '禁止改文件时，写操作一件件给你批';
@@ -1467,6 +1488,48 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
     emitSessionEnv(session);
     // 不在这里推状态：新会话还没登记进 sessions，避免先推一份“不存在”的运行态。
+  }
+
+  /**
+   * 记下这次发话带来的权限档和工作区（没带就保持原来记的），需要时把成员切到「每次都问」，
+   * 好让工作区外的每一步都报上来由 requestPermission 判；不再需要时切回成员原来的模式。
+   * 总开关「禁止改文件」开着时模式归它管，这里只记档位不切。切不动不挡发话，记一笔日志。
+   */
+  async function applySessionScope(session, payload) {
+    const next = scopeFromPayload(payload);
+    if (next !== null) session.scope = next;
+    if (readOnly) return;
+    const option = permissionModeOption(session);
+    const askValue = askEveryTimeValue(option);
+    try {
+      if (scopeNeedsAskMode(session.scope ?? null)) {
+        if (askValue === '') {
+          if (session.scopeAskMissing !== true) {
+            session.scopeAskMissing = true;
+            log(
+              'warn',
+              `成员 ${session.memberId} 没有每次都问的模式：工作区和档位只能管它报上来的那几步`,
+            );
+          }
+          return;
+        }
+        if (permissionModeValue(option) === askValue) return;
+        if (session.scopePreviousMode === undefined) {
+          session.scopePreviousMode = permissionModeValue(option);
+        }
+        await setPermissionMode(session, askValue);
+        return;
+      }
+      if (session.scopePreviousMode === undefined) return;
+      const previous = session.scopePreviousMode;
+      delete session.scopePreviousMode;
+      // 期间你自己改过模式就不强行改回。
+      if (askValue !== '' && permissionModeValue(option) === askValue && previous !== '') {
+        await setPermissionMode(session, previous);
+      }
+    } catch (error) {
+      log('warn', `成员 ${session.memberId} 按权限档切模式没成：${errorReason(error)}`);
+    }
   }
 
   async function applyReadOnlyToSession(session) {
@@ -2271,6 +2334,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     if (session.conversationId === '' && typeof payload?.conversationId === 'string') {
       session.conversationId = payload.conversationId;
     }
+    await applySessionScope(session, payload);
     const text = typeof payload?.text === 'string' ? payload.text : '';
     // 发起方判定是新对话时备好的第一条（带着规则和记忆）：交给成员的是它，记录和显示仍是原话。
     const firstText =

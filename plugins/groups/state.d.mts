@@ -43,6 +43,10 @@ export interface SessionRecord {
   rewoundCount?: number;
   /** 帮手小组：收起后需要补上下文的成员编号列表。 */
   rewindPending?: string[];
+  /** G2：会话自己定的权限档；没有就跟设置里的默认档。 */
+  permissionTier?: 'read-only' | 'workspace-write' | 'full';
+  /** G2：会话绑的本机文件夹，第一个是成员的工作目录。 */
+  workspaces?: string[];
 }
 
 export interface SideQuestionRecord {

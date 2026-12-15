@@ -61,20 +61,20 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `ApprovalSource` | 类型 | 41 |  |
 | `ApprovalActionName` | 类型 | 42 |  |
 | `ApprovalCard` | 接口 | 44 |  |
-| `ApprovalStateEvent` | 接口 | 79 |  |
-| `ApprovalDecisionEvent` | 接口 | 85 |  |
-| `ApprovalNoticeEvent` | 接口 | 97 |  |
-| `GuardCategory` | 类型 | 106 |  |
-| `GuardHit` | 接口 | 108 |  |
-| `GuardHitEvent` | 接口 | 118 |  |
-| `AuditKind` | 类型 | 124 |  |
-| `AuditEntryEvent` | 接口 | 136 |  |
-| `isApprovalCard(value)` | 函数 | 174 |  |
-| `isGuardHit(value)` | 函数 | 196 |  |
-| `parseApprovalEvent(value)` | 函数 | 211 |  |
-| `parseGuardHitEvent(value)` | 函数 | 253 |  |
-| `parseAuditEntryEvent(value)` | 函数 | 269 |  |
-| `isApprovalAction(value)` | 函数 | 295 |  |
+| `ApprovalStateEvent` | 接口 | 85 |  |
+| `ApprovalDecisionEvent` | 接口 | 91 |  |
+| `ApprovalNoticeEvent` | 接口 | 103 |  |
+| `GuardCategory` | 类型 | 112 |  |
+| `GuardHit` | 接口 | 114 |  |
+| `GuardHitEvent` | 接口 | 124 |  |
+| `AuditKind` | 类型 | 130 |  |
+| `AuditEntryEvent` | 接口 | 142 |  |
+| `isApprovalCard(value)` | 函数 | 180 |  |
+| `isGuardHit(value)` | 函数 | 202 |  |
+| `parseApprovalEvent(value)` | 函数 | 217 |  |
+| `parseGuardHitEvent(value)` | 函数 | 259 |  |
+| `parseAuditEntryEvent(value)` | 函数 | 275 |  |
+| `isApprovalAction(value)` | 函数 | 301 |  |
 
 ### `src/base-runtime.ts`
 
@@ -458,6 +458,7 @@ M5 ACP 驱动事件与命令契约：手写类型守卫，沿用本包的既有�
 | `*` | 转出 | 1370 | 从 ./user-mcp.js |
 | `TASK_MCP_PUSH_DISPATCH_NOTICE、parseTaskMcpDispatchNoticePayload、TaskMcpDispatchNoticePayload` | 转出 | 1371 | 从 ./task-mcp-pipe.js |
 | `*` | 转出 | 1376 | 从 ./task-mcp-pipe.js |
+| `*` | 转出 | 1377 | 从 ./session-scope.js |
 
 ### `src/local-address.ts`
 
@@ -874,55 +875,84 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | `sessionRunIsEmpty(run)` | 函数 | 20 | 执行条有没有东西：一条执行条、一步都没有，就是这一路会话没留下记录。 |
 | `renderSessionMarkdown(messages, run, options)` | 函数 | 27 | 会话消息 + 执行条 -> Markdown 正文。 |
 
+### `src/session-scope.ts`
+
+会话的权限档和工作区（走查 19、20、28、79 的后端部分）。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PERMISSION_TIERS` | 常量 | 15 | 三档：只看、工作区内改、完全放开。顺序就是界面上从严到松的顺序。 |
+| `PermissionTier` | 类型 | 16 |  |
+| `PERMISSION_TIER_LABELS` | 常量 | 19 | 界面上的名字，一处定义；输入框旁的档位选择和设置页下拉都用它。 |
+| `PERMISSION_TIER_DESCRIPTIONS` | 常量 | 26 | 悬停说明：每档一句，写清成员能做什么。 |
+| `DEFAULT_PERMISSION_TIER_SETTING_KEY` | 常量 | 35 | 设置里的全局默认档。 |
+| `DEFAULT_PERMISSION_TIER` | 常量 | 40 | 默认「工作区内修改」：没绑工作区的会话照旧每件都问（和升级前一样），绑了工作区才放行工作区里的改动。 |
+| `MAX_SESSION_WORKSPACES` | 常量 | 43 | 一个会话最多绑几个工作区文件夹。 |
+| `isPermissionTier(value)` | 函数 | 45 |  |
+| `normalizePermissionTier(value, fallback)` | 函数 | 50 | 认不出的档（含空串、旧数据没有这一项）按 fallback；fallback 也认不出时用默认档。 |
+| `resolveSessionTier(sessionTier, defaultTier)` | 函数 | 60 | 会话实际用哪一档：会话自己定过就用它，否则跟设置里的默认档。返回 source 好让界面写「这次对话」还是「默认」。 |
+| `normalizeScopePath(path)` | 函数 | 74 | 统一分隔符、去掉 . 和 ..、去掉结尾的斜杠；Windows 路径按不分大小写比较。 |
+| `normalizeWorkspaces(value)` | 函数 | 97 | 收工作区清单：只要绝对路径，去空、去重（按规整后的路径），最多 MAX_SESSION_WORKSPACES 个；返回原样写法（界面显示用户选的那个写法），规整只用来比较。 |
+| `isInsideWorkspaces(path, workspaces, cwd)` | 函数 | 123 | 路径在不在某个工作区里（等于工作区本身也算）；`..` 跳出去的不算。 |
+| `isAlwaysAskPath(path)` | 函数 | 138 | 这个路径属于「永远要问」：碰 .git、.ssh、.env 一类。 |
+| `READ_TOOL_KINDS` | 常量 | 146 | 只读类动作：读文件、搜索、想、查网页。和驱动只读门放行的四种一致。 |
+| `WRITE_TOOL_KINDS` | 常量 | 153 | 改文件类动作：在工作区内且档位允许时可以直接放行。删除不在这里，永远先问。 |
+| `ScopeDecision` | 类型 | 155 |  |
+| `ScopeAskReason` | 类型 | 158 | 为什么要问：驱动写进审批卡，界面照它说。 |
+| `ScopeVerdict` | 接口 | 167 |  |
+| `ScopeRequest` | 接口 | 174 |  |
+| `judgeScope(request)` | 函数 | 193 | 成员要做一步需要批准的动作时，按会话的档和工作区判：放行还是出卡给你批。规则从严到松： 1. 碰 .git/.ssh/.env 一律问；删文件一律问。 2. 仅可查看：只放行读类动作，而且绑了工作区时只放行工作区里的读。 3. 工作区内修改：绑了工作区时，读和改都要全部落在工作区里才放行；跑命令、别的动作都问。没绑工作区：每件都问，普通对话保持升级前的样子。 4. 完全权限：放行；绑了工作区仍按工作区外要问（工作区是会话自己选的边界）。 |
+| `SCOPE_ASK_TEXT` | 常量 | 231 | 卡上给人看的一句：为什么这一步要你批。 |
+
 ### `src/settings.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_VERSION` | 常量 | 6 |  |
-| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 9 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
-| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 12 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
-| `DEFAULT_PLUGIN_ORDER` | 常量 | 19 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
-| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 28 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
-| `QUICK_ASK_SETTING_KEY` | 常量 | 31 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
-| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 32 |  |
-| `QUICK_MEMO_SETTING_KEY` | 常量 | 34 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
-| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 35 |  |
-| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 37 | 随手记的桌面边缘悬浮按钮，默认不开。 |
-| `PROTECTED_PLUGIN_IDS` | 常量 | 43 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
-| `CORE_PLUGIN_IDS` | 常量 | 54 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
-| `SettingSource` | 类型 | 74 |  |
-| `SettingKind` | 类型 | 75 |  |
-| `THEME_MODES` | 常量 | 78 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
-| `ThemeMode` | 类型 | 79 |  |
-| `DEFAULT_THEME_PACKAGE` | 常量 | 82 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
-| `THEME_PACKAGES` | 常量 | 83 |  |
-| `ThemePackage` | 类型 | 84 |  |
-| `ThemePackageDefinition` | 接口 | 86 |  |
-| `THEME_PACKAGE_DEFINITIONS` | 常量 | 93 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
-| `SettingDefinition` | 接口 | 111 |  |
-| `SETTING_DEFINITIONS` | 常量 | 132 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
-| `SettingVerdict` | 接口 | 640 |  |
-| `SettingProblem` | 接口 | 645 |  |
-| `SettingsView` | 接口 | 652 |  |
-| `MemberHealthCheckView` | 接口 | 662 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
-| `MemberHealthRowView` | 接口 | 671 |  |
-| `MemberHealthReportView` | 接口 | 680 |  |
-| `DispatchMemberView` | 接口 | 685 |  |
-| `DispatchConfigView` | 接口 | 700 |  |
-| `DispatchRestPatch` | 接口 | 710 |  |
-| `DispatchMemberPatch` | 接口 | 718 |  |
-| `SettingsChangeEvent` | 接口 | 733 |  |
-| `SettingsPatchResult` | 接口 | 739 |  |
-| `SettingsRestoreResult` | 接口 | 745 |  |
-| `SettingsRestoreTarget` | 类型 | 750 |  |
-| `isSettingsRestoreTarget(value)` | 函数 | 756 |  |
-| `isKnownSetting(key)` | 函数 | 792 |  |
-| `definitionOf(key)` | 函数 | 796 |  |
-| `defaultSettingValues()` | 函数 | 800 |  |
-| `normalizeDisabledPluginIds(value)` | 函数 | 805 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
-| `validateSettingValue(key, value)` | 函数 | 823 |  |
-| `isSettingsView(value)` | 函数 | 885 |  |
-| `parseSettingsChange(value)` | 函数 | 900 |  |
+| `SETTINGS_VERSION` | 常量 | 11 |  |
+| `DISABLED_PLUGINS_SETTING_KEY` | 常量 | 14 | 正式插件停用清单：值是插件编号数组，空数组表示不停用任何插件。 |
+| `SIDEBAR_PLUGIN_ORDER_SETTING_KEY` | 常量 | 17 | 插件中心侧栏的插件顺序：值是插件编号数组，空数组表示按默认顺序。 |
+| `DEFAULT_PLUGIN_ORDER` | 常量 | 24 | 插件组左栏入口的默认顺序：照原来左栏的顺序，记忆管理、定时任务、资料库、画布； Gemini 和别的新入口排在最后。顺序里一个都没写时按它排，老用户第一次打开新版时也按它写一次 sidebar.pluginOrder（插件中心规格 3.7）。 |
+| `BACKUP_SCHEDULE_SETTING_KEY` | 常量 | 33 | 设置库自动备份的档位：每小时、每天、每周。基座按它决定备份间隔和查勤节奏。 |
+| `QUICK_ASK_SETTING_KEY` | 常量 | 36 | 随手问全局快捷键的设置键与默认值；外壳启动时按它注册，设置里改了就重新注册。 |
+| `DEFAULT_QUICK_ASK_ACCELERATOR` | 常量 | 37 |  |
+| `QUICK_MEMO_SETTING_KEY` | 常量 | 39 | 随手记：任何软件里按它弹出速记小窗；清空就是不要这个键。 |
+| `DEFAULT_QUICK_MEMO_ACCELERATOR` | 常量 | 40 |  |
+| `QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY` | 常量 | 42 | 随手记的桌面边缘悬浮按钮，默认不开。 |
+| `PROTECTED_PLUGIN_IDS` | 常量 | 48 | 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。 ui-frame 现在界面上叫「基础界面」。 |
+| `CORE_PLUGIN_IDS` | 常量 | 59 | 随风一起、不进插件中心、不许关的基础插件编号。与 PROTECTED_PLUGIN_IDS 的区别：这里管插件中心的名单范围，那边管停用清单里不许写的。 |
+| `SettingSource` | 类型 | 79 |  |
+| `SettingKind` | 类型 | 80 |  |
+| `THEME_MODES` | 常量 | 83 | 明暗模式保留旧设置值；system 由渲染进程按当前主题包解析成 light 或 dark。 |
+| `ThemeMode` | 类型 | 84 |  |
+| `DEFAULT_THEME_PACKAGE` | 常量 | 87 | 主题包决定整套视觉参数，light/dark 只决定该包的明暗变体。 |
+| `THEME_PACKAGES` | 常量 | 88 |  |
+| `ThemePackage` | 类型 | 89 |  |
+| `ThemePackageDefinition` | 接口 | 91 |  |
+| `THEME_PACKAGE_DEFINITIONS` | 常量 | 98 | 设置页按这份清单渲染主题卡；介绍与存储编号分开，改文案不会改坏旧设置。 |
+| `SettingDefinition` | 接口 | 116 |  |
+| `SETTING_DEFINITIONS` | 常量 | 137 | 能落地的设置项。成员的并发上限与休息由设置页成员组读写派活配置.json；下面的 concurrency.marvis 只给群聊派活兜底读，设置页不显示（settings 插件的 REMOVED_KEYS）。 |
+| `SettingVerdict` | 接口 | 654 |  |
+| `SettingProblem` | 接口 | 659 |  |
+| `SettingsView` | 接口 | 666 |  |
+| `MemberHealthCheckView` | 接口 | 676 | 派活配置.json 在设置页的成员组视图。读不到时 error 非空，members 为空，不给默认值。 |
+| `MemberHealthRowView` | 接口 | 685 |  |
+| `MemberHealthReportView` | 接口 | 694 |  |
+| `DispatchMemberView` | 接口 | 699 |  |
+| `DispatchConfigView` | 接口 | 714 |  |
+| `DispatchRestPatch` | 接口 | 724 |  |
+| `DispatchMemberPatch` | 接口 | 732 |  |
+| `SettingsChangeEvent` | 接口 | 747 |  |
+| `SettingsPatchResult` | 接口 | 753 |  |
+| `SettingsRestoreResult` | 接口 | 759 |  |
+| `SettingsRestoreTarget` | 类型 | 764 |  |
+| `isSettingsRestoreTarget(value)` | 函数 | 770 |  |
+| `isKnownSetting(key)` | 函数 | 806 |  |
+| `definitionOf(key)` | 函数 | 810 |  |
+| `defaultSettingValues()` | 函数 | 814 |  |
+| `normalizeDisabledPluginIds(value)` | 函数 | 819 | 读停用清单时一律清洗：只留非空编号，去重，并剔除受保护的基础插件。 |
+| `validateSettingValue(key, value)` | 函数 | 837 |  |
+| `isSettingsView(value)` | 函数 | 899 |  |
+| `parseSettingsChange(value)` | 函数 | 914 |  |
 
 ### `src/slots.ts`
 

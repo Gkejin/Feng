@@ -17,6 +17,9 @@
     "slots": [],
     "permissions": [
       "host:saveFile"
+    ],
+    "optional": [
+      "settings:service"
     ]
   },
   "dependencies": {

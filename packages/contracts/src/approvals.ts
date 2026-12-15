@@ -74,6 +74,12 @@ export interface ApprovalCard {
   readonly toolKind?: string;
   /** 成员问你问题时要填的几栏（从它给的表单拆出来）；没有就是只问同不同意。 */
   readonly questionFields?: readonly QuestionField[];
+  /** 按会话权限档要你批的理由编号（见 session-scope.ts 的 ScopeAskReason）；不是按档出的卡没有。 */
+  readonly scopeReason?: string;
+  /** 出卡时这个会话的权限档。 */
+  readonly permissionTier?: string;
+  /** 给人看的一句：为什么这一步按档位要你批。 */
+  readonly scopeNote?: string;
 }
 
 export interface ApprovalStateEvent {

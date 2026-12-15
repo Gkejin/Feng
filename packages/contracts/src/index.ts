@@ -1374,3 +1374,4 @@ export {
   type TaskMcpDispatchNoticePayload,
 } from './task-mcp-pipe.js';
 export * from './task-mcp-pipe.js';
+export * from './session-scope.js';

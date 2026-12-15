@@ -75,6 +75,7 @@ import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
 import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
+import { scopePayloadFor, setSessionPermission, setSessionWorkspaces } from '../session-scope.mjs';
 
 const BUTLER_MAIN_SESSION = 'butler';
 const BUTLER_GROUP_MEMBER_ID = 'feng';
@@ -322,6 +323,18 @@ export default async function apply(ctx, resources) {
     return isRecord(service) ? service : null;
   }
 
+  /** 现读一份设置值；设置服务没装（单测假上下文）就空表，各项按默认。 */
+  function settingValues() {
+    const service = runtimeService('settings:service');
+    if (service === null || typeof service['all'] !== 'function') return {};
+    try {
+      const all = service['all']();
+      return isRecord(all) && isRecord(all['values']) ? all['values'] : {};
+    } catch {
+      return {};
+    }
+  }
+
   /** 派活插件的服务：给主会话成员的会话组装任务中心调度 MCP；没装、没开就是 null。 */
   function taskMcpService() {
     const service = runtimeService(DISPATCH_SERVICE);
@@ -490,6 +503,7 @@ export default async function apply(ctx, resources) {
           sessionId,
           conversationId,
           afterRound,
+          ...scopePayloadFor(session, settingValues()),
           text: said,
           ...(firstText === null ? {} : { firstText }),
           ...(schedulerServers.length > 0 ? { mcpServers: schedulerServers } : {}),
@@ -832,6 +846,19 @@ export default async function apply(ctx, resources) {
         if (opened === null) return;
         sessions.set(opened.id, opened);
         sessionId = opened.id;
+      } else if (op === 'setSessionPermission') {
+        // G2：这个会话自己的权限档；传空回到跟设置里的默认档。下一句发话起生效。
+        const target = str(record['sessionId']);
+        const raw = record['permissionTier'];
+        if (setSessionPermission(state, target, typeof raw === 'string' ? raw : '') === null) {
+          return;
+        }
+        sessionId = target;
+      } else if (op === 'setSessionWorkspaces') {
+        // G2：这个会话绑的文件夹；说过话的成员下次发话在新文件夹里重开，前情带上接着聊。
+        const target = str(record['sessionId']);
+        if (setSessionWorkspaces(state, target, record['workspaces']) === null) return;
+        sessionId = target;
       } else if (op === 'renameSession') {
         renameSession(state, str(record['sessionId']), str(record['title']));
       } else if (op === 'listMessages' || op === 'pageMessages') {

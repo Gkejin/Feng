@@ -7,6 +7,7 @@
 import { draftEntries, normalizeDraft, setDraft } from './drafts.mjs';
 import { queueEntries, restoreQueue } from './queue.mjs';
 import { normalizeGroupRoles, upsertInbox } from './state.mjs';
+import { restoreScope, scopeEntries } from './session-scope.mjs';
 
 /** 和存储包的 GROUPS_STORE_SERVICE 同值；群服务的清单 requires 里写了它。 */
 export const GROUPS_STORE_SERVICE = 'groups:store';
@@ -80,6 +81,8 @@ const EXTRA_KINDS = Object.freeze({
           rewindPending: Array.isArray(session.rewindPending) ? [...session.rewindPending] : null,
         },
       ]),
+  /** 会话自己的权限档和工作区（G2）：会话表没有这两列，按会话编号各存一份；没定过的不存。 */
+  sessionScope: (state) => scopeEntries(state),
   preview: (state) => (state.previews.sources.length > 0 ? [['state', state.previews]] : []),
   /** 自动建过「主对话」没有：建过一次就记下，群被删光之后也不再自动建。 */
   flag: (state) =>
@@ -272,6 +275,11 @@ function restoreExtras(state, extras) {
           session.rewindPending = [...payload['rewindPending']];
         }
       }
+    } else if (extra.kind === 'sessionScope') {
+      restoreScope(
+        state.sessions.find((item) => item.id === extra.id),
+        payload,
+      );
     } else if (extra.kind === 'flag') {
       if (extra.id === DEFAULT_GROUP_FLAG && isRecord(payload)) {
         state.defaultGroupCreated = payload['created'] === true;

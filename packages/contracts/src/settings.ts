@@ -2,6 +2,11 @@ import type { ResolvedExternalPath } from './portable.js';
 import { MEMORY_AUTO_RECORD_INTERVALS } from './memory.js';
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVELS } from './thinking-level.js';
 import { THEME_CUSTOM_SETTING_KEY, USER_PLUGINS_APPROVED_SETTING_KEY } from './user-extensions.js';
+import {
+  DEFAULT_PERMISSION_TIER,
+  DEFAULT_PERMISSION_TIER_SETTING_KEY,
+  PERMISSION_TIERS,
+} from './session-scope.js';
 
 export const SETTINGS_VERSION = 'v1';
 
@@ -580,6 +585,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     aliases: ['安全模式', '危险动作拦截', '保护', '危险确认'],
     description: '危险动作是否先拦截',
     cannotOverride: true,
+  },
+  {
+    key: DEFAULT_PERMISSION_TIER_SETTING_KEY,
+    group: '安全',
+    kind: 'enum',
+    defaultValue: DEFAULT_PERMISSION_TIER,
+    allowed: [...PERMISSION_TIERS],
+    aliases: ['默认权限档', '新会话权限', '权限档', '会话权限'],
+    description: '新会话默认的权限档，单个会话可以另选',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,
