@@ -17,6 +17,13 @@ const tokenFiles = [tokensRelative, ...themeFiles];
 const scanRoots = [join('apps', 'ui', 'src'), 'plugins'];
 const skipDirs = new Set(['node_modules', 'dist', 'coverage', '.git']);
 const problems = [];
+/**
+ * tsx 类名里的字号、行高漏洞：text-[17px] 这类任意值、leading-8 这类 Tailwind 自带行高、
+ * 风的字阶里没有的 Tailwind 自带字号（text-xs、text-5xl…text-9xl；sm、base、lg、xl、2xl–4xl
+ * 已在 tailwind.css 的 @theme 里改登记成风的令牌，可以用）。前面跟着 - 或字母的（var(--text-sm)）不算。
+ */
+const TSX_TYPE_BYPASS =
+  /(?<![-\w])(?:text-\[\d[^\]]*\]|leading-\[\d[^\]]*\]|leading-(?:\d+|none|tight|snug|normal|relaxed|loose)(?![\w-])|text-(?:xs|[5-9]xl)(?![\w-]))/g;
 
 function report(file, message) {
   problems.push(`${file.split(sep).join('/')}: ${message}`);
@@ -114,6 +121,13 @@ for (const file of files) {
     }
   }
   if (file.endsWith('.tsx')) {
+    // 类名里绕过令牌的字号、行高：stylelint 只看 CSS，裸 px 那条只认 font-size 写法，Tailwind 类名要在这里拦。
+    for (const match of text.matchAll(TSX_TYPE_BYPASS)) {
+      report(
+        where,
+        `类名 ${match[0]} 绕过了字号令牌，改用 text-[length:var(--text-*)]、leading-[var(--leading-*)]`,
+      );
+    }
     if (/outline\s*:\s*['"](?:none|0)['"]/.test(text)) {
       report(where, '内联样式抹掉了 outline，焦点环没有等效替代');
     }

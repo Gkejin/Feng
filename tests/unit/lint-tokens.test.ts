@@ -143,6 +143,23 @@ describe('check-tokens 跨段检查', () => {
     expect(result.output).toContain('#ff0000');
   });
 
+  it('tsx 类名里的任意字号、Tailwind 行高、风字阶外的自带字号要报，令牌写法放行', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'plugins/novel/client/ui/Editor.tsx': [
+        'export const a = <p className="text-[17px] leading-8 text-xs" />;',
+        'export const b = <p className="text-[length:var(--text-base)] leading-[var(--leading-base)] text-sm" />;',
+        '',
+      ].join('\n'),
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('text-[17px]');
+    expect(result.output).toContain('leading-8');
+    expect(result.output).toContain('text-xs');
+    expect(result.output.match(/绕过了字号令牌/gu)).toHaveLength(3);
+  });
+
   it('插件 css 用 vw/vh 要报出来，尺寸只能靠容器', () => {
     const root = fixture({
       'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
