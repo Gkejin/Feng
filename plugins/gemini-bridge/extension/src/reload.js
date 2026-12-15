@@ -89,27 +89,77 @@
     }
   }
 
-  try {
-    const version = codeStamp(chrome.runtime.getManifest());
-    chrome.storage.local.get(KEY, function (saved) {
-      if (saved && saved[KEY] === version) {
-        if (openedByWorker()) closeSelf();
-        else becomeBlank();
+  /**
+   * 磁盘上清单的记号：getManifest() 给的是 Chrome 已加载的那份（还没重载就是旧的），
+   * 磁盘上的新清单只能从扩展自己的地址读。读不到就回空串，按已加载的那份算。
+   */
+  function diskStamp(then) {
+    let called = false;
+    const once = function (stamp) {
+      if (called) return;
+      called = true;
+      then(stamp);
+    };
+    try {
+      fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+        .then(function (res) {
+          return res.json();
+        })
+        .then(
+          function (manifest) {
+            once(codeStamp(manifest));
+          },
+          function () {
+            once('');
+          },
+        );
+    } catch (e) {
+      once('');
+    }
+  }
+
+  function done() {
+    if (openedByWorker()) closeSelf();
+    else becomeBlank();
+  }
+
+  function reloadNow() {
+    // 重载会关掉本扩展的页；这一页要是浏览器里唯一的页，窗口跟着关、Chrome 就退了。先垫一个空白页再重载。
+    chrome.tabs.query({}, function (tabs) {
+      if (Array.isArray(tabs) && tabs.length <= 1) {
+        chrome.tabs.create({ url: 'chrome://newtab/', active: false }, function (tab) {
+          reportOwnTab(tab, function () {
+            chrome.runtime.reload();
+          });
+        });
         return;
       }
-      chrome.storage.local.set({ [KEY]: version }, function () {
-        // 重载会关掉本扩展的页；这一页要是浏览器里唯一的页，窗口跟着关、Chrome 就退了。先垫一个空白页再重载。
-        chrome.tabs.query({}, function (tabs) {
-          if (Array.isArray(tabs) && tabs.length <= 1) {
-            chrome.tabs.create({ url: 'chrome://newtab/', active: false }, function (tab) {
-              reportOwnTab(tab, function () {
-                chrome.runtime.reload();
-              });
-            });
-            return;
-          }
-          chrome.runtime.reload();
-        });
+      chrome.runtime.reload();
+    });
+  }
+
+  /*
+   * 要不要重载按磁盘上的新代码算，不按已加载的旧代码算：
+   * - 磁盘和已加载的是同一份：不用换，不重载；
+   * - 不一样、但已经为磁盘这一份重载过（重载了 Chrome 还是跑旧代码）：不再来回重载，交给「重启一次 Chrome」的提示；
+   * - 不一样、也没为它重载过：记下磁盘这一份再重载。
+   * 以前记的是已加载那份的记号：这一页被多打开一次（2026-12-15 连接器认不出 Chrome 已开、又起一遍，
+   * 起始页又是这一页），就把记号写成正在跑的版本；下回真有新代码，它当成重载过、一直不换，只能重启 Chrome。
+   */
+  try {
+    const loaded = codeStamp(chrome.runtime.getManifest());
+    diskStamp(function (disk) {
+      const target = disk === '' ? loaded : disk;
+      if (disk !== '' && disk === loaded) {
+        done();
+        return;
+      }
+      chrome.storage.local.get(KEY, function (saved) {
+        if (saved && saved[KEY] === target) {
+          done();
+          return;
+        }
+        chrome.storage.local.set({ [KEY]: target }, reloadNow);
       });
     });
   } catch (e) {
