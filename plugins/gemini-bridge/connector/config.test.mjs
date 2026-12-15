@@ -31,6 +31,7 @@ import {
   saveRunningBuild,
   syncExtension,
   writeBuildFile,
+  sameCodeBuild,
 } from './config.mjs';
 
 const EXTENSION_ID = 'dkfjckffdmlmjhciddfibbopjpnllnmd';
@@ -200,6 +201,20 @@ describe('Gemini 扩展：版本号跟着代码走', () => {
     );
     // 扩展回「手上有题、往后放」的帧类型：两头同一个值。
     expect(RELOAD_DEFERRED_TYPE).toBe('reload-deferred');
+  });
+});
+
+describe('Gemini 扩展：两个代码版本是不是同一份代码', () => {
+  it('都带指纹只比指纹：清单版本号不同也算同一份；指纹不同就不是', () => {
+    expect(sameCodeBuild('1.0.0.4+b998d42a6b47', '1.0.0.1+b998d42a6b47')).toBe(true);
+    expect(sameCodeBuild('1.0.0.1+b998d42a6b47', '1.0.0.1+000000000000')).toBe(false);
+  });
+
+  it('缺指纹、空串的老写法整串比', () => {
+    expect(sameCodeBuild('1.0.0.1', '1.0.0.1')).toBe(true);
+    expect(sameCodeBuild('1.0.0.1', '1.0.0.1+b998d42a6b47')).toBe(false);
+    expect(sameCodeBuild('', '1.0.0.1+b998d42a6b47')).toBe(false);
+    expect(sameCodeBuild('1.0.0.1+', '1.0.0.2+')).toBe(false);
   });
 });
 
