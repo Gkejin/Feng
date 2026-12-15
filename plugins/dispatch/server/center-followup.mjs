@@ -1,4 +1,5 @@
 /** M9 派活插件：中心提交跟踪、换人重派与启动失败兜底（从 server/index.mjs 的 apply 闭包里拆出来的一块）。 */
+import { scheduledResultBody } from '@feng/contracts';
 import { notDoneLineOf } from '../delivery.mjs';
 import { recordDispatchFailure, setMemberCooldown, upsertRunningSession } from '../state.mjs';
 import { quotaExhaustionOf, quotaFailureText } from './member-quota.mjs';
@@ -50,12 +51,20 @@ export function createCenterFollowup(shared) {
     if (center === null) return;
     shared.centerMirror.delete(sessionId);
     if (reason === 'completed') {
-      const handoff = (str(record['lastReply']) || str(record['body'])).split('\n')[0].slice(0, 80);
-      const notDoneLine = notDoneLineOf(str(record['lastReply']) || str(record['body']));
+      const rawReply = str(record['lastReply']) || str(record['body']);
+      // 给派活方的「做完了」只放正文：去掉「状态：做完」这类交回格式，取正文第一句。
+      const resultBody = scheduledResultBody(rawReply);
+      const handoff = (resultBody.split('\n').find((line) => line.trim() !== '') ?? '')
+        .trim()
+        .slice(0, 80);
+      const notDoneLine = notDoneLineOf(rawReply);
+      const doneLabel = `${shared.memberLabel(mirror.memberId)}做完了「${mirror.title}」`;
       shared.mirror.notifyRequester(
         mirror,
         notDoneLine === ''
-          ? `${shared.memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`
+          ? handoff === ''
+            ? doneLabel
+            : `${doneLabel}：${handoff}`
           : `${shared.memberLabel(mirror.memberId)}没做完「${mirror.title}」：${notDoneLine.slice(0, 80)}`,
       );
       // 照中心里已有的编号领下来的这件：交上去等调度验收，不替调度直接打勾（打勾会跳过待验收）。
@@ -83,7 +92,8 @@ export function createCenterFollowup(shared) {
         return;
       }
       // 验收备注带上成员这一轮说的话：只写标题的话，任务卡上看不出活到底做成了什么样。
-      const replyText = (str(record['lastReply']) || str(record['body'])).trim();
+      // 备注同样只留正文，不混交回格式的字样。
+      const replyText = resultBody;
       // 交回写着「状态：没做完」「状态：卡住」：这一轮是正常结束，但活没做成，不能按做完验收。
       // 记成卡住带上那行，等主助手或用户决定补条件重派还是取消。
       if (notDoneLine !== '') {
