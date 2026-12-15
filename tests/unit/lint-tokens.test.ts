@@ -160,6 +160,34 @@ describe('check-tokens 跨段检查', () => {
     expect(result.output.match(/绕过了字号令牌/gu)).toHaveLength(3);
   });
 
+  it('主题包里同名字号、间距令牌排位颠倒或相等要报', () => {
+    const theme = (label: string, sm: string, space3: string): string =>
+      [':light', ':dark']
+        .map(
+          (mode) =>
+            `:root[data-theme-package='ink'][data-theme='${mode.slice(1)}'] {\n` +
+            `  --text-caption: 0.75rem;\n  --text-sm: ${sm};\n  --text-label: ${label};\n` +
+            `  --space-2: 0.5rem;\n  --space-3: ${space3};\n}\n`,
+        )
+        .join('\n');
+    const bad = runChecker(
+      fixture({
+        'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+        'apps/ui/src/styles/themes/ink.css': theme('0.75rem', '0.8125rem', '0.5rem'),
+      }),
+    );
+    expect(bad.code).toBe(1);
+    expect(bad.output).toContain('--text-label（12px）不大于 --text-sm（13px）');
+    expect(bad.output).toContain('--space-3（8px）不大于 --space-2（8px）');
+    const good = runChecker(
+      fixture({
+        'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+        'apps/ui/src/styles/themes/ink.css': theme('0.875rem', '0.8125rem', '0.75rem'),
+      }),
+    );
+    expect(good.output).not.toContain('排位不对');
+  });
+
   it('插件 css 用 vw/vh 要报出来，尺寸只能靠容器', () => {
     const root = fixture({
       'apps/ui/src/styles/tokens.css': GOOD_TOKENS,

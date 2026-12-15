@@ -81,6 +81,55 @@ for (const file of tokenPaths) {
   }
 }
 
+// 排位：三套主题包里同名字号、间距令牌的大小顺序必须一样（字号改造清单第 5 条），
+// 否则用 --text-label 写的按钮和用 --text-sm 写的说明，换个主题包就大小颠倒。
+const TEXT_ORDER = ['caption', 'sm', 'label', 'base', 'lg', 'xl', '2xl', '3xl', '4xl'];
+function pxOf(value) {
+  const match = /^\s*(-?\d*\.?\d+)(rem|px)\s*$/u.exec(value);
+  if (match === null) return null;
+  return match[2] === 'rem' ? Number(match[1]) * 16 : Number(match[1]);
+}
+function valuesOf(block, prefix) {
+  const found = new Map();
+  for (const match of block.matchAll(new RegExp(`(--${prefix}-[\\w-]+)\\s*:\\s*([^;]+);`, 'g'))) {
+    found.set(match[1], match[2]);
+  }
+  return found;
+}
+function checkOrder(file, theme, names, values) {
+  let previous = null;
+  for (const name of names) {
+    if (!values.has(name)) continue;
+    const px = pxOf(values.get(name));
+    if (px === null) continue;
+    if (previous !== null && px <= previous.px) {
+      problems.push(
+        `${relative(repoRoot, file).split(sep).join('/')} ${theme} 排位不对：${name}（${String(px)}px）不大于 ${previous.name}（${String(previous.px)}px）`,
+      );
+    }
+    previous = { name, px };
+  }
+}
+for (const file of tokenPaths.slice(1)) {
+  const css = readFileSync(file, 'utf8');
+  for (const theme of ['light', 'dark']) {
+    const block = themedBlock(css, theme);
+    checkOrder(
+      file,
+      theme,
+      TEXT_ORDER.map((name) => `--text-${name}`),
+      valuesOf(block, 'text'),
+    );
+    const spaces = valuesOf(block, 'space');
+    const spaceNames = [...spaces.keys()]
+      .filter((name) => /^--space-\d+(?:-5)?$/u.test(name))
+      .sort(
+        (a, b) => Number(a.slice(8).replace('-5', '.5')) - Number(b.slice(8).replace('-5', '.5')),
+      );
+    checkOrder(file, theme, spaceNames, spaces);
+  }
+}
+
 const defined = declarations(tokens);
 const tokenSourceFiles = new Set(tokenPaths);
 function isUnder(file, dir) {

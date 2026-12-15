@@ -172,6 +172,31 @@ test.describe('视觉基线', () => {
     }
   }
 
+  // 三套主题包各一张：墨黑、米白的字号、间距排位和暖灰一致（字号改造清单第 1 条），改了令牌就在这里看出来。
+  for (const themePackage of ['ink', 'paper'] as const) {
+    test(`主窗口 ${themePackage} 浅色 1440`, async () => {
+      const { electronApp, page } = await launchApp({ samplePanel: false });
+      try {
+        await pinHealthReport(electronApp, null);
+        await page.evaluate(
+          (id) => window.fengApp.patchSettings({ 'theme.package': id }),
+          themePackage,
+        );
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.dataset['themePackage']))
+          .toBe(themePackage);
+        await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
+        await expect(page.locator(CONNECTED_TEXT)).toBeVisible();
+        await rightPanelReady(page);
+        await expect(page).toHaveScreenshot(`主窗口-${themePackage}-浅色-1440.png`, {
+          mask: movingParts(page),
+        });
+      } finally {
+        await electronApp.close();
+      }
+    });
+  }
+
   test('浅色与深色的整窗截图不得相同', async () => {
     const { electronApp, page } = await launchApp({ samplePanel: false });
     try {
