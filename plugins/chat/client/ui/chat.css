@@ -346,6 +346,52 @@
   align-self: center;
 }
 
+/* 成员回复：左列只放头像，名字和时刻在正文上面一行，正文仍从内容列起（真机复测：别竖排重复）。
+   并排卡片另有自己的一行排法，不走这里。 */
+.entry[data-entry='turn']:not(.entry-ask > .entry) > .entry-side {
+  display: contents;
+}
+
+.entry[data-entry='turn']:not(.entry-ask > .entry) > .entry-side > .entry-avatar {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin: 0 0 0 auto;
+}
+
+.entry[data-entry='turn']:not(.entry-ask > .entry) .entry-head {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-bottom: var(--space-1);
+  text-align: left;
+  font-size: var(--text-caption);
+  line-height: var(--leading-base);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.entry[data-entry='turn']:not(.entry-ask > .entry) .entry-head b {
+  display: block;
+  min-width: 0;
+  margin-bottom: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry[data-entry='turn']:not(.entry-ask > .entry) > .entry-body {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.entry-ask > .entry .entry-head {
+  display: contents;
+}
+
 .entry-name-word {
   display: inline-block;
   max-width: 100%;
