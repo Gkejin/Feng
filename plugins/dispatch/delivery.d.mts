@@ -20,3 +20,5 @@ export function collectDelivery(deps: {
 
 /** 从成员最后一条回复抽交回摘要：取最后一段状态（代码块里不算，句中状态也认），超长裁中间并注明；没有回复给空串。 */
 export function statusSummaryOf(text?: string): string;
+/** 交回写明没做成就回状态行，否则回空串。 */
+export function notDoneLineOf(text?: string): string;

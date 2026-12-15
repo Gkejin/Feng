@@ -1406,6 +1406,64 @@ describe('窗口自己起后台（脱离窗口）', () => {
     }
   });
 
+  it('等地址超时：报上基座这一趟走到的阶段；没写阶段文件报 null，好看出卡在拿锁之前', async () => {
+    const { root, dirs } = tempDirs();
+    try {
+      const reports: BaseStartFailureReport[] = [];
+      let round = 0;
+      const daemon = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase: () => createFakeDetachedChild(7420 + round).child,
+          waitForAddress: () => {
+            round += 1;
+            // 基座拿到锁、写了阶段「开库」后挂住。
+            if (round === 1) {
+              mkdirSync(dirs.cache, { recursive: true });
+              writeFileSync(
+                join(dirs.cache, '启动阶段.json'),
+                JSON.stringify({ stage: '开库', message: '', file: '', line: 0 }),
+                'utf8',
+              );
+            }
+            return Promise.reject(new Error('地址超时'));
+          },
+          onStartFailure: (report) => reports.push(report),
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(reports[0]).toMatchObject({ reason: 'address-timeout', stage: '开库' });
+      daemon.stop();
+
+      // 阶段文件一直没写（卡在进程起来或拿锁之前）：报 null。
+      rmSync(join(dirs.cache, '启动阶段.json'), { force: true });
+      const stale: BaseStartFailureReport[] = [];
+      const second = startSupervisedBase(
+        '/repo/apps/shell/dist',
+        dirs,
+        undefined,
+        undefined,
+        undefined,
+        false,
+        {
+          spawnBase: () => createFakeDetachedChild(7430).child,
+          waitForAddress: () => Promise.reject(new Error('地址超时')),
+          onStartFailure: (report) => stale.push(report),
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(stale[0]).toMatchObject({ reason: 'address-timeout', stage: null });
+      second.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('等地址时退出：刚拉起的基座子进程被结束，stopAndWait 等它真退才 resolve', async () => {
     const { root, dirs } = tempDirs();
     try {

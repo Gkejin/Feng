@@ -138,6 +138,36 @@ export function statusSummaryOf(text) {
   return lastParagraph(text).slice(0, FALLBACK_SUMMARY_CHARS);
 }
 
+/** 交回状态行写着没做成的说法：没做完、未完成、没完成、卡住、做不了。 */
+const NOT_DONE_STATUS = /^状态\s*[:：]\s*(?:没做完|未完成|没完成|卡住|做不了)/u;
+
+/**
+ * 成员交回里写明没做成（状态行是「状态：没做完：原因」「状态：卡住：……」）就回那一行，否则回空串。
+ * 按会话结果收口时用：写着没做完的不能当做完验收（2026-12-15 风没有联网工具、写了「没做完」，
+ * mcp-3088-1797328580356 照样被记成已完成）。
+ * @param {string} [text] 成员最后一条助手回复
+ * @returns {string}
+ */
+export function notDoneLineOf(text) {
+  // 认最后一条行首状态行本身：摘要会从段里句中最后一处「状态：」起截，正文里引用别人的「状态：没做完」
+  // 会被当成这一轮的状态。没有行首状态行才退回摘要（句中写的「状态：没做完：原因」）。
+  const lines = String(text ?? '')
+    .replace(/\r\n?/gu, '\n')
+    .split('\n');
+  const fenced = fenceFlags(lines);
+  let line = '';
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (fenced[index]) continue;
+    const bare = withoutMarkers(lines[index]);
+    if (/^状态\s*[:：]/u.test(bare)) {
+      line = bare.replace(/\s*(?:\*\*|__)$/u, '').trim();
+      break;
+    }
+  }
+  if (line === '') line = statusSummaryOf(text).split('\n')[0].trim();
+  return NOT_DONE_STATUS.test(line) ? line : '';
+}
+
 /**
  * changedFiles：程序从 git 状态／起点差异收来的相对路径。
  * addedFiles：其中本次新生成的文件；root：这件实际工作目录。

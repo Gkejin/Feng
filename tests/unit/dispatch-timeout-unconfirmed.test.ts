@@ -182,6 +182,77 @@ describe('dispatch_task 超时与重试', () => {
     expect(sent.value['status']).toBe('dispatched');
   });
 
+  it('风几秒就做完验收、广播里已没有这件：按编号单独取，发出后动过就回派出，不误报失败', async () => {
+    // 2026-12-15 mcp-3088-1797328580356：派给风，风 20 秒内做完验收，广播只带未结束的件，
+    // 回包里又恰好没带任务中心状态，确认看不到，工具回「20 秒内没留下任何记录」。
+    const lookups: Rpc[] = [];
+    const server = await ready((command) => {
+      const payload = command['payload'] as Rpc;
+      if (payload['action'] === 'lookup') {
+        lookups.push(payload);
+        return Promise.resolve({
+          states: {
+            'task-board/state': {
+              state: {
+                center: {
+                  finishedTotal: 1,
+                  tasks: [],
+                  lastResult: {
+                    requestId: payload['requestId'],
+                    ok: true,
+                    tasks: [{ id: 't2600', status: 'accepted', updatedAt: Date.now() + 1 }],
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+      // 确认时的状态回包：派活没记录（风走自己的路），任务中心只带未结束的件，没有这件。
+      return Promise.resolve({
+        states: {
+          ...(EMPTY_SNAPSHOT['states'] as Rpc),
+          'task-board/state': { state: { center: { finishedTotal: 1, tasks: [] }, tasks: [] } },
+        },
+      });
+    });
+    const { isError, value } = await call(server, { taskId: 't2600', title: '查资料', text: '查' });
+
+    expect(isError).toBe(false);
+    expect(value['status']).toBe('dispatched');
+    expect((lookups[0]?.['input'] as Rpc)['taskIds']).toEqual(['t2600']);
+  });
+
+  it('单独取到的是发出之前就结束的旧件：不算送到，照旧报失败', async () => {
+    const before = Date.now() - 60_000;
+    const server = await ready((command) => {
+      const payload = command['payload'] as Rpc;
+      if (payload['action'] === 'lookup') {
+        return Promise.resolve({
+          states: {
+            'task-board/state': {
+              state: {
+                center: {
+                  finishedTotal: 1,
+                  tasks: [],
+                  lastResult: {
+                    requestId: payload['requestId'],
+                    ok: true,
+                    tasks: [{ id: 't2601', status: 'accepted', updatedAt: before }],
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve(EMPTY_SNAPSHOT);
+    });
+    const { isError, value } = await call(server, { taskId: 't2601', title: '查资料', text: '查' });
+    expect(isError).toBe(true);
+    expect(String(value['error'])).toContain('没留下任何记录');
+  });
+
   it('不是写超时的错照旧报失败', async () => {
     const server = await ready(() => Promise.reject(new Error('风关了，管道断了')));
     const { isError, value } = await call(server, { title: '整理周报', text: '列出来' });

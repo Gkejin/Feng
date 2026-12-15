@@ -2015,6 +2015,11 @@ export function createMcpServer(options = {}) {
         if (found.fromCenter === true && movedSince(found.task, sentAt)) {
           return { value: { taskId, status: 'dispatched' }, isError: false };
         }
+        // 广播里没认到：可能已经做完验收（广播只带未结束的件，风几秒就交回的活就是这样），
+        // 也可能这份回包里恰好没带任务中心的状态。按编号单独取一次，在发命令之后动过就算送到。
+        if (found.fromCenter !== true && movedSince(await lookUpOne(taskId), sentAt)) {
+          return { value: { taskId, status: 'dispatched' }, isError: false };
+        }
       }
       if (waitNow() >= deadline) return null;
     }

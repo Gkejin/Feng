@@ -23,6 +23,7 @@ import {
   type ReleasePackage,
 } from '@feng/contracts';
 import { resolveRuntimeDataDirs } from './data-root';
+import { isLoginStartArg } from './login-item';
 import { PORTABLE_LAYOUT as L } from './portable-layout';
 import { plainFs } from './plain-fs';
 import { openZip } from './release-zip';
@@ -934,16 +935,18 @@ export function createPortableUpdateService(deps: PortableUpdateDeps): PortableU
         return update({ phase: 'error', message: `根目录的启动器不见了：${launcher}` });
       }
       await quietBaseBeforeUpdate();
-      const pass = deps.argv
-        .slice(1)
-        .filter(
-          (arg) =>
-            arg !== L.finishArg &&
-            arg !== L.verifyArg &&
-            arg !== UPDATE_ARG &&
-            arg !== QUIT_ARG &&
-            !arg.startsWith(START_MODE_ARG_PREFIX),
-        );
+      const pass = deps.argv.slice(1).filter(
+        (arg) =>
+          arg !== L.finishArg &&
+          arg !== L.verifyArg &&
+          arg !== UPDATE_ARG &&
+          arg !== QUIT_ARG &&
+          !arg.startsWith(START_MODE_ARG_PREFIX) &&
+          // 换版是用户点的（按钮或 风.exe --更新），新版要把窗口打开：开机自启那两个参数不带过去。
+          // 带过去新版就照「开机只起后台」起来，任务栏和窗口都没有（2026-12-15 换 d093998 时就这样，
+          // 主会话按规矩用 --开机启动 --background 起的风）。
+          !isLoginStartArg(arg),
+      );
       spawnImpl(launcher, [L.finishArg, ...pass], {
         cwd: portableRoot,
         detached: true,

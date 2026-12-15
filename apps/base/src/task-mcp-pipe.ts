@@ -24,8 +24,12 @@ import { baseDataFolder, resolveDataDirs, runtimeAddressPath } from './data-dir'
 import { log } from './log';
 import { readRuntimeAddress } from './single-instance';
 
-/** 攒最近几条状态事件：和外壳那份一样，回包时连同状态一起交给 MCP。 */
-const RECENT_STATE_LIMIT = 20;
+/**
+ * 攒每个插件最近一条状态：回包时连同状态一起交给 MCP。键只来自 BASE_PLUGIN_EVENT_OWNERS 里的 /state，
+ * 本来就有上限；这个数只是兜底。原先是 20：2026-12-15 加了「我的资源」后状态正好 21 种，最早进表的
+ * 那种总被挤掉，派活确认读不到任务中心，风明明在做却报「20 秒内没留下任何记录」。
+ */
+const RECENT_STATE_LIMIT = 100;
 
 /** 资料库插件不在时给用户的话：和界面上说的同一个说法。 */
 const KNOWLEDGE_PLUGIN_ID = 'knowledge';
@@ -122,6 +126,11 @@ export async function startTaskMcpPipe(
       timer: ReturnType<typeof setTimeout>;
     }
   >();
+  /** 新到的放到最后：超了上限挤掉的是最久没更新的那种，不是最早进表的那种。 */
+  const rememberState = (name: string, value: unknown): void => {
+    recentStates.delete(name);
+    recentStates.set(name, value);
+  };
   // 只收状态类事件：MCP 的 task_list 这些读的就是状态快照。
   const stopStates = Object.keys(BASE_PLUGIN_EVENT_OWNERS)
     .filter((name) => name.endsWith('/state'))
@@ -134,10 +143,10 @@ export async function startTaskMcpPipe(
             unparsedWarned.add(name);
             log.warn('base:task-mcp-pipe', name + ' 契约解析不了，照存原样');
           }
-          recentStates.set(name, payload);
+          rememberState(name, payload);
         } else {
           if (event.type !== name) return;
-          recentStates.set(name, event);
+          rememberState(name, event);
         }
         if (recentStates.size > RECENT_STATE_LIMIT) {
           const oldest = recentStates.keys().next().value;

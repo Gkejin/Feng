@@ -320,6 +320,20 @@ describe('便携版一键更新', () => {
     ]);
   });
 
+  it('开机自启起的风换版：--开机启动、--background 不转交，新版把窗口打开', async () => {
+    // 2026-12-15 换 d093998：风是 --开机启动 --background 起的，新版照样只起后台，任务栏和窗口都没有。
+    const { root, publish } = portable();
+    await release(publish, NEW, '1.1.0', T2);
+    const { update, spawned } = service(root, publish, {
+      argv: ['风.exe', '--开机启动', '--background', '--数据目录=E:\\数据'],
+    });
+    expect((await update.check(false)).phase).toBe('staged');
+    expect((await update.apply()).phase).toBe('applying');
+    expect(spawned).toEqual([
+      { file: join(root, L.launcher), args: [L.finishArg, '--数据目录=E:\\数据'] },
+    ]);
+  });
+
   it('带 --更新完成 起来的新版连上基座才写「启动成功」', () => {
     const { root, program, publish } = portable();
     service(root, publish).update.markHealthy();
