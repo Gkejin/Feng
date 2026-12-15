@@ -271,27 +271,77 @@ function loadReload(opts) {
       update: (id, info) => calls.updated.push({ id, info }),
     },
   };
-  runInNewContext(RELOAD_CODE, { chrome, Array, String });
+  chrome.runtime.getURL = (path) => 'chrome-extension://ext/' + path;
+  // 磁盘上的清单：没给 disk 就当读不到（老环境），按已加载的那份算。
+  const fetch = () =>
+    opts.disk === undefined
+      ? Promise.reject(new Error('读不到'))
+      : Promise.resolve({ json: () => Promise.resolve({ version: opts.disk }) });
+  runInNewContext(RELOAD_CODE, { chrome, Array, String, fetch });
   return calls;
 }
 
+/** 等 fetch 的几层 then 跑完。 */
+async function flush() {
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+}
+
 describe('reload.js：换新代码页', () => {
-  it('这个版本还没重载过：记下版本再重载；只剩这一页时先垫一个空白页，免得窗口关了 Chrome 退出', () => {
-    const calls = loadReload({ version: '1.0.0.9', tabs: [{ id: 1 }] });
-    expect(calls.stored).toEqual({ reloadedForVersion: '1.0.0.9' });
+  it('磁盘上是新代码、还没为它重载过：记下磁盘那一版再重载；只剩这一页时先垫空白页', async () => {
+    const calls = loadReload({ version: '1.0.0.9', disk: '1.0.0.10', tabs: [{ id: 1 }] });
+    await flush();
+    expect(calls.stored).toEqual({ reloadedForVersion: '1.0.0.10' });
     expect(calls.created).toEqual([{ url: 'chrome://newtab/', active: false }]);
     expect(calls.reloads).toBe(1);
   });
 
-  it('还有别的页：不垫空白页，直接重载', () => {
-    const calls = loadReload({ version: '1.0.0.9', tabs: [{ id: 1 }, { id: 2 }] });
+  it('还有别的页：不垫空白页，直接重载', async () => {
+    const calls = loadReload({
+      version: '1.0.0.9',
+      disk: '1.0.0.10',
+      tabs: [{ id: 1 }, { id: 2 }],
+    });
+    await flush();
     expect(calls.created).toEqual([]);
     expect(calls.reloads).toBe(1);
   });
 
-  it('这个版本已经重载过：不再重载（不会来回重载），本页换成新标签页', () => {
-    const calls = loadReload({ version: '1.0.0.9', stored: { reloadedForVersion: '1.0.0.9' } });
+  it('已经为磁盘这一版重载过（重载了还是旧代码）：不再来回重载，本页换成新标签页', async () => {
+    const calls = loadReload({
+      version: '1.0.0.9',
+      disk: '1.0.0.10',
+      stored: { reloadedForVersion: '1.0.0.10' },
+    });
+    await flush();
     expect(calls.reloads).toBe(0);
     expect(calls.updated).toEqual([{ id: 1, info: { url: 'chrome://newtab/' } }]);
+  });
+
+  it('磁盘和正在跑的是同一份：多打开一次也不重载、不改记号，下回有新代码照样能换（2026-12-15）', async () => {
+    const spare = loadReload({
+      version: '1.0.0.9',
+      disk: '1.0.0.9',
+      stored: { reloadedForVersion: '1.0.0.8' },
+    });
+    await flush();
+    expect(spare.reloads).toBe(0);
+    expect(spare.stored).toEqual({});
+    // 下回磁盘上换成新代码：记号还是旧的，照样重载。
+    const next = loadReload({
+      version: '1.0.0.9',
+      disk: '1.0.0.10',
+      stored: { reloadedForVersion: '1.0.0.8' },
+    });
+    await flush();
+    expect(next.reloads).toBe(1);
+  });
+
+  it('读不到磁盘清单：按已加载的那份记号，每版只重载一次', async () => {
+    const first = loadReload({ version: '1.0.0.9' });
+    await flush();
+    expect(first.reloads).toBe(1);
+    const again = loadReload({ version: '1.0.0.9', stored: { reloadedForVersion: '1.0.0.9' } });
+    await flush();
+    expect(again.reloads).toBe(0);
   });
 });

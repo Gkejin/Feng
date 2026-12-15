@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import process from 'node:process';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BROWSER_MARK_FILE,
@@ -13,6 +14,8 @@ import {
   createBrowserController,
   findChromePath,
   launchScript,
+  listChromeProcesses,
+  runFile,
 } from './browser.mjs';
 
 const tempDirs = [];
@@ -330,4 +333,39 @@ describe('后台开 Chrome：不认错用户的 Chrome', () => {
     expect(existsSync(join(dir, BROWSER_MARK_FILE) + '.tmp')).toBe(false);
     expect(browser.markedSync()).toBe(true);
   });
+});
+
+describe('列 Chrome 进程时认得出是不是当前账户的', () => {
+  it('属主用 Invoke-CimMethod 问：Get-CimInstance 的对象没有 GetOwner()，调了属主恒为空', async () => {
+    let script = '';
+    await listChromeProcesses(async (_file, args) => {
+      script = String(args[args.length - 1]);
+      return { ok: true, stdout: '' };
+    });
+    expect(script).toContain('Invoke-CimMethod -InputObject $_ -MethodName GetOwner');
+    expect(script).not.toContain('$_.GetOwner()');
+  });
+
+  it.runIf(process.platform === 'win32')(
+    '真跑同一段 PowerShell：当前账户起的进程认成 mine（拿 node.exe 代替 chrome.exe）',
+    async () => {
+      let script = '';
+      await listChromeProcesses(async (_file, args) => {
+        script = String(args[args.length - 1]);
+        return { ok: true, stdout: '' };
+      });
+      const rows = await listChromeProcesses((file, args) =>
+        runFile(
+          file,
+          args.map((arg) =>
+            arg === script ? script.replace("Name='chrome.exe'", "Name='node.exe'") : arg,
+          ),
+          60_000,
+        ),
+      );
+      const self = rows?.find((row) => row.pid === process.pid);
+      expect(self?.mine).toBe(true);
+    },
+    90_000,
+  );
 });

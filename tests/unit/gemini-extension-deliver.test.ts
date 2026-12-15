@@ -25,8 +25,12 @@ interface Harness {
   delivered: Delivered[];
   getCalls: number[];
   emitAsk(job: { id: string; prompt: string }): void;
+  reloads: number[];
   setTabStatus(status: string): void;
   setGetError(flag: boolean): void;
+  /** 内容脚本还没注入：sendMessage 回 lastError。 */
+  setContentReady(flag: boolean): void;
+  setDiscarded(flag: boolean): void;
 }
 
 const BOOTSTRAP =
@@ -38,6 +42,9 @@ function loadWorker(opts: { tabStatus?: string } = {}): Harness {
   const getCalls: number[] = [];
   let tabStatus = opts.tabStatus ?? 'complete';
   let getError = false;
+  let contentReady = true;
+  let discarded = false;
+  const reloads: number[] = [];
   const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
   const on = (name: string) => (fn: (...args: unknown[]) => void) => {
     (listeners[name] ||= []).push(fn);
@@ -93,11 +100,30 @@ function loadWorker(opts: { tabStatus?: string } = {}): Harness {
             runtime['lastError'] = undefined;
             return;
           }
-          cb({ id, status: tabStatus });
+          cb({ id, status: tabStatus, discarded });
         }, 0);
       },
       sendMessage: (id: number, msg: Delivered['msg'], cb?: () => void) => {
+        if (!contentReady) {
+          // 真 Chrome：接收端不在时回调里给 lastError。
+          if (cb)
+            setTimeout(() => {
+              runtime['lastError'] = { message: 'Receiving end does not exist.' };
+              cb();
+              runtime['lastError'] = undefined;
+            }, 0);
+          return;
+        }
         delivered.push({ tabId: id, msg });
+        if (cb) setTimeout(cb, 0);
+      },
+      update: (_id: number, _props: unknown, cb?: () => void) => {
+        if (cb) setTimeout(cb, 0);
+      },
+      reload: (id: number, cb?: () => void) => {
+        reloads.push(id);
+        discarded = false;
+        tabStatus = 'loading';
         if (cb) setTimeout(cb, 0);
       },
       remove: () => undefined,
@@ -138,6 +164,7 @@ function loadWorker(opts: { tabStatus?: string } = {}): Harness {
     host,
     delivered,
     getCalls,
+    reloads,
     emitAsk(job) {
       FakeWebSocket.instances[0]?.onmessage?.({
         data: JSON.stringify({ type: 'ask', ...job }),
@@ -149,6 +176,12 @@ function loadWorker(opts: { tabStatus?: string } = {}): Harness {
     setGetError(flag) {
       getError = flag;
     },
+    setContentReady(flag) {
+      contentReady = flag;
+    },
+    setDiscarded(flag) {
+      discarded = flag;
+    },
   };
 }
 
@@ -159,12 +192,12 @@ describe('Gemini service worker：deliverWithRetry 等异步回调', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('tabs.get 回调异步到达时也按 complete 投递，不报 no-page:not-loaded', async () => {
+  it('tabs.get 回调异步到达时也按 complete 投递，加载中不提前送（加载完页面会重建输入框）', async () => {
     const h = loadWorker({ tabStatus: 'loading' });
     await vi.advanceTimersByTimeAsync(10);
     h.emitAsk({ id: '1', prompt: '你好' });
 
-    // 页面还在加载：查过标签页，但不投递、也不提前报错。
+    // 页面还在加载：查过标签页，但不投递、也不提前报错；脚本已注入也不送。
     await vi.advanceTimersByTimeAsync(2000);
     expect(h.getCalls.length).toBeGreaterThan(0);
     expect(asks(h, '1')).toEqual([]);
@@ -173,6 +206,20 @@ describe('Gemini service worker：deliverWithRetry 等异步回调', () => {
     h.setTabStatus('complete');
     await vi.advanceTimersByTimeAsync(1000);
     expect(asks(h, '1')).toHaveLength(1);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it('被浏览器丢弃的页重载一次，加载出来就投递', async () => {
+    const h = loadWorker({ tabStatus: 'unloaded' });
+    await vi.advanceTimersByTimeAsync(10);
+    h.setDiscarded(true);
+    h.emitAsk({ id: '5', prompt: '丢弃' });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.reloads).toEqual([42]);
+    expect(asks(h, '5')).toEqual([]);
+    h.setTabStatus('complete');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(asks(h, '5')).toHaveLength(1);
     expect(errors(h)).toEqual([]);
   });
 
@@ -205,7 +252,7 @@ describe('Gemini service worker：deliverWithRetry 等异步回调', () => {
     expect(errors(h)).toEqual([]);
   });
 
-  it('页面一直没加载完时，到 60 秒才报一次 no-page:not-loaded', async () => {
+  it('页面一直没加载完：到 60 秒才报一次 no-page:not-loaded，带上标签页状态', async () => {
     const h = loadWorker({ tabStatus: 'loading' });
     await vi.advanceTimersByTimeAsync(10);
     h.emitAsk({ id: '4', prompt: '卡住' });
@@ -213,6 +260,23 @@ describe('Gemini service worker：deliverWithRetry 等异步回调', () => {
     expect(errors(h)).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(15000);
-    expect(errors(h)).toEqual([{ type: 'error', id: '4', reason: 'no-page:not-loaded' }]);
+    expect(errors(h)).toEqual([
+      { type: 'error', id: '4', reason: 'no-page:not-loaded（标签页状态=loading，等了 60 秒）' },
+    ]);
+  });
+
+  it('页面 complete 了脚本还不应答：报 no-page:content-not-ready', async () => {
+    const h = loadWorker({ tabStatus: 'complete' });
+    await vi.advanceTimersByTimeAsync(10);
+    h.setContentReady(false);
+    h.emitAsk({ id: '6', prompt: '没脚本' });
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(errors(h)).toEqual([
+      {
+        type: 'error',
+        id: '6',
+        reason: 'no-page:content-not-ready（标签页状态=complete，等了 60 秒）',
+      },
+    ]);
   });
 });

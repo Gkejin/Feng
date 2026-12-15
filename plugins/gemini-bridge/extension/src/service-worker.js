@@ -529,32 +529,65 @@
         setTimeout(attempt, 200);
         return;
       }
-      // 页面还在加载时 sendMessage 会丢，先查标签页状态，complete 了才投递。
-      // chrome.tabs.get 是异步回调：状态判断只能写在回调里，在回调外面读 tab
-      // 和 lastError 拿到的永远是空值，会让每次投递都判成没加载完。
-      const notLoaded = function () {
+      // 页面 complete 了才投递：还在加载时 Gemini 会在加载完后重建输入框、附件框，提前送进去的题
+      // 填进旧框、附件框也还没就绪（2026-12-15 实测试过提前送，两题都没发出去）。
+      // 被内存节省丢弃的页（discarded / unloaded）不会自己加载，重载一次。到点还没就绪报原因时带上
+      // 标签页的实际状态，查得出是没加载完、被丢弃还是脚本没注入。chrome.tabs.get 是异步回调：状态只能在回调里读。
+      const fail = function (tab) {
+        const status = tab && typeof tab.status === 'string' ? tab.status : '查不到';
+        const code =
+          tab && tab.status === 'complete' ? 'no-page:content-not-ready' : 'no-page:not-loaded';
+        postError(
+          job.id,
+          code +
+            '（标签页状态=' +
+            status +
+            (tab && tab.discarded ? '，已被浏览器丢弃' : '') +
+            '，等了 ' +
+            Math.round(CONTENT_READY_TIMEOUT_MS / 1000) +
+            ' 秒）',
+        );
+      };
+      const retry = function (tab) {
         if (Date.now() < deadline) setTimeout(attempt, 500);
-        else postError(job.id, 'no-page:not-loaded');
+        else fail(tab);
       };
       const onTab = function (tab) {
         // lastError 只在回调内有效，出了回调就被清掉，必须在这里判。
-        if (chrome.runtime.lastError || !tab || tab.status !== 'complete') {
-          notLoaded();
+        if (chrome.runtime.lastError || !tab) {
+          retry(undefined);
+          return;
+        }
+        if (tab.discarded === true || tab.status === 'unloaded') {
+          if (!cur.reloadedUnloaded) {
+            cur.reloadedUnloaded = true;
+            try {
+              chrome.tabs.reload(tabId, function () {
+                void chrome.runtime.lastError;
+              });
+            } catch (e) {
+              /* 重载不了就等到点报原因 */
+            }
+          }
+          retry(tab);
+          return;
+        }
+        if (tab.status !== 'complete') {
+          retry(tab);
           return;
         }
         tryDeliver(tabId, job, deadline, function (ok) {
           const now = asks.get(String(job.id));
           if (!now || now.tabId !== tabId) return;
           if (ok) return;
-          if (Date.now() < deadline) setTimeout(attempt, 500);
-          else postError(job.id, 'no-page:content-not-ready');
+          retry(tab);
         });
       };
       try {
         chrome.tabs.get(tabId, onTab);
       } catch (e) {
         // 标签页已经不在时 get 会抛，按没就绪处理，等下一轮。
-        notLoaded();
+        retry(undefined);
       }
     })();
   }
@@ -579,6 +612,14 @@
         return;
       }
       cur.tabId = tab.id;
+      // 后台标签页别被内存节省丢弃：丢弃的页不加载、内容脚本不注入，题就送不进去。
+      try {
+        chrome.tabs.update(tab.id, { autoDiscardable: false }, function () {
+          void chrome.runtime.lastError;
+        });
+      } catch (e) {
+        /* 老版本 Chrome 没这个属性，照常投递 */
+      }
       deliverWithRetry(tab.id, job, Date.now() + CONTENT_READY_TIMEOUT_MS);
     });
   }

@@ -94,10 +94,13 @@ export function runFile(file, args, timeoutMs = LIST_TIMEOUT_MS) {
  */
 export async function listChromeProcesses(run = runFile) {
   // 顺带问一句属主：拿不到属主（提权进程之类）就当不是当前账户的，宁可不认。
+  // 属主要用 Invoke-CimMethod 问：Get-CimInstance 拿到的对象没有 GetOwner() 方法（那是 Get-WmiObject 的），
+  // 直接调会报错、属主恒为空，所有 Chrome 都认成别的账户的——Chrome 开着也当没开，每次交题都再起一遍，
+  // 换新代码页跟着反复打开、扩展反复重载，起出来的也认不出、用完关不掉（2026-12-15 实测两题 no-page:not-loaded）。
   const script =
     '$me = "$env:USERDOMAIN\\$env:USERNAME"; ' +
     'Get-CimInstance Win32_Process -Filter "Name=\'chrome.exe\'" | ' +
-    'ForEach-Object { $o = $_.GetOwner(); "$($_.ProcessId)`t$($_.ParentProcessId)`t$([int]($_.CommandLine -notmatch \'--type=\'))`t$($_.CreationDate.ToFileTimeUtc())`t$([int](("$($o.Domain)\\$($o.User)") -eq $me))" }';
+    'ForEach-Object { $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; "$($_.ProcessId)`t$($_.ParentProcessId)`t$([int]($_.CommandLine -notmatch \'--type=\'))`t$($_.CreationDate.ToFileTimeUtc())`t$([int](("$($o.Domain)\\$($o.User)") -eq $me))" }';
   const out = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
   if (!out.ok) return null;
   const rows = [];
