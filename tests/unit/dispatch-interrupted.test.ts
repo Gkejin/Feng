@@ -47,6 +47,7 @@ function makeDispatcher(center: ReturnType<typeof createCenterService>, log: str
     snapshot: () => Promise.resolve({ head: 'h', dirty: {} }),
     labelOf: (memberId: string) => memberId,
     paused: () => false,
+    staggerMs: 0,
     now: () => Date.now(),
     log: (line: string) => log.push(line),
   });
@@ -129,5 +130,20 @@ describe('关机中断：开机标「中断了」，接着做复用副本，丢�
     expect(second.after.removed).toEqual([second.id]);
     expect(second.after.started).toHaveLength(0);
     expect(taskOf(second.center, second.id)?.interrupted ?? null).toBeNull();
+  });
+  it('接着做的那次会话又卡住了：标记跟着清掉，再派换新副本，不让下一位接着用半成品', async () => {
+    const { center, id, after } = await interruptedTask();
+    expect(center.act('requeue', user, { taskId: id, hold: false }).ok).toBe(true);
+    await after.dispatcher.onCenterChanged();
+    expect(after.started).toHaveLength(1);
+    // 领下就把「接着做」用掉了：标记只管这一次。
+    expect(taskOf(center, id)?.resumeWorkspace).toBe(false);
+    const stuck = center.act('stuck', { role: 'dispatcher' }, { taskId: id, reason: '卡在甲' });
+    expect(stuck.error).toBe('');
+    await after.dispatcher.onCenterChanged();
+    expect(center.act('reassign', scheduler, { taskId: id, memberId: 'qing' }).error).toBe('');
+    await after.dispatcher.onCenterChanged();
+    expect(after.started).toHaveLength(2);
+    expect(after.removed).toEqual([id]);
   });
 });

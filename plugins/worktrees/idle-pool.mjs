@@ -81,8 +81,12 @@ export async function takeIdleWorktree({
       continue;
     }
     try {
-      await runGit(['checkout', '-b', branch, baseRef], { cwd: worktreePath });
+      // 空闲期间可能被人动过：-f 丢掉跟踪文件上的改动，clean 去掉多出来的文件，
+      // 再确认一遍是干净的，不让新任务接着用别人留下的半成品。
+      await runGit(['checkout', '-f', '-b', branch, baseRef], { cwd: worktreePath });
       await runGit(['clean', '-fd'], { cwd: worktreePath });
+      const left = String((await runGit(['status', '--porcelain'], { cwd: worktreePath })) ?? '');
+      if (left.trim() !== '') throw new Error(`洗完还不干净：${left.trim().slice(0, 200)}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw Object.assign(new Error(`空闲副本挪过来了但建分支失败：${message}`), {

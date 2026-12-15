@@ -149,4 +149,32 @@ describe('空闲工作副本', () => {
     expect(overCap(names, 2)).toEqual(['000000000000001-001']);
     expect(overCap(names, IDLE_CAP)).toEqual([]);
   });
+  it('空闲期间被人动过（改了跟踪的文件、多了文件）：拿去用前洗干净，新任务拿到的是干净起点', async () => {
+    const { repo, idleRoot, copies } = makeRepo();
+    const first = join(copies, 'task-1');
+    git(['worktree', 'add', '-q', '-b', 'pa/task-1', first, 'HEAD'], repo);
+    const parked = await parkWorktree({
+      row: { repoPath: repo, worktreePath: first, branch: 'pa/task-1' },
+      idleRoot,
+      runGit,
+    });
+    git(['branch', '-D', 'pa/task-1'], repo);
+    writeFileSync(join(parked, 'a.txt'), '上一位留的半成品\n');
+    writeFileSync(join(parked, '多出来的.txt'), '没跟踪\n');
+    const second = join(copies, 'task-2');
+    const taken = await takeIdleWorktree({
+      repoPath: repo,
+      worktreePath: second,
+      branch: 'pa/task-2',
+      baseRef: 'HEAD',
+      idleRoot,
+      list,
+      sourceRepoOf,
+      runGit,
+    });
+    expect(taken).toEqual({ reusedFrom: parked });
+    expect(readFileSync(join(second, 'a.txt'), 'utf8')).toBe('一\n');
+    expect(existsSync(join(second, '多出来的.txt'))).toBe(false);
+    expect(git(['status', '--porcelain'], second).trim()).toBe('');
+  });
 });

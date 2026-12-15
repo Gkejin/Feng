@@ -145,15 +145,15 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `claim(center, actor, input, now)` | 函数 | 30 | 领一件：派活程序替成员领。同一个会话手上有活就不能再领。入参带 manual:true 的是点名派（用户或主助手按编号点名要它做）：不用件上先有「派出」记号。不带的（派活程序按空位挑件）只领有人点名派过（dispatchRequested）的件，任务中心不自动派。 |
-| `startBySelf(center, actor, input, now)` | 函数 | 111 | 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。所有 AI 执行任务均需经任务中心同步更新状态，防止多会话并发冲突或信息不同步。暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。 |
-| `current(center, actor, input)` | 函数 | 201 | 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 |
-| `requeue(center, actor, input, now)` | 函数 | 213 | 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |
-| `release(center, actor, input, now)` | 函数 | 257 | 派出：用户在右栏点「派出」，排队的这件交给派活程序按空位派；停下的顺带清掉停住记号。只给界面用户：主会话点名派走 dispatch_task / task_reassign，派活程序自己不从这里放行。 |
-| `resumeInterrupted(task)` | 函数 | 282 | 中断了的件选「接着做」：清掉中断记号，记下派活时复用原工作副本（resumeWorkspace），不当成重派删掉重建。返回这件原来是不是中断了的。 |
-| `renew(center, actor, input, now)` | 函数 | 289 |  |
-| `heartbeat(center, actor, input, now)` | 函数 | 316 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。 |
-| `attachWorktree(center, actor, input, now)` | 函数 | 382 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
-| `watchAlert(center, actor, input, now)` | 函数 | 400 | 外部看门狗（验收超时这类）只写结构化预警并发 watch_alert 事件：不改状态、不清领取记录、不放开写范围，也不强杀进程。 |
+| `startBySelf(center, actor, input, now)` | 函数 | 114 | 主会话（Claude、Antigravity 这类直接和用户对话的）自己接下一件：标成「进行中」并写明是谁，别的成员就领不到它，也领不到写范围撞上的活；再调一次就是报一声进展、续上。所有 AI 执行任务均需经任务中心同步更新状态，防止多会话并发冲突或信息不同步。暂停只挡成员自动领，不挡主会话自己做。做完用 accept 带 note 打勾，做不下去用 reassign 放回队里。 |
+| `current(center, actor, input)` | 函数 | 204 | 辅助蜂群再看一遍手上这件的任务卡：上下文压缩过、记不清要改哪里时用。不改任何东西。 |
+| `requeue(center, actor, input, now)` | 函数 | 216 | 派活把进行中的放回队里，不算谁失败：会话不在了（应用重启过、会话被关）、接着做没接上。退回次数照留，下一个领到的人从任务卡里看得到上次没过的原因。 |
+| `release(center, actor, input, now)` | 函数 | 260 | 派出：用户在右栏点「派出」，排队的这件交给派活程序按空位派；停下的顺带清掉停住记号。只给界面用户：主会话点名派走 dispatch_task / task_reassign，派活程序自己不从这里放行。 |
+| `resumeInterrupted(task)` | 函数 | 285 | 中断了的件选「接着做」：清掉中断记号，记下派活时复用原工作副本（resumeWorkspace），不当成重派删掉重建。返回这件原来是不是中断了的。 |
+| `renew(center, actor, input, now)` | 函数 | 292 |  |
+| `heartbeat(center, actor, input, now)` | 函数 | 319 | 报平安：会话里的计时器每 30 秒叫一次，顺手续租；doing / doingSince / doingTimeoutMs 把「活着但没进展」和「卡死」分开，pid 给派活核进程还在不在。之前标的疑似卡死在这里清掉，下一段还能再标。只刷心跳和租期，不刷真动静（lastRealAt）：一直报平安也救不了没有真进展的件；只有会话明说 activity（工具跑完这种真干过活的时刻）才刷，doing 报空就把长命令的窗口当场收掉。 |
+| `attachWorktree(center, actor, input, now)` | 函数 | 385 | 补上工作副本的位置：领的时候还没建好，建好后由派活程序填。验收后领取记录清掉，位置还留在 workspace 里，合并时靠它找到副本；接着上一件做的没有自己的副本，baseCommit 记这一件从哪个提交开始，收改动只算这之后的。 |
+| `watchAlert(center, actor, input, now)` | 函数 | 403 | 外部看门狗（验收超时这类）只写结构化预警并发 watch_alert 事件：不改状态、不清领取记录、不放开写范围，也不强杀进程。 |
 
 ### `center/constants.mjs`
 

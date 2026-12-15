@@ -79,6 +79,9 @@ export function claim(center, actor, input, now) {
   task.status = STATUS.claimed;
   // 点名派按编号领下中断了的件：就是选了接着做，中断记号清掉、原副本接着用。
   resumeInterrupted(task);
+  // 「接着做」只管这一次领：领下就用掉。派活在领之前已经按它决定留副本；这次会话再卡住、
+  // 失联、被退回，副本照常标脏、下次换新的，不让下一位接着用这一位的半成品。
+  task.resumeWorkspace = false;
   if (task.startedAt === null) task.startedAt = now;
   task.segmentStartedAt = now;
   // 每领一次代际号加一：旧会话迟到的交回、放回、报失败带着旧号，一律不算数。
