@@ -302,6 +302,25 @@ describe('projects 插件后端', () => {
     env.close();
   });
 
+  it('体检跑着时插件关掉：停下不往下查，不写清单、不记结果（复审 2026-12-15）', async () => {
+    const env = boot();
+    const open = tempDir('gate-dispose');
+    for (let i = 0; i < 300; i += 1) write(open, `src/f${i}.ts`, `export const v${i} = ${i};\n`);
+    write(open, 'src/z.ts', `const t = '${FAKE_TOKEN}';\n`);
+    const added = await env.command('projects.add', {
+      path: open,
+      name: '开',
+      visibility: 'open-source',
+    });
+    const id = (added['project'] as { id: string }).id;
+    const running = env.registry.runGate(id);
+    env.close();
+    const result = await running;
+    expect(result).toMatchObject({ ok: false });
+    expect(String(result['error'])).toContain('关掉');
+    expect((await env.registry.get(id))?.['lastGate']).toBeNull();
+  });
+
   it('公开体检只给开源项目；结果逐条定位、不回显原文，摘要记进清单', async () => {
     const env = boot();
     const open = tempDir('gate-open');

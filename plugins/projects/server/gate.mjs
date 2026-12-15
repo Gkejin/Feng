@@ -419,6 +419,7 @@ async function listedFiles(fs, root, list) {
  * - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。
  * - privateWords：已转小写的私人词。
  * - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。
+ * - shouldStop：每查一个文件前问一次，回真就停（插件关掉了），结果带 aborted、不算通过。
  * 回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。
  */
 export async function runGateScan(fs, root, options = {}) {
@@ -426,6 +427,8 @@ export async function runGateScan(fs, root, options = {}) {
   const privateWords = Array.isArray(options.privateWords) ? options.privateWords : [];
   const skipRoots = Array.isArray(options.skipRoots) ? options.skipRoots : [];
   const incremental = Array.isArray(options.files);
+  const shouldStop = typeof options.shouldStop === 'function' ? options.shouldStop : () => false;
+  let aborted = false;
   const allow = parseAllowList(await readOptionalText(fs, join(root, '.secrets-allow')));
   const gitignore = incremental
     ? []
@@ -444,6 +447,10 @@ export async function runGateScan(fs, root, options = {}) {
   };
 
   for (const file of walked.files) {
+    if (shouldStop()) {
+      aborted = true;
+      break;
+    }
     if (mode === 'full' && isUserDataPath(file.relative)) {
       push(issueOf('user-data', file.relative, null));
     }
@@ -480,13 +487,14 @@ export async function runGateScan(fs, root, options = {}) {
 
   return {
     // 文件太多或目录太深没走完（incomplete）就不算通过：没查到的地方可能正有问题（复审 R15）。
-    ok: total === 0 && !walked.truncated,
+    ok: total === 0 && !walked.truncated && !aborted,
     mode,
     scanned,
     files: walked.files.length,
     total,
     truncated: walked.truncated || total > issues.length,
     incomplete: walked.truncated,
+    ...(aborted ? { aborted: true } : {}),
     issues,
   };
 }

@@ -56,11 +56,11 @@
 发出的事件（`ctx.emit`）：
 
 - `plugin/log`（`server/index.mjs:36`）
-- `projects/state`（`server/index.mjs:276`）
+- `projects/state`（`server/index.mjs:282`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:435`）
+- `projects/command`（`server/index.mjs:441`）
 
 ## 文件
 
@@ -155,8 +155,8 @@
 | `ignoredByGitignore(rules, relative)` | 函数 | 192 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
 | `isUserDataPath(relative)` | 函数 | 206 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
 | `scanText(text, {…})` | 函数 | 244 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
-| `runGateScan(fs, root, options)` | 函数 | 424 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
-| `gateSummaryOf(result, at)` | 函数 | 495 | 体检结果的摘要，存进清单给项目卡显示。 |
+| `runGateScan(fs, root, options)` | 函数 | 425 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。 - shouldStop：每查一个文件前问一次，回真就停（插件关掉了），结果带 aborted、不算通过。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
+| `gateSummaryOf(result, at)` | 函数 | 503 | 体检结果的摘要，存进清单给项目卡显示。 |
 
 ### `server/index.mjs`
 

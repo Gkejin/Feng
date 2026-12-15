@@ -246,7 +246,13 @@ export default function apply(ctx, resources) {
         files: incremental ? files : undefined,
         privateWords,
         skipRoots: dataRoot === null ? [] : [dataRoot],
+        // 插件关掉了就别再往下查：每个文件前问一次（复审 2026-12-15）。
+        shouldStop: () => disposed,
       });
+      // 关掉以后不写清单、不推事件：新开的实例可能已经在写同一份清单，旧实例写进去会互相覆盖。
+      if (disposed || result.aborted === true) {
+        return { ok: false, error: '项目插件已关掉，这次体检停下了，没记结果' };
+      }
       if (!incremental) {
         const summary = gateSummaryOf(result, Date.now());
         await store.setLastGate(project.id, summary);
