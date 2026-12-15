@@ -12,6 +12,13 @@ import {
   withNextStep,
 } from './center-actions';
 import { changedCountText, doerOf, type SectionKey } from './center-view';
+import {
+  DISCARD_CONFIRM_NO,
+  DISCARD_CONFIRM_TEXT,
+  DISCARD_CONFIRM_YES,
+  needsDiscardConfirm,
+  undoAfterCancel,
+} from './discard';
 import { watchAlertShown, type WatchDecision } from './watch-alert';
 import { WatchAlertBar, type WatchPending } from './WatchAlertBar';
 
@@ -137,6 +144,8 @@ export function CenterDetail({
   const host = useHost();
   const [busy, setBusy] = useState<ActionKind | ''>('');
   const [problem, setProblem] = useState('');
+  // 中断了的件点了「丢掉」、还没确认：原地问一句再删副本。
+  const [confirming, setConfirming] = useState(false);
   const [watchPending, setWatchPending] = useState<WatchPending>('');
   const [watchProblem, setWatchProblem] = useState('');
   const [watchDone, setWatchDone] = useState('');
@@ -148,11 +157,16 @@ export function CenterDetail({
   const showSummary =
     task.submissionSummary !== '' && (section === 'review' || section === 'finished');
 
-  async function run(kind: ActionKind): Promise<void> {
+  async function run(kind: ActionKind, confirmed = false): Promise<void> {
     if (kind === 'stop') {
       onStop(task);
       return;
     }
+    if (!confirmed && needsDiscardConfirm(task, kind)) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
     setBusy(kind);
     setProblem('');
     let result: CenterActionResult;
@@ -171,7 +185,7 @@ export function CenterDetail({
       );
       return;
     }
-    if (kind === 'cancel') onCancelled(task);
+    if (kind === 'cancel' && undoAfterCancel(task)) onCancelled(task);
   }
 
   async function decide(decision: WatchDecision): Promise<void> {
@@ -226,6 +240,24 @@ export function CenterDetail({
               </button>
             );
           })}
+        </div>
+      )}
+      {confirming && (
+        <div className="tc-note is-warn" role="alert">
+          <p>{DISCARD_CONFIRM_TEXT}</p>
+          <div className="tc-actions">
+            <button
+              type="button"
+              className="tc-action"
+              disabled={busy !== ''}
+              onClick={() => void run('cancel', true)}
+            >
+              {DISCARD_CONFIRM_YES}
+            </button>
+            <button type="button" className="tc-action" onClick={() => setConfirming(false)}>
+              {DISCARD_CONFIRM_NO}
+            </button>
+          </div>
         </div>
       )}
       {problem !== '' && (

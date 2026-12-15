@@ -270,7 +270,12 @@ test('任务中心：在做的活会话没了（风或电脑中途关掉）标�
     });
     await expect(row).toContainText('中断了');
     await row.locator('.tc-row').click();
-    await expect(region.getByRole('button', { name: '丢掉', exact: true })).toBeVisible();
+    // 丢掉会当场删副本、撤销救不回：先原地问一句，点「先不丢」什么都不动。
+    await region.getByRole('button', { name: '丢掉', exact: true }).click();
+    await expect(region.getByText('删了拿不回。确定丢掉？')).toBeVisible();
+    await region.getByRole('button', { name: '先不丢', exact: true }).click();
+    await expect(region.getByText('删了拿不回。确定丢掉？')).toHaveCount(0);
+    expect(await statusOf(electronApp, '关机前在做的')).toBe('open');
     await region.getByRole('button', { name: '接着做', exact: true }).click();
     await expect
       .poll(() => statusOf(electronApp, '关机前在做的'), { timeout: 60_000 })
