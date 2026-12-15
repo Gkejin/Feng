@@ -10,7 +10,7 @@
 // 全过退出 0；不过列出哪项、哪些文件，退出 1。提交时不查这些（用户不要提交钩子），合并前一次查齐。
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
@@ -88,7 +88,13 @@ export function selectChecks(changed, existing = changed) {
   if (has((file) => file.startsWith('docs/功能/') || file.startsWith('tests/e2e/')))
     checks.push({ id: 'feature-docs', files: [] });
   if (has((file) => file.startsWith('tests/e2e/'))) checks.push({ id: 'e2e-cover', files: [] });
-  const code = existing.filter((file) => CODE.test(file) && !file.startsWith('tests/e2e/'));
+  // vitest 和 vite 的配置文件在 vitest 的 forceRerunTriggers 里：传给 related 就会重跑全部单测，不传。
+  const code = existing.filter(
+    (file) =>
+      CODE.test(file) &&
+      !file.startsWith('tests/e2e/') &&
+      !/(?:^|\/)(?:vitest|vite)\.config\.[^/]+$/u.test(file),
+  );
   if (code.length > 0) checks.push({ id: 'units', files: code });
   return checks;
 }
@@ -177,6 +183,21 @@ async function typecheck(cwd) {
   };
 }
 
+/** 入口指进 dist/ 却没编译的 workspace 包：单测 import 它们就整套加载失败，先报出来。 */
+export function unbuiltPackages(cwd) {
+  const missing = [];
+  const root = join(cwd, 'packages');
+  if (!existsSync(root)) return missing;
+  for (const name of readdirSync(root)) {
+    const manifest = join(root, name, 'package.json');
+    if (!existsSync(manifest)) continue;
+    const main = JSON.parse(readFileSync(manifest, 'utf8')).main;
+    if (typeof main === 'string' && main.startsWith('dist/') && !existsSync(join(root, name, main)))
+      missing.push(`packages/${name}`);
+  }
+  return missing;
+}
+
 async function runCheck(cwd, check) {
   if (check.id === 'typecheck') return typecheck(cwd);
   let result;
@@ -203,6 +224,14 @@ async function runCheck(cwd, check) {
   } else if (check.id === 'e2e-cover') {
     result = run(cwd, process.execPath, ['scripts/affected-checks.mjs', '--只查登记']);
   } else {
+    const unbuilt = unbuiltPackages(cwd);
+    if (unbuilt.length > 0)
+      return {
+        ok: false,
+        files: unbuilt,
+        output: '',
+        note: '这几个包没编译，单测加载不了：先在这份工作副本里跑 npx pnpm build',
+      };
     result = run(cwd, 'npx', [
       'vitest',
       'related',

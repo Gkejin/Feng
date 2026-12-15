@@ -15,3 +15,5 @@ export function selectChecks(
 export const CHECK_NAMES: Record<string, string>;
 /** 单测输出里没过的测试文件。 */
 export function failedTestFilesOf(output: string): string[];
+/** 入口指进 dist/ 却没编译的 workspace 包。 */
+export function unbuiltPackages(cwd: string): string[];

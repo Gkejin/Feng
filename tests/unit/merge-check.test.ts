@@ -31,6 +31,11 @@ describe('合并前检查', () => {
     expect(ids(['docs/诊断/a.md'])).toEqual([]);
   });
 
+  it('vitest 配置文件不传给 related：传了 vitest 会重跑全部单测', () => {
+    const checks = selectChecks(['vitest.config.ts', 'scripts/a.mjs']);
+    expect(checks.find((check) => check.id === 'units')?.files).toEqual(['scripts/a.mjs']);
+  });
+
   it('删掉的文件只当触发条件，不传给工具', () => {
     const checks = selectChecks(['apps/ui/src/old.ts', 'apps/ui/src/a.ts'], ['apps/ui/src/a.ts']);
     expect(checks.find((check) => check.id === 'units')?.files).toEqual(['apps/ui/src/a.ts']);
