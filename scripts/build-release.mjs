@@ -495,6 +495,16 @@ async function main() {
                   windowsHide: true,
                 });
           if (result.status !== 0) throw new Error('出包目录装依赖失败');
+          // pnpm 用缓存装 electron 时可能不跑它的下载脚本，node_modules/electron/dist 就是空的，
+          // 到 electron-builder 才报「electronDist does not exist」（2026-12-15 出包目录重装依赖后遇到）。装完补跑一次。
+          if (!existsSync(join(dir, 'node_modules', 'electron', 'dist'))) {
+            const fetched = spawnSync(
+              process.execPath,
+              [join(dir, 'node_modules', 'electron', 'install.js')],
+              { cwd: dir, stdio: 'inherit', windowsHide: true },
+            );
+            if (fetched.status !== 0) throw new Error('出包目录补装 Electron 本体失败');
+          }
         },
         log: (message) => console.log('  ' + message),
       },
