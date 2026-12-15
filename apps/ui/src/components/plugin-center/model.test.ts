@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MEMBER_PLUGINS } from '@feng/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   busyCountOf,
@@ -183,6 +184,15 @@ describe('关成员插件前看它手上的活', () => {
         .join('\n');
     for (const [pluginId, members] of Object.entries(MEMBER_PLUGIN_MEMBERS)) {
       const source = sourceOf(join(plugins, pluginId));
+      const contracted = MEMBER_PLUGINS[pluginId];
+      if (contracted !== undefined) {
+        // 成员对照在契约里只有一份，插件按自己的编号从契约取（membersOfPlugin），源码里不再写成员编号。
+        expect(members, `${pluginId} 和契约 MEMBER_PLUGINS 对不上`).toEqual(contracted);
+        expect(source, `${pluginId} 要从契约取成员编号`).toContain('membersOfPlugin(PLUGIN_ID)');
+        expect(source, `${pluginId} 的 PLUGIN_ID`).toContain(`PLUGIN_ID = '${pluginId}'`);
+        continue;
+      }
+      // 契约里没有的（如 Marvis 自己经消息登记）照旧在源码里找编号。
       for (const memberId of members)
         expect(source, `${pluginId} 里找 ${memberId}`).toContain(`'${memberId}'`);
     }
