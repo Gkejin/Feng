@@ -383,28 +383,11 @@ describe('再多找仍走按意思找', () => {
    * 把假模型换成「只认猫」的向量，问「猫在窗边」时按意思找的那 20 段全都是字面也命中的猫段，
    * 只写小路的那段两路都进不来。逐段核对 5 段和 10 段的结果：就是原来那串排名截下来的前几段。
    */
-  it('没有只靠按意思找到的候选时，结果和原来的合并顺序一样', async () => {
+  it('按意思找的名次稳定：同一问句再搜一遍逐段一样，要 5 段就是 10 段的前 5 段', async () => {
+    // 用 setup 那份向量：只有「小路和树荫」那段和问句同向，别的段同分。
+    // 这里原先另换过一份「每段同一个向量」的 fetch，可插件装载时把 fetch 存死了，那份从没生效；
+    // 插件改成调用时再取 fetch 后，所有段同分、名次只剩按文件名排，随系统语言变，所以不再换。
     const plugin = setup();
-    // 问句和每段笔记都算同一个向量：按意思找只回字面那路也有的段，没有专属候选。
-    globalThis.fetch = (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (!url.endsWith('/embeddings')) return Promise.resolve(new Response('{}', { status: 500 }));
-      const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-        input?: string[] | string;
-      };
-      const texts = Array.isArray(parsed.input) ? parsed.input : [String(parsed.input ?? '')];
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            data: texts.map((_, index) => ({
-              index,
-              embedding: [1, 0],
-            })),
-          }),
-          { status: 200 },
-        ),
-      );
-    };
     try {
       const first = await searchReady(plugin.service, plugin.notes, 5);
       expect(first?.semantic.state).toBe('ready');
@@ -412,13 +395,12 @@ describe('再多找仍走按意思找', () => {
 
       const ten = await plugin.service.search(plugin.notes, '猫在窗边', 10);
       expect(ten.semantic.state).toBe('ready');
-      // 只写「小路和树荫」的那段也带「猫」这个词，两路都中；没有只靠按意思找到的候选。
+      // 只写「小路和树荫」的那段只有按意思找得到（字面没命中问句的词），名次最靠前，一定在前 10 段里。
       const 小路 = ten.passages.find(
         (passage) => resolve(passage.path) === resolve(plugin.semanticOnly),
       );
       expect(小路).toBeDefined();
       expect(小路!.matched ?? []).toEqual([]);
-      // 小路段两路都中，也占着名额，但没有哪段「只靠按意思找到」：留位分支不该动顺序。
       // 同一问句两条路各自再跑一遍，排名逐段一样；字数一样多的几篇按代号比，免得撞上同分先后。
       const 代号 = (passage: Passage) =>
         `${resolve(passage.path).split(/[\\/]/u).pop() ?? ''}:${passage.startLine}`;

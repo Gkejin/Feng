@@ -492,7 +492,9 @@ export default function apply(ctx, resources) {
       ? null
       : createKnowledgeIndexer({
           dir: vectorDir,
-          fetch: globalThis.fetch,
+          // 每次调用时再取 globalThis.fetch，不在装载时存死：装好后换过的 fetch（单测挡网络那份）
+          // 照样生效。存死过一次：单测换的向量从没用上，名次只剩同分时按文件名排，随系统语言变（CI 英文机上挂）。
+          fetch: (url, init) => globalThis.fetch(url, init),
           hostCall: hostModelCall,
           readFile: vectorFs.readFile,
           writeFile: vectorFs.writeFile,
