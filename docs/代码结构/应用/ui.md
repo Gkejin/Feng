@@ -27,6 +27,13 @@
 | 插件命令失败带着错误码和文案显示在界面上，浅深主题的错误态 | 各插件页的出错提示 | `command-failure.spec.ts`、`command-failure-shots.spec.ts` | 无 |
 | 界面走查截图：普通用户一路会看到的页面、浅深两色 | 主窗口各页面 | `product-walkthrough-shots.spec.ts`、`screenshots.spec.ts` | 无 |
 
+## 要点
+
+- 成员和 AI 产品头像全软件走宿主 `MemberAvatar`（`host/kit/MemberAvatar.tsx`）：有官方图标的画图标（Claude Code、Antigravity、Gemini、Marvis；风用自己的应用图标），还没有官方图的 Codex 画名字字印；左栏成员、新建与小组设置、@ 菜单、任务中心进行中、设置成员卡与候选、记忆同步、通知、用量和额度卡都用它，不再各画首字。
+- 快捷键一律画成按键帽（`Keycaps`，`host/kit/Keycaps.tsx`）：命令面板、审批签条都用它，程序写法（CommandOrControl）不进界面；设置里随手问、随手记的快捷键是 `ShortcutInput`：点一下开始录，按下组合就存，Esc 或点别处放弃；Windows 的 Ctrl、macOS 的 ⌘ 都存成原来的 CommandOrControl 写法，旧值照读；除 F 键外至少带 Ctrl 或 Alt；随手记能点「不用」清空（随手问清空外壳也不认，所以不给）。
+- 折叠行一个样式（`host/kit/fold.css`、`FoldLabel`、`FoldToggle`）：全部 `<summary>` 和自己管开关的展开按钮都是「名字 · 条数」加一个箭头，收起朝右、展开朝下；左栏其余对话、已归档、最近删除，任务中心待验收、已结束和「其余几件」，排队消息，额度卡其余几个号，插件中心分组，设置「高级」，提示条「查看详情」，记忆页项目组，撤回中心没变的行都用它。
+- 灰色说明小字不挂在界面上（走查第 81 条）：设置项说明放进名字的悬停提示，读屏照旧经 `aria-describedby` 念；左栏最近删除、插件中心「随风一起」组的说明改成悬停提示；新任务表单、提示词模板、定时任务、撤回中心开头那句说明只给读屏念。删掉的小字按 `scripts/small-text-registry.json` 重记。
+
 ## 计划开发
 
 暂无。
@@ -117,7 +124,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ActivityInbox({…})` | 函数 | 51 |  |
+| `ActivityInbox({…})` | 函数 | 57 |  |
 
 ### `src/components/inbox/inbox-view.ts`
 
@@ -273,8 +280,19 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `KeyPlatform` | 类型 | 5 | 把 Electron 的快捷键写法（CommandOrControl+Shift+Space）换成用户认得的键名： Windows、Linux 上 CommandOrControl 写 Ctrl，macOS 写 ⌘；其余键照常，键之间用「 + 」隔开。 |
-| `shortcutLabel(accelerator, platform)` | 函数 | 27 |  |
-| `currentKeyPlatform()` | 函数 | 40 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+| `shortcutKeys(accelerator, platform)` | 函数 | 28 | 一个快捷键拆成一颗颗按键帽上的字：「Ctrl」「Shift」「Space」。旧写法、新写法都照读。 |
+| `shortcutLabel(accelerator, platform)` | 函数 | 44 |  |
+| `KeyPress` | 接口 | 49 | 按键录入时收到的一次按键，只取认键要用的几项，单测好造。 |
+| `RecordedShortcut` | 类型 | 105 | 按键录入的结果：done 是录好的 Electron 写法；pending 是只按了修饰键，先把已按的显示出来。 |
+| `acceleratorFromKeyPress(press, platform)` | 函数 | 114 | 把一次按键换成 Electron 快捷键写法，存回设置的格式和原来一样（CommandOrControl+Shift+Space、Alt+Shift+N）： Windows、Linux 上的 Ctrl 和 macOS 上的 ⌘ 都存成 CommandOrControl；除 F 键外至少带 Ctrl、Alt 这类修饰键。 |
+| `currentKeyPlatform()` | 函数 | 135 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+
+### `src/components/quick-ask/ShortcutInput.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ShortcutInputProps` | 接口 | 10 |  |
+| `ShortcutInput({…})` | 函数 | 22 |  |
 
 ### `src/components/quick-ask/useQuickAskShortcut.ts`
 
@@ -362,8 +380,8 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `DispatchMembers({…})` | 函数 | 33 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
-| `DUTY_CROSS_NOTE` | 常量 | 503 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
-| `MemberHead({…})` | 函数 | 505 |  |
+| `DUTY_CROSS_NOTE` | 常量 | 501 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
+| `MemberHead({…})` | 函数 | 503 |  |
 
 ### `src/components/settings/DispatchRules.tsx`
 
@@ -588,23 +606,23 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 13 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `OPTION_LABELS` | 常量 | 16 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 46 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 69 |  |
-| `fixHintFor(key, message)` | 函数 | 74 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 92 |  |
-| `SettingsDeclarationLike` | 接口 | 155 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 166 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 198 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 214 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 231 |  |
-| `acceptValidSettings(values)` | 函数 | 237 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 258 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 569 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 707 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 815 |  |
-| `SettingsForm({…})` | 函数 | 847 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SETTINGS_ID_PREFIX` | 常量 | 20 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
+| `OPTION_LABELS` | 常量 | 23 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
+| `OPTION_LABELS_NOT_NEEDED` | 常量 | 53 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
+| `settingTitleOf(key)` | 函数 | 76 |  |
+| `fixHintFor(key, message)` | 函数 | 81 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 99 |  |
+| `SettingsDeclarationLike` | 接口 | 162 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 173 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 205 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 221 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 238 |  |
+| `acceptValidSettings(values)` | 函数 | 244 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 273 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 600 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 744 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 861 |  |
+| `SettingsForm({…})` | 函数 | 893 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 
@@ -762,13 +780,6 @@
 | `NO_BUTLER_HINT` | 常量 | 27 | 没有管家对话时的那句话。 |
 | `ErrorNextSteps({…})` | 函数 | 29 |  |
 
-### `src/components/status/member-seal.ts`
-
-| 导出 | 种类 | 行号 | 说明 |
-| --- | --- | --- | --- |
-| `MemberSeal` | 接口 | 7 |  |
-| `memberSeal(look, memberId, name)` | 函数 | 13 | name 是界面上显示的名字（已经按 memberDisplayName 补过的那份）。 |
-
 ### `src/components/status/more-keys.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -814,8 +825,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NoticeBarProps` | 接口 | 6 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
-| `NoticeBar({…})` | 函数 | 52 |  |
+| `NoticeBarProps` | 接口 | 7 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
+| `NoticeBar({…})` | 函数 | 53 |  |
 
 ### `src/components/status/NoticeStack.tsx`
 
@@ -869,8 +880,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useMinuteNow()` | 函数 | 24 | 倒计时一分钟走一次：挂着的时候每分钟换一次「现在」。 |
-| `QuotaSection()` | 函数 | 117 | 「订阅额度」一节：一条都没有时说还没拿到，有就一个成员一张卡。 |
+| `useMinuteNow()` | 函数 | 31 | 倒计时一分钟走一次：挂着的时候每分钟换一次「现在」。 |
+| `QuotaSection()` | 函数 | 123 | 「订阅额度」一节：一条都没有时说还没拿到，有就一个成员一张卡。 |
 
 ### `src/components/status/UsageCard.tsx`
 
@@ -878,10 +889,10 @@
 | --- | --- | --- | --- |
 | `contextLine(row, noUsage)` | 函数 | 59 |  |
 | `UsageCard({…})` | 函数 | 78 |  |
-| `requestOpenUsage(now)` | 函数 | 372 |  |
-| `takeUsageOpen(now)` | 函数 | 377 | 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 |
-| `useUsageOpenPending()` | 函数 | 384 |  |
-| `UsageStatus()` | 函数 | 389 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
+| `requestOpenUsage(now)` | 函数 | 370 |  |
+| `takeUsageOpen(now)` | 函数 | 375 | 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 |
+| `useUsageOpenPending()` | 函数 | 382 |  |
+| `UsageStatus()` | 函数 | 387 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
 
 ### `src/components/status/useUndoResultNotice.ts`
 
@@ -1131,41 +1142,45 @@
 | `createStore、useStore、StoreApi` | 转出 | 117 | 从 ./kit/store |
 | `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath` | 转出 | 118 | 从 ./kit/format |
 | `Icon、TOOL_ICONS` | 转出 | 132 | 从 ./kit/icons |
-| `Markdown` | 转出 | 133 | 从 ./kit/Markdown |
-| `RevealContext、useDisclosure` | 转出 | 134 | 从 ./kit/reveal |
-| `openPreview、previewKindOf` | 转出 | 135 | 从 ../components/preview/store |
-| `useNow` | 转出 | 136 | 从 ./kit/now |
-| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 137 | 从 ./react |
-| `Dialog、Popover` | 转出 | 146 | 从 ../components/preview/overlay |
-| `DialogCloseX` | 转出 | 147 | 从 ../components/DialogCloseX |
-| `PathLink` | 转出 | 148 | 从 ./kit/path-link |
-| `revealLocalPath` | 转出 | 149 | 从 ../components/preview/store |
-| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 150 | 从 ./kit/attachments |
-| `useVirtualizer` | 转出 | 157 | 从 @tanstack/react-virtual |
-| `ControlledFileAction` | 类型 | 160 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
-| `controlledFileCommand(source, id, action)` | 函数 | 162 |  |
-| `onDispatchState(listener)` | 函数 | 180 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
-| `onDispatchNotice(listener)` | 函数 | 188 | 派活读写的提示：定时任务界面据此显示一条警告。 |
-| `getSettings()` | 函数 | 196 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
-| `patchSettings(values)` | 函数 | 205 |  |
-| `pickFolder(title)` | 函数 | 213 | 系统选文件夹窗口：选好回路径，取消回空串。 |
-| `getMemoryHomeState()` | 函数 | 219 | 第一次打开：记忆现在接在哪、还要不要选。 |
-| `chooseMemoryHome(choice)` | 函数 | 225 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
-| `knowledgeCommand(payload)` | 函数 | 233 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
-| `KnowledgePassage` | 接口 | 240 |  |
-| `KnowledgeSemanticStatus` | 类型 | 251 |  |
-| `KnowledgePassagesResult` | 接口 | 257 |  |
-| `knowledgePassagesCommand(payload)` | 函数 | 262 |  |
-| `knowledgeRecommendCommand(payload)` | 函数 | 281 |  |
-| `requestMemoryDraft(text, label)` | 函数 | 304 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
-| `SessionExportResult` | 类型 | 310 |  |
-| `exportSession(sessionId)` | 函数 | 340 |  |
-| `worktreesCommand(payload)` | 函数 | 367 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
-| `memoryCommand(payload)` | 函数 | 374 |  |
-| `groupsCommand(payload)` | 函数 | 381 |  |
-| `onPluginEvent(listener)` | 函数 | 389 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
-| `onChatDefaultTarget(listener)` | 函数 | 457 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
-| `onRuleEnabled(listener)` | 函数 | 470 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
+| `FoldLabel、FoldToggle、FoldLabelProps、FoldToggleProps` | 转出 | 133 | 从 ./kit/Fold |
+| `Keycaps、KeycapsProps` | 转出 | 134 | 从 ./kit/Keycaps |
+| `MemberAvatar、MemberAvatarProps` | 转出 | 135 | 从 ./kit/MemberAvatar |
+| `memberIcon` | 转出 | 136 | 从 ./kit/member-icons |
+| `Markdown` | 转出 | 137 | 从 ./kit/Markdown |
+| `RevealContext、useDisclosure` | 转出 | 138 | 从 ./kit/reveal |
+| `openPreview、previewKindOf` | 转出 | 139 | 从 ../components/preview/store |
+| `useNow` | 转出 | 140 | 从 ./kit/now |
+| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 141 | 从 ./react |
+| `Dialog、Popover` | 转出 | 150 | 从 ../components/preview/overlay |
+| `DialogCloseX` | 转出 | 151 | 从 ../components/DialogCloseX |
+| `PathLink` | 转出 | 152 | 从 ./kit/path-link |
+| `revealLocalPath` | 转出 | 153 | 从 ../components/preview/store |
+| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 154 | 从 ./kit/attachments |
+| `useVirtualizer` | 转出 | 161 | 从 @tanstack/react-virtual |
+| `ControlledFileAction` | 类型 | 164 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
+| `controlledFileCommand(source, id, action)` | 函数 | 166 |  |
+| `onDispatchState(listener)` | 函数 | 184 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
+| `onDispatchNotice(listener)` | 函数 | 192 | 派活读写的提示：定时任务界面据此显示一条警告。 |
+| `getSettings()` | 函数 | 200 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
+| `patchSettings(values)` | 函数 | 209 |  |
+| `pickFolder(title)` | 函数 | 217 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `getMemoryHomeState()` | 函数 | 223 | 第一次打开：记忆现在接在哪、还要不要选。 |
+| `chooseMemoryHome(choice)` | 函数 | 229 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
+| `knowledgeCommand(payload)` | 函数 | 237 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
+| `KnowledgePassage` | 接口 | 244 |  |
+| `KnowledgeSemanticStatus` | 类型 | 255 |  |
+| `KnowledgePassagesResult` | 接口 | 261 |  |
+| `knowledgePassagesCommand(payload)` | 函数 | 266 |  |
+| `knowledgeRecommendCommand(payload)` | 函数 | 285 |  |
+| `requestMemoryDraft(text, label)` | 函数 | 308 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
+| `SessionExportResult` | 类型 | 314 |  |
+| `exportSession(sessionId)` | 函数 | 344 |  |
+| `worktreesCommand(payload)` | 函数 | 371 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
+| `memoryCommand(payload)` | 函数 | 378 |  |
+| `groupsCommand(payload)` | 函数 | 385 |  |
+| `onPluginEvent(listener)` | 函数 | 393 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
+| `onChatDefaultTarget(listener)` | 函数 | 461 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
+| `onRuleEnabled(listener)` | 函数 | 474 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1231,6 +1246,15 @@
 | `CompactionTally` | 接口 | 14 | 活动存储里跟压缩有关的三份：各成员次数、最近一次的时刻、算过的记录。 |
 | `tallyCompactions(prev, records)` | 函数 | 22 | 把一批压缩记录并进已有的计数，算过的编号跳过；返回新的一份，不改传进来的。 |
 
+### `src/host/kit/Fold.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FoldLabelProps` | 接口 | 8 |  |
+| `FoldLabel({…})` | 函数 | 17 | 折叠行上的字：「开发用 · 1 个」。 |
+| `FoldToggleProps` | 接口 | 34 |  |
+| `FoldToggle({…})` | 函数 | 47 | 自己管开关的折叠行：一个按钮，aria-expanded 跟着开关，箭头随它转。 |
+
 ### `src/host/kit/format.ts`
 
 界面上的时间、时长、路径、成员色、印章字和错误提示：纯函数，单测直接测。
@@ -1241,15 +1265,15 @@
 | `memberColor(memberId, catalog)` | 函数 | 48 | 成员色跟着成员走，不跟着群走：按成员在注册表里的先后取色，同一个成员在哪个群、哪一栏都是同一个颜色；注册表里没有的（比如老消息里的成员）按编号散列取色。 |
 | `sealText(label)` | 函数 | 61 | 印章上的字：中文取第一个字；英文多词取各词首字母（Claude Code → CC），单词取前两个字母。 |
 | `shortName(label)` | 函数 | 82 | 时间线左栏那一小格放不下长名字：去掉末尾括号里的注释（假成员（M5） → 假成员），全名放在提示里。 |
-| `senderNameParts(name)` | 函数 | 91 | 时间线左栏名字切段（规格 03 第 44 行）：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。AlexandriaMontgomery → Alexandria、Montgomery。 |
-| `memberDisplayName(candidate, memberId)` | 函数 | 105 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 |
-| `clock(at)` | 函数 | 114 | 消息旁边的时刻：14:26。 |
-| `dayLabel(at, now)` | 函数 | 120 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
-| `nextRunLabel(at, now)` | 函数 | 150 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
-| `elapsed(ms)` | 函数 | 163 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
-| `shortPath(path)` | 函数 | 176 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
-| `baseName(path)` | 函数 | 185 | 路径的最后一段：工作副本、文件名只显示名字。 |
-| `resetText(resetAt, now)` | 函数 | 198 | 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。 |
+| `senderNameParts(name)` | 函数 | 92 | 成员名字切段：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。时间线里名字在头像右边、只占一行；一问多答的并排卡片里名字最多两行，靠这几段决定在哪换行。 AlexandriaMontgomery → Alexandria、Montgomery。 |
+| `memberDisplayName(candidate, memberId)` | 函数 | 106 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 |
+| `clock(at)` | 函数 | 115 | 消息旁边的时刻：14:26。 |
+| `dayLabel(at, now)` | 函数 | 121 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
+| `nextRunLabel(at, now)` | 函数 | 151 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
+| `elapsed(ms)` | 函数 | 164 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
+| `shortPath(path)` | 函数 | 177 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
+| `baseName(path)` | 函数 | 186 | 路径的最后一段：工作副本、文件名只显示名字。 |
+| `resetText(resetAt, now)` | 函数 | 199 | 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。 |
 
 ### `src/host/kit/icons.tsx`
 
@@ -1258,6 +1282,13 @@
 | `IconName` | 类型 | 102 |  |
 | `TOOL_ICONS` | 常量 | 105 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
 | `Icon({…})` | 函数 | 118 |  |
+
+### `src/host/kit/Keycaps.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `KeycapsProps` | 接口 | 12 |  |
+| `Keycaps({…})` | 函数 | 21 |  |
 
 ### `src/host/kit/markdown-paths.ts`
 
@@ -1280,7 +1311,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `memberIcon(memberId)` | 函数 | 13 | 成员编号对应的头像地址；编号带后缀的（例如 antigravity-claude）按前缀认。没有就是空串。 |
+| `memberIcon(memberId)` | 函数 | 14 | 成员编号对应的头像地址；编号带后缀的（例如 antigravity-claude）按前缀认。没有就是空串。 |
+
+### `src/host/kit/MemberAvatar.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MemberAvatarProps` | 接口 | 11 |  |
+| `MemberAvatar({…})` | 函数 | 26 |  |
 
 ### `src/host/kit/now.ts`
 

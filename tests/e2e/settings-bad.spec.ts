@@ -61,7 +61,9 @@ test('S11：失焦只拦坏的那一项，摘要能定位，别项照常生效',
       'true',
     );
     await expect(page.getByText('危险动作先拦下')).toBeVisible();
-    await expect(page.getByText('删文件、改系统这类动作先问你')).toBeVisible();
+    await expect(
+      page.locator('[data-settings-key="security.mode"] .settings-field-label'),
+    ).toHaveAttribute('title', '删文件、改系统这类动作先问你');
     await expect(page.locator('[data-settings-key="security.mode"] [role="switch"]')).toBeVisible();
     await expect(page.locator('[data-settings-key="notify.quietHours"]')).not.toContainText('off');
 

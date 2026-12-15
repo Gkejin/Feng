@@ -1,0 +1,65 @@
+/*
+ * 全软件的折叠行（走查第 24 条）：所有 <details> 的标题和自己写的展开按钮长一个样，
+ * 名字后面是条数，最后一个箭头，收起时朝右、展开时朝下，看得出能点开；展开的内容往里缩一格。
+ * 写成元素选择器管住全部 <summary>，各页只在自己的类名里调间距和字色，不再各画各的箭头。
+ */
+summary,
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  list-style: none;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary::after,
+.fold-head::after {
+  content: '';
+  flex: none;
+  width: 0.4em;
+  height: 0.4em;
+  margin: 0 var(--space-1);
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-15%) rotate(-45deg);
+  transition: transform var(--duration-1) var(--ease-move);
+}
+
+details[open] > summary::after,
+.fold-head[aria-expanded='true']::after {
+  transform: translateY(-30%) rotate(45deg);
+}
+
+.fold-head {
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  color: var(--c-fg-muted);
+  font: inherit;
+  text-align: left;
+}
+
+.fold-head:hover {
+  color: var(--c-fg);
+}
+
+.fold-count {
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fold-body {
+  padding-left: var(--space-4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  summary::after,
+  .fold-head::after {
+    transition: none;
+  }
+}

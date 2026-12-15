@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { FoldLabel } from '../../host/kit/Fold';
 import { NoticeFrame } from './NoticeStack';
 import { noticePieces, splitNoticeLines } from './notice-text';
 
@@ -79,7 +80,9 @@ export function NoticeBar({
       ) : null}
       {details !== undefined && details.length > 0 ? (
         <details className="app-notice-details">
-          <summary>查看详情（{details.length}）</summary>
+          <summary>
+            <FoldLabel label="查看详情" count={details.length} unit="条" />
+          </summary>
           <ul>
             {details.map((item, index) => (
               <li key={`${index}-${item}`}>{item}</li>

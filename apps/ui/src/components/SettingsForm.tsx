@@ -3,10 +3,17 @@ import type { IChangeEvent } from '@rjsf/core';
 import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
-import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/contracts';
+import {
+  definitionOf,
+  QUICK_ASK_SETTING_KEY,
+  QUICK_MEMO_SETTING_KEY,
+  validateSettingValue,
+  type SettingProblem,
+} from '@feng/contracts';
 import { measureHint } from './reading/measure';
-import { messageOf } from '@host';
+import { FoldLabel, messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
+import { ShortcutInput } from './quick-ask/ShortcutInput';
 import '../styles/settings-form.css';
 
 /** 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 */
@@ -252,7 +259,15 @@ export function acceptValidSettings(values: Readonly<Record<string, unknown>>): 
 }
 
 type ControlKind =
-  'switch' | 'number' | 'select' | 'segmented' | 'text' | 'textarea' | 'file' | 'quietHours';
+  | 'switch'
+  | 'number'
+  | 'select'
+  | 'segmented'
+  | 'text'
+  | 'textarea'
+  | 'file'
+  | 'quietHours'
+  | 'shortcut';
 
 /** 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 */
 export function fileNameOf(path: string): string {
@@ -264,6 +279,8 @@ function controlKind(key: string, schema: RJSFSchema): ControlKind {
   const definition = definitionOf(key);
   if (key === 'memory.rulesPath') return 'file';
   if (key === 'notify.quietHours') return 'quietHours';
+  // 快捷键按按键帽显示、点一下录键（走查第 59 条），存回去仍是原来的写法。
+  if (key === QUICK_ASK_SETTING_KEY || key === QUICK_MEMO_SETTING_KEY) return 'shortcut';
   if (key === 'security.mode') return 'switch';
   if (key === 'notify.mode') return 'segmented';
   if (definition?.kind === 'boolean') return 'switch';
@@ -464,6 +481,20 @@ function SettingsControl({
       />
     );
   }
+  if (kind === 'shortcut') {
+    return (
+      <ShortcutInput
+        id={id}
+        value={typeof value === 'string' ? value : ''}
+        disabled={disabled}
+        invalid={invalid}
+        labelId={labelId}
+        descriptionId={descriptionId}
+        allowClear={settingKey === QUICK_MEMO_SETTING_KEY}
+        onChange={(next) => onChange(next, [])}
+      />
+    );
+  }
   if (kind === 'number') {
     return (
       <input
@@ -609,7 +640,13 @@ export function SettingsFieldTemplate({
       onBlur={() => ui.onFieldBlur?.(key, formData)}
     >
       <div className="settings-field-text">
-        <label className="settings-field-label" id={labelId} htmlFor={id}>
+        {/* 说明不再在名字下面挂一行灰色小字（走查第 81 条）：鼠标停在名字上看，读屏照旧经 aria-describedby 念。 */}
+        <label
+          className="settings-field-label"
+          id={labelId}
+          htmlFor={id}
+          title={shownDescription ? String(shownDescription) : undefined}
+        >
           {label}
           {required ? ' *' : null}
           {ui.modified.has(key) ? (
@@ -619,9 +656,9 @@ export function SettingsFieldTemplate({
           ) : null}
         </label>
         {shownDescription ? (
-          <p className="settings-field-description" id={descriptionId}>
+          <span className="sr-only" id={descriptionId}>
             {shownDescription}
-          </p>
+          </span>
         ) : null}
         {definition?.requiresRestart === true ? (
           <p className="settings-restart-note">
@@ -758,10 +795,16 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
         {group === '通用' && ui.onToggleShortcut ? (
           <div className="settings-group-row settings-shortcut-row">
             <div className="settings-field-text">
-              <label className="settings-field-label" id="settings-shortcut-label">
+              <label
+                className="settings-field-label"
+                id="settings-shortcut-label"
+                title="放着才能弹系统通知"
+              >
                 开始菜单入口
               </label>
-              <p className="settings-field-description">放着才能弹系统通知</p>
+              <span className="sr-only" id="settings-shortcut-desc">
+                放着才能弹系统通知
+              </span>
             </div>
             <div className="settings-field-control">
               <button
@@ -770,6 +813,7 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 role="switch"
                 aria-checked={ui.startMenuPresent}
                 aria-labelledby="settings-shortcut-label"
+                aria-describedby="settings-shortcut-desc"
                 data-testid="settings-shortcut"
                 className={'settings-switch' + (ui.startMenuPresent ? ' is-on' : '')}
                 onClick={ui.onToggleShortcut}
@@ -786,6 +830,7 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 type="button"
                 className="btn"
                 data-testid="settings-notify-try"
+                title="看看提醒长什么样"
                 onClick={ui.onTryNotify}
               >
                 发一条试试
@@ -794,12 +839,13 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 {ui.notifyResult}
               </span>
             </div>
-            <p className="settings-field-description">看看提醒长什么样</p>
           </div>
         ) : null}
         {advanced.length > 0 ? (
           <details className="settings-advanced" open={advancedOpen || undefined}>
-            <summary className="settings-advanced-summary">高级（{advanced.length} 项）</summary>
+            <summary className="settings-advanced-summary">
+              <FoldLabel label="高级" count={advanced.length} unit="项" />
+            </summary>
             {advanced.map((property) => (
               <div className="settings-group-row" key={property.name}>
                 {property.content}

@@ -138,7 +138,7 @@ function Segmented<T extends string>({
   );
 }
 
-/** 滑杆一行：名字左、当前值右，滑杆单占下一行；已走过的一段照设置页规格用 --c-info 画。 */
+/** 滑杆一行：名字左、当前值右，滑杆单占下一行；已走过的一段用主题暖色 --c-accent 画（蓝色只给焦点框）。 */
 function RangeField({
   label,
   min,

@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BUTLER_GROUP_ID } from '@feng/contracts';
-import { Dialog, sealText } from '@host';
+import { Dialog, MemberAvatar } from '@host';
 import { leaveDeletedGroup, manageGroup, useLookOf, useUi, useWorkspace } from './session';
 import { failureReason } from './send-failure';
 
@@ -191,13 +191,11 @@ export function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose:
                 {group?.members.map((member) => (
                   <li key={member.id} className="group-settings-member">
                     <div className="person">
-                      <span
-                        className="seal"
-                        style={{ background: lookOf(member.id).color }}
-                        aria-hidden="true"
-                      >
-                        {sealText(member.label)}
-                      </span>
+                      <MemberAvatar
+                        memberId={member.id}
+                        label={member.label}
+                        color={lookOf(member.id).color}
+                      />
                       <span className="person-name">{member.label}</span>
                       <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.label}</em>
                       <button

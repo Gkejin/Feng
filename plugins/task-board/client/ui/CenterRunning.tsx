@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { sealText, type MemberLook, type MemberOption } from '@host';
+import { MemberAvatar, sealText, type MemberLook, type MemberOption } from '@host';
 import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
@@ -8,6 +8,8 @@ import { heldText, idleParts, laneRoom, laneRoomSpoken, type MemberCapacity } fr
 
 interface Lane {
   readonly name: string;
+  /** 成员编号：认官方图标用；主会话、未知成员这类不是成员的为空串。 */
+  readonly memberId: string;
   readonly color: string;
   readonly rows: ReactNode[];
 }
@@ -45,7 +47,12 @@ export function RunningSection({
     const found = lanes.get(name);
     if (found !== undefined) return found;
     const person = name !== '主会话' && name !== '未知成员';
-    const lane: Lane = { name, color: person ? lookOf(memberId).color : '', rows: [] };
+    const lane: Lane = {
+      name,
+      memberId: person ? memberId : '',
+      color: person ? lookOf(memberId).color : '',
+      rows: [],
+    };
     lanes.set(name, lane);
     return lane;
   };
@@ -132,13 +139,13 @@ export function RunningSection({
               aria-label={`${padLatin(lane.name, 'after')}在做 ${String(lane.rows.length)} 件${spoken === '' ? '' : `，${spoken}`}`}
             >
               <h4 className="tc-lane-head">
-                <span
-                  className={lane.color === '' ? 'seal is-all' : 'seal'}
-                  style={lane.color === '' ? undefined : { background: lane.color }}
-                  aria-hidden="true"
-                >
-                  {sealText(lane.name)}
-                </span>
+                {lane.color === '' ? (
+                  <span className="seal is-all" aria-hidden="true">
+                    {sealText(lane.name)}
+                  </span>
+                ) : (
+                  <MemberAvatar memberId={lane.memberId} label={lane.name} color={lane.color} />
+                )}
                 <span className="tc-lane-name">{lane.name}</span>
                 <span className="tc-count">
                   在做 {lane.rows.length}

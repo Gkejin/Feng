@@ -237,8 +237,8 @@ test('S27 任务中心六组接真实状态', async () => {
 
     // 待验收、已结束默认收着，点组头才露出来
     const review = group('待验收');
-    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
-    await expect(review.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(review.locator('.fold-label')).toHaveText('待验收');
+    await expect(review.locator('.tc-head .fold-count')).toHaveText('· 1 件');
     await expect(review.locator('.tc-item')).toHaveCount(0);
     await review.locator('button.tc-fold').click();
     await expect(review.locator('button.tc-fold')).toHaveAttribute('aria-expanded', 'true');
@@ -247,7 +247,7 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(review.locator('.tc-row-meta')).toContainText('交回');
 
     const finished = group('已结束');
-    await expect(finished.locator('.tc-head .tc-count')).toHaveText('4');
+    await expect(finished.locator('.tc-head .fold-count')).toHaveText('· 4 件');
     await expect(finished.locator('.tc-item')).toHaveCount(0);
     await finished.locator('button.tc-fold').click();
     await expect(finished.locator('.tc-item')).toHaveCount(4);

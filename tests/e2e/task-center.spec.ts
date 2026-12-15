@@ -145,7 +145,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
     const region = await board(page);
     // 待验收默认收着，点组头展开才看得见那件
     const review = region.locator('section[aria-label="待验收"]');
-    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
+    await expect(review.locator('.fold-label')).toHaveText('待验收');
     await review.locator('button.tc-fold').click();
     await expect(review.getByText('看一眼说明')).toBeVisible();
 
@@ -158,7 +158,7 @@ test('任务中心：发布后派给成员，说完自动交，调度验收通�
       )
       .toBe('accepted');
     // 已结束的也收着，组头写着件数。
-    await expect(region.locator('section[aria-label="已结束"] .tc-count')).toHaveText('1');
+    await expect(region.locator('section[aria-label="已结束"] .fold-count')).toHaveText('· 1 件');
   } finally {
     await electronApp.close();
   }

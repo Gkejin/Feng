@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DISABLED_PLUGINS_SETTING_KEY } from '@feng/contracts';
-import { messageOf } from '@host';
+import { FoldLabel, messageOf } from '@host';
 import { Icon } from '../../host/kit/icons';
 import { useCenterRunningCounts } from '../settings/member-running';
 import { joinTitles, pluginsNeededBy, pluginsStoppedBy } from '../settings/plugin-deps';
@@ -328,11 +328,12 @@ export function PluginCenterPage({
                 // 搜索时全部展开，免得搜到的藏在收起的组里。
                 open={query.trim() !== '' || !COLLAPSED_CATEGORIES.includes(group.name)}
               >
-                <summary className="plugin-center-group-name">
-                  {group.name}
-                  {group.name === CORE_CATEGORY ? (
-                    <span className="plugin-center-group-note">关不了，随风一起运行</span>
-                  ) : null}
+                <summary
+                  className="plugin-center-group-name"
+                  // 原来挂在组名后的灰色小字改成悬停提示（走查第 24、81 条）。
+                  title={group.name === CORE_CATEGORY ? '关不了，随风一起运行' : undefined}
+                >
+                  <FoldLabel label={group.name} count={group.rows.length} />
                 </summary>
                 <ul className="plugin-center-list" aria-label={group.name}>
                   {group.rows.map(renderRow)}

@@ -3,6 +3,7 @@ import {
   APPROVAL_KEYS,
   baseName,
   Icon,
+  Keycaps,
   messageOf,
   Popover,
   shortPath,
@@ -418,7 +419,7 @@ export function ApprovalSlip({
               }}
             >
               {primaryWord}
-              {approveKey === '' ? null : <kbd aria-hidden="true">{approveKey}</kbd>}
+              {approveKey === '' ? null : <Keycaps shortcut={approveKey} decorative />}
             </button>
             <button
               type="button"
@@ -429,7 +430,7 @@ export function ApprovalSlip({
               onClick={() => void submit(false)}
             >
               {asking ? (fields.length > 0 ? '不答' : '不同意') : '不允许'}
-              {rejectKey === '' ? null : <kbd aria-hidden="true">{rejectKey}</kbd>}
+              {rejectKey === '' ? null : <Keycaps shortcut={rejectKey} decorative />}
             </button>
             <input
               className="slip-reason"

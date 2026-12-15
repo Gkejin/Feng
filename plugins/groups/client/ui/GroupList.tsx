@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   currentSessionId,
   dayLabel,
+  FoldToggle,
   Icon,
   isUserItem,
+  MemberAvatar,
   NoticeBar,
   NoticeFrame,
   Popover,
   runningInGroup,
-  sealText,
   shownSessionId,
   useHost,
   type GroupView,
@@ -926,38 +927,35 @@ export function GroupList() {
                         .map((session) => sessionRow(session, false))}
                       {!expanded && !selecting && liveSessions.length > 5 && (
                         <li>
-                          <button
-                            type="button"
-                            className="link-btn more-sessions"
-                            onClick={() => setExpanded(true)}
-                          >
-                            展开其余 {liveSessions.length - 5} 个对话
-                          </button>
+                          <FoldToggle
+                            className="more-sessions"
+                            open={false}
+                            onToggle={() => setExpanded(true)}
+                            label="其余对话"
+                            count={liveSessions.length - 5}
+                          />
                         </li>
                       )}
                       {expanded && !selecting && liveSessions.length > 5 && (
                         <li>
-                          <button
-                            type="button"
-                            className="link-btn more-sessions"
+                          <FoldToggle
+                            className="more-sessions"
+                            open
+                            onToggle={() => setExpanded(false)}
                             aria-label="收起，只留最近 5 个对话"
-                            onClick={() => setExpanded(false)}
-                          >
-                            收起
-                          </button>
+                            label="收起"
+                          />
                         </li>
                       )}
                       {archivedSessions.length > 0 && (
                         <li>
-                          <button
-                            type="button"
+                          <FoldToggle
                             className="archived-toggle"
-                            aria-expanded={archivedOpen}
-                            onClick={() => setArchivedOpen(!archivedOpen)}
-                          >
-                            已归档 {archivedSessions.length} 个
-                            <Icon name={archivedOpen ? 'chevronDown' : 'chevronRight'} small />
-                          </button>
+                            open={archivedOpen}
+                            onToggle={() => setArchivedOpen(!archivedOpen)}
+                            label="已归档"
+                            count={archivedSessions.length}
+                          />
                           {archivedOpen && (
                             <ul className="session-list is-archived" aria-label="已归档的对话">
                               {archivedSessions.map((session) => sessionRow(session, true))}
@@ -967,18 +965,16 @@ export function GroupList() {
                       )}
                       {trashedSessions.length > 0 && (
                         <li>
-                          <button
-                            type="button"
+                          <FoldToggle
                             className="archived-toggle"
-                            aria-expanded={trashOpen}
-                            onClick={() => setTrashOpen(!trashOpen)}
-                          >
-                            最近删除 {trashedSessions.length} 个
-                            <Icon name={trashOpen ? 'chevronDown' : 'chevronRight'} small />
-                          </button>
+                            open={trashOpen}
+                            onToggle={() => setTrashOpen(!trashOpen)}
+                            title="放满 7 天自动彻底删除"
+                            label="最近删除"
+                            count={trashedSessions.length}
+                          />
                           {trashOpen && (
                             <>
-                              <p className="trash-hint">放满 7 天自动彻底删除</p>
                               {/* 放在列表上面：几百条时不用翻到底才找得到。 */}
                               <button
                                 type="button"
@@ -1076,9 +1072,7 @@ export function GroupList() {
                         : { text: '空闲', tone: '' };
                   return (
                     <li key={member.id} className="person" data-member-id={member.id}>
-                      <span className="seal" style={{ background: look.color }} aria-hidden="true">
-                        {sealText(look.label)}
-                      </span>
+                      <MemberAvatar memberId={member.id} label={look.label} color={look.color} />
                       <span className="person-name">{look.label}</span>
                       <span className="person-end">
                         <em className={state.tone}>{state.text}</em>

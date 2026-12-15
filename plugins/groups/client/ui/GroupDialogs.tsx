@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Dialog, sealText } from '@host';
+import { Dialog, MemberAvatar } from '@host';
 import { GroupSettingsDialog } from './GroupSettingsDialog';
 import { createGroup, useLookOf, useUi, useWorkspace } from './session';
 import { failureReason } from './send-failure';
@@ -79,13 +79,11 @@ function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void 
                             )
                           }
                         />
-                        <span
-                          className="seal"
-                          style={{ background: lookOf(member.id).color }}
-                          aria-hidden="true"
-                        >
-                          {sealText(member.label)}
-                        </span>
+                        <MemberAvatar
+                          memberId={member.id}
+                          label={member.label}
+                          color={lookOf(member.id).color}
+                        />
                         {member.label}
                       </label>
                     </li>

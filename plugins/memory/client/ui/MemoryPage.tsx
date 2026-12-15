@@ -14,6 +14,7 @@ import {
 import {
   EMPTY_WORKSPACE_STORE,
   FengPromptPane,
+  FoldLabel,
   Icon,
   Markdown,
   memberDisplayName,
@@ -1435,8 +1436,7 @@ export function MemoryPage({
           ) : (
             <details className="memory-project-group" key={group.project}>
               <summary>
-                <span>{group.project}</span>
-                <small>{group.items.length} 份</small>
+                <FoldLabel label={group.project} count={group.items.length} unit="份" />
               </summary>
               {buttons}
             </details>

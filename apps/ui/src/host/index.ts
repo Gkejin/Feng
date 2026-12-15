@@ -130,6 +130,10 @@ export {
   shortPath,
 } from './kit/format';
 export { Icon, TOOL_ICONS } from './kit/icons';
+export { FoldLabel, FoldToggle, type FoldLabelProps, type FoldToggleProps } from './kit/Fold';
+export { Keycaps, type KeycapsProps } from './kit/Keycaps';
+export { MemberAvatar, type MemberAvatarProps } from './kit/MemberAvatar';
+export { memberIcon } from './kit/member-icons';
 export { Markdown } from './kit/Markdown';
 export { RevealContext, useDisclosure } from './kit/reveal';
 export { openPreview, previewKindOf } from '../components/preview/store';

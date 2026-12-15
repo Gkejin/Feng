@@ -85,8 +85,9 @@ export function shortName(label: string): string {
 }
 
 /**
- * 时间线左栏名字切段（规格 03 第 44 行）：英文按空格和小写接大写处切成词，词内不断；
- * 其余字符一个一段，中文在字间换行。AlexandriaMontgomery → Alexandria、Montgomery。
+ * 成员名字切段：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。
+ * 时间线里名字在头像右边、只占一行；一问多答的并排卡片里名字最多两行，靠这几段决定在哪换行。
+ * AlexandriaMontgomery → Alexandria、Montgomery。
  */
 export function senderNameParts(name: string): { readonly text: string; readonly word: boolean }[] {
   const parts: { text: string; word: boolean }[] = [];

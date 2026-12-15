@@ -11,9 +11,15 @@ import {
   useActivityUndo,
   type ActivityItem,
 } from '../../host/kit/activity-store';
-import { memberDisplayName, Popover, useMemberLook, useService, WORKSPACE } from '@host';
+import {
+  MemberAvatar,
+  memberDisplayName,
+  Popover,
+  useMemberLook,
+  useService,
+  WORKSPACE,
+} from '@host';
 import { useEffect, useMemo, useState } from 'react';
-import { memberSeal } from '../status/member-seal';
 import { firstTab, jumpsOnKey } from './inbox-view';
 
 const TABS = [
@@ -177,11 +183,6 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
               <p className="inbox-empty">{EMPTY[tab]}</p>
             ) : (
               current.map((item) => {
-                const seal = memberSeal(
-                  look,
-                  item.memberId,
-                  memberDisplayName(item.memberName, item.memberId),
-                );
                 return (
                   <div
                     key={item.id}
@@ -199,9 +200,12 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                     }}
                   >
                     <div className="inbox-item-top">
-                      <span className="inbox-seal" style={{ background: seal.background }}>
-                        {seal.text}
-                      </span>
+                      <MemberAvatar
+                        className="inbox-seal"
+                        memberId={item.memberId}
+                        label={memberDisplayName(item.memberName, item.memberId)}
+                        color={look(item.memberId).color}
+                      />
                       <b>
                         {memberDisplayName(item.memberName, item.memberId)} ·{' '}
                         {item.groupName || '小组'}

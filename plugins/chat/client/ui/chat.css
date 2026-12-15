@@ -310,8 +310,9 @@
   line-height: var(--leading-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--c-fg);
-  /* 规格 03 第 44 行：最多两行，第二行放不下在末尾省略；中文字间换行，英文词不在中间断
-     （词各成一块，见 .entry-name-word）；全名在 title 里。名字和时刻之间 4。 */
+  /* 并排卡片里名字最多两行，第二行放不下在末尾省略；中文字间换行，英文词不在中间断
+     （词各成一块，见 .entry-name-word）；全名在 title 里。名字和时刻之间 4。
+     时间线里的成员回复另有一条：名字和时刻在头像右边一行，名字只占一行（见 .entry-head b）。 */
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

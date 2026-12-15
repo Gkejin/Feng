@@ -1,0 +1,8 @@
+/* 官方图标头像：尺寸跟原来的字印类名走，只去掉色底、改小圆角，图标自带的圆角不被裁成正圆。 */
+img.member-icon {
+  display: block;
+  flex: none;
+  object-fit: contain;
+  background: transparent;
+  border-radius: var(--radius-xs);
+}

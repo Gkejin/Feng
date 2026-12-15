@@ -37,6 +37,7 @@
 - 风的系统提示词：记忆页左栏「通用记忆」下面一组「风的系统提示词」：风的工作方式、派活固定规矩、指挥规矩三段，组底下「预览整份」在右边打开风新开对话时的整份（带技能索引）。内置两段只读，派活固定规矩能改、能和默认比、恢复默认、回到上一版。正文文件照旧在风的根目录「系统提示词」里，读写经宿主 `memberFengCommand`，编辑块是宿主组件 `FengPromptPane`，本插件只管放在哪。设置「成员 > 风」那一行点「去记忆管理」开到这里
 - 别处递来的草稿：资料库「存进记忆」这类经宿主 `requestMemoryDraft` 递来一段话：记忆页打开、填进一条新便签，确认后点「保存」才写；接住时回一声，记忆插件关着时递的那边就地说怎么打开。出处：`client/ui/index.ts`（onDraft）、`client/ui/MemoryOverlay.tsx`（openMemoryDraft）、`client/ui/MemoryPage.tsx`（draftRequest）
 - 技能退役清单：技能源根目录可放 `风-技能同步.json`，格式 `{"retired":["旧技能目录名"]}`。只删目标里明确列出的技能；未列出的目标技能一律保留，即使源目录已经没有它；
+- 记忆同步到的 AI 应用：每行右上角不再挂「已安装 · 已勾选 / 未勾选」这类状态小字，装没装、出没出错看下面那行说明，行上的 data-status 照旧给测试和辅助工具读。
 
 ## 计划开发
 
@@ -181,10 +182,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 87 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 88 | 从 ./memory-hash |
-| `isMarkdownPath(path)` | 函数 | 126 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
-| `MemoryPage({…})` | 函数 | 357 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 88 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 89 | 从 ./memory-hash |
+| `isMarkdownPath(path)` | 函数 | 127 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
+| `MemoryPage({…})` | 函数 | 358 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 

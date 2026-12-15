@@ -1,5 +1,5 @@
 import type { MemoryClientStatus, MemorySyncResult } from '@feng/contracts';
-import { messageOf } from '@host';
+import { MemberAvatar, messageOf } from '@host';
 
 const HAN = /[一-鿿]/u;
 const PATHS = /'[^']*'|"[^"]*"|[A-Za-z]:\\\S*/gu;
@@ -73,13 +73,11 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
             >
               <div className="settings-member-head">
                 <div className="settings-member-identity">
-                  <span
-                    className="seal"
-                    style={{ background: 'var(--c-member-6)' }}
-                    aria-hidden="true"
-                  >
-                    {client.label.slice(0, 1)}
-                  </span>
+                  <MemberAvatar
+                    memberId={client.id}
+                    label={client.label}
+                    color="var(--c-member-6)"
+                  />
                   <h4 className="settings-member-name">{client.label}</h4>
                 </div>
               </div>

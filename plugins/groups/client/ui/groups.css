@@ -447,14 +447,6 @@
 }
 
 /* 「最近删除」：一句保留期说明；里面的行只是标题，不可点进。 */
-.trash-hint {
-  margin: 0;
-  padding: var(--space-1) var(--space-4);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  color: var(--c-fg-muted);
-}
-
 .session-item.is-trashed {
   cursor: default;
   color: var(--c-fg-muted);

@@ -33,8 +33,8 @@ import { showNotice } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 /**
- * 左栏名字：英文词各成一块、比列宽就在词尾省略，词和词之间可换行；中文字间换行。
- * 整体最多两行由 chat.css 收；全名在外层 title，读屏读的是完整文字。
+ * 成员名字：英文词各成一块、比列宽就在词尾省略。时间线里在头像右边、只占一行；
+ * 并排卡片里词和词之间可换行、最多两行（chat.css 收）；全名在外层 title，读屏读的是完整文字。
  */
 function SenderName({ name }: { readonly name: string }) {
   const parts = senderNameParts(name);
@@ -380,7 +380,8 @@ export function TurnRow({
         )}
         {/* 名字和时刻放在头像右边同一行（真机复测：头像、名字、时刻竖着挤一列像重复）。 */}
         <span className="entry-head">
-          <b style={{ color: look.color }} title={look.label}>
+          {/* 名字用正文色：成员色里有和焦点框一样的蓝，名字染成它像链接（走查第 44 条）。 */}
+          <b title={look.label}>
             <SenderName name={shortName(look.label)} />
           </b>
           <span>{clock(entry.at)}</span>

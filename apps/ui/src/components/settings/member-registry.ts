@@ -39,7 +39,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
   {
     id: 'claude',
     name: 'Claude Code',
-    seal: '主',
+    seal: 'CC',
     role: '',
     tier: '主力层',
     duty: '擅长做设计、写界面、出方案和拆解任务',

@@ -1,6 +1,6 @@
 /** 插件根组件：作品选择 + 三栏（大纲/设定 · 正文 · 场景卡与检查）。 */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { NoticeFrame } from '@host';
+import { FoldLabel, NoticeFrame } from '@host';
 import type { ContextOverrides, Id, Issue, Novel } from '../../src/core/types';
 import { createNovelClient, type NovelClient, type NovelTransport } from './client';
 import {
@@ -238,7 +238,7 @@ function NovelList({
       {trashedNovels.length > 0 ? (
         <details className="novel-trash mt-[var(--space-4)]" data-testid="novel-trash">
           <summary className="cursor-pointer text-[length:var(--text-label)] text-muted-foreground">
-            最近删除 {trashedNovels.length} 部
+            <FoldLabel label="最近删除" count={trashedNovels.length} unit="部" />
           </summary>
           <ul className="mt-[var(--space-2)]" aria-label="最近删除的作品">
             {trashedNovels.map((n) => (

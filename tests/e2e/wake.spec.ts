@@ -120,9 +120,9 @@ test('S14：唤醒锁状态跟成员活动与开关走，入口开关在设置�
     await expect(page.getByRole('dialog', { name: '设置' })).toHaveCount(0);
     await openPluginCenter(page);
 
-    // 随风一起的基础插件：列出来、没有开关，组名旁写明关不了。
+    // 随风一起的基础插件：列出来、没有开关，关不了的说明放在组名的悬停提示里（走查第 81 条）。
     const core = page.getByTestId('plugin-center-group-随风一起');
-    await expect(core).toContainText('关不了，随风一起运行');
+    await expect(core.locator('summary')).toHaveAttribute('title', '关不了，随风一起运行');
     await expect(core.getByTestId('plugin-center-row-core')).toHaveCount(1);
     await expect(core.locator('[role="switch"]')).toHaveCount(0);
     // 基础插件在哪都没有开关：清单里有没有列出来随这次装了哪些，开关一律没有。

@@ -8,7 +8,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/plugin-center/plugin-center.css": {
-    "count": 3,
+    "count": 2,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/preview/preview.css": {
@@ -44,7 +44,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/status/command-palette.css": {
-    "count": 6,
+    "count": 5,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/status/dispatch-pause.css": {
@@ -100,7 +100,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/groups/client/ui/groups.css": {
-    "count": 14,
+    "count": 13,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/knowledge/client/ui/knowledge-center.css": {
@@ -108,7 +108,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/memory/client/ui/memory-page.css": {
-    "count": 29,
+    "count": 28,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/my-resources/client/ui/my-resources.css": {
@@ -156,7 +156,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/task-board/client/ui/tc-compose.css": {
-    "count": 4,
+    "count": 1,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "plugins/task-board/client/ui/tc-page.css": {

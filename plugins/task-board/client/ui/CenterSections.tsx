@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { dayLabel, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
+import { dayLabel, FoldToggle, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
 import { cardTarget } from './approval-target';
 import {
   exportReport,
@@ -253,16 +253,15 @@ export function ReviewSection({
   return (
     <section className="tc-section" aria-label="待验收">
       <h3 className="tc-head">
-        <button
-          type="button"
+        <FoldToggle
           className="tc-fold"
-          aria-expanded={shown}
-          onClick={() => setOpen(!shown)}
-        >
-          <span className="tc-head-name">待验收</span>
-          <span className="tc-head-note">主会话会验收，不用你动手</span>
-          <span className="tc-count">{tasks.length}</span>
-        </button>
+          open={shown}
+          onToggle={() => setOpen(!shown)}
+          title="主会话会验收，不用你动手"
+          label="待验收"
+          count={tasks.length}
+          unit="件"
+        />
       </h3>
       {shown && (
         <ul className="tc-list">

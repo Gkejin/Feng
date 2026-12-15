@@ -3,7 +3,7 @@
  * 上下键挑、回车或 Tab 放进框里、Esc 关掉；不在岗的灰着、挑不中，上下键跳过它。
  */
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Icon, Popover, sealText, type MemberLook } from '@host';
+import { Icon, MemberAvatar, Popover, type MemberLook } from '@host';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { filterMentionChoices, type MentionChoice } from './useMentionList';
 
@@ -36,9 +36,7 @@ function MentionFace({
   }
   return (
     <>
-      <span className="seal" style={{ background: lookOf(choice.id).color }} aria-hidden="true">
-        {sealText(choice.label)}
-      </span>
+      <MemberAvatar memberId={choice.id} label={choice.label} color={lookOf(choice.id).color} />
       {choice.label}
       {choice.onDuty ? null : <span className="mention-duty">不在岗</span>}
     </>

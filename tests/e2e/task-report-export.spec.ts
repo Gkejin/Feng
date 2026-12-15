@@ -170,7 +170,7 @@ test('任务中心工作统计按成员、三份报告导出、单件资料包�
         dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [value] });
       }, packDir);
       // 已通过的件收在「已结束」里，先展开。
-      await page.getByRole('button', { name: /已结束 2/ }).click();
+      await page.getByRole('button', { name: /已结束 · 2 件/ }).click();
       await page
         .getByRole('button', { name: /整理导航文档/ })
         .first()

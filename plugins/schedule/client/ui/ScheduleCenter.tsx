@@ -333,7 +333,10 @@ export function ScheduleCenter() {
   return (
     <div className="schedule-center" data-testid="schedule-center">
       <div className="schedule-toolbar">
-        <p>到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。</p>
+        {/* 页面说明不挂灰色小字（走查第 81 条）：读屏照念，补做的选法在表单里看得到。 */}
+        <p className="sr-only">
+          到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。
+        </p>
         {draft === null ? (
           <button type="button" className="btn btn-primary" onClick={() => openDraft(EMPTY_DRAFT)}>
             新建定时任务

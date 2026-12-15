@@ -4,6 +4,7 @@ import {
   dayLabel,
   decidedCards,
   EMPTY_APPROVALS_STORE,
+  FoldToggle,
   useHost,
   useService,
   useStore,
@@ -118,15 +119,14 @@ export function FinishedSection({
   return (
     <section className="tc-section" aria-label="已结束">
       <h3 className="tc-head">
-        <button
-          type="button"
+        <FoldToggle
           className="tc-fold"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <span className="tc-head-name">已结束</span>
-          <span className="tc-count">{Math.max(0, total)}</span>
-        </button>
+          open={open}
+          onToggle={() => setOpen(!open)}
+          label="已结束"
+          count={Math.max(0, total)}
+          unit="件"
+        />
       </h3>
       {open && (
         <>

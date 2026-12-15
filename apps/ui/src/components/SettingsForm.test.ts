@@ -112,10 +112,17 @@ describe('统一 Schema 渲染器', () => {
     expect(html).toContain('settings-file-button');
     expect(html).toContain('settings-plugin-list');
 
-    // 名字与说明都只在左侧出现一次；声明里删掉的说明不渲染。
+    // 名字只在左侧出现一次；说明不挂灰色小字，放在名字的悬停提示里，读屏另有一份只给它念的；
+    // 声明里删掉的说明不渲染（走查第 81 条）。
     expect(html.match(/规则文本文件路径/g) ?? []).toHaveLength(0);
     expect(html.match(/私有记忆是否跨群共享/g) ?? []).toHaveLength(0);
-    expect(html.match(/正文缩放，最高两百/g) ?? []).toHaveLength(1);
+    expect(html).toContain('title="正文缩放，最高两百"');
+    expect(html).toMatch(/<span class="sr-only" id="[^"]+-desc">正文缩放，最高两百<\/span>/);
+    // 只看按声明渲染的设置项那几行；插件清单那一块另有安排。
+    const fieldRows =
+      html.match(/<div class="settings-field[ "][^]*?<div class="settings-field-control">/g) ?? [];
+    expect(fieldRows.length).toBeGreaterThan(0);
+    for (const row of fieldRows) expect(row).not.toContain('settings-field-description');
     expect(html).toContain('aria-labelledby=');
     expect(html).toContain('aria-describedby=');
   });
