@@ -105,7 +105,9 @@ function applyFields(task, input) {
 }
 
 /**
- * 卡里不许写人称和来历：发布、改卡都查标题、目标、步骤、补充、验收。
+ * 卡里不许写人称和来历：主会话、派活程序这些 AI 发布、改卡都查标题、目标、步骤、补充、验收。
+ * 用户自己发的卡（界面、随手记，actor.role 为 user）不查：那是用户本人的话，「我想…」「你看看…」本来就是正常中文，
+ * 这类卡写得粗会标「待主助手拆」，主助手改卡（只许 scheduler）时改到的字段照样过这道校验。
  * 只拦两类：第一二人称（你、您、我、咱）和第三人称（他、她）；引述用户原话的来历句式（用户说、用户要、用户定、用户原话、原话：、用户 2026- 这类）。产品里把用户当使用者的写法（「用户点开浮层」）放行。反引号包的代码、路径里的字不算；「自我」「其他」「其它」「他人」「吉他」「原话出处」里的字也不算。
  */
 const VOICE_FIELDS = [
@@ -148,6 +150,11 @@ function voiceWords(text) {
   for (const [pattern, label] of SOURCE_PATTERNS) if (pattern.test(clean)) hits.add(label);
   return [...hits];
 }
+/** 用户本人发的卡：口吻校验不查它。 */
+function isUserActor(actor) {
+  return str(actor?.role) === 'user';
+}
+
 /**
  * 口吻校验：返回报错串，干净就返回空串。onlyFields 给了就只查这些字段（改卡只查这次改的），
  * 不给就五个都查（发布）。报错写明哪个字段、命中哪几个字，调用方照着改。
@@ -508,7 +515,7 @@ function publishAs(center, actor, input, now, allowed, proposal) {
     const broad = sharedScopeHit(task.writeScope, task.repoPath);
     if (broad !== null) return fail(`写范围要写到具体文件，不能写整个共享目录「${broad}」`);
   }
-  const voiceBad = checkCardVoice(task);
+  const voiceBad = isUserActor(actor) ? '' : checkCardVoice(task);
   if (voiceBad !== '') return fail(voiceBad);
   const incrementalBad = checkLocalTestIncremental(task);
   if (incrementalBad !== '') return fail(incrementalBad);

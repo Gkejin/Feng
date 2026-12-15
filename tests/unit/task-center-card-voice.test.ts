@@ -66,6 +66,23 @@ describe('任务卡口吻校验：发布与改卡', () => {
     expect(center.tasks.size).toBe(0);
   });
 
+  it('用户本人发的卡（界面、随手记）不查人称：「我」「你」「他」照收；同样的字主会话发照样退回', () => {
+    const center = createCenter();
+    const user = { role: 'user' } as const;
+    const mine = publish(
+      center,
+      user,
+      { title: '我觉得登录页太慢', goal: '你看看他那边接口是不是卡住；用户说按钮太小' },
+      NOW,
+    );
+    expect(mine.error).toBe('');
+    expect(mine.ok).toBe(true);
+    const ai = publish(center, scheduler, leaf({ title: '我觉得登录页太慢' }), NOW);
+    expect(ai.ok).toBe(false);
+    expect(ai.error).toContain('人称和来历');
+    expect(center.tasks.size).toBe(1);
+  });
+
   it('来历「用户原话」退回并点出字段和字', () => {
     const center = createCenter();
     const result = publish(center, scheduler, leaf({ goal: '按用户原话改文案' }), NOW);

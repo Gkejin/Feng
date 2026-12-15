@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { createCenterService } from '../../plugins/task-board/center-service.mjs';
 
 interface Entry {
   id: string;
@@ -544,34 +545,63 @@ describe('随手记后端命令', () => {
     app.dispose();
   });
 
-  it('任务中心开着：按用户身份发草稿，条目标为已派活', async () => {
-    const publish = vi.fn(() => ({ ok: true, task: { id: 't7' } }));
-    const app = makeCtx({ 'task-board:center': { publish } });
-    const added = await app.send('memo.add', { text: '修登录页' });
-    const id = (added['entry'] as Entry).id;
-    const reply = await app.send('memo.taskDraft', {
-      ids: [id],
-      publish: true,
-      title: '改过的标题',
+  it('任务中心开着：随手记照原话（带「我」「你」「他」）按用户身份发进真任务中心，条目标为已派活', async () => {
+    // 走真的任务中心服务（内存版，和插件 provide 出去的同一个对象），不拿假 publish 冒充。
+    const center = createCenterService({ now: () => 5_000, backgroundTasks: false });
+    const app = makeCtx({ 'task-board:center': center });
+    const added = await app.send('memo.add', {
+      text: '我觉得登录页太慢了，你看看他那边接口是不是卡住',
+      project: '风',
     });
-    expect(reply).toMatchObject({ ok: true, published: true, taskId: 't7' });
-    expect(publish).toHaveBeenCalledWith(
-      { role: 'user' },
-      expect.objectContaining({ title: '改过的标题' }),
-    );
+    const id = (added['entry'] as Entry).id;
+    const reply = await app.send('memo.taskDraft', { ids: [id], publish: true });
+    expect(reply).toMatchObject({ ok: true, published: true });
+    const taskId = String(reply['taskId']);
+    expect(taskId).not.toBe('');
+    const task = center.view().tasks.find((item: { id: string }) => item.id === taskId);
+    expect(task).toMatchObject({ title: '我觉得登录页太慢了，你看看他那边接口是不是卡住' });
+    expect(String(task?.goal)).toContain('以下来自随手记');
     const dispatched = await app.send('memo.list', { status: 'dispatched' });
     expect(dispatched['entries']).toHaveLength(1);
+    // 界面上改过的标题照用。
+    const second = await app.send('memo.add', { text: '我要把设置页的字调大' });
+    const edited = await app.send('memo.taskDraft', {
+      ids: [(second['entry'] as Entry).id],
+      publish: true,
+      title: '我想改的标题',
+    });
+    expect(edited).toMatchObject({ ok: true, published: true });
+    expect(
+      center.view().tasks.some((item: { title: string }) => item.title === '我想改的标题'),
+    ).toBe(true);
+    app.dispose();
+  });
+
+  it('真任务中心不收的照样退回并说清原因，条目留在待处理', async () => {
+    const center = createCenterService({ now: () => 5_000, backgroundTasks: false });
+    const app = makeCtx({ 'task-board:center': center });
+    const added = await app.send('memo.add', { text: '甲' });
+    const id = (added['entry'] as Entry).id;
+    // 标题超长：随手记自己先拦，说清多的写哪。
     const tooLong = await app.send('memo.taskDraft', {
       ids: [id],
       publish: true,
       title: '长'.repeat(121),
     });
-    expect(tooLong.ok).toBe(false);
+    expect(tooLong).toMatchObject({ ok: false });
+    expect(String(tooLong['error'])).toContain('补充说明');
+    // 写范围写成整个共享目录：任务中心拒，原因带回来。
+    const shared = center.publish({ role: 'user' }, { title: '甲', writeScope: ['docs'] });
+    expect(shared.ok).toBe(false);
+    expect(center.view().tasks).toHaveLength(0);
+    const listed = await app.send('memo.list', { status: 'pending' });
+    expect(listed['entries']).toHaveLength(1);
     app.dispose();
   });
 
   it('任务中心不收：把原因带回', async () => {
-    const publish = vi.fn(() => ({ ok: false, error: '标题重复' }));
+    // 任务中心拒收的原因原样带回；用真服务时要它拒收得先把它的存档弄坏，这里用照真对象形状造的替身。
+    const publish = vi.fn(() => ({ ok: false, error: '标题重复', events: [], changed: [] }));
     const app = makeCtx({ 'task-board:center': { publish } });
     const added = await app.send('memo.add', { text: '甲' });
     const reply = await app.send('memo.taskDraft', {
