@@ -104,6 +104,12 @@ declare global {
         ok: boolean;
         skipped?: boolean;
       } | null>;
+      /** 设置页开始、结束录新键；旧外壳没有这条。 */
+      setShortcutRecording?(recording: boolean): void;
+      /** 托盘留了事（点了「新对话」）时的通知；旧外壳没有这条。 */
+      onTrayCommand?(callback: () => void): () => void;
+      /** 取走托盘留下的事；没有是 null。旧外壳没有这条。 */
+      takeTrayCommand?(): Promise<'newChat' | null>;
       onHostPluginsChange(callback: (plugins: readonly PluginClientEntry[]) => void): () => void;
       onPluginCommandError(
         callback: (error: {

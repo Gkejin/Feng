@@ -46,6 +46,7 @@ import { requestOpenUsage } from './components/status/UsageCard';
 import { OPEN_FAILED_TEXT, useUndoResultNotice } from './components/status/useUndoResultNotice';
 import { useQuickAskShortcut } from './components/quick-ask/useQuickAskShortcut';
 import { useQuickMemoShortcut } from './components/quick-ask/useQuickMemoShortcut';
+import { useTrayCommand } from './components/tray/useTrayCommand';
 import { useRecoveryViews } from './components/recovery/recovery-state';
 import {
   applyThemeOverrides,
@@ -138,6 +139,8 @@ export function App() {
   const userPluginNotice = useNewUserPluginNotice();
   const shortcutNotice = useQuickAskShortcut();
   const memoShortcutNotice = useQuickMemoShortcut();
+  // 托盘点了「新对话」：主窗口由外壳调出来，这里开新对话。
+  useTrayCommand(runtime.runCommand);
   const undoNotice = useUndoResultNotice();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);

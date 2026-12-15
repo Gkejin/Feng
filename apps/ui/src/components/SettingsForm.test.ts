@@ -111,6 +111,11 @@ describe('统一 Schema 渲染器', () => {
     expect(html).toContain('settings-control-select');
     expect(html).toContain('settings-file-button');
     expect(html).toContain('settings-plugin-list');
+    // 两个全局快捷键是按键录入，显示人认得的键名，不出程序写法的输入框。
+    expect(html.match(/settings-control-shortcut/g) ?? []).toHaveLength(2);
+    expect(html).toContain('Ctrl + Shift + Space');
+    expect(html).toContain('Alt + Shift + N');
+    expect(html).not.toContain('CommandOrControl');
 
     // 名字与说明都只在左侧出现一次；声明里删掉的说明不渲染。
     expect(html.match(/规则文本文件路径/g) ?? []).toHaveLength(0);

@@ -35,6 +35,17 @@ export const QUICK_MEMO_SETTING_KEY = 'hotkey.quickMemo';
 export const DEFAULT_QUICK_MEMO_ACCELERATOR = 'Alt+Shift+N';
 /** 随手记的桌面边缘悬浮按钮，默认不开。 */
 export const QUICK_MEMO_FLOATING_BUTTON_SETTING_KEY = 'quickMemo.floatingButton';
+/**
+ * 两个全局快捷键各自的开关：关掉就放掉这个键，键位照旧记着，再打开按原来的键重新占。
+ * 默认开，老用户升级后行为不变；随手记快捷键以前清空就是不要，清空了的照旧不占。
+ */
+export const QUICK_ASK_ENABLED_SETTING_KEY = 'hotkey.quickAskEnabled';
+export const QUICK_MEMO_ENABLED_SETTING_KEY = 'hotkey.quickMemoEnabled';
+/**
+ * 随手记小窗置顶：开着时小窗压在别的窗口上面、不进任务栏；关掉后是普通窗口，点到别处会被盖住，
+ * 这时进任务栏，找得回来。默认开，和以前一样；小窗标题栏上的图钉按钮和设置里这一项是同一个值。
+ */
+export const QUICK_MEMO_ALWAYS_ON_TOP_SETTING_KEY = 'quickMemo.alwaysOnTop';
 
 /**
  * 安全模式必须保留的基础插件。即使设置里误写进停用清单，装载时也要忽略。
@@ -278,6 +289,15 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     description: '干活时阻止空闲睡眠',
   },
   {
+    key: QUICK_ASK_ENABLED_SETTING_KEY,
+    group: '通用',
+    kind: 'boolean',
+    defaultValue: true,
+    aliases: ['随手问快捷键开关', '关掉随手问快捷键', '全局快捷键开关'],
+    description: '关掉后不再占用这个键，别的软件可以用它',
+    requiresRestart: false,
+  },
+  {
     key: QUICK_ASK_SETTING_KEY,
     group: '通用',
     kind: 'string',
@@ -287,12 +307,30 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     requiresRestart: false,
   },
   {
+    key: QUICK_MEMO_ENABLED_SETTING_KEY,
+    group: '随手记',
+    kind: 'boolean',
+    defaultValue: true,
+    aliases: ['随手记快捷键开关', '关掉随手记快捷键', '速记快捷键开关'],
+    description: '关掉后不再占用这个键，别的软件可以用它',
+    requiresRestart: false,
+  },
+  {
     key: QUICK_MEMO_SETTING_KEY,
     group: '随手记',
     kind: 'string',
     defaultValue: DEFAULT_QUICK_MEMO_ACCELERATOR,
     aliases: ['随手记快捷键', '随手记', '速记快捷键', '记一笔'],
     description: '任何软件里按它，弹出随手记小框',
+    requiresRestart: false,
+  },
+  {
+    key: QUICK_MEMO_ALWAYS_ON_TOP_SETTING_KEY,
+    group: '随手记',
+    kind: 'boolean',
+    defaultValue: true,
+    aliases: ['随手记置顶', '窗口置顶', '小框置顶', '速记小窗置顶'],
+    description: '小框一直压在别的窗口上面',
     requiresRestart: false,
   },
   {

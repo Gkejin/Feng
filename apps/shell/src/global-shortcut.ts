@@ -9,6 +9,8 @@ export const FOCUS_COMPOSER_CHANNEL = 'host:focus-composer';
 export const SHORTCUT_STATUS_CHANNEL = 'host:shortcut-status';
 /** 界面晚加载时主动来取：注册可能早于建窗，那时界面还没挂监听，推送会丢。 */
 export const SHORTCUT_STATUS_GET_CHANNEL = 'host:shortcut-status:get';
+/** 设置页开始（true）、结束（false）录新键：外壳据此先放掉、再占回全局键。 */
+export const SHORTCUT_RECORDING_CHANNEL = 'host:shortcut-recording';
 
 export interface ShortcutStatus {
   readonly accelerator: string;
@@ -21,6 +23,16 @@ export interface ShortcutStatus {
 let lastStatus: ShortcutStatus | null = null;
 /** 当前已注册的键，改键时先注销它；还没注册过是 null。 */
 let currentAccelerator: string | null = null;
+/** 设置里要的随手问键位：开关关着、录键暂停时只记下来不占，打开、录完按它重新占。 */
+let askWanted = '';
+/** 设置里随手问快捷键开没开：关着就不占这个键，留给别的软件用。 */
+let askEnabled = true;
+/** 设置页正在录新键：两个全局键先都放掉，不然按下旧组合会被系统截走，录不进来。 */
+let recording = false;
+let recordingTimer: NodeJS.Timeout | null = null;
+/** 录键最多暂停这么久：界面卡死、没发「录完」时到点自己把键占回来。 */
+export const RECORDING_PAUSE_LIMIT_MS = 60_000;
+let askQuitHooked = false;
 /** 启动时记下取窗/建窗能力，改键沿用同一套推送通道。 */
 let currentHost: ShortcutWindowHost = {
   getWindow: () => null,
@@ -120,9 +132,33 @@ function pretendRegistered(host: ShortcutWindowHost, accelerator: string): void 
   pushShortcutStatus(host, accelerator, true, true);
 }
 
-/** 启动时按设置里的键注册快捷键；返回是否注册成功。 */
+function hookQuitOnce(): void {
+  if (askQuitHooked) return;
+  askQuitHooked = true;
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+}
+
+function unregisterQuickAsk(): void {
+  const old = currentAccelerator;
+  currentAccelerator = null;
+  if (old === null) return;
+  try {
+    globalShortcut.unregister(old);
+  } catch (error: unknown) {
+    console.warn(`快捷键 ${old} 注销出错`, error);
+  }
+}
+
+/** 启动时按设置里的键注册快捷键；返回是否注册成功。开关关着时只记键位，算成功。 */
 export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: string): boolean {
   currentHost = host;
+  askWanted = accelerator;
+  if (!askEnabled || recording) {
+    pushShortcutStatus(host, accelerator, true);
+    return true;
+  }
   if (shortcutRegistrationSkipped()) {
     pretendRegistered(host, accelerator);
     return true;
@@ -130,6 +166,7 @@ export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: str
   const ok = register(host, accelerator);
   if (ok) {
     currentAccelerator = accelerator;
+    askQuitHooked = true;
     app.on('will-quit', () => {
       globalShortcut.unregisterAll();
     });
@@ -141,12 +178,23 @@ export function installGlobalShortcut(host: ShortcutWindowHost, accelerator: str
 /** 设置里改了快捷键：先注销旧键再注册新键；新键被占就退回旧键并推 ok:false。 */
 export function updateQuickAskShortcut(accelerator: string): boolean {
   const host = currentHost;
+  askWanted = accelerator;
+  if (!askEnabled || recording) {
+    // 关着或正在录键：放掉手上的键，新键位只记下，打开、录完再占。状态按「没冲突」报，界面不出被占提示。
+    unregisterQuickAsk();
+    pushShortcutStatus(host, accelerator, true);
+    return true;
+  }
   if (shortcutRegistrationSkipped()) {
     // 改键也走同一道闸：没真注册过，不必注销旧键，界面照常看到新键在位。
     pretendRegistered(host, accelerator);
     return true;
   }
   const old = currentAccelerator;
+  if (old === accelerator) {
+    pushShortcutStatus(host, accelerator, true);
+    return true;
+  }
   if (old !== null) {
     try {
       globalShortcut.unregister(old);
@@ -157,6 +205,7 @@ export function updateQuickAskShortcut(accelerator: string): boolean {
   const ok = register(host, accelerator);
   if (ok) {
     currentAccelerator = accelerator;
+    hookQuitOnce();
     pushShortcutStatus(host, accelerator, true);
     return true;
   }
@@ -168,6 +217,19 @@ export function updateQuickAskShortcut(accelerator: string): boolean {
   }
   pushShortcutStatus(host, accelerator, false);
   return false;
+}
+
+/** 设置里随手问快捷键的开关：关掉放掉键，打开按记下的键位重新占。返回键在不在（关着算成功）。 */
+export function setQuickAskShortcutEnabled(on: boolean): boolean {
+  if (askEnabled === on) return true;
+  askEnabled = on;
+  if (askWanted === '') return true;
+  return updateQuickAskShortcut(askWanted);
+}
+
+/** 当前要显示在菜单、提示里的随手问键位；开关关着、没设键是空字符串。 */
+export function activeQuickAskAccelerator(): string {
+  return askEnabled ? askWanted : '';
 }
 
 /*
@@ -191,6 +253,8 @@ let memoHost: QuickMemoShortcutHost = { onPress: () => undefined, getWindow: () 
 let memoWanted = '';
 /** 随手记插件在不在：关着就不占全局键，免得插件关了还挡着别的软件用这个键。 */
 let memoPluginOn = true;
+/** 设置里随手记快捷键开没开：关着和插件关着一样，只记键位不占。 */
+let memoEnabled = true;
 
 export function lastQuickMemoShortcutStatus(): ShortcutStatus | null {
   return lastMemoStatus;
@@ -247,8 +311,8 @@ export function installQuickMemoShortcut(
 export function updateQuickMemoShortcut(accelerator: string): boolean {
   const wanted = accelerator.trim();
   memoWanted = wanted;
-  if (!memoPluginOn) {
-    // 插件关着：只记下键位不占；状态按「没冲突」报，设置页不显示被占。
+  if (!memoPluginOn || !memoEnabled || recording) {
+    // 插件关着、开关关着或正在录键：只记下键位不占；状态按「没冲突」报，设置页不显示被占。
     unregisterQuickMemo();
     pushQuickMemoStatus(wanted, true);
     return true;
@@ -296,4 +360,64 @@ export function setQuickMemoShortcutActive(on: boolean): boolean {
     return true;
   }
   return updateQuickMemoShortcut(memoWanted);
+}
+
+/** 设置里随手记快捷键的开关：关掉放掉键，打开按记下的键位重新占。 */
+export function setQuickMemoShortcutEnabled(on: boolean): boolean {
+  if (memoEnabled === on) return true;
+  memoEnabled = on;
+  return updateQuickMemoShortcut(memoWanted);
+}
+
+/** 托盘「随手记」旁边显示的键位：插件关着、开关关着、没设键都是空字符串，菜单就不写键。 */
+export function activeQuickMemoAccelerator(): string {
+  return memoPluginOn && memoEnabled ? memoWanted : '';
+}
+
+function resumeAfterRecording(): void {
+  if (recordingTimer !== null) {
+    clearTimeout(recordingTimer);
+    recordingTimer = null;
+  }
+  if (!recording) return;
+  recording = false;
+  if (askWanted !== '') updateQuickAskShortcut(askWanted);
+  updateQuickMemoShortcut(memoWanted);
+}
+
+/**
+ * 设置页开始、结束录新键。开始时两个全局键都先放掉：系统级快捷键会把按键截走，
+ * 不放掉的话按下现在这组键界面收不到，还会弹出随手记小窗。录完（或到点）按记下的键位全占回来。
+ */
+export function setShortcutRecording(on: boolean, limitMs = RECORDING_PAUSE_LIMIT_MS): void {
+  if (!on) {
+    resumeAfterRecording();
+    return;
+  }
+  if (recordingTimer !== null) clearTimeout(recordingTimer);
+  recordingTimer = setTimeout(() => {
+    recordingTimer = null;
+    resumeAfterRecording();
+  }, limitMs);
+  if (recording) return;
+  recording = true;
+  unregisterQuickAsk();
+  unregisterQuickMemo();
+}
+
+/** 单测用：把模块里记着的开关、键位、录键状态都放回初始值。 */
+export function resetShortcutStateForTest(): void {
+  if (recordingTimer !== null) clearTimeout(recordingTimer);
+  recordingTimer = null;
+  recording = false;
+  askEnabled = true;
+  askWanted = '';
+  memoEnabled = true;
+  memoPluginOn = true;
+  memoWanted = '';
+  askQuitHooked = false;
+  currentAccelerator = null;
+  currentMemoAccelerator = null;
+  lastStatus = null;
+  lastMemoStatus = null;
 }

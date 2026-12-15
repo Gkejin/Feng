@@ -300,3 +300,15 @@
 .settings-advanced-summary:hover {
   color: var(--c-fg);
 }
+
+/* 快捷键按键录入：平时像输入框一样显示键名，点一下进录键，边框换成提示色。 */
+.settings-control-shortcut {
+  min-width: 160px;
+  max-width: 320px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-control-shortcut[aria-pressed='true'] {
+  border-color: var(--c-info);
+}
