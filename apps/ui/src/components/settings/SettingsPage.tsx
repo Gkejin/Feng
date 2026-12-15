@@ -171,8 +171,8 @@ export const DISPATCH_INDEX = [
   {
     key: 'butler.model',
     groupName: '模型服务',
-    name: '管家用的模型',
-    aliases: ['管家模型', '管家服务商'],
+    name: '主会话用的模型',
+    aliases: ['管家模型', '管家服务商', '主会话模型'],
   },
   {
     key: 'feng.model',

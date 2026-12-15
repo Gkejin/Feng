@@ -237,8 +237,8 @@
 }
 
 .pj-tag.is-open {
-  background: var(--c-info-soft);
-  color: var(--c-info);
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
 }
 
 .pj-tag.is-private {

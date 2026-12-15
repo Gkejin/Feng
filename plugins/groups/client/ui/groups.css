@@ -103,7 +103,7 @@
 }
 
 .group-badge.is-live {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
 }
 
 .group-preview {
@@ -163,7 +163,7 @@
 }
 
 .person em.is-live {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
 }
 
 .person em.is-paused {
@@ -307,7 +307,7 @@
 .session-live {
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   white-space: nowrap;
 }
 

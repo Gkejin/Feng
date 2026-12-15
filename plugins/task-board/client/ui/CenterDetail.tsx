@@ -50,7 +50,7 @@ function leadOf(
   if (section === 'review') {
     if (task.status === 'accepted') return '验收通过了，正在把改动合进去';
     const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, now)} ` : '';
-    return `${nameOf(doerOf(task))} ${at}交回，等主助手验收 · ${changedCountText(task)}`;
+    return `${nameOf(doerOf(task))} ${at}交回，等主会话验收 · ${changedCountText(task)}`;
   }
   if (section === 'finished') {
     if (task.status === 'cancelled') {
@@ -62,7 +62,7 @@ function leadOf(
       .join(' · ');
   }
   // 合不进去的原始报错多是 git 原文，收在「详细要求和改动」里；这里只说谁在管。
-  if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主助手在处理';
+  if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主会话在处理';
   return rowText;
 }
 

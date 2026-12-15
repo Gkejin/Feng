@@ -24,6 +24,7 @@ import {
   groupSteps,
   planStateText,
   stepStateText,
+  showStepTime,
   summaryWithDeterminacy,
   type StepRow,
   type StepView,
@@ -425,8 +426,10 @@ function Step({
         <span className="step-title" id={titleId}>
           {step.title}
         </span>
-        <span className="step-state">{stepStateText(step)}</span>
-        <span className="step-time">{elapsed(step.updatedAt - step.at)}</span>
+        {stepStateText(step) !== '' && <span className="step-state">{stepStateText(step)}</span>}
+        {showStepTime(step) && (
+          <span className="step-time">{elapsed(step.updatedAt - step.at)}</span>
+        )}
       </button>
       {evidence.open && hasEvidence && (
         <div ref={evidence.ref} className="step-evidence" data-kind="evidence">
@@ -623,9 +626,11 @@ export function ExecutionBar({
                 <li key={index} className={'plan-entry is-' + entry.status}>
                   <Icon name={entry.status === 'completed' ? 'check' : 'circle'} small />
                   <span>{entry.content}</span>
-                  <span className="plan-state">
-                    {planStateText(entry.status, view.status === 'done')}
-                  </span>
+                  {planStateText(entry.status, view.status === 'done') !== '' && (
+                    <span className="plan-state">
+                      {planStateText(entry.status, view.status === 'done')}
+                    </span>
+                  )}
                 </li>
               ))}
             </ol>

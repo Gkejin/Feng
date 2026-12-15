@@ -178,7 +178,7 @@
 
 .knowledge-notice {
   margin: 0;
-  color: var(--c-info);
+  color: var(--c-fg-muted);
 }
 
 /* 出错的提示用警示色，和设置页的报错同色。 */

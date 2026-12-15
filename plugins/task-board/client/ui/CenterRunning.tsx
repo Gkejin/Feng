@@ -44,7 +44,7 @@ export function RunningSection({
     const name = nameOf(memberId);
     const found = lanes.get(name);
     if (found !== undefined) return found;
-    const person = name !== '主助手' && name !== '未知成员';
+    const person = name !== '主会话' && name !== '未知成员';
     const lane: Lane = { name, color: person ? lookOf(memberId).color : '', rows: [] };
     lanes.set(name, lane);
     return lane;
@@ -72,7 +72,7 @@ export function RunningSection({
     );
   }
 
-  // 组按成员名单的先后排，名单外的（主助手、报了别的名字的）排在后面，顺序不随活多活少跳。
+  // 组按成员名单的先后排，名单外的（主会话、报了别的名字的）排在后面，顺序不随活多活少跳。
   const rank = (lane: Lane): number => {
     const at = members.findIndex((member) => nameOf(member.id) === lane.name);
     return at < 0 ? members.length : at;

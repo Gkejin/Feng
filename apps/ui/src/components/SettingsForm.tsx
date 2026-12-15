@@ -15,12 +15,12 @@ export const SETTINGS_ID_PREFIX = 'settings';
 /** 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 */
 export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   theme: { light: '浅色', dark: '深色', system: '跟随系统' },
-  'reading.lineFocus': { off: '关', '1': '1 行', '3': '3 行', '5': '5 行' },
+  'reading.lineFocus': { off: '不聚焦', '1': '1 行', '3': '3 行', '5': '5 行' },
   'notify.mode': { never: '从不', background: '在后台时', always: '总是' },
   'update.mode': { auto: '自动', manual: '手动' },
   'backup.schedule': { hourly: '每小时', daily: '每天', weekly: '每周' },
   'memory.autoRecord': {
-    off: '关',
+    off: '不自动记',
     '15m': '每 15 分钟',
     '30m': '每 30 分钟',
     '1h': '每小时',
@@ -91,7 +91,8 @@ export function fixHintFor(key: string, message: string): string {
 
 export function settingValueText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (typeof value === 'boolean') return value ? '开' : '关';
+  // 只给搜索结果、改动记录这类没有开关可看的地方用。
+  if (typeof value === 'boolean') return value ? '开' : '关'; // 文案检查：放行
   if (Array.isArray(value)) return value.map((item) => settingValueText(item)).join('、');
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') return JSON.stringify(value);
@@ -383,9 +384,7 @@ function QuietHoursControl({
             ) : null}
           </label>
         </>
-      ) : (
-        <span className="settings-quiet-off">关</span>
-      )}
+      ) : null}
     </div>
   );
 }

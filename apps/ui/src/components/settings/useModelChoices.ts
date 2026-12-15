@@ -28,7 +28,7 @@ export function modelChoicesOf(services: readonly ModelService[]): ModelChoice[]
  * 分工规则里填模型的说明：那里的模型照原样交给成员命令行，只有成员自己认的名字管用。
  */
 export const MEMBER_MODEL_NOTE =
-  '这里填成员自己认的模型名，照原样交给成员，比如 Claude Code 填 opus、sonnet。模型服务里的模型只给风和管家用，成员不认；有的成员不支持单设模型，派活时会提示。';
+  '这里填成员自己认的模型名，照原样交给成员，比如 Claude Code 填 opus、sonnet。模型服务里的模型只给风和主会话用，成员不认；有的成员不支持单设模型，派活时会提示。';
 
 /** 分工规则里填了模型服务的模型时，那格下写的话。 */
 export const SERVICE_MODEL_WARNING =

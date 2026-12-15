@@ -4,10 +4,12 @@ import {
   DETERMINACY_WORDS,
   describeWork,
   groupSteps,
+  LONG_STEP_MS,
   orderSteps,
   PLAN_STATE_WORDS,
   planOf,
   planStateText,
+  showStepTime,
   stepOf,
   stepStateText,
   summaryWithDeterminacy,
@@ -230,20 +232,23 @@ describe('S18 三档确定性标记', () => {
     } as const;
     expect(stepStateText({ ...base, status: 'pending' })).toBe('排队');
     expect(stepStateText({ ...base, status: 'in_progress' })).toBe('执行中');
-    expect(stepStateText({ ...base, status: 'completed' })).toBe('成功');
+    expect(stepStateText({ ...base, status: 'completed' })).toBe('');
     expect(stepStateText({ ...base, status: 'failed' })).toBe('失败');
     expect(stepStateText({ ...base, status: 'pending', approval: 'pending' })).toBe('等批准');
     expect(
       stepStateText({ ...base, status: 'pending', kind: 'question', approval: 'rejected' }),
     ).toBe('你没同意');
     expect(PLAN_STATE_WORDS).toMatchObject({
-      completed: '成功',
+      completed: '',
       in_progress: '执行中',
       pending: '排队',
     });
     expect(planStateText('pending', false)).toBe('排队');
     expect(planStateText('pending', true)).toBe('没做');
-    expect(planStateText('completed', true)).toBe('成功');
+    expect(planStateText('completed', true)).toBe('');
+    expect(showStepTime({ status: 'completed', at: 0, updatedAt: 2_000 })).toBe(false);
+    expect(showStepTime({ status: 'completed', at: 0, updatedAt: LONG_STEP_MS })).toBe(true);
+    expect(showStepTime({ status: 'failed', at: 0, updatedAt: 0 })).toBe(true);
     expect(planStateText('failed', false)).toBe('失败');
     expect(planStateText('cancelled', false)).toBe('已取消');
     expect(planStateText('weird', false)).toBe('状态没取到');

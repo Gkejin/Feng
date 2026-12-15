@@ -143,10 +143,10 @@ describe('执行人怎么叫', () => {
     expect(doerName('m1', roster({ m1: '阿蜂' }))).toBe('阿蜂');
   });
 
-  it('主会话、主脑、调度都叫主助手', () => {
-    expect(doerName('主会话', roster({}))).toBe('主助手');
-    expect(doerName('主脑', roster({}))).toBe('主助手');
-    expect(doerName('scheduler', roster({}))).toBe('主助手');
+  it('主会话、主脑、调度都叫主会话（界面不再说主助手）', () => {
+    expect(doerName('主会话', roster({}))).toBe('主会话');
+    expect(doerName('主脑', roster({}))).toBe('主会话');
+    expect(doerName('scheduler', roster({}))).toBe('主会话');
   });
 
   it('全小写英文编号查不到名单的写未知成员', () => {
@@ -284,12 +284,12 @@ describe('卡在哪', () => {
     expect(stuckReason(makeTask({ status: 'lost' }), '阿蜂')).toBe('阿蜂长时间没回音');
   });
 
-  it('待重排的说是谁没能做完、等主助手重新安排', () => {
+  it('待重排的说是谁没能做完、等主会话重新安排', () => {
     expect(stuckReason(makeTask({ status: 'replan' }), 'Claude')).toBe(
-      'Claude 没能做完，等主助手重新安排',
+      'Claude 没能做完，等主会话重新安排',
     );
     expect(stuckReason(makeTask({ status: 'replan' }), '阿蜂')).toBe(
-      '阿蜂没能做完，等主助手重新安排',
+      '阿蜂没能做完，等主会话重新安排',
     );
   });
 
@@ -305,9 +305,9 @@ describe('排队的为什么还没开始', () => {
   };
   const ref = { id: 't0', title: '后端' };
 
-  it('界面发的粗任务等主助手补步骤', () => {
+  it('界面发的粗任务等主会话补步骤', () => {
     expect(queueReason(makeTask({ needsSplit: true, blockedKind: 'dependency' }), context)).toBe(
-      '等主助手补步骤',
+      '等主会话补步骤',
     );
   });
 
@@ -321,9 +321,9 @@ describe('排队的为什么还没开始', () => {
     );
     expect(
       queueReason(makeTask({ blockedKind: 'voidedDependency', blockedRefs: [ref] }), context),
-    ).toBe('等的《后端》已取消，等主助手重新安排');
+    ).toBe('等的《后端》已取消，等主会话重新安排');
     expect(queueReason(makeTask({ blockedKind: 'voidedDependency' }), context)).toBe(
-      '等的那个任务已取消，等主助手重新安排',
+      '等的那个任务已取消，等主会话重新安排',
     );
     expect(queueReason(makeTask({ blockedKind: 'scope', blockedRefs: [ref] }), context)).toBe(
       '和《后端》改同一批文件',
@@ -331,7 +331,7 @@ describe('排队的为什么还没开始', () => {
     expect(queueReason(makeTask({ blockedKind: 'scope' }), context)).toBe(
       '要改的文件被别的任务占着',
     );
-    expect(queueReason(makeTask({ blockedKind: 'proposal' }), context)).toBe('等主助手点头');
+    expect(queueReason(makeTask({ blockedKind: 'proposal' }), context)).toBe('等主会话点头');
   });
 
   it('关联的件没带标题时不说编号', () => {
@@ -371,8 +371,8 @@ describe('排队的为什么还没开始', () => {
     ).toBe('指定给阿蜂，等它空出来');
   });
 
-  it('什么原因都没有时看有没有人点名派过：没派过等主助手或你派，派过的等空位', () => {
-    expect(queueReason(makeTask({}), context)).toBe('等主助手或你派');
+  it('什么原因都没有时看有没有人点名派过：没派过等主会话或你派，派过的等空位', () => {
+    expect(queueReason(makeTask({}), context)).toBe('等主会话或你派');
     expect(queueReason(makeTask({ dispatchRequested: true }), context)).toBe('等空位');
   });
 });

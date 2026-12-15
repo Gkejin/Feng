@@ -10,7 +10,7 @@ import {
 
 /**
  * 任务中心走一遍：调度发布 → 派活替假成员领走、起对话 → 成员说完自动交 → 调度验收通过；
- * 任务中心不自动派：发布不带 dispatchNow 的只排队，写「等主助手或你派」，用户点「派出」才派。
+ * 任务中心不自动派：发布不带 dispatchNow 的只排队，写「等主会话或你派」，用户点「派出」才派。
  * 改任务只有调度能做，界面只能发、派出、取消这几样。
  */
 
@@ -206,7 +206,7 @@ test('任务中心：发布不点名派的只排队，界面点「派出」才�
     // 排队那一行写在等谁派；点开有「派出」，点了才派。
     const queued = region.locator('section[aria-label="排队中"]');
     const row = queued.locator('.tc-item', { hasText: '没点名派的' });
-    await expect(row).toContainText('等主助手或你派');
+    await expect(row).toContainText('等主会话或你派');
     await row.locator('.tc-row').click();
     await region.getByRole('button', { name: '派出', exact: true }).click();
     await expect

@@ -263,7 +263,7 @@
 }
 
 .mr-promo {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;

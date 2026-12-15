@@ -51,7 +51,7 @@ test('S11：失焦只拦坏的那一项，摘要能定位，别项照常生效',
       '总是',
     ]);
     await expect(page.locator('[data-settings-key="reading.lineFocus"] option')).toHaveText([
-      '关',
+      '不聚焦',
       '1 行',
       '3 行',
       '5 行',

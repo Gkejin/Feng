@@ -71,7 +71,7 @@ export const REGISTRY_MEMBERS: readonly RegistryMember[] = [
     id: 'feng',
     name: '风',
     seal: '风',
-    role: '管家',
+    role: '',
     tier: '辅助蜂群',
     duty: '帮忙查资料、跑项目命令和测试',
     color: 'var(--c-member-4)',

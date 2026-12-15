@@ -229,9 +229,18 @@ test('记忆同步：勾已装的客户端写进托管段和技能、取消勾�
       .click();
     const status = page.getByTestId('memory-sync-clients');
     await status.scrollIntoViewIfNeeded();
-    await expect(status.locator('[data-memory-client="claude"]')).toContainText('已安装 · 已勾选');
-    await expect(status.locator('[data-memory-client="codex"]')).toContainText('已安装 · 已勾选');
-    await expect(status.locator('[data-memory-client="antigravity"]')).toContainText('未安装');
+    // 状态不再挂成右上角的小字，看 data-status 和下面那行说明。
+    await expect(status.locator('[data-memory-client="claude"]')).toHaveAttribute(
+      'data-status',
+      'installed',
+    );
+    await expect(status.locator('[data-memory-client="codex"]')).toHaveAttribute(
+      'data-status',
+      'installed',
+    );
+    await expect(status.locator('[data-memory-client="antigravity"]')).toContainText(
+      '这台电脑上没装',
+    );
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog', { name: '设置' })).toBeHidden();
     // 设置关掉以后回到记忆页的同步分区；不在就重新打开、展开。

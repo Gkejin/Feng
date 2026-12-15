@@ -105,7 +105,7 @@ function Thought({ item }: { item: TimelineItem }) {
         onClick={thought.toggle}
       >
         <Icon name="bulb" small />
-        {item.streaming ? `在想 · ${spent}` : `想了 ${spent}`}
+        {item.streaming ? `思考 · ${spent}` : `思考了 ${spent}`}
         <Icon name={thought.open ? 'chevronDown' : 'chevronRight'} small />
       </button>
       {thought.open && (
@@ -527,8 +527,8 @@ export function UserRow({
   });
   return (
     <article className="entry is-user" data-entry="user" aria-label="你说的话">
+      {/* 自己的话靠右已经看得出是自己说的，不再标「你」（走查第 9 条）。 */}
       <div className="entry-side">
-        <b>你</b>
         <span>{clock(entry.at)}</span>
       </div>
       <div className="entry-body">

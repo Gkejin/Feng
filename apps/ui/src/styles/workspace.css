@@ -137,7 +137,7 @@
   min-height: 24px;
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
@@ -536,7 +536,7 @@
 }
 
 .md a {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

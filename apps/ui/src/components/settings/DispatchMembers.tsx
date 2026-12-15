@@ -548,11 +548,10 @@ export function MemberHead({
                 移出帮手
               </button>
             )}
-            <span className="settings-member-duty-label">在岗</span>
             <button
               type="button"
               role="switch"
-              aria-label={member.name + '在岗'}
+              aria-label={`${member.name}在岗`}
               aria-describedby={noteId}
               aria-checked={onDuty}
               aria-invalid={saveFailure === '' ? undefined : true}

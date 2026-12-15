@@ -88,7 +88,7 @@ const DOING: Readonly<Record<string, string>> = {
   move: '在挪',
   search: '在搜',
   execute: '在跑',
-  think: '在想',
+  think: '在思考',
   fetch: '在查网页',
   switch_mode: '在换模式',
   question: '在等你回答',
@@ -210,9 +210,17 @@ export function planStateText(status: string, done: boolean): string {
   return PLAN_STATE_WORDS[status] ?? '状态没取到';
 }
 
-/** ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 */
+/** 做成的一步耗时到这么长才标时间；短的不标，免得十几行「0 秒」（走查第 2 条）。 */
+export const LONG_STEP_MS = 10_000;
+
+/** 这一步要不要标耗时：没做成、还在做、等人的都标，做成的只标耗时长的。 */
+export function showStepTime(step: Pick<StepView, 'status' | 'at' | 'updatedAt'>): boolean {
+  return step.status !== 'completed' || step.updatedAt - step.at >= LONG_STEP_MS;
+}
+
+/** 做成的计划项前面已经有勾，不再写「成功」；ACP 规范只有前三个；有的成员会给失败、取消，照 4.7 的主态词说。 */
 export const PLAN_STATE_WORDS: Readonly<Record<string, string>> = {
-  completed: '成功',
+  completed: '',
   in_progress: '执行中',
   pending: '排队',
   failed: '失败',
@@ -240,7 +248,8 @@ export function stepStateText(step: StepView): string {
   }
   switch (step.status) {
     case 'completed':
-      return '成功';
+      // 做成了不写字：勾和时间已经说明（走查第 2、41 条），失败、等批准这类才写。
+      return '';
     case 'failed':
       return '失败';
     case 'in_progress':
@@ -324,7 +333,7 @@ export function describeWork(block: WorkBlock, live: boolean): WorkView {
   if (live) {
     const doing =
       current === undefined
-        ? '在想下一步'
+        ? '在思考下一步'
         : `${DOING[current.kind] ?? DOING['other'] ?? '在用工具'}：${current.title}`;
     return { ...base, status: 'running', summary: doing };
   }

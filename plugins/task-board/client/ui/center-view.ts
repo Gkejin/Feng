@@ -19,7 +19,7 @@ export const STOP_WAIT_MS = 60_000;
 
 const NEEDS_USER_TYPE = '等本人';
 const NEEDS_USER_PREFIX = /^等本人[：:]\s*/u;
-/** 主助手自己接活时报的名字五花八门（带「主」字的那几种），一律叫主助手。 */
+/** 主会话自己接活时报的名字五花八门（带「主」字的那几种），一律叫主会话。 */
 const MAIN_ASSISTANT = /主(会话|助手|脑)|^scheduler$/u;
 /** 全是小写字母数字的编号：名单里查不到时多半是内部编号，不露给人看。 */
 const INTERNAL_ID = /^[a-z0-9._-]+$/u;
@@ -96,7 +96,7 @@ export function padLatin(name: string, side: 'before' | 'after' | 'both'): strin
 }
 
 /**
- * 成员编号认成名字的那一套，执行人和工作统计共用：名单里有的写名字，主助手自己接的写主助手；
+ * 成员编号认成名字的那一套，执行人和工作统计共用：名单里有的写名字，主会话自己接的写主会话；
  * 都认不出回空串，由调用方决定写什么。
  */
 export function knownMemberName(memberId: string, labelOf: (id: string) => string): string {
@@ -104,7 +104,7 @@ export function knownMemberName(memberId: string, labelOf: (id: string) => strin
   if (id === '') return '';
   const label = labelOf(id).trim();
   if (label !== '' && label !== id) return label;
-  if (MAIN_ASSISTANT.test(id)) return '主助手';
+  if (MAIN_ASSISTANT.test(id)) return '主会话';
   return '';
 }
 
@@ -169,7 +169,7 @@ export function runningMeta(task: CenterTaskItem, now: number): MetaLine {
 export function stuckReason(task: CenterTaskItem, name: string): string {
   if (task.mergeStatus === 'blocked') return '改动没合进去';
   if (task.status === 'lost') return `${padLatin(name, 'after')}长时间没回音`;
-  if (task.status === 'replan') return `${padLatin(name, 'after')}没能做完，等主助手重新安排`;
+  if (task.status === 'replan') return `${padLatin(name, 'after')}没能做完，等主会话重新安排`;
   return task.stuckReason === '' ? '没写原因' : task.stuckReason;
 }
 
@@ -180,7 +180,14 @@ export function stuckMeta(task: CenterTaskItem, now: number, name: string): stri
 }
 
 /** 排队的件没人点名派时那一句：和后端同一份（契约里定义），老后端没给 blocked 时界面自己说。 */
-export const AWAIT_DISPATCH_TEXT = TASK_CENTER_AWAIT_DISPATCH;
+/**
+ * 后端和契约里的句子还叫「主助手」（契约要两边商量才改）；界面一律说「主会话」，在显示这一层换。
+ */
+export function mainSessionWording(text: string): string {
+  return text.replaceAll('主助手', '主会话'); // 文案检查：放行（换掉后端旧叫法）
+}
+
+export const AWAIT_DISPATCH_TEXT = mainSessionWording(TASK_CENTER_AWAIT_DISPATCH);
 
 export interface QueueContext {
   readonly nameOf: (memberId: string) => string;
@@ -191,7 +198,7 @@ export interface QueueContext {
 /** 排队的为什么还没开始：按后端给的种类配短句；老后端没给种类时用它拼好的那句。 */
 export function queueReason(task: CenterTaskItem, context: QueueContext): string {
   if (context.stopped?.has(task.id) === true) return STOPPED_TEXT;
-  if (task.needsSplit) return '等主助手补步骤';
+  if (task.needsSplit) return '等主会话补步骤';
   const ref = task.blockedRefs[0];
   // 关联的件没带标题时不拿编号顶上：编号人看不懂，说「前面的任务」就够了。
   const refTitle = ref === undefined || ref.title === '' ? '' : `《${ref.title}》`;
@@ -203,18 +210,18 @@ export function queueReason(task: CenterTaskItem, context: QueueContext): string
     case 'dependency':
       return refTitle === '' ? '等前面的任务做完' : `等${refTitle}做完`;
     case 'voidedDependency':
-      return `等的${refTitle === '' ? '那个任务' : refTitle}已取消，等主助手重新安排`;
+      return `等的${refTitle === '' ? '那个任务' : refTitle}已取消，等主会话重新安排`;
     case 'scope':
       return refTitle === '' ? '要改的文件被别的任务占着' : `和${refTitle}改同一批文件`;
     case 'pinned':
       return pinned;
     case 'proposal':
-      return '等主助手点头';
+      return '等主会话点头';
     default:
       break;
   }
-  // 「待恢复安排」是老后端暂停盖住真原因时的说法，不当原因；别的句子（含「等主助手或你派」）照用。
-  if (task.blocked !== '' && task.blocked !== '待恢复安排') return task.blocked;
+  // 「待恢复安排」是老后端暂停盖住真原因时的说法，不当原因；别的句子（含「等主会话或你派」）照用。
+  if (task.blocked !== '' && task.blocked !== '待恢复安排') return mainSessionWording(task.blocked);
   // 没人点名派过：点名给谁也是等派，先说在等谁派。
   if (!task.dispatchRequested) return AWAIT_DISPATCH_TEXT;
   if (task.pinnedMember !== '') return pinned;

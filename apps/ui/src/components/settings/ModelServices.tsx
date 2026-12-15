@@ -13,7 +13,7 @@ import './model-services.css';
 
 /**
  * 设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，
- * 云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、管家和资料库选用。
+ * 云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、主会话和资料库选用。
  * 密钥只经壳的主进程加密保存，界面拿不到明文。
  */
 
@@ -31,12 +31,12 @@ interface ListView {
   readonly keys: Readonly<Record<string, KeyView>>;
   readonly butlerModel: string;
   readonly fengModel: string;
-  /** 资料库主力模型：feng 是和风一样，空串是不用对话模型、只查索引，其余是「服务编号/模型名」。 */
+  /** 资料库主力模型：feng 是跟着风用的那个，空串是不用对话模型、只查索引，其余是「服务编号/模型名」。 */
   readonly knowledgeChatModel: string;
   readonly knowledgeModel: string;
 }
 
-/** 资料库主力模型「和风一样」存的值，跟后端的 KNOWLEDGE_CHAT_REUSE_FENG 一致，也是设置的默认值。 */
+/** 资料库主力模型「跟着风用的那个」存的值，跟后端的 KNOWLEDGE_CHAT_REUSE_FENG 一致，也是设置的默认值。 */
 const CHAT_REUSE_FENG = 'feng';
 
 const EMPTY: ListView = {
@@ -91,6 +91,20 @@ export function listViewFrom(value: unknown): ListView {
     knowledgeChatModel: text(raw['knowledgeChatModel']),
     knowledgeModel: text(raw['knowledgeModel']),
   };
+}
+
+/** 「风用的模型」没选时实际走的是风配置文件里写的那个；界面读不到它的名字，就照实这么写。 */
+export const FENG_CONFIG_MODEL_LABEL = '风配置文件里的模型';
+
+/**
+ * 风现在实际用的那个模型在下拉里叫什么：选了服务里的模型就写「服务名 · 模型」，没选写配置文件里的那个。
+ * 设计约束第 4 条：下拉直接显示实际在用的模型，不写「和风一样」这类口头说法。
+ */
+export function fengModelLabel(
+  fengModel: string,
+  choices: readonly { readonly value: string; readonly label: string }[],
+): string {
+  return choices.find((choice) => choice.value === fengModel)?.label ?? FENG_CONFIG_MODEL_LABEL;
 }
 
 export function keyStateText(key: KeyView | undefined): string {
@@ -210,6 +224,8 @@ export function ModelServices() {
   }
 
   const choices = modelChoicesOf(view.services);
+  const fengLabel = fengModelLabel(view.fengModel, choices);
+  const fengChosen = choices.some((choice) => choice.value === view.fengModel);
   // 算向量只有 OpenAI 兼容接口有，Anthropic 的模型不进这个下拉。
   const embeddingChoices = view.services
     .filter((service) => service.enabled && service.type === 'openai-compatible')
@@ -231,10 +247,10 @@ export function ModelServices() {
           !loaded
             ? '正在读…'
             : view.services.length === 0
-              ? '不选就照风自己的设置走；想用自己的模型，点「添加服务」接一个'
-              : '不选就照风自己的设置走'
+              ? '想用自己的模型，点「添加服务」接一个'
+              : '风回话、干活用的模型'
         }
-        defaultLabel="默认（风自己的设置）"
+        defaultLabel={FENG_CONFIG_MODEL_LABEL}
         value={view.fengModel}
         choices={choices}
         onChange={(choice) =>
@@ -317,12 +333,14 @@ export function ModelServices() {
           ))}
         </ul>
       )}
+      {/* 主会话没单选时就用风现在用的那个：下拉直接显示并选中它，不写「和风一样」。 */}
       <ModelPicker
         settingKey="butler.model"
-        label="管家用的模型"
-        description="不选就和风用的一样"
-        defaultLabel="和风一样"
-        value={view.butlerModel}
+        label="主会话用的模型"
+        description="主会话里帮你查日志、跑体检、改设置时用的模型"
+        defaultLabel={fengLabel}
+        hideDefault={view.butlerModel === '' && fengChosen}
+        value={view.butlerModel === '' ? view.fengModel : view.butlerModel}
         choices={choices}
         onChange={(choice) =>
           void run({ op: 'choose', target: 'butler', choice }, '没能换模型', '再选一次试试')
@@ -336,7 +354,10 @@ export function ModelServices() {
         missingText="选的模型已经停用或删掉了，现在只查字面和标题索引"
         defaultLabel="不用，只查字面和标题索引"
         value={view.knowledgeChatModel}
-        choices={[{ value: CHAT_REUSE_FENG, label: '和风一样（默认）' }, ...choices]}
+        choices={[
+          { value: CHAT_REUSE_FENG, label: fengLabel },
+          ...choices.filter((choice) => choice.value !== view.fengModel),
+        ]}
         onChange={(choice) =>
           void run({ op: 'choose', target: 'knowledgeChat', choice }, '没能换模型', '再选一次试试')
         }
@@ -375,6 +396,7 @@ function ModelPicker({
   onChange,
   problems = [],
   action,
+  hideDefault = false,
   missingText = '选的模型已经停用或删掉了，现在用默认',
 }: {
   readonly settingKey: string;
@@ -390,6 +412,8 @@ function ModelPicker({
   readonly problems?: readonly string[];
   /** 下拉右边再放的一个按钮（「风用的模型」放「添加服务」）。 */
   readonly action?: ReactNode;
+  /** 值已经落在一个实际的模型上时，不再列空值那一项，免得同一个模型出现两次。 */
+  readonly hideDefault?: boolean;
 }) {
   const id = useId();
   const known = value === '' || choices.some((choice) => choice.value === value);
@@ -417,7 +441,7 @@ function ModelPicker({
           value={known ? value : ''}
           onChange={(event) => onChange(event.target.value)}
         >
-          <option value="">{defaultLabel}</option>
+          {hideDefault ? null : <option value="">{defaultLabel}</option>}
           {choices.map((choice) => (
             <option key={choice.value} value={choice.value}>
               {choice.label}

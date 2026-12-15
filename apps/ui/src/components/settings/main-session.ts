@@ -27,7 +27,7 @@ export function useMainSession(): string {
   return main;
 }
 
-/** 管家由风这个成员来当：主助手选「风的管家」时，主助手标在风身上。 */
+/** 规则里存 butler 的意思是由风来主持主会话，标在风这个成员身上。 */
 export const BUTLER_MEMBER_ID = 'feng';
 
 /** 成员名后面那个身份词：本来的身份（比如风是管家）加上「主助手」标记。 */
@@ -35,5 +35,5 @@ export function memberRoleText(memberId: string, baseRole: string, mainSession: 
   const isMain =
     memberId === mainSession || (mainSession === BUTLER_SESSION && memberId === BUTLER_MEMBER_ID);
   if (!isMain) return baseRole;
-  return baseRole === '' ? '主助手' : `${baseRole} · 主助手`;
+  return baseRole === '' ? '主会话' : `${baseRole} · 主会话`;
 }

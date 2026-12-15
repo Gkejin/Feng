@@ -38,7 +38,7 @@ test('S19a2 执行条文案与详略开关', async () => {
 
     await expect(page.getByText('工作模式：普通')).toBeVisible();
     await expect(page.getByText('工作模式：normal')).toHaveCount(0);
-    await expect(page.getByText(/想了 0 秒/)).toHaveCount(0);
+    await expect(page.getByText(/思考了 0 秒/)).toHaveCount(0);
 
     const switcher = page.getByRole('group', { name: '成员干活的步骤怎么显示' });
     await expect(switcher).toBeVisible();

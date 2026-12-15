@@ -63,13 +63,7 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
             : (client.error ?? '') === ''
               ? 'installed'
               : 'error';
-          const statusText = !client.installed
-            ? '未安装'
-            : client.error === undefined
-              ? client.selected
-                ? '已安装 · 已勾选'
-                : '已安装 · 未勾选'
-              : '同步出错';
+          // 装没装、出没出错下面那行已经写了，右上角不再挂状态小字（走查第 37、41 条）。
           return (
             <div
               className="settings-member-block"
@@ -88,7 +82,6 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
                   </span>
                   <h4 className="settings-member-name">{client.label}</h4>
                 </div>
-                <span className="settings-member-duty-label">{statusText}</span>
               </div>
               <p className="settings-member-description">
                 {!client.installed ? (

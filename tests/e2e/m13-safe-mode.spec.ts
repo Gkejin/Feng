@@ -156,7 +156,7 @@ async function assertRecoveryLayout(
 ): Promise<void> {
   await expect(page.getByTestId('safe-mode-nav')).toBeVisible();
   await expect(page.getByTestId('safe-mode-nav').locator('button')).toHaveText([
-    '管家',
+    '主会话',
     '体检',
     '设置',
   ]);
@@ -168,7 +168,7 @@ async function assertRecoveryLayout(
   await expect(page.getByTestId('safe-mode-center')).toBeVisible();
   await expect(page.locator('[data-kind="health-card"]')).toBeVisible();
   await expect(page.getByTestId('safe-butler-fallback')).toContainText(
-    '没能启动管家：原因记在日志里。先点上方提示里的「回到正常启动」',
+    '没能启动主会话：原因记在日志里。先点上方提示里的「回到正常启动」',
   );
   await assertStatusChip(page, chipText);
 }
@@ -257,7 +257,7 @@ test('normal 与 last-good 都起不来时，只剩安全模式的插件组', as
     await expect(banner).toBeVisible();
     await expect(banner).toHaveAttribute('data-mode', 'safe');
     await expect(page.getByTestId('recovery-banner-title')).toHaveText('安全模式');
-    await expect(banner).toContainText('只开了管家、体检和设置，别的插件这次没加载。原因：');
+    await expect(banner).toContainText('只开了主会话、体检和设置，别的插件这次没加载。原因：');
     await expect(page.getByTestId('recovery-back-to-normal')).toBeVisible();
 
     await assertRecoveryLayout(page, status.skippedPlugins.length, '当前：安全模式');

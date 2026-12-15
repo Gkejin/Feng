@@ -264,7 +264,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     await expect(page.locator('[data-group="成员"]')).not.toContainText('Haiku');
     // 主助手默认是风的管家，标在风身上；职责按新分工写。
     await expect(page.locator('[data-member="feng"] .settings-member-name')).toContainText(
-      '管家 · 主助手',
+      '主会话',
     );
     await expect(page.locator('[data-member="claude"] .settings-member-role')).toHaveCount(0);
     await expect(page.locator('[data-member="codex"]')).toContainText(

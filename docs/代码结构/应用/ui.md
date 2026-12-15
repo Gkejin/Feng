@@ -425,7 +425,7 @@
 | `BUTLER_SESSION` | 常量 | 5 | 没在分工规则里选过主助手时，由风的管家当。 |
 | `mainSessionFrom(rules)` | 函数 | 8 | 从分工规则的一帧状态里取主助手；这帧没带规则就返回 null，调用方保持原值。 |
 | `useMainSession()` | 函数 | 15 | 现在谁当主助手：跟着分工规则里的设置走，成员列表据此标「主助手」。 |
-| `BUTLER_MEMBER_ID` | 常量 | 31 | 管家由风这个成员来当：主助手选「风的管家」时，主助手标在风身上。 |
+| `BUTLER_MEMBER_ID` | 常量 | 31 | 规则里存 butler 的意思是由风来主持主会话，标在风这个成员身上。 |
 | `memberRoleText(memberId, baseRole, mainSession)` | 函数 | 34 | 成员名后面那个身份词：本来的身份（比如风是管家）加上「主助手」标记。 |
 
 ### `src/components/settings/member-registry.ts`
@@ -458,15 +458,17 @@
 
 ### `src/components/settings/ModelServices.tsx`
 
-设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、管家和资料库选用。密钥只经壳的主进程加密保存，界面拿不到明文。
+设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、主会话和资料库选用。密钥只经壳的主进程加密保存，界面拿不到明文。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `listViewFrom(value)` | 函数 | 64 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
-| `keyStateText(key)` | 函数 | 96 |  |
-| `plainReason(raw, empty)` | 函数 | 111 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
-| `failureLine(what, error, next)` | 函数 | 130 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
-| `ModelServices()` | 函数 | 170 |  |
+| `FENG_CONFIG_MODEL_LABEL` | 常量 | 97 | 「风用的模型」没选时实际走的是风配置文件里写的那个；界面读不到它的名字，就照实这么写。 |
+| `fengModelLabel(fengModel, choices)` | 函数 | 103 | 风现在实际用的那个模型在下拉里叫什么：选了服务里的模型就写「服务名 · 模型」，没选写配置文件里的那个。设计约束第 4 条：下拉直接显示实际在用的模型，不写「和风一样」这类口头说法。 |
+| `keyStateText(key)` | 函数 | 110 |  |
+| `plainReason(raw, empty)` | 函数 | 125 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
+| `failureLine(what, error, next)` | 函数 | 144 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
+| `ModelServices()` | 函数 | 184 |  |
 
 ### `src/components/settings/plugin-deps.ts`
 
@@ -592,17 +594,17 @@
 | `settingTitleOf(key)` | 函数 | 69 |  |
 | `fixHintFor(key, message)` | 函数 | 74 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
 | `settingValueText(value)` | 函数 | 92 |  |
-| `SettingsDeclarationLike` | 接口 | 154 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 165 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 197 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 213 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 230 |  |
-| `acceptValidSettings(values)` | 函数 | 236 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 257 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 570 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 708 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 816 |  |
-| `SettingsForm({…})` | 函数 | 848 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SettingsDeclarationLike` | 接口 | 155 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 166 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 198 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 214 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 231 |  |
+| `acceptValidSettings(values)` | 函数 | 237 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 258 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 569 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 707 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 815 |  |
+| `SettingsForm({…})` | 函数 | 847 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 

@@ -108,7 +108,7 @@ async function openModelServices(page: Page) {
 /** 四个角色的下拉：label 是界面上的名字，值存「服务编号/模型名」。 */
 const ROLES = [
   { label: '风用的模型', model: 'mock-chat-1' },
-  { label: '管家用的模型', model: 'mock-chat-1' },
+  { label: '主会话用的模型', model: 'mock-chat-1' },
   { label: '资料库主力模型', model: 'mock-chat-1' },
   { label: '资料库按意思找用的模型', model: 'mock-embed-1' },
 ] as const;

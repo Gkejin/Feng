@@ -391,7 +391,7 @@ export function KnowledgeCenter({
     const text = `# ${node.title}\n\n来源：${node.path}\n\n${node.text.slice(0, 4000)}`;
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('任务卡已复制，粘贴发给主助手即可发布');
+      setNotice('任务卡已复制，粘贴发给主会话即可发布');
     } catch {
       failNotice('没能复制：剪贴板暂时用不了。点标题打开后再复制');
     }

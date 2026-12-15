@@ -638,7 +638,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
