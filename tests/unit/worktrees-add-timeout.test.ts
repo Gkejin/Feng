@@ -8,7 +8,10 @@ import { describe, expect, it } from 'vitest';
 const git = await import('../../plugins/worktrees/git.mjs');
 const { configurePathDeps } = await import('../../plugins/worktrees/paths.mjs');
 
-interface Run { readonly args: readonly string[]; readonly timeoutMs: number | undefined }
+interface Run {
+  readonly args: readonly string[];
+  readonly timeoutMs: number | undefined;
+}
 
 function setup(addTimesOut: boolean) {
   const runs: Run[] = [];
