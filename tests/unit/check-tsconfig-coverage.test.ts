@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -20,16 +21,29 @@ const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 const tempDirs: string[] = [];
 
-/** 造一个假仓库：按相对路径放空 tsconfig 和一份 package.json，返回仓库根。 */
-function fakeRepo(files: readonly string[], typecheck: string): string {
+function git(args: string[], cwd: string): void {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+  if (result.status !== 0) throw new Error('git ' + args.join(' ') + ' 失败：' + result.stderr);
+}
+
+/** 造一个假仓库：按相对路径放空 tsconfig 和一份 package.json，交给 git 跟踪，返回仓库根。
+ * ignored 里的文件也放上，但写进 .gitignore、不跟踪。 */
+function fakeRepo(
+  files: readonly string[],
+  typecheck: string,
+  ignored: readonly string[] = [],
+): string {
   const dir = mkdtempSync(join(tmpdir(), 'feng-tsconfig-check-'));
   tempDirs.push(dir);
-  for (const file of files) {
+  for (const file of [...files, ...ignored]) {
     const path = join(dir, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, '');
   }
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { typecheck } }));
+  if (ignored.length > 0) writeFileSync(join(dir, '.gitignore'), ignored.join('\n') + '\n');
+  git(['init', '-q'], dir);
+  git(['add', '.'], dir);
   return dir;
 }
 
@@ -49,6 +63,15 @@ describe('tsconfig 覆盖检查', () => {
       'tsc -p tsconfig.json --noEmit',
     );
     expect(tsconfigFiles(dir)).toEqual(['packages/a/tsconfig.json', 'tsconfig.json']);
+  });
+
+  it('只认 git 跟踪的：忽略目录里放的副本 tsconfig 不报', () => {
+    const dir = fakeRepo(['tsconfig.json'], 'tsc -p tsconfig.json --noEmit', [
+      '运行数据/缓存/临时/副本/tsconfig.json',
+      '运行数据/缓存/临时/副本/apps/ui/tsconfig.json',
+    ]);
+    expect(tsconfigFiles(dir)).toEqual(['tsconfig.json']);
+    expect(collectProblems({ root: dir })).toEqual([]);
   });
 
   it('从 typecheck 里读出每一份 -p 的路径', () => {
