@@ -212,6 +212,12 @@ export const RETIRE_RUNNING_BASE_POLL_MS = 100;
 /** 脱离窗口起的基座限时写地址文件；窗口拿不到地址就没法连，报错交给守护重拉。 */
 export const DETACHED_BASE_START_TIMEOUT_MS = 15_000;
 export const DETACHED_BASE_START_POLL_MS = 100;
+/**
+ * 一段等地址时限（15 秒）到了、基座进程还活着时，最多一共等这么久才判它没起来（走查 55）。
+ * 开机冷启动、安全软件首扫时基座一趟要十几二十秒：到 15 秒就结束它、重拉一个，等于白等 15 秒
+ * 还把它做了一半的活扔掉。进程活着就接着等，地址一写出来马上连；进程退了照旧当场重拉。
+ */
+export const DETACHED_BASE_START_PATIENCE_MS = 60_000;
 /** 换版后第一次（带 --更新完成）起后台：和启动器等「启动成功」同一个口径，默认 300 秒。 */
 export const DETACHED_BASE_UPDATE_TIMEOUT_MS = 300_000;
 export const LAUNCHER_HEALTH_SECONDS_ENV_KEY = 'FENG_LAUNCHER_HEALTH_SECONDS';
@@ -241,6 +247,14 @@ export interface WaitForDetachedBaseOptions {
   readonly expected?: RunningBaseExpectation;
   readonly match?: (dataRoot: string, expected: RunningBaseExpectation) => RunningBaseMatch;
   readonly wait?: (ms: number) => Promise<void>;
+  /**
+   * 软时限：到这么久还没地址时问一下 keepWaiting，值得等就接着等到 timeoutMs（硬时限），不值得当场报超时。
+   * 不给就只有 timeoutMs 一个时限，和原来一样。
+   */
+  readonly softTimeoutMs?: number;
+  readonly keepWaiting?: () => boolean;
+  /** 过了软时限、接着等的那一刻调一次（写日志用）。 */
+  readonly onKeepWaiting?: (waitedMs: number) => void;
 }
 
 export async function waitForDetachedBaseAddress(
@@ -253,13 +267,29 @@ export async function waitForDetachedBaseAddress(
   const match = options.match ?? matchRunningBase;
   const wait =
     options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+  const softDeadline =
+    options.softTimeoutMs === undefined || options.softTimeoutMs >= timeoutMs
+      ? null
+      : startedAt + options.softTimeoutMs;
+  let pastSoft = false;
   for (;;) {
     const found = match(dataRoot, expected);
     if (found.kind === 'usable') {
       return found.address;
     }
-    if (Date.now() >= deadline) {
+    const now = Date.now();
+    if (!pastSoft && softDeadline !== null && now >= softDeadline) {
+      pastSoft = true;
+      if (options.keepWaiting?.() !== true) {
+        throw new Error(
+          `等不到基座地址文件 ${runningBaseAddressFile(dataRoot)}（${String(options.softTimeoutMs)} 毫秒）`,
+        );
+      }
+      options.onKeepWaiting?.(now - startedAt);
+    }
+    if (now >= deadline) {
       throw new Error(
         `等不到基座地址文件 ${runningBaseAddressFile(dataRoot)}（${String(timeoutMs)} 毫秒）`,
       );
@@ -687,6 +717,17 @@ export interface SupervisedDaemon {
   switchMode: (mode: StartMode) => void;
 }
 
+/** 等满一段时限、基座进程还活着、接着等的那一刻：只用来写日志。 */
+export interface BaseStartSlowReport {
+  readonly attempt: number;
+  readonly mode: StartMode;
+  readonly waitedMs: number;
+  /** 一共最多等多久（毫秒）。 */
+  readonly patienceMs: number;
+  /** 基座阶段文件里记的阶段；没写过（还没跑到拿锁之后）为 null。 */
+  readonly stage: string | null;
+}
+
 /** 一趟没连上的明细：只用来写日志，不参与退避和降档判断。 */
 export interface BaseStartFailureReport {
   readonly attempt: number;
@@ -725,6 +766,14 @@ export interface SupervisedDaemonOptions {
   ) => Promise<RunningBaseAddress>;
   readonly addressTimeoutMs?: number;
   readonly addressPollMs?: number;
+  /**
+   * 软时限（15 秒，给了 addressTimeoutMs 按它）到了、基座进程还活着时一共最多等多久；
+   * 不给按 {@link DETACHED_BASE_START_PATIENCE_MS}。给了 addressTimeoutMs（换版后第一次那趟，
+   * 本来就等得长）又没给这个时，不再加软时限。只管默认的等地址，换成假的 waitForAddress 时不管。
+   */
+  readonly addressPatienceMs?: number;
+  /** 软时限到了、进程还活着、接着等时报一笔，壳写进窗口日志。 */
+  readonly onStartSlow?: (report: BaseStartSlowReport) => void;
   /** 探接管来的基座是否还活着；只给单测换成假的。 */
   readonly alive?: (pid: number) => boolean;
   /** 探活定时器；只给单测换成假的，平时就是 setInterval/clearInterval。 */
@@ -953,14 +1002,38 @@ export function startSupervisedBase(
         ? {}
         : { programRoot: options.hooks.programRoot }),
     };
+    const startedAt = Date.now();
+    const stageFile = join(dirs.cache, STARTUP_STAGE_FILE_NAME);
+    const childAlive = (): boolean =>
+      !child.killed && child.exitCode === null && child.signalCode === null;
+    // 平时：15 秒是软时限，到点进程还活着就接着等，一共最多 60 秒；地址一写出来马上连。
+    // 换版后第一次那趟给了 addressTimeoutMs（本来就等 300 秒）：不再加软时限。
+    const patienceMs =
+      options.addressPatienceMs ??
+      (options.addressTimeoutMs === undefined ? DETACHED_BASE_START_PATIENCE_MS : undefined);
     const waitAddress =
       options.waitForAddress ??
       ((dataRoot: string, expectation: RunningBaseExpectation) =>
         waitForDetachedBaseAddress(dataRoot, {
           expected: expectation,
-          ...(options.addressTimeoutMs === undefined
-            ? {}
-            : { timeoutMs: options.addressTimeoutMs }),
+          ...(patienceMs === undefined
+            ? options.addressTimeoutMs === undefined
+              ? {}
+              : { timeoutMs: options.addressTimeoutMs }
+            : {
+                timeoutMs: patienceMs,
+                softTimeoutMs: options.addressTimeoutMs ?? DETACHED_BASE_START_TIMEOUT_MS,
+                keepWaiting: childAlive,
+                onKeepWaiting: (waitedMs: number) => {
+                  options.onStartSlow?.({
+                    attempt: attempt + 1,
+                    mode: tracker.getMode(),
+                    waitedMs,
+                    patienceMs,
+                    stage: readStartupStageSince(stageFile, startedAt),
+                  });
+                },
+              }),
           ...(options.addressPollMs === undefined ? {} : { pollMs: options.addressPollMs }),
         }));
     // 等地址的这段时间里进程先退了就别干等到时限：早点记账重拉。
@@ -969,7 +1042,6 @@ export function startSupervisedBase(
         reject(Object.assign(new Error('基座还没写地址就退了'), { exitCode: code }));
       });
     });
-    const startedAt = Date.now();
     void Promise.race([waitAddress(dirs.cache, expected), exitedEarly]).then(
       (address) => {
         if (stopped) {
@@ -996,11 +1068,9 @@ export function startSupervisedBase(
         }
         const timedOut = child.exitCode === null && child.signalCode === null;
         // 结束它之前先看它走到哪一步：阶段文件在拿到单实例锁后才写，没写就是卡在更早（进程没起来或拿锁）。
-        const stage = timedOut
-          ? readStartupStageSince(join(dirs.cache, STARTUP_STAGE_FILE_NAME), startedAt)
-          : null;
+        const stage = timedOut ? readStartupStageSince(stageFile, startedAt) : null;
         // 基座起来后迟迟不写地址：它已经拿着单实例锁，不先结束它，重拉的新基座只会 busy 退出。
-        if (!child.killed && child.exitCode === null && child.signalCode === null) {
+        if (childAlive()) {
           child.kill();
         }
         if (pendingChild === child) {

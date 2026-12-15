@@ -86,10 +86,8 @@ export function buildDailyDiary(center, date = new Date()) {
 }
 
 /** 只要统计：状态广播按心跳发，三份全文另按 kind 现算，这里只留轻量的成员/类型统计。 */
-export function buildReportStats(center, now = Date.now()) {
-  const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
-  const byMember = new Map();
-  const byType = new Map();
+/** 把一批件按成员、按类型累加进两张表；表里已有的行接着加。 */
+function collectRows(tasks, now, byMember, byType) {
   for (const task of tasks) {
     // 主会话自做的件单列一行，不混进成员的件数和耗时；老存档没有 doneBySelf 的照旧。
     const memberKey = task.doneBySelf
@@ -98,6 +96,30 @@ export function buildReportStats(center, now = Date.now()) {
     addRow(byMember, memberKey, task, now);
     addRow(byType, task.taskType || '未分类', task, now);
   }
+}
+
+/**
+ * 归档里那些件先按成员、按类型累加好：已结束的件不再变，归档没动就不用重算。
+ * 出统计时拿它垫底，再加上活跃表里的件，全部任务的总数和挪归档前一样。
+ */
+export function aggregateReportRows(tasks, now = Date.now()) {
+  const byMember = new Map();
+  const byType = new Map();
+  collectRows(Array.isArray(tasks) ? tasks : [], now, byMember, byType);
+  return { byMember, byType };
+}
+
+function cloneRows(rows) {
+  const out = new Map();
+  if (rows instanceof Map) for (const [key, row] of rows) out.set(key, { ...row });
+  return out;
+}
+
+export function buildReportStats(center, now = Date.now(), base = null) {
+  const tasks = Array.isArray(center?.tasks) ? center.tasks : [];
+  const byMember = cloneRows(base?.byMember);
+  const byType = cloneRows(base?.byType);
+  collectRows(tasks, now, byMember, byType);
   return {
     byMember: [...byMember].map(([name, row]) => ({
       name,
@@ -111,21 +133,27 @@ export function buildReportStats(center, now = Date.now()) {
 /**
  * 统计按库版本缓存：同一版本只算一次，版本一变或给不出版本（-1）就重算。
  * 心跳连发、看门狗空转时库没变，就不再每次把全部件过一遍。
+ * 带了归档垫底（base 和它的 key）时，归档的 key 变了也重算。
  */
 export function createReportStatsCache() {
   let cachedRevision = -1;
+  let cachedBaseKey = '';
   let cached = null;
   return {
-    get(center, revision, now = Date.now()) {
+    get(center, revision, now = Date.now(), base = null, baseKey = '') {
       const known = Number.isInteger(revision) && revision >= 0;
-      if (cached !== null && known && revision === cachedRevision) return cached;
-      cached = buildReportStats(center, now);
+      if (cached !== null && known && revision === cachedRevision && baseKey === cachedBaseKey) {
+        return cached;
+      }
+      cached = buildReportStats(center, now, base);
       cachedRevision = known ? revision : -1;
+      cachedBaseKey = baseKey;
       return cached;
     },
     clear() {
       cached = null;
       cachedRevision = -1;
+      cachedBaseKey = '';
     },
   };
 }

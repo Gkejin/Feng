@@ -231,6 +231,8 @@ export function untrashSession(state: GroupState, sessionId: string): SessionRec
 export function expiredTrash(state: GroupState, now?: number, keepMs?: number): string[];
 /** 彻底删掉一个会话和它的消息、收件箱、草稿、排队；成员还在回话时返回 null 不删。 */
 export function deleteSession(state: GroupState, sessionId: string): SessionRecord | null;
+/** 一次彻底删一批会话：大表各过一遍；在回话的跳过。回删掉的会话。 */
+export function deleteSessions(state: GroupState, sessionIds: readonly string[]): SessionRecord[];
 export function appendMessage(state: GroupState, input?: unknown): MessageRecord;
 export function listMessages(state: GroupState, options?: unknown): MessageRecord[];
 export function forkSession(

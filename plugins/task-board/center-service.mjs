@@ -44,6 +44,7 @@ import {
 import { checkCommits, runGitWith } from './server/commit-check.mjs';
 import { commitsIn } from './center/submit.mjs';
 import { normalizeCommander, normalizeTask, seqOfId } from './center/core.mjs';
+import { isFinishedTask } from './center/sweep.mjs';
 
 /** 计时用基座的 performance：本地声明一下，免得 eslint 当未定义全局。 */
 const performance = globalThis.performance;
@@ -53,6 +54,15 @@ export const RECENT_EVENT_LIMIT = 200;
 /** 存档没有轻量戳（老替身）时，便宜探测之外最多隔多久整份重读一次：兜住只改任务行、不写事件的外部直写。
  *  真存档有 probeStamp：一条 SQL 就看得出外部直改，不再靠这 10 秒兜底整份重读。 */
 const FULL_RELOAD_FALLBACK_MS = 10_000;
+/**
+ * 已结束满这么久的件挪进归档表（走查 55）：三天。近期结束的留在活跃表，右栏「刚做完」、
+ * 接着做的下一件、看门狗收尾都还看得见；再老的只在翻「已结束」页、按编号查、出报告时从归档里取。
+ */
+export const ARCHIVE_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+/** 一轮最多挪多少件：data 大字段要在库里搬一遍，一次事务别太长，积压的分几轮挪完。 */
+export const ARCHIVE_BATCH = 100;
+/** 动作的输入里会指着别的件的几个字段：指着的件在归档里就先挪回来，再跑动作。 */
+const REFERENCE_KEYS = ['taskId', 'parentId', 'dependsOn', 'taskIds'];
 
 /** 这些动作只改在岗记录这份 meta，没有任务改动也要写盘，重启后还在。 */
 const META_ONLY_ACTIONS = new Set(['commanderBeat']);
@@ -879,6 +889,176 @@ export function createCenterService({
     return refreshViewTimes(viewCache, at);
   }
 
+  /** 存档有归档那几个口子才挪：老替身、纯内存模式一律不挪，行为和原来一样。 */
+  function archiveSupported() {
+    return (
+      store !== null &&
+      typeof store.archiveTasks === 'function' &&
+      typeof store.restoreArchived === 'function' &&
+      typeof store.archivedStatusOf === 'function'
+    );
+  }
+
+  /** 结束时间：没有就按更新时间。 */
+  function endedAtOf(task) {
+    return Number.isFinite(task.finishedAt) ? task.finishedAt : Number(task.updatedAt) || 0;
+  }
+
+  /**
+   * 挑这一轮能挪的件：已结束满 olderThanMs，而且挪走不会让留下的件指空——
+   * 还在活跃表里的件把它当上级或依赖的不挪；它的上级还在活跃表里、又不一起挪的也不挪。
+   * 一家子（上级和下级）整家一起挪，按整家里最晚结束的那件先老先挪，凑满 limit 为止。
+   */
+  function archiveCandidates(at, olderThanMs, limit) {
+    const picked = new Set();
+    for (const task of center.tasks.values()) {
+      if (!isFinishedTask(task)) continue;
+      if (at - endedAtOf(task) < olderThanMs) continue;
+      if (!Number.isFinite(taskRevs[task.id])) continue;
+      picked.add(task.id);
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const task of center.tasks.values()) {
+        const parentId = typeof task.parentId === 'string' ? task.parentId : '';
+        if (picked.has(task.id)) {
+          if (parentId !== '' && center.tasks.has(parentId) && !picked.has(parentId)) {
+            picked.delete(task.id);
+            changed = true;
+          }
+          continue;
+        }
+        if (parentId !== '' && picked.has(parentId)) {
+          picked.delete(parentId);
+          changed = true;
+        }
+        for (const dep of Array.isArray(task.dependsOn) ? task.dependsOn : []) {
+          if (picked.has(dep)) {
+            picked.delete(dep);
+            changed = true;
+          }
+        }
+      }
+    }
+    // 按整家分组：顺着上级往上找到这一批里最上面那件，作为这一家的编号。
+    const rootOf = (id) => {
+      let current = id;
+      for (let guard = 0; guard < 64; guard += 1) {
+        const parentId = center.tasks.get(current)?.parentId ?? '';
+        if (parentId === '' || !picked.has(parentId)) return current;
+        current = parentId;
+      }
+      return current;
+    };
+    const families = new Map();
+    for (const id of picked) {
+      const root = rootOf(id);
+      const family = families.get(root) ?? { ids: [], endedAt: 0 };
+      family.ids.push(id);
+      family.endedAt = Math.max(family.endedAt, endedAtOf(center.tasks.get(id)));
+      families.set(root, family);
+    }
+    const ordered = [...families.values()].sort((a, b) => a.endedAt - b.endedAt);
+    const out = [];
+    for (const family of ordered) {
+      if (out.length > 0 && out.length + family.ids.length > limit) break;
+      out.push(...family.ids);
+    }
+    return out;
+  }
+
+  /**
+   * 把已结束满三天的件挪进归档表：活跃表只留没结束和近期结束的件，探测、重读、出视图都不再随历史件数涨。
+   * 挪之前先重读一次库，按读出来的 rev 条件挪；有件刚被别处改过整批不挪，重读后下一轮再挑。
+   * 挪成了直接从内存里摘掉这几件，不整份重读。回 { archived, more }：more 为真说明还有积压。
+   */
+  function archiveFinished({ olderThanMs = ARCHIVE_AFTER_MS, limit = ARCHIVE_BATCH } = {}) {
+    if (!archiveSupported() || storeBroken || disposed || center === undefined) {
+      return { archived: 0, more: false };
+    }
+    reload();
+    if (storeBroken) return { archived: 0, more: false };
+    const at = now();
+    const size = Math.max(1, Math.trunc(limit) || ARCHIVE_BATCH);
+    const ids = archiveCandidates(at, olderThanMs, size);
+    if (ids.length === 0) return { archived: 0, more: false };
+    const items = new Map();
+    for (const item of view().tasks) items.set(item.id, item);
+    const entries = ids.map((id) => {
+      const task = center.tasks.get(id);
+      const item = items.get(id) ?? task;
+      // 视图里随此刻变的租约剩余不存：已结束的件没有租约，存了也是过时的数。
+      const stored = { ...item };
+      delete stored.leaseLeftMs;
+      return {
+        id,
+        rev: taskRevs[id],
+        view: stored,
+        status: task.status,
+        finishedAt: endedAtOf(task),
+        order: Number.isFinite(task.order) ? task.order : 0,
+      };
+    });
+    let result;
+    try {
+      result = store.archiveTasks(entries, at);
+    } catch {
+      // 挪不动（盘满、只读、库忙）：这一轮作罢，件都还在活跃表里，下一轮再试。
+      return { archived: 0, more: false };
+    }
+    if (result?.ok !== true) {
+      reload(true);
+      return { archived: 0, more: true };
+    }
+    const gone = new Set(ids);
+    for (const id of ids) {
+      center.tasks.delete(id);
+      delete taskRevs[id];
+    }
+    if (Array.isArray(loaded?.tasks)) {
+      loaded = { ...loaded, tasks: loaded.tasks.filter((task) => !gone.has(task?.id)) };
+    }
+    // 指纹按摘掉后的行版本记；戳清空：下一次查询按件比一遍编号和 rev（只扫索引），
+    // 挪的途中别处要是写过，照样认得出来、照样重读。
+    lastFingerprint = fingerprintOf({ metaRev, taskRevs }, Object.keys(taskRevs).length);
+    lastStamp = null;
+    bumpVersion();
+    const more = archiveCandidates(at, olderThanMs, 1).length > 0;
+    return { archived: ids.length, more };
+  }
+
+  /** 把归档里的这几件挪回活跃表（重开、被新件依赖、按编号改它时用），挪回后整份重读。 */
+  function restoreArchived(ids) {
+    if (!archiveSupported() || storeBroken) return [];
+    const missing = [...new Set(ids)].filter((id) => id !== '' && !center.tasks.has(id));
+    if (missing.length === 0) return [];
+    let restored;
+    try {
+      const archived = Object.keys(store.archivedStatusOf(missing));
+      if (archived.length === 0) return [];
+      restored = [...store.restoreArchived(archived)];
+    } catch {
+      return [];
+    }
+    if (restored.length > 0) reload(true);
+    return restored;
+  }
+
+  /** 动作输入里指着的件：编号、上级、依赖。 */
+  function referencedIds(input) {
+    if (!isRecord(input)) return [];
+    const ids = [];
+    for (const key of REFERENCE_KEYS) {
+      const value = input[key];
+      if (typeof value === 'string' && value !== '') ids.push(value);
+      if (Array.isArray(value)) {
+        for (const item of value) if (typeof item === 'string' && item !== '') ids.push(item);
+      }
+    }
+    return ids;
+  }
+
   function act(name, actor, input, requestId, checked = false) {
     const action = ACTIONS[name];
     if (action === undefined) {
@@ -897,6 +1077,11 @@ export function createCenterService({
     if (beatWho !== '') {
       cleanInput = { ...input };
       delete cleanInput['__commanderBeatWho'];
+    }
+    // 指着的件已挪进归档（重开老件、新件依赖老件、改老件）：先原样挪回活跃表，再照常跑动作。
+    if (archiveSupported()) {
+      const refs = referencedIds(cleanInput).filter((id) => !center.tasks.has(id));
+      if (refs.length > 0) restoreArchived(refs);
     }
     // 失联件按 note 里的提交号验收：先核提交号真不真、改动在不在写范围里。
     // 核不过就当场回失败、不进状态机；核不了（仓库读不到、git 起不来）照旧放行。
@@ -962,6 +1147,10 @@ export function createCenterService({
     },
     /** 重读库、重建内存中心：命令发现任务不在内存里时先调这个。 */
     reload,
+    /** 已结束满三天的件挪进归档表，一轮最多一批；只有任务板服务的定时器调，派活直写桥不调。 */
+    archiveFinished,
+    /** 归档里的这几件挪回活跃表。 */
+    restoreArchived,
     /**
      * 任务卡：界面推卡、派活拼提示、MCP 回执都从这里取。
      * session 是这张卡要推去的会话（会话视图，或直接给会话种类）：侧边会话（kind 为 side）不推卡，回空串；

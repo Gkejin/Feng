@@ -17,8 +17,13 @@ import {
 } from '../state.mjs';
 import { createCenterService } from '../center-service.mjs';
 import { isFinishedTask, nextWatchDeadline } from '../center.mjs';
-import { buildCenterState, finishedPageOf, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
-import { createReportStatsCache, buildTaskReports, buildDailyDiary } from '../report.mjs';
+import { buildCenterState, FINISHED_PAGE_SIZE } from '../state-payload.mjs';
+import {
+  aggregateReportRows,
+  createReportStatsCache,
+  buildTaskReports,
+  buildDailyDiary,
+} from '../report.mjs';
 import { deliveryManifestOf, handoffPlan } from './handoff.mjs';
 import {
   DISPATCH_SERVICE,
@@ -38,6 +43,10 @@ const USAGE_UPDATED_EVENT = 'usage/updated';
 const PLUGIN_ID = 'task-board';
 const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 const KNOWLEDGE_SERVICE = 'knowledge:service';
+/** 归档：装好后多久挪第一批（让开启动那一阵）、有积压时隔多久挪下一批、挪完以后多久再看一次。 */
+const ARCHIVE_FIRST_DELAY_MS = 30_000;
+const ARCHIVE_CATCH_UP_MS = 2_000;
+const ARCHIVE_INTERVAL_MS = 30 * 60 * 1000;
 /** 看门狗连着两次到点之间至少隔这么久：判过一轮没改成、库也没变时别空转。 */
 const WATCH_FLOOR_MS = 1_000;
 /**
@@ -113,6 +122,22 @@ function finishedTasksOf(view) {
   return tasks
     .filter((task) => isFinishedTask(task))
     .sort((a, b) => finishedAtOf(b) - finishedAtOf(a) || num(b?.['order']) - num(a?.['order']));
+}
+
+/** 已结束的件的先后：结束时间新的在前，同一时间按序号倒序；活跃表和归档里取出来的件合在一起排。 */
+function byFinishedDesc(a, b) {
+  return finishedAtOf(b) - finishedAtOf(a) || num(b?.['order']) - num(a?.['order']);
+}
+
+/** 存档有归档口子才用；老替身没有就当归档是空的。 */
+function archiveOf(store) {
+  return store !== null &&
+    typeof store.archiveStamp === 'function' &&
+    typeof store.archivedPage === 'function' &&
+    typeof store.archivedByIds === 'function' &&
+    typeof store.archivedTasks === 'function'
+    ? store
+    : null;
 }
 
 /** 已结束的件有几件：只数不排，状态广播和 lookup 回执用，几千件时也不拷不排。 */
@@ -360,6 +385,93 @@ export default async function apply(ctx, resources) {
     },
   });
 
+  /** 任务中心的归档（已结束满三天的件挪去的那张表）：存档没有这个口子时一律当空的。 */
+  const archive = archiveOf(storeOf(ctx));
+  /** 归档那些件的统计垫底和它对应的归档戳：归档没动就一直用，不每次把归档的件读出来重算。 */
+  let archiveBase = null;
+  let archiveBaseKey = '';
+
+  /** 归档有几件、统计垫底、垫底对应的戳；读不出来当空的，不拦着发状态。 */
+  function archiveSummary() {
+    if (archive === null) return { count: 0, base: null, key: '' };
+    try {
+      const stamp = archive.archiveStamp();
+      const key = `${stamp.count}:${stamp.lastArchivedAt}:${stamp.revSum}`;
+      if (stamp.count === 0) {
+        archiveBase = null;
+        archiveBaseKey = key;
+        return { count: 0, base: null, key };
+      }
+      if (key !== archiveBaseKey || archiveBase === null) {
+        archiveBase = aggregateReportRows(archive.archivedTasks());
+        archiveBaseKey = key;
+      }
+      return { count: stamp.count, base: archiveBase, key };
+    } catch {
+      return { count: 0, base: null, key: '' };
+    }
+  }
+
+  /** 归档里全部件的视图项：只在按需出全文报告、列整张板时取，读不出来当空的。 */
+  function archivedAll() {
+    if (archive === null) return [];
+    try {
+      return [...archive.archivedTasks()];
+    } catch {
+      return [];
+    }
+  }
+
+  /** 已结束的件按页取：活跃表里近期结束的和归档里的合在一起，按结束时间新的在前切页。 */
+  function finishedPageWithArchive(view, pageInput, sizeInput) {
+    const live = finishedTasksOf(view);
+    const size = pageSizeOf(sizeInput);
+    const page = pageNumberOf(pageInput);
+    const start = (page - 1) * size;
+    let archived = [];
+    let archivedCount = 0;
+    if (archive !== null) {
+      try {
+        archivedCount = archive.archiveStamp().count;
+        // 归档按结束时间排好了：取到这一页末尾为止就够，前面的页再和活跃表里的合着排。
+        archived = archivedCount > 0 ? [...archive.archivedPage(0, start + size)] : [];
+      } catch {
+        archived = [];
+        archivedCount = 0;
+      }
+    }
+    const merged = archived.length === 0 ? live : [...live, ...archived].sort(byFinishedDesc);
+    return {
+      page,
+      pageSize: size,
+      total: live.length + archivedCount,
+      tasks: merged.slice(start, start + size),
+    };
+  }
+
+  /**
+   * 定时把已结束满三天的件挪进归档：装好 30 秒后挪第一批，有积压隔 2 秒接着挪下一批，挪完每 30 分钟看一次。
+   * 只在任务板服务这里挪：派活直写桥那份中心不挪，免得两边同时挑件。
+   */
+  let archiveStopped = false;
+  function runArchive() {
+    if (archiveStopped) return;
+    let result;
+    try {
+      result = center.archiveFinished();
+    } catch {
+      result = { archived: 0, more: false };
+    }
+    if (result.archived > 0) {
+      logPlugin(ctx, 'info', `任务中心归档：已结束满三天的件挪了 ${result.archived} 件`);
+    }
+    resources?.timer?.setTimeout?.(
+      runArchive,
+      result.more ? ARCHIVE_CATCH_UP_MS : ARCHIVE_INTERVAL_MS,
+    );
+  }
+  if (archive !== null) resources?.timer?.setTimeout?.(runArchive, ARCHIVE_FIRST_DELAY_MS);
+
   async function writeDiaryIfEnabled() {
     try {
       const settings = ctx['settings:service'];
@@ -455,7 +567,8 @@ export default async function apply(ctx, resources) {
     const viewMs = performance.now() - startedAt;
     const statsStartedAt = performance.now();
     // 统计按库版本缓存：心跳连发时库没变就不重算；running 件的时长按分钟显示，差一分钟内不碍事。
-    const cachedStats = reportStats.get(view, revision);
+    const archive = archiveSummary();
+    const cachedStats = reportStats.get(view, revision, Date.now(), archive.base, archive.key);
     const statsMs = performance.now() - statsStartedAt;
     const statePayload = {
       type: TASK_BOARD_STATE_EVENT,
@@ -464,7 +577,7 @@ export default async function apply(ctx, resources) {
         ...viewState(state),
         members: membersOf(ctx),
         center: {
-          ...buildCenterState(view, { finishedTotal: countFinished(view) }),
+          ...buildCenterState(view, { finishedTotal: countFinished(view) + archive.count }),
           lastResult,
           ...(receipts.size === 0 ? {} : { results: Object.fromEntries(receipts) }),
         },
@@ -747,11 +860,7 @@ export default async function apply(ctx, resources) {
         action,
         ok: true,
         error: '',
-        page: finishedPageOf(
-          { ...view, tasks: finishedTasksOf(view) },
-          pageNumberOf(input['page']),
-          pageSizeOf(input['pageSize']),
-        ),
+        page: finishedPageWithArchive(view, input['page'], input['pageSize']),
       };
       rememberReceipt(lastResult);
       return;
@@ -759,10 +868,27 @@ export default async function apply(ctx, resources) {
       // 广播里只有未结束的件：查已结束的件、列整张板的人按编号单独取，回执和 finishedPage 同一条路。
       center.touchScheduler(actor);
       const view = center.view();
-      const all = Array.isArray(view?.tasks) ? view.tasks : [];
+      const live = Array.isArray(view?.tasks) ? view.tasks : [];
       const wanted = Array.isArray(input['taskIds'])
         ? input['taskIds'].filter((id) => str(id) !== '')
         : null;
+      const archiveCount = archiveSummary().count;
+      // 按编号查：活跃表里没有的再去归档里找。列整张板：要列已结束的件时把归档的件也算进来。
+      const wantsFinished = ['', 'accepted', 'cancelled'].includes(str(input['status']));
+      let all = live;
+      if (wanted !== null && archive !== null && archiveCount > 0) {
+        const liveIds = new Set(live.map((task) => task.id));
+        const missing = wanted.filter((id) => !liveIds.has(id));
+        if (missing.length > 0) {
+          try {
+            all = [...live, ...archive.archivedByIds(missing)];
+          } catch {
+            all = live;
+          }
+        }
+      } else if (wanted === null && archiveCount > 0 && wantsFinished) {
+        all = [...live, ...archivedAll()];
+      }
       lastResult = {
         requestId: str(record['requestId']),
         action,
@@ -772,7 +898,7 @@ export default async function apply(ctx, resources) {
         ...(wanted === null
           ? listedPageOf(all, input)
           : { total: wanted.length, tasks: all.filter((task) => wanted.includes(task.id)) }),
-        finishedTotal: countFinished(view),
+        finishedTotal: countFinished(view) + archiveCount,
       };
       rememberReceipt(lastResult);
       return;
@@ -780,7 +906,13 @@ export default async function apply(ctx, resources) {
       // 三份全文按需取：按 kind 现算一份，回执走和 finishedPage / lookup 同一条路，不进状态广播的 reports。
       center.touchScheduler(actor);
       const kind = str(input['kind']);
-      const full = buildTaskReports(center.view());
+      const reportView = center.view();
+      const archivedTasks = archivedAll();
+      const full = buildTaskReports(
+        archivedTasks.length === 0
+          ? reportView
+          : { ...reportView, tasks: [...reportView.tasks, ...archivedTasks] },
+      );
       const report =
         kind === 'handoff'
           ? full.handoff
@@ -949,13 +1081,15 @@ export default async function apply(ctx, resources) {
           // 这一件刚好被改掉了：跳过，别拦着其余的。
         }
       }
-      emitState();
+      // 放回队里的那件写盘后 onChange 已经发过状态；手上没活的会话删掉不必再发一遍整份状态
+      // （删小组、清「最近删除」一次删几十个会话，每个都发一遍整份状态会把事件循环占住，走查 55）。
     });
 
     return () => {
       stopCommand?.();
       stopUsage?.();
       stopSessionDeleted?.();
+      archiveStopped = true;
       disarmWatch();
       stopProvide?.dispose?.();
       // 插件卸载/进程收尾：停掉异步核真和自动验收，别在库关掉后还去碰它。

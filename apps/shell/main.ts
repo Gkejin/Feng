@@ -4507,6 +4507,15 @@ async function start(): Promise<void> {
           ? { failuresPerStep }
           : {}),
       hooks: { programRoot, onStoreFault },
+      // 一段 15 秒到了后台还在跑（开机冷启动、安全软件首扫时常见）：接着等，地址一出来就连，
+      // 不再到 15 秒就结束它重拉一个（走查 55：每次启动白等 15 秒）。
+      onStartSlow: (report) => {
+        const waited = (report.waitedMs / 1000).toFixed(1);
+        const where = report.stage === null ? '还没写启动阶段' : `停在「${report.stage}」这步`;
+        shellLog(
+          `[启动] 第 ${String(report.attempt)} 次等了 ${waited} 秒还没连上，后台还在跑（${where}），接着等，最多 ${String(Math.round(report.patienceMs / 1000))} 秒`,
+        );
+      },
       onStartFailure: (report) => {
         const waited = (report.waitedMs / 1000).toFixed(1);
         const why =

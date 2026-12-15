@@ -15,7 +15,7 @@ import {
   appendHandoff,
   appendMessage,
   archiveSession,
-  deleteSession,
+  deleteSessions,
   expiredTrash,
   trashSession,
   untrashSession,
@@ -647,27 +647,47 @@ export default async function apply(ctx, resources) {
 
   /** 彻底删一个会话：内存和库里连消息一起删，删成了再广播出去。成员还在回话就不删，返回 false。 */
   function purge(sessionId) {
-    const messages = state.messages.filter((message) => message.sessionId === sessionId);
-    const messageIds = messages.map((message) => message.id);
-    // 说过话的成员要跟着事件发出去：会话一删就查不到了，别的插件还得按成员清自己的会话记录。
-    const memberIds = [
-      ...new Set(
-        messages.map((message) => message.memberId).filter((memberId) => str(memberId) !== ''),
-      ),
-    ].filter((memberId) => memberId !== 'user');
-    if (deleteSession(state, sessionId) === null) return false;
-    sessions.delete(sessionId);
-    runBars.delete(sessionId);
-    purgedSessions.add(sessionId);
-    persistence.deleteSession(sessionId, messageIds);
-    // 插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
-    ctx.emit(GROUPS_SESSION_DELETED_EVENT, {
-      type: GROUPS_SESSION_DELETED_EVENT,
-      pluginId: PLUGIN_ID,
-      sessionId,
-      memberIds,
-    });
-    return true;
+    return purgeMany([sessionId]).length > 0;
+  }
+
+  /**
+   * 彻底删一批会话：内存里的消息表只过一遍（不按会话一个个整表过滤），库里逐个会话删、逐个广播。
+   * 成员还在回话的跳过。回真删掉的会话编号。调用方要整批进同一个事务就包在 persistence.batch 里。
+   */
+  function purgeMany(sessionIds) {
+    const wanted = new Set(sessionIds.filter((id) => str(id) !== ''));
+    if (wanted.size === 0) return [];
+    const bySession = new Map();
+    for (const message of state.messages) {
+      if (!wanted.has(message.sessionId)) continue;
+      const list = bySession.get(message.sessionId) ?? [];
+      list.push(message);
+      bySession.set(message.sessionId, list);
+    }
+    const removed = deleteSessions(state, [...wanted]);
+    for (const session of removed) {
+      const sessionId = session.id;
+      const messages = bySession.get(sessionId) ?? [];
+      const messageIds = messages.map((message) => message.id);
+      // 说过话的成员要跟着事件发出去：会话一删就查不到了，别的插件还得按成员清自己的会话记录。
+      const memberIds = [
+        ...new Set(
+          messages.map((message) => message.memberId).filter((memberId) => str(memberId) !== ''),
+        ),
+      ].filter((memberId) => memberId !== 'user');
+      sessions.delete(sessionId);
+      runBars.delete(sessionId);
+      purgedSessions.add(sessionId);
+      persistence.deleteSession(sessionId, messageIds);
+      // 插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
+      ctx.emit(GROUPS_SESSION_DELETED_EVENT, {
+        type: GROUPS_SESSION_DELETED_EVENT,
+        pluginId: PLUGIN_ID,
+        sessionId,
+        memberIds,
+      });
+    }
+    return removed.map((session) => session.id);
   }
 
   function busyNotice(text = '这个会话里还有成员在回话，等它说完再删') {
@@ -709,7 +729,7 @@ export default async function apply(ctx, resources) {
   function purgeExpired() {
     const ids = expiredTrash(state);
     persistence.batch(() => {
-      for (const id of ids) purge(id);
+      purgeMany(ids);
     });
     if (ids.length > 0) persistence.sync(state);
   }
@@ -792,7 +812,7 @@ export default async function apply(ctx, resources) {
           return;
         }
         persistence.batch(() => {
-          for (const purgedId of result.sessionIds) purge(purgedId);
+          purgeMany(result.sessionIds);
         });
         sessionId = newestSessionId(state.activeGroupId);
       } else if (op === 'updateGroup') {
@@ -893,7 +913,7 @@ export default async function apply(ctx, resources) {
           .map((s) => s.id);
         // 几百个一起彻底删：同一个事务里删，只提交一次。
         persistence.batch(() => {
-          for (const id of ids) purge(id);
+          purgeMany(ids);
         });
       } else if (op === 'restoreSession') {
         restoreSession(state, str(record['sessionId']));

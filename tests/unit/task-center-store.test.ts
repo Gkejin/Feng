@@ -270,6 +270,11 @@ describe('乐观锁 rev 与取号', () => {
       ) STRICT;
       CREATE TABLE task_center_meta (slot INTEGER PRIMARY KEY CHECK (slot = 1), data TEXT NOT NULL) STRICT;
       CREATE TABLE task_center_applied (request_id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL) STRICT;
+      -- 真库在 004、010、016 就有这几张表，022 要给它们补按会话、按小组删的索引：这里只造用得到的列。
+      CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, group_id TEXT NOT NULL) STRICT;
+      CREATE TABLE approvals (id TEXT PRIMARY KEY, session_id TEXT NOT NULL DEFAULT '') STRICT;
+      CREATE TABLE approval_plans (id TEXT PRIMARY KEY, session_id TEXT NOT NULL) STRICT;
+      CREATE TABLE schedules (id TEXT PRIMARY KEY, session_id TEXT) STRICT;
     `);
     raw
       .prepare('INSERT INTO task_center_tasks (id, data, updated_at) VALUES (?, ?, ?)')
