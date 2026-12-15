@@ -60,7 +60,8 @@ test('三套主题可切换、显示介绍、持久化并在刷新后保持，�
     await expect(page.locator('html')).toHaveAttribute('data-theme-package', 'ink');
     await expect
       .poll(async () => Number.parseFloat((await appearance(page)).textBase))
-      .toBeCloseTo(0.875);
+      // 三套主题包字号排位一致后，墨黑正文和护眼同为 15px（0.9375rem）；墨黑靠 6px 小圆角区分。
+      .toBeCloseTo(0.9375);
     expect((await appearance(page)).radiusMd).toBe('6px');
     await expect
       .poll(async () => page.evaluate(() => window.fengApp.getSettings()))

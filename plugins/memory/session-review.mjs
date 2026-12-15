@@ -20,6 +20,30 @@ function safeSuggestion(text) {
     .replace(/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/g, '[邮箱]');
 }
 
+/**
+ * 这句话里有没有自己报的「状态：没做完」：代码块里、「」引号里的是引文（复述交回格式、引别人的交回），
+ * 不算这次会话没做完。和派活插件 delivery.mjs、apps/风 的状态行判断同一个口径。
+ */
+export function reportsUnfinished(answer) {
+  let inFence = false;
+  let inQuote = false;
+  for (const line of String(answer ?? '').split(/\r?\n/u)) {
+    if (/^\s*(?:\u0060{3}|~~~)/u.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    let bare = '';
+    for (const char of line) {
+      if (char === '「' && !inQuote) inQuote = true;
+      else if (char === '」' && inQuote) inQuote = false;
+      else if (!inQuote) bare += char;
+    }
+    if (/状态\s*[:：]\s*没做完/u.test(bare)) return true;
+  }
+  return false;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function boundedInteger(value, fallback, min, max) {
@@ -99,7 +123,7 @@ export function reviewSessions(sessions, now = Date.now(), options = {}) {
         const answer = textOf(row['content']).trim();
         if (answer !== '') {
           conclusions.push({ text: safeSuggestion(answer), at, sessionId: id });
-          if (answer.includes('状态：没做完')) unfinished = true;
+          if (reportsUnfinished(answer)) unfinished = true;
         }
       }
       if (row['role'] === 'toolResult') {

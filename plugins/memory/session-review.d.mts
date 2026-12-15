@@ -43,3 +43,6 @@ export declare function reviewSessions(
   now?: number,
   options?: SessionReviewOptions,
 ): SessionReviewReport;
+
+/** 这句话里有没有自己报的「状态：没做完」；代码块和「」引号里的引文不算。 */
+export function reportsUnfinished(answer: string): boolean;

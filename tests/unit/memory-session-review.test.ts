@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   msUntilHour,
   pickRecentSessionFiles,
+  reportsUnfinished,
   reviewOptionsFrom,
   reviewSessions,
 } from '../../plugins/memory/session-review.mjs';
@@ -176,5 +177,18 @@ describe('会话复查的参数', () => {
     expect(msUntilHour(3, afternoon)).toBe(12 * 60 * 60 * 1000);
     const exactly = new Date(2026, 10, 30, 3, 0).getTime();
     expect(msUntilHour(3, exactly)).toBe(24 * 60 * 60 * 1000);
+  });
+});
+
+describe('会话复查认「没做完」只认自己报的', () => {
+  it('复述交回格式、引别人的交回、代码块里的都不算', () => {
+    expect(reportsUnfinished('交回第一行写「状态：做完」或「状态：没做完：原因」')).toBe(false);
+    expect(reportsUnfinished('它回的是「状态：没做完：等密钥」，我接着改完了')).toBe(false);
+    expect(reportsUnfinished('示例：\n```\n状态：没做完：原因\n```\n状态：做完')).toBe(false);
+  });
+
+  it('自己报的照认，句中写的也认', () => {
+    expect(reportsUnfinished('状态：没做完：还差验收')).toBe(true);
+    expect(reportsUnfinished('按「状态：做完」格式写：状态: 没做完，缺权限')).toBe(true);
   });
 });
