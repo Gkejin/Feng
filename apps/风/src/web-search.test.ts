@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { withWebSearch } from './cli';
+import { withWebSearch } from './cli.ts';
 
 type Stream = Parameters<typeof withWebSearch>[0];
 
