@@ -202,6 +202,13 @@ function acpStartsOf(events: HarnessEvent[], sessionId: string): number {
   ).length;
 }
 
+/** keep-task 的「中断了」记号：重启、关机时会话没了记在这里（本文件的 CenterTask 类型没列这一项）。 */
+function interruptedOf(center: ReturnType<typeof createCenterService>): { reason?: string } | null {
+  const task = center.view().tasks.find((item) => item.id === 'keep-task') as
+    { interrupted?: { reason?: string } | null } | undefined;
+  return task?.interrupted ?? null;
+}
+
 /** 按通知种类和可选任务编号筛选 dispatch/notice。 */
 function noticesOfKind(events: HarnessEvent[], kind: string, taskId = ''): HarnessEvent[] {
   return events.filter(
@@ -253,7 +260,7 @@ describe('派活会话登记存进库', () => {
     harness.close();
   });
 
-  it('登记里 pid 死了当场报任务中心进程退出标失联，通知上级且不自动重派', async () => {
+  it('登记里 pid 死了（风重启前会话就没了）：记成「中断了」不是失联，副本留着，不自动重派', async () => {
     const store = new Map<string, string>();
     const center = createCenterService({ now: () => 1_000 });
     seedRegistry(store, 43_211);
@@ -261,17 +268,16 @@ describe('派活会话登记存进库', () => {
 
     const harness = await makeHarness(store, center, () => false);
 
-    const exited = center
-      .view()
-      .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
-    expect(exited).toHaveLength(1);
-    expect(String(exited[0]?.text ?? '')).toContain('派活程序重启时发现会话进程已经没了');
-
-    // 已确认死进程：标 lost 并通知上级等待定夺，绝不自动续原会话重派。
-    expect(taskOf(center, 'keep-task')?.status).toBe('lost');
-    expect(taskOf(center, 'keep-task')?.claim).toBeNull();
+    const task = taskOf(center, 'keep-task');
+    expect(task?.status).toBe('open');
+    expect(String(interruptedOf(center)?.reason ?? '')).toContain('风重启时发现会话进程已经没了');
+    expect(task?.claim).toBeNull();
+    expect(
+      center
+        .view()
+        .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited'),
+    ).toHaveLength(0);
     expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
-    expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(1);
     expect(registryOf(store)).toEqual([]);
     harness.close();
   });
@@ -418,32 +424,33 @@ describe('派活会话登记存进库', () => {
   }
 
   describe('意外退出与看门狗只报不杀', () => {
-    it('启动时死 pid 当场标失联并通知上级，不再自动续原会话重派', async () => {
+    it('启动时死 pid 记「中断了」，不自动续原会话重派', async () => {
       const store = new Map<string, string>();
       const center = createCenterService({ now: () => 1_000 });
       seedRegistry(store, 43_211);
       seedClaimedTask(center);
 
       const harness = await makeHarness(store, center, () => false);
-      expect(taskOf(center, 'keep-task')?.status).toBe('lost');
+      expect(taskOf(center, 'keep-task')?.status).toBe('open');
+      expect(interruptedOf(center)).not.toBeNull();
       expect(taskOf(center, 'keep-task')?.claim).toBeNull();
       expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
-      expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(1);
+      expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(0);
       harness.close();
     });
 
-    it('死 pid 标失联后只有上级重新安排才再派，再次意外退出照样标失联报上级', async () => {
+    it('中断后上级选接着做才再派；这次会话自己崩了（不在重启、关机）照样标失联报上级', async () => {
       const store = new Map<string, string>();
       const center = createCenterService({ now: () => 1_000 });
       seedRegistry(store, 43_211);
       seedClaimedTask(center);
 
       const harness = await makeHarness(store, center, () => false);
-      expect(taskOf(center, 'keep-task')?.status).toBe('lost');
+      expect(interruptedOf(center)).not.toBeNull();
       expect(acpStartsOf(harness.events, 'keep-session')).toBe(0);
       expect(registryOf(store)).toEqual([]);
 
-      // 上级明确放回队里并手动重派后，会话才重新领回并登记。
+      // 上级明确放回队里（接着做）并手动重派后，会话才重新领回并登记。
       expect(center.reassign({ role: 'scheduler' }, { taskId: 'keep-task', memberId: '' }).ok).toBe(
         true,
       );
@@ -459,7 +466,6 @@ describe('派活会话登记存进库', () => {
       expect(registryOf(store)).toHaveLength(1);
       const startsAfterManualDispatch = acpStartsOf(harness.events, 'keep-session');
 
-      // 这次会话又崩了：依然直接标 lost 并报上级，不擅自重派也不擅自标卡住。
       await harness.emit(ACP_STATE_EVENT, {
         sessionId: 'keep-session',
         memberId: 'member-a',
@@ -471,10 +477,31 @@ describe('派活会话登记存进库', () => {
       const exited = center
         .view()
         .events.filter((item) => item.taskId === 'keep-task' && item.kind === 'process_exited');
-      expect(exited).toHaveLength(2);
-      expect(String(exited[0]?.text ?? '')).toContain('派活程序重启时发现会话进程已经没了');
-      expect(String(exited[1]?.text ?? '')).toContain('退出码 7');
-      expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(2);
+      expect(exited).toHaveLength(1);
+      expect(String(exited[0]?.text ?? '')).toContain('退出码 7');
+      expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(1);
+      harness.close();
+    });
+
+    it('风正在关时会话关掉：记「中断了」，不标失联', async () => {
+      const store = new Map<string, string>();
+      const center = createCenterService({ now: () => 1_000 });
+      seedRegistry(store, 43_211);
+      seedClaimedTask(center);
+
+      const harness = await makeHarness(store, center, (pid) => pid === 43_211);
+      expect(taskOf(center, 'keep-task')?.status).toBe('claimed');
+      await harness.emit('shutdown/prepare', { requestId: 'r1' });
+      await harness.emit(ACP_STATE_EVENT, {
+        sessionId: 'keep-session',
+        memberId: 'member-a',
+        status: 'closed',
+        exitCode: 1,
+      });
+      const task = taskOf(center, 'keep-task');
+      expect(task?.status).toBe('open');
+      expect(interruptedOf(center)).not.toBeNull();
+      expect(noticesOfKind(harness.events, 'dispatch_exit_lost', 'keep-task')).toHaveLength(0);
       harness.close();
     });
 

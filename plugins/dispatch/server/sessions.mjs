@@ -198,10 +198,17 @@ export function createSessions(shared) {
     });
   }
 
-  /** 会话进程真退了：只报任务中心并通知上级，保留工作副本，不擅自重派、不标脏。 */
-  function reportProcessExited(taskId, reason, tail, sessionId = '') {
+  /**
+   * 会话进程真退了：只报任务中心并通知上级，保留工作副本，不擅自重派、不标脏。
+   * 风重启时发现会话没了、风正在关时会话关掉的，不是成员自己出事：记成「中断了」（不是失联），
+   * 原副本留着，等用户或主会话选接着做还是丢掉，和开机对账（shutdown-orphans）同一个结果。
+   */
+  function reportProcessExited(taskId, reason, tail, sessionId = '', options = {}) {
     if (taskId === '') return false;
     const center = shared.centerOf();
+    const interrupted =
+      options.interrupted === true || shared.shutdownOrphans?.isStoppingForShutdown?.() === true;
+    if (interrupted) return reportInterrupted(center, taskId, reason, sessionId);
     if (center === null || typeof center['processExited'] !== 'function') return false;
     let current;
     try {
@@ -232,6 +239,36 @@ export function createSessions(shared) {
         [],
         taskId,
       );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 重启、关机时会话没了：在做的这件放回队里记「中断了」。任务中心还没起来就留给开机对账。 */
+  function reportInterrupted(center, taskId, reason, sessionId) {
+    if (center === null || typeof center['requeue'] !== 'function') return false;
+    let tasks;
+    try {
+      tasks = typeof center['view'] === 'function' ? center['view']().tasks : [];
+    } catch {
+      return false;
+    }
+    const task = (Array.isArray(tasks) ? tasks : []).find(
+      (item) => isRecord(item) && item['id'] === taskId && item['status'] === 'claimed',
+    );
+    if (task === undefined) return false;
+    try {
+      const result = center['requeue'](shared.DISPATCHER_ACTOR, {
+        taskId,
+        reason: `${reason}，中断了，等你选接着做还是丢掉`,
+        interrupted: true,
+      });
+      if (result?.ok !== true) return false;
+      if (sessionId !== '') {
+        const mirror = shared.centerMirror.get(sessionId);
+        if (mirror !== undefined) mirror.exited = true;
+      }
       return true;
     } catch {
       return false;
@@ -642,9 +679,10 @@ export function createSessions(shared) {
       for (const entry of reclaimed.dead) {
         reportProcessExited(
           str(entry['taskId']),
-          '派活程序重启时发现会话进程已经没了',
+          '风重启时发现会话进程已经没了',
           '',
           str(entry['sessionId']),
+          { interrupted: true },
         );
       }
       await saveSessionRegistry();
