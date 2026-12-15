@@ -8,6 +8,7 @@ import {
   cardsToPublish,
   cloudResults,
   featureTier,
+  featureTouched,
   manualChecklist,
   featureCoverage,
   fileHashes,
@@ -1352,6 +1353,29 @@ describe('云端并入与手测单', () => {
         (item) => item.功能,
       ),
     ).toEqual(['定时']);
+  });
+
+  it('手测单按改动筛时，单元界面写在 apps/ui 里、或只改了挂着的端到端，也算改到（复审 2026-12-15）', () => {
+    const features = [
+      { 功能: '设置搜索', 入口: '设置页', 端到端: [], 手测: [], 单元: 'plugins/settings' },
+      { 功能: '派活', 入口: '任务中心', 端到端: ['a.spec.ts'], 手测: [], 单元: 'plugins/dispatch' },
+      { 功能: '定时', 入口: '定时页', 端到端: [], 手测: [], 单元: 'plugins/schedule' },
+    ];
+    const args = {
+      features,
+      ledger: { specs: {} } as Ledger,
+      prints: split,
+      manualPrints: manualFingerprints(base, {}),
+      smokeOk: true,
+    };
+    const names = (touched: string[]) =>
+      manualChecklist({ ...args, touched }).map((item) => item.功能);
+    expect(names(['apps/ui/src/components/settings/SettingsPage.tsx'])).toEqual(['设置搜索']);
+    expect(names(['tests/e2e/a.spec.ts'])).toEqual(['派活']);
+    expect(names(['apps/ui/src/components/status/NoticeBar.tsx'])).toEqual([]);
+    expect(featureTouched(features[2]!, ['plugins/schedule/server/index.mjs'])).toBe(true);
+    // 单元名是别的单元的前缀时不串（plugins/settings 不算 plugins/settings-x）。
+    expect(featureTouched(features[0]!, ['plugins/settings-x/a.ts'])).toBe(false);
   });
 });
 

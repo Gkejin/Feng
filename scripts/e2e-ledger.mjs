@@ -561,6 +561,8 @@ export function featureCoverage(feature, prints, manualPrints, ledger, smokeOk =
  * 真机过才算能用；手测单列的就是没到真机过的。
  */
 export const FEATURE_TIERS = ['没测过或要重测', '自动过', '真机过', '你认可'];
+/** 到这一档（含以上）就算在真机测过了，手测单不再列：按 FEATURE_TIERS 下标比，不另写档名。 */
+const REAL_TIER_INDEX = 2;
 
 export function featureTier(feature, prints, manualPrints, ledger, smokeOk = false) {
   const specs = (Array.isArray(feature.端到端) ? feature.端到端 : []).map(specKeyOf);
@@ -571,14 +573,16 @@ export function featureTier(feature, prints, manualPrints, ledger, smokeOk = fal
       (id) => manualStateOf(id, ledger.manual?.[id], manualPrints, smokeOk) === '过且代码没变',
     );
   if (manualOk) {
-    return typeof feature.认可 === 'string' && feature.认可.trim() !== '' ? '你认可' : '真机过';
+    return typeof feature.认可 === 'string' && feature.认可.trim() !== ''
+      ? FEATURE_TIERS[REAL_TIER_INDEX + 1]
+      : FEATURE_TIERS[REAL_TIER_INDEX];
   }
   const specsOk =
     specs.length > 0 &&
     specs.every(
       (spec) => specStateOf(ledger.specs[spec], spec, prints, smokeOk) === '过且代码没变',
     );
-  return specsOk ? '自动过' : '没测过或要重测';
+  return specsOk ? FEATURE_TIERS[1] : FEATURE_TIERS[0];
 }
 
 /** 查关键词：端到端文件名和覆盖、手测说明和覆盖、功能清单的每一项都找，列状态。 */
@@ -1646,20 +1650,49 @@ export function mergeCloudRun(root, runId = '', log = console.log) {
 }
 
 /**
+ * 界面不在自己单元目录里的单元：界面写在 apps/ui 里，改了这些目录也算改到这个单元（复审 2026-12-15）。
+ * 新把某个单元的界面放进 apps/ui 时在这里加一行。
+ */
+export const UNIT_UI_PATHS = {
+  'plugins/settings': [
+    'apps/ui/src/components/settings/',
+    'apps/ui/src/components/SettingsForm.tsx',
+  ],
+  'plugins/model-services': [
+    'apps/ui/src/components/settings/ModelServices.tsx',
+    'apps/ui/src/components/settings/model-services',
+  ],
+  'plugins/dispatch-rules': [
+    'apps/ui/src/components/settings/DispatchRules.tsx',
+    'apps/ui/src/components/settings/DispatchMembers.tsx',
+    'apps/ui/src/components/settings/dispatch-',
+  ],
+  'plugins/health': ['apps/ui/src/components/health/'],
+};
+
+/** 这条功能在这期间改到了没有：单元目录、单元写在 apps/ui 里的界面、它自己挂的端到端文件，任一改了都算。 */
+export function featureTouched(feature, touched) {
+  const unit = String(feature?.单元 ?? '');
+  const prefixes = [unit + '/', ...(UNIT_UI_PATHS[unit] ?? [])];
+  const specs = (Array.isArray(feature?.端到端) ? feature.端到端 : []).map(
+    (name) => 'tests/e2e/' + String(name),
+  );
+  return touched.some(
+    (path) => prefixes.some((prefix) => path.startsWith(prefix)) || specs.includes(path),
+  );
+}
+
+/**
  * 手测单：这版要在界面上手测的功能。没有端到端、或端到端没过/要重测的功能，手测又没记过、没过或要重测的，列出来；
- * 给了 since（上一版的提交）就只列这期间改到的单元。出测试版收尾打出来，测完用「记手测」记账。
+ * 给了 since（上一版的提交）就只列这期间改到的单元（含写在 apps/ui 里的界面和挂着的端到端文件）。
+ * 出测试版收尾打出来，测完用「记手测」记账。
  */
 export function manualChecklist({ features, ledger, prints, manualPrints, smokeOk, touched }) {
   const list = [];
   for (const feature of features) {
-    if (
-      touched !== null &&
-      !touched.some((path) => path.startsWith(String(feature.单元 ?? '') + '/'))
-    ) {
-      continue;
-    }
+    if (touched !== null && !featureTouched(feature, touched)) continue;
     const tier = featureTier(feature, prints, manualPrints, ledger, smokeOk);
-    if (tier === '真机过' || tier === '你认可') continue;
+    if (FEATURE_TIERS.indexOf(tier) >= REAL_TIER_INDEX) continue;
     const manualIds = Array.isArray(feature.手测) ? feature.手测 : [];
     list.push({
       功能: feature.功能,

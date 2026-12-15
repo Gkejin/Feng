@@ -305,6 +305,10 @@ export function cloudResults(input: {
 }): Record<string, LedgerEntry & { 来源: string }>;
 /** 下载最近一次云端全量检查的逐条结果并进账本；返回记了几套。 */
 export function mergeCloudRun(root: string, runId?: string, log?: (line: string) => void): number;
+/** 界面写在 apps/ui 里的单元 → 那些界面路径（前缀）。 */
+export const UNIT_UI_PATHS: Readonly<Record<string, readonly string[]>>;
+/** 这条功能在这期间改到了没有：单元目录、写在 apps/ui 里的界面、挂着的端到端文件任一改了都算。 */
+export function featureTouched(feature: Feature, touched: readonly string[]): boolean;
 /** 这版要在界面上手测的功能。 */
 export function manualChecklist(input: {
   features: readonly Feature[];
