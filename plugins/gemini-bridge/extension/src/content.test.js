@@ -1236,6 +1236,30 @@ describe('Gemini 助手 content.js：网页报错和页面不动了要当场判�
     expect(errorsOf(h)[0].reason).toContain('一个字没涨');
   });
 
+  it('思考型模型停止键一直在、4 分钟一个字没出：还在想，不判卡住，出字后照常交回', async () => {
+    const h = loadContent({ autoStepMs: 0 });
+    let stop = null;
+    let resp = null;
+    h.send.onClick = () => {
+      stop = h.root.append(new El('button', { attrs: { 'aria-label': 'Stop generating' } }));
+      resp = h.root.append(new El('model-response', { w: 600, h: 200 }));
+    };
+    h.fire({ type: 'ask', id: 'think-1', prompt: '难题', deepResearch: false });
+    await untilWaiting(h);
+    h.advance(4 * 60 * 1000);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(errorsOf(h)).toEqual([]);
+
+    resp.append(new El('div', { cls: 'markdown', text: '想好了：答案是 42。' }));
+    stop.isConnected = false;
+    await until(() => {
+      h.advance(1_000);
+      return errorsOf(h).length > 0 || h.posted.some((m) => m.type === 'answer');
+    });
+    expect(errorsOf(h)).toEqual([]);
+    expect(h.posted.filter((m) => m.type === 'answer')[0].text).toBe('想好了：答案是 42。');
+  });
+
   it('谷歌搜索 AI 模式脚本认报错的说法和这里一字不差', () => {
     const block = (src) => {
       const start = src.indexOf('const PAGE_PROBLEM_RULES');

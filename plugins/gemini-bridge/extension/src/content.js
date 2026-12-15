@@ -236,7 +236,8 @@ function errorBubbleReason(text) {
   // 正常收尾（文字静止 3 秒到 60 秒）都远短于它，不会把写完的回答误判成卡住。
   const IDLE_FAIL_MS = 2 * 60 * 1000;
   const DEEP_IDLE_FAIL_MS = 5 * 60 * 1000;
-  // 普通问答停止键一直在、回答却一个字不涨这么久，也算卡住。深度研究的研究阶段正文本来就会长时间不动，只靠总时限。
+  // 普通问答正文已经开写、停止键一直在、回答却一个字不涨这么久，也算卡住（还没出字的思考阶段不算）。
+  // 深度研究的研究阶段正文本来就会长时间不动，只靠总时限。
   const STOP_STUCK_FAIL_MS = 3 * 60 * 1000;
 
   let busy = false;
@@ -1673,6 +1674,7 @@ function errorBubbleReason(text) {
         stopping,
         now - changedAt,
         sawStop && list.length === 0,
+        fresh && text !== '',
       );
       if (stalled !== '') {
         trace(
@@ -1700,8 +1702,10 @@ function errorBubbleReason(text) {
    * 回失败原因；没卡住回空串。
    * 深度研究点了「开始研究」后页面可能几十分钟不出新字，只在「见过停止键、它又消失、页面上一个回答块都没有」
    * 时（deepEmptied，2026-12-14 负载上限那次就是这样）才套 5 分钟；别的情况只靠 60 分钟总时限。
+   * 「停止键在、正文 3 分钟不涨」只在这一轮正文已经开写（writing）后才算：思考型模型先想几分钟、
+   * 一个字没出时停止键也一直在，那不是卡住（2026-12-15 复审），交给 5 分钟总时限。
    */
-  function stalledReason(deep, idleMs, stopping, unchangedMs, deepEmptied) {
+  function stalledReason(deep, idleMs, stopping, unchangedMs, deepEmptied, writing) {
     const idleLimit = deep ? DEEP_IDLE_FAIL_MS : IDLE_FAIL_MS;
     if (!stopping && idleMs >= idleLimit && (!deep || deepEmptied)) {
       return (
@@ -1710,7 +1714,7 @@ function errorBubbleReason(text) {
         ' 分钟没有任何变化），这件没在跑'
       );
     }
-    if (!deep && stopping && unchangedMs >= STOP_STUCK_FAIL_MS) {
+    if (!deep && stopping && writing && unchangedMs >= STOP_STUCK_FAIL_MS) {
       return (
         'stalled：页面不动了（一直显示在写、回答 ' +
         Math.round(STOP_STUCK_FAIL_MS / 60000) +
