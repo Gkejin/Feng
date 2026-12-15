@@ -77,6 +77,45 @@ export interface TaskCenterAppliedStore extends TaskCenterStore {
   allocateSeq(): number;
   /** 轻量戳：一条 SQL 取 meta 的 rev、任务行数和 rev 之和，查询前拿它判库变没变。 */
   probeStamp(): TaskCenterProbeStamp;
+  /** 把一批已结束的件挪进归档表：每件按读出来时的 rev 条件挪，有一件对不上整批不挪。 */
+  archiveTasks(
+    entries: readonly TaskCenterArchiveEntry[],
+    archivedAt: number,
+  ): TaskCenterArchiveResult;
+  /** 把归档里的几件原样挪回活跃表（重开、被新件依赖时用）；rev 往前加一，旧内存的条件写对不上。 */
+  restoreArchived(ids: readonly string[]): readonly string[];
+  /** 归档里有几件、归档的轻量戳（件数、最近一次挪进的时间、rev 之和）。 */
+  archiveStamp(): TaskCenterArchiveStamp;
+  /** 按结束时间新的在前取归档的视图项：offset 起取 limit 件。 */
+  archivedPage(offset: number, limit: number): readonly unknown[];
+  /** 按编号取归档的视图项；不在归档里的编号不回。 */
+  archivedByIds(ids: readonly string[]): readonly unknown[];
+  /** 归档里全部件的视图项，结束时间新的在前（按需出全文报告、统计、列整张板时用）。 */
+  archivedTasks(): readonly unknown[];
+  /** 归档里的编号和状态：判依赖、判重开时只查这一小列，不读大字段。 */
+  archivedStatusOf(ids: readonly string[]): Readonly<Record<string, string>>;
+}
+
+/** 挪进归档的一件：编号、读出来时的 rev、给界面看的那份视图项和排序用的结束时间、序号、状态。 */
+export interface TaskCenterArchiveEntry {
+  readonly id: string;
+  readonly rev: number;
+  readonly view: unknown;
+  readonly status: string;
+  readonly finishedAt: number;
+  readonly order: number;
+}
+
+/** 挪归档的结果：挪成了回挪了几件和挪完的库戳；有件被别处改过（rev 对不上）整批回滚。 */
+export type TaskCenterArchiveResult =
+  | { readonly ok: true; readonly archived: number; readonly stamp: TaskCenterProbeStamp }
+  | { readonly ok: false; readonly conflicts: readonly string[] };
+
+/** 归档表的轻量戳：三样都没变就认为归档没动过，统计不用重算。 */
+export interface TaskCenterArchiveStamp {
+  readonly count: number;
+  readonly lastArchivedAt: number;
+  readonly revSum: number;
 }
 
 interface TaskRow {
@@ -167,6 +206,44 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
       COALESCE(SUM(rev), 0) AS rev_sum
     FROM task_center_tasks
   `);
+  // 归档：data 在库里原样搬，不经 JS 解析；条件是那一行还是读出来时的 rev。
+  const insertArchive = db.prepare(`
+    INSERT OR REPLACE INTO task_center_archive
+      (id, status, finished_at, ord, rev, updated_at, archived_at, data, view)
+    SELECT id, ?, ?, ?, rev, updated_at, ?, data, ? FROM task_center_tasks WHERE id = ? AND rev = ?
+  `);
+  const deleteArchivedTask = db.prepare('DELETE FROM task_center_tasks WHERE id = ? AND rev = ?');
+  // 挪回：rev 往前加一，别处还拿着挪走前 rev 的旧内存时条件写对不上、会先重读。
+  const restoreFromArchive = db.prepare(`
+    INSERT INTO task_center_tasks (id, data, updated_at, rev)
+    SELECT id, data, updated_at, rev + 1 FROM task_center_archive WHERE id = ?
+    ON CONFLICT(id) DO NOTHING
+  `);
+  const deleteArchive = db.prepare('DELETE FROM task_center_archive WHERE id = ?');
+  const selectArchiveStamp = db.prepare(`
+    SELECT COUNT(*) AS n, COALESCE(MAX(archived_at), 0) AS last_at, COALESCE(SUM(rev), 0) AS rev_sum
+    FROM task_center_archive
+  `);
+  const selectArchivePage = db.prepare(
+    'SELECT view FROM task_center_archive ORDER BY finished_at DESC, ord DESC LIMIT ? OFFSET ?',
+  );
+  const selectArchiveById = db.prepare('SELECT view FROM task_center_archive WHERE id = ?');
+  const selectArchiveStatus = db.prepare('SELECT status FROM task_center_archive WHERE id = ?');
+  const selectArchiveViews = db.prepare(
+    'SELECT view FROM task_center_archive ORDER BY finished_at DESC, ord DESC',
+  );
+  const parsedList = (rows: readonly { view?: string }[]) => {
+    const out: unknown[] = [];
+    for (const row of rows) {
+      const text = row.view;
+      if (typeof text !== 'string') continue;
+      const value = parsed(text);
+      if (value.ok && typeof value.value === 'object' && value.value !== null) {
+        out.push(value.value);
+      }
+    }
+    return out;
+  };
   const stampNow = (): TaskCenterProbeStamp => {
     const row = selectStamp.get() as
       | { meta_rev: number | bigint; task_count: number | bigint; rev_sum: number | bigint }
@@ -341,6 +418,93 @@ export function createTaskCenterStore(store: Store): TaskCenterAppliedStore {
     },
     probeStamp() {
       return stampNow();
+    },
+    archiveTasks(entries, archivedAt) {
+      if (entries.length === 0) return { ok: true, archived: 0, stamp: stampNow() };
+      const conflicts: string[] = [];
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const entry of entries) {
+          const info = insertArchive.run(
+            entry.status,
+            Math.trunc(entry.finishedAt),
+            Math.trunc(entry.order),
+            Math.trunc(archivedAt),
+            JSON.stringify(entry.view ?? null),
+            entry.id,
+            entry.rev,
+          );
+          if (Number(info.changes) === 0) {
+            conflicts.push(entry.id);
+            continue;
+          }
+          deleteArchivedTask.run(entry.id, entry.rev);
+        }
+        // 有一件被别处改过或删了：整批不挪，调用方重读后下一轮再挑。
+        if (conflicts.length > 0) {
+          db.exec('ROLLBACK');
+          return { ok: false, conflicts };
+        }
+        const stamp = stampNow();
+        db.exec('COMMIT');
+        return { ok: true, archived: entries.length, stamp };
+      } catch (error) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {
+          // 事务可能已经被 SQLite 自己回滚。
+        }
+        throw error;
+      }
+    },
+    restoreArchived(ids) {
+      if (ids.length === 0) return [];
+      return transaction(() => {
+        const restored: string[] = [];
+        for (const id of new Set(ids)) {
+          const info = restoreFromArchive.run(id);
+          // 活跃表里已经有同号的行（别处刚挪回过）：归档那份也收掉，不留两份。
+          if (Number(info.changes) > 0) restored.push(id);
+          deleteArchive.run(id);
+        }
+        return restored;
+      });
+    },
+    archiveStamp() {
+      const row = selectArchiveStamp.get() as
+        { n: number | bigint; last_at: number | bigint; rev_sum: number | bigint } | undefined;
+      return {
+        count: Number(row?.n ?? 0),
+        lastArchivedAt: Number(row?.last_at ?? 0),
+        revSum: Number(row?.rev_sum ?? 0),
+      };
+    },
+    archivedPage(offset, limit) {
+      const size = Math.max(0, Math.trunc(limit));
+      if (size === 0) return [];
+      const rows = selectArchivePage.all(size, Math.max(0, Math.trunc(offset))) as unknown as {
+        view: string;
+      }[];
+      return parsedList(rows);
+    },
+    archivedByIds(ids) {
+      const rows: { view: string }[] = [];
+      for (const id of new Set(ids)) {
+        const row = selectArchiveById.get(id) as { view: string } | undefined;
+        if (row !== undefined) rows.push(row);
+      }
+      return parsedList(rows);
+    },
+    archivedTasks() {
+      return parsedList(selectArchiveViews.all());
+    },
+    archivedStatusOf(ids) {
+      const out: Record<string, string> = {};
+      for (const id of new Set(ids)) {
+        const row = selectArchiveStatus.get(id) as { status: string } | undefined;
+        if (row !== undefined) out[id] = row.status;
+      }
+      return out;
     },
     recentEvents(limit, taskId) {
       const rows = (taskId === undefined

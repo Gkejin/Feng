@@ -50,6 +50,9 @@ export {
   type TaskCenterEventRecord,
   type TaskCenterLoaded,
   type TaskCenterProbeStamp,
+  type TaskCenterArchiveEntry,
+  type TaskCenterArchiveResult,
+  type TaskCenterArchiveStamp,
   type TaskCenterStore,
 } from './task-center';
 export {
