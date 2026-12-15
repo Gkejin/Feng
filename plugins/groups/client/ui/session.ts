@@ -622,14 +622,15 @@ export async function untrashSession(sessionId: string): Promise<void> {
 /** 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 */
 export async function untrashSessionAndOpen(sessionId: string): Promise<void> {
   await untrashSession(sessionId);
-  openSession(sessionId);
+  // 先切到它所在的小组再打开（复审 R18）：删完切去别的组再点撤销，中栏和左栏要对得上。
+  await jumpToSession(sessionId);
 }
 
 /** 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 */
 export async function untrashSessions(sessionIds: readonly string[], reopenId = ''): Promise<void> {
   if (sessionIds.length === 0) return;
   await live().command({ op: 'untrashSessions', sessionIds: [...sessionIds] });
-  if (reopenId !== '') openSession(reopenId);
+  if (reopenId !== '') await jumpToSession(reopenId);
 }
 
 /** 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 */

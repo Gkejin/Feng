@@ -87,6 +87,23 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     ).toHaveCount(1);
     await expect(single.locator('.session-item')).toHaveAttribute('aria-current', 'true');
 
+    // 复审 R18：删完切去别的小组再点撤销，要切回它所在的小组，中栏和左栏对得上。
+    await single.locator('.session-item').click({ button: 'right' });
+    await page
+      .getByRole('list', { name: '「单删对话」的操作' })
+      .getByRole('button', { name: '删除' })
+      .click();
+    await expect(deletedNote).toBeVisible();
+    await page
+      .getByRole('list', { name: '帮手小组列表' })
+      .locator('.group-item')
+      .filter({ hasText: '主对话' })
+      .click();
+    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    await page.getByRole('button', { name: '撤销' }).click();
+    await expect(page.getByRole('heading', { name: /^删除测试组/u, level: 2 })).toBeVisible();
+    await expect(single.locator('.session-item')).toHaveAttribute('aria-current', 'true');
+
     // 小组设置：改名、移出成员，命令都要过外壳白名单（2026-12-14 真应用里被拦过）。
     await page.getByRole('button', { name: '小组设置' }).first().click();
     const settings = page.getByRole('dialog', { name: /小组设置/u });
