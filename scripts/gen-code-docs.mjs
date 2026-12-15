@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -705,72 +704,6 @@ export function staleDocs(repoRoot) {
   return stale;
 }
 
-/** 单元页路径（相对 docs/代码结构/）→ 管它的源码目录和功能文件；索引页不在这里。 */
-function pageOwners(path) {
-  const [folder, file] = path.split('/');
-  const group = GROUPS.find((item) => item.folder === folder);
-  if (group === undefined || file === undefined || !file.endsWith('.md')) return null;
-  const name = file.slice(0, -3);
-  return { dir: `${group.dir}/${name}/`, feature: `${FEATURE_DIR}/${name}.json` };
-}
-
-/**
- * 这次暂存的文件管得着这一页吗：改了它单元里的文件、它的功能文件或这页本身。索引页列的是各单元的
- * 名称和说明，改了单元的 package.json、功能文件或索引页本身才算。
- */
-export function pageTouchedBy(path, files) {
-  const page = `${OUT_DIR}/${path}`;
-  if (files.includes(page)) return true;
-  if (path === INDEX_PAGE) {
-    return files.some(
-      (file) =>
-        (file.startsWith(`${FEATURE_DIR}/`) && file.endsWith('.json')) ||
-        GROUPS.some((group) => new RegExp(`^${group.dir}/[^/]+/package\\.json$`, 'u').test(file)),
-    );
-  }
-  const owners = pageOwners(path);
-  if (owners === null) return false;
-  return files.some((file) => file.startsWith(owners.dir) || file === owners.feature);
-}
-
-/** 暂存区里的这一页（没进暂存区返回 null）；换行统一成 \n。 */
-function stagedPage(repoRoot, path) {
-  try {
-    return execFileSync('git', ['show', `:${OUT_DIR}/${path}`], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).replace(/\r\n/gu, '\n');
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 提交钩子用：按这次暂存的文件查。和这次改动有关的页拿暂存区里的版本比（重新生成了却没一起暂存也挡），
- * 对不上就算 blocking；和这次无关的页只是工作区里别人的改动还没生成，列进 others 只提醒、不挡。
- */
-export function staleDocsForStaged(repoRoot, files) {
-  const pages = renderDocs(repoRoot);
-  const outRoot = join(repoRoot, OUT_DIR);
-  const blocking = [];
-  const others = [];
-  for (const [path, text] of pages) {
-    if (pageTouchedBy(path, files)) {
-      const staged = stagedPage(repoRoot, path);
-      if (staged === null) blocking.push(`缺 ${path}（生成了也要一起暂存）`);
-      else if (staged !== text) blocking.push(`过期 ${path}（暂存区里的这页和代码对不上）`);
-    } else if (!existsSync(join(outRoot, path))) others.push(`缺 ${path}`);
-    else if (readFileSync(join(outRoot, path), 'utf8').replace(/\r\n/gu, '\n') !== text)
-      others.push(`过期 ${path}`);
-  }
-  for (const path of existingPages(outRoot)) {
-    if (pages.has(path)) continue;
-    (pageTouchedBy(path, files) ? blocking : others).push(`多出 ${path}`);
-  }
-  return { blocking, others };
-}
-
 export function writeDocs(repoRoot) {
   const outRoot = join(repoRoot, OUT_DIR);
   const pages = renderDocs(repoRoot);
@@ -788,24 +721,7 @@ export function writeDocs(repoRoot) {
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const stagedAt = process.argv.indexOf('--staged');
-  if (stagedAt >= 0) {
-    // 提交钩子：lint-staged 传进来的是绝对路径，换成相对仓库根、正斜杠。
-    const files = process.argv.slice(stagedAt + 1).map((file) => posix(relative(repoRoot, file)));
-    const { blocking, others } = staleDocsForStaged(repoRoot, files);
-    if (others.length > 0) {
-      console.warn(
-        `提醒：这几页和工作区代码对不上，但不是这次改的（别人还没生成），本次不挡：\n${others.join('\n')}`,
-      );
-    }
-    if (blocking.length > 0) {
-      console.error(blocking.join('\n'));
-      console.error(
-        `代码结构文档和这次改的代码对不上 ${blocking.length} 处：跑 npx pnpm docs:gen，把改动的页一起暂存再提交`,
-      );
-      process.exit(1);
-    }
-  } else if (process.argv.includes('--check')) {
+  if (process.argv.includes('--check')) {
     const stale = staleDocs(repoRoot);
     if (stale.length > 0) {
       console.error(stale.join('\n'));

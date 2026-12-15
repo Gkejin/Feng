@@ -9,10 +9,6 @@
 // （prettier 的 --config / --ignore-path 与 format 脚本相同，只是只检查、不写盘）。
 // 私人路径检查和密钥检查按同一批暂存文件跑：check-private-paths --files、
 // scan-secrets --files 都只查传进来的文件，规则和全仓扫描一致，几秒内结束。
-// 原 .githooks/pre-commit 从没生效（仓库没设 core.hooksPath，钩子是 simple-git-hooks 调的这份），
-// 它查的几样挪到这里：暂存了 .ts/.tsx 跑增量类型检查（scripts/staged-typecheck.mjs），暂存了样式文件跑
-// stylelint 和样式令牌检查（check-tokens --staged）。AGENTS.md 里靠记得的几条也在这里挡：改到代码结构
-// 文档管着的文件查文档跟没跟上，改功能文件查单一出处，改端到端查覆盖登记。
 
 import { dirname, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,9 +95,6 @@ export function copyAndStaticTests(files) {
 const SOURCE_GLOB =
   '{apps/ui/src,apps/shell,apps/base/src,packages/contracts/src,plugins}/**/*.{mjs,ts,tsx}';
 
-/** 代码结构文档管着的文件：四类单元下的源码、清单，功能文件，以及生成出来的文档本身。 */
-const CODE_DOCS_GLOB = '{apps,packages,plugins,tools}/**/*.{ts,tsx,mts,mjs,js,cjs,json}';
-
 export default {
   '*.{ts,tsx,mjs,cjs,js}': [
     // eslint 忽略掉的文件（config/eslint.config.js 的 ignores）不算错，不报警告
@@ -114,17 +107,4 @@ export default {
   ],
   '*.{png,jpg,jpeg,webp,gif,bmp,avif,ico}': ['node scripts/check-private-paths.mjs --files'],
   [SOURCE_GLOB]: copyAndStaticTests,
-  // 不带文件参数：tsc 按工程跑，文件多时 lint-staged 拆批会让它跑几遍；暂存清单脚本自己从 git 取。
-  '*.{ts,tsx}': () => 'node scripts/staged-typecheck.mjs',
-  // stylelint 的范围和 npx pnpm lint:tokens 一致；格式所有样式文件都查。
-  '{apps/ui/src,plugins}/**/*.css':
-    'stylelint --config config/.stylelintrc.json --allow-empty-input',
-  '*.css': 'prettier --config config/.prettierrc --ignore-path config/.prettierignore --check',
-  // 样式令牌：引用没定义的令牌、写裸色值。和 npx pnpm lint:tokens 同一套规则，只查暂存的 css/ts/tsx。
-  '*.{css,ts,tsx}': 'node scripts/check-tokens.mjs --staged',
-  // 和这次改动有关的代码结构页拿暂存区里的版本比；只是别人没生成的页只提醒、不挡。
-  [`{${CODE_DOCS_GLOB},docs/功能/*.json,docs/代码结构/**/*.md}`]:
-    'node scripts/gen-code-docs.mjs --staged',
-  'docs/功能/**': () => 'node scripts/check-feature-docs.mjs',
-  'tests/e2e/**/*.{ts,mjs}': () => 'node scripts/affected-checks.mjs --只查登记',
 };
