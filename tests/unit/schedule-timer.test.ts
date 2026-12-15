@@ -372,6 +372,7 @@ describe('schedule 插件定时任务', () => {
     await harness.command('schedule-resume', {
       id: 'wake-twice',
       at: '2026-11-19T00:05:00.000Z',
+      runNow: false,
     });
 
     vi.setSystemTime(new Date('2026-11-19T00:05:29.000Z'));
@@ -729,8 +730,12 @@ describe('schedule 插件定时任务的节拍', () => {
     let scheduleTick = scheduleTickOf(harness.timer);
     expect(scheduleTick.ms).toBe(60_000);
 
-    // 恢复后按新的下一次到点排。
-    await harness.command('schedule-resume', { id: 'beat-move', at: '2026-11-19T00:00:40.000Z' });
+    // 恢复后按新的下一次到点排（runNow:false 只恢复不当场跑，这里只看节拍怎么排）。
+    await harness.command('schedule-resume', {
+      id: 'beat-move',
+      at: '2026-11-19T00:00:40.000Z',
+      runNow: false,
+    });
     scheduleTick = scheduleTickOf(harness.timer);
     expect(scheduleTick.armedAt + scheduleTick.ms).toBe(Date.parse('2026-11-19T00:01:00.000Z'));
 

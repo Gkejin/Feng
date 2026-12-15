@@ -385,7 +385,10 @@ const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';
 const HOST_MEMORY_COMMAND_CHANNEL = 'host:memory-command';
 const HOST_SCHEDULE_COMMAND_CHANNEL = 'host:schedule-command';
 
-/** 定时任务插件的命令白名单：界面只能转这几条给它。 */
+/**
+ * 定时任务插件的命令白名单：界面只能转这几条给它。
+ * 和契约里的 SCHEDULE_COMMAND_OPS 一一对应，plugin-command-whitelist.test.ts 逐条对账。
+ */
 const SCHEDULE_COMMAND_OPS: readonly string[] = [
   'schedule-add',
   'schedule-pause',
@@ -393,6 +396,8 @@ const SCHEDULE_COMMAND_OPS: readonly string[] = [
   'schedule-remove',
   'schedule-list',
   'schedule-set-catchup',
+  'schedule-run-now',
+  'schedule-update',
 ];
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
@@ -3156,6 +3161,8 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'schedule-remove',
     'schedule-list',
     'schedule-set-catchup',
+    'schedule-run-now',
+    'schedule-update',
     'selfRelease',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {

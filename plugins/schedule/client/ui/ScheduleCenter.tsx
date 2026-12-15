@@ -60,7 +60,9 @@ const LOCAL_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia
  * 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；
  * 取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。
  */
-export function timezoneLabel(zone: string, locale = 'zh-CN'): string {
+export function timezoneLabel(rawZone: string, locale = 'zh-CN'): string {
+  // 后端新建不填时区时存 `local`（按本机时区算）：显示时换成本机的时区再取叫法。
+  const zone = rawZone === 'local' ? LOCAL_TIMEZONE : rawZone;
   const part = (style: 'longGeneric' | 'long' | 'shortOffset'): string => {
     try {
       return (

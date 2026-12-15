@@ -77,13 +77,13 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `createSettingsService、SettingsService、SettingsServiceOptions、SettingResult、SetManyResult、StartupReport` | 转出 | 9 | 从 ./settings |
 | `createWorktreeStore、WORKTREES_STORE_SERVICE、WorktreeStore、WorktreeMergeUpdate、WorktreeUndoRecord、WorktreeUndoStateUpdate` | 转出 | 17 | 从 ./worktrees |
 | `createMemoryStore、MEMORY_STORE_SERVICE、DEFAULT_MEMORY_LIMIT_BYTES、DEFAULT_MEMORY_LIMIT_LINES、MemoryStore、MemoryStoreDependencies、MemoryRedactor、MemorySecretFinder` | 转出 | 25 | 从 ./memory |
-| `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 35 | 从 ./schedules |
-| `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 41 | 从 ./dispatch-rules |
-| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterStore` | 转出 | 47 | 从 ./task-center |
-| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 55 | 从 ./backup |
-| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 66 | 从 ./restore |
-| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 67 | 从 ./groups |
-| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 77 | 从 ./approvals |
+| `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、ScheduleRunRecord、SchedulesStore` | 转出 | 35 | 从 ./schedules |
+| `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 42 | 从 ./dispatch-rules |
+| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterStore` | 转出 | 48 | 从 ./task-center |
+| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 56 | 从 ./backup |
+| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 67 | 从 ./restore |
+| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 68 | 从 ./groups |
+| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 78 | 从 ./approvals |
 
 ### `src/memory.ts`
 
@@ -113,7 +113,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createSchedulesStore(store)` | 函数 | 55 |  |
+| `createSchedulesStore(store)` | 函数 | 109 |  |
 
 ### `src/settings.ts`
 

@@ -10,6 +10,19 @@ export const SCHEDULE_TICK_MAX_MS = 60_000;
 export const SCHEDULE_TICK_RETRY_MS = 30_000;
 
 const SESSION_MODES = new Set(['new', 'resume']);
+/** 改任务时能改的字段；id、建的时刻、上次真跑过的时刻、暂停状态不经「改」动。 */
+const EDITABLE_FIELDS = [
+  'name',
+  'text',
+  'cron',
+  'timezone',
+  'memberId',
+  'catchUp',
+  'resultSessionId',
+  'worktree',
+  'sessionMode',
+  'sessionId',
+];
 const CATCH_UP_POLICIES = new Set(['skip', 'latest']);
 
 function normalizeDate(value, label) {
@@ -74,6 +87,11 @@ function buildEntry(raw, id, createdAt) {
   if (raw.worktree !== undefined && raw.worktree !== null) {
     requireNonEmptyString(raw.worktree, 'worktree');
   }
+  // 名字可空：空串、全空白都按没起名，列表退回用「做什么」那句当标题。
+  if (raw.name !== undefined && raw.name !== null && typeof raw.name !== 'string') {
+    throw new TypeError('name 必须是字符串');
+  }
+  const name = typeof raw.name === 'string' && raw.name.trim() !== '' ? raw.name.trim() : null;
   const catchUp = raw.catchUp === undefined ? 'skip' : raw.catchUp;
   if (!CATCH_UP_POLICIES.has(catchUp)) {
     throw new TypeError(`catchUp 只认 'skip' 和 'latest'，收到的是 ${String(catchUp)}`);
@@ -97,6 +115,7 @@ function buildEntry(raw, id, createdAt) {
 
   return {
     id,
+    name,
     cron: raw.cron,
     timezone: raw.timezone,
     text: raw.text,
@@ -292,6 +311,43 @@ export function createScheduleTable(options = {}) {
       const entry = requireEntry(id);
       entry.catchUp = catchUp;
       return viewOf(entry);
+    },
+
+    /**
+     * 改一条已有的任务：内容、时间、派给谁、补做选项都能改，id 和历次运行记录不变，不删了重建。
+     * 改了时间（cron 或时区）就把锚点挪到 at：下一次从现在往后按新时间算，不把新时间表里
+     * 「以前本该跑」的那些当成错过补一遍。不合法的改动整条拒绝，原条目一个字段都不动。
+     */
+    update(id, patch, at) {
+      const entry = requireEntry(id);
+      if (patch === null || typeof patch !== 'object') {
+        throw new TypeError('要改的内容必须是对象');
+      }
+      const changes = {};
+      for (const field of EDITABLE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(patch, field) && patch[field] !== undefined) {
+          changes[field] = patch[field];
+        }
+      }
+      if (Object.keys(changes).length === 0) {
+        throw new TypeError('没有要改的内容');
+      }
+      const when = normalizeDate(at === undefined ? clock() : at, 'at').toISOString();
+      const timeChanged =
+        (changes.cron !== undefined && changes.cron !== entry.cron) ||
+        (changes.timezone !== undefined && changes.timezone !== entry.timezone);
+      const merged = buildEntry(
+        {
+          ...entry,
+          ...changes,
+          anchorAt: timeChanged ? when : entry.anchorAt,
+        },
+        entry.id,
+        entry.createdAt,
+      );
+      validateEntry(merged);
+      entries.set(entry.id, merged);
+      return viewOf(merged);
     },
 
     remove(id) {

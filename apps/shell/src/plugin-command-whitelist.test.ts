@@ -19,6 +19,7 @@ import {
   MEMBER_FENG_COMMAND_OPS,
   TASK_BOARD_COMMAND_OPS,
 } from './plugin-command-whitelist';
+import { SCHEDULE_COMMAND_OPS } from '@feng/contracts';
 
 const preloadSource = readFileSync(
   fileURLToPath(new URL('../preload.ts', import.meta.url)),
@@ -78,14 +79,10 @@ describe('外壳注册的转发通道', () => {
     expect(preloadSource).toContain("ipcRenderer.invoke('host:butler-command'");
   });
 
-  it('派活白名单放行了五个 schedule-* 指令', () => {
-    for (const op of [
-      'schedule-add',
-      'schedule-pause',
-      'schedule-resume',
-      'schedule-remove',
-      'schedule-list',
-    ]) {
+  it('外壳的定时任务白名单和契约 SCHEDULE_COMMAND_OPS 逐条对上（含立即跑一次、改任务）', () => {
+    expect(SCHEDULE_COMMAND_OPS).toContain('schedule-run-now');
+    expect(SCHEDULE_COMMAND_OPS).toContain('schedule-update');
+    for (const op of SCHEDULE_COMMAND_OPS) {
       expect(mainSource).toContain(`'${op}',`);
     }
   });
