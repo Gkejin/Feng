@@ -204,23 +204,23 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SUPPORTED_PROTOCOL_VERSION` | 常量 | 21 |  |
-| `DISPATCH_OFFLINE_ERROR` | 常量 | 24 | 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 |
-| `DISPATCH_BACKEND_DOWN` | 常量 | 26 | 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 |
-| `LEGACY_TOOL_NAMES` | 常量 | 29 | 主助手原有的三件：派活、查任务、发群消息。 |
-| `WAIT_TOOL_NAMES` | 常量 | 35 | 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 |
-| `WATCH_DECISIONS` | 常量 | 37 | 看门狗定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 |
-| `SCHEDULER_TOOL_NAMES` | 常量 | 48 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部。任务中心不自动派：成员只在点名派（dispatch_task、task_reassign、发布时 dispatchNow）时开工，原来开关自动派的 task_pause / task_resume 没东西可开关，已删掉。 |
-| `COMMANDER_TOOL_NAMES` | 常量 | 61 | 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 |
-| `KNOWLEDGE_TOOL_NAMES` | 常量 | 63 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
-| `EXECUTOR_TOOL_NAMES` | 常量 | 68 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
-| `BUTLER_TOOL_NAMES` | 常量 | 88 |  |
-| `TOOL_NAMES` | 常量 | 121 | 不给角色时（主助手）列出的全部工具。 |
-| `TOOLS` | 常量 | 172 |  |
-| `isWriteCenterTool(name)` | 函数 | 770 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
-| `checkToolArgs(name, args)` | 函数 | 1048 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1088 |  |
-| `createMcpServer(options)` | 函数 | 1506 |  |
+| `SUPPORTED_PROTOCOL_VERSION` | 常量 | 22 |  |
+| `DISPATCH_OFFLINE_ERROR` | 常量 | 25 | 派活只有风后台在跑才行：连不上时直接报这句，不静默写进任务库或待写文件。 |
+| `DISPATCH_BACKEND_DOWN` | 常量 | 27 | 派活专用通道连不上后台时回这个哨兵，core 见到就报上面的错，不读回执。 |
+| `LEGACY_TOOL_NAMES` | 常量 | 30 | 主助手原有的三件：派活、查任务、发群消息。 |
+| `WAIT_TOOL_NAMES` | 常量 | 36 | 等交回和要紧动静：派完一件调 task_wait，派了一批用 task_wait_batch 一起等，挂着听交回、卡住、失联、换人、出错调 task_events；都不用另起等待命令。 |
+| `WATCH_DECISIONS` | 常量 | 38 | 看门狗定夺：retry_request 只重问这一次（首包后断流、首包等太久），会话和已读内容都留着。 |
+| `SCHEDULER_TOOL_NAMES` | 常量 | 49 | 任务中心里调度能做的：发布、改、取消、验收、退回、换人、看全部。任务中心不自动派：成员只在点名派（dispatch_task、task_reassign、发布时 dispatchNow）时开工，原来开关自动派的 task_pause / task_resume 没东西可开关，已删掉。 |
+| `COMMANDER_TOOL_NAMES` | 常量 | 62 | 指挥岗：登记谁在当指挥、交出指挥岗；5 分钟没动静别人可接班。 |
+| `KNOWLEDGE_TOOL_NAMES` | 常量 | 64 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
+| `EXECUTOR_TOOL_NAMES` | 常量 | 69 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
+| `BUTLER_TOOL_NAMES` | 常量 | 89 |  |
+| `TOOL_NAMES` | 常量 | 122 | 不给角色时（主助手）列出的全部工具。 |
+| `TOOLS` | 常量 | 173 |  |
+| `isWriteCenterTool(name)` | 函数 | 771 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
+| `checkToolArgs(name, args)` | 函数 | 1049 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1089 |  |
+| `createMcpServer(options)` | 函数 | 1507 |  |
 
 ### `mcp/direct.mjs`
 

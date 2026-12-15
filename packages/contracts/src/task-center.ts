@@ -2,6 +2,12 @@
 
 export const TASK_CENTER_STORE_SERVICE = 'task-center:store';
 
+/**
+ * 排队的件还没人点名派时的说法：任务中心不自动派，成员只在主助手点名派或用户点「派出」时开工。
+ * 任务中心后端、界面、派活 MCP 的摘要都用这一句，只在这里定义。
+ */
+export const TASK_CENTER_AWAIT_DISPATCH = '等主助手或你派';
+
 export interface TaskCenterEventRecord {
   readonly seq?: number;
   readonly taskId: string;

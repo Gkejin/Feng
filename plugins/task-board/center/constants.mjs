@@ -1,5 +1,7 @@
 /** 任务中心的状态与时限常量：状态键、界面叫法、方案叫法，以及领活、心跳、看门狗预警、催验、自动通过这些判定的时限；超时只报警，不擅自判失联或卡住、不放开写范围。 */
 
+import { TASK_CENTER_AWAIT_DISPATCH } from '@feng/contracts';
+
 /** 状态：排队中、进行中、待验收、已完成、卡住、待重排、失联、已取消。 */
 export const STATUS = Object.freeze({
   open: 'open',
@@ -14,9 +16,9 @@ export const STATUS = Object.freeze({
 
 /**
  * 排队的件还没人点名派时的说法：成员只在主会话（feng MCP 点名派）或用户点「派出」时开工，
- * 任务中心不自动派。派活程序的跳过原因、MCP 摘要都认这一句，别各写各的（界面另有同句常量）。
+ * 任务中心不自动派。句子定义在契约（TASK_CENTER_AWAIT_DISPATCH），后端、界面、MCP 摘要同用一份。
  */
-export const AWAIT_DISPATCH = '等主助手或你派';
+export const AWAIT_DISPATCH = TASK_CENTER_AWAIT_DISPATCH;
 
 /** 中断了的件排队原因开头那几个字：风或电脑中途关掉、会话没了，等人选接着做还是丢掉。 */
 export const INTERRUPTED_PREFIX = '中断了：';

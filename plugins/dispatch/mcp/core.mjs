@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { TASK_CENTER_AWAIT_DISPATCH } from '@feng/contracts';
 import { BATCH_EXIT, waitForBatch } from './batch-wait.mjs';
 import {
   activeOnlyCenter,
@@ -1234,7 +1235,7 @@ function taskStatusKey(naming, raw) {
 function blockedOf(task) {
   const blocked = typeof task.blocked === 'string' ? task.blocked : '';
   if (blocked !== '' || task.status !== 'open' || task.dispatchRequested === true) return blocked;
-  return '等点名派：dispatch_task 带编号派出，或用户在任务中心点「派出」';
+  return `${TASK_CENTER_AWAIT_DISPATCH}：dispatch_task 带编号派出，或用户在任务中心点「派出」`;
 }
 
 /** 给模型看的任务摘要：不塞整份事件，只给判断要用的几样。 */

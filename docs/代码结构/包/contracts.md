@@ -916,10 +916,11 @@ Marvis 成员插件：界面只发一个命令「用风打开 Marvis」。风打
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `TASK_CENTER_STORE_SERVICE` | 常量 | 3 | 任务中心：存档服务契约。任务和事件的结构由任务清单插件的状态机定，存档只管原样存取。 |
-| `TaskCenterEventRecord` | 接口 | 5 |  |
-| `TaskCenterLoaded` | 接口 | 14 |  |
-| `TaskCenterIncrementalLoaded` | 接口 | 25 | 按件重读：只回 rev 变了的行和这一轮完整的每件行版本。 |
-| `TaskCenterStore` | 接口 | 40 |  |
+| `TASK_CENTER_AWAIT_DISPATCH` | 常量 | 9 | 排队的件还没人点名派时的说法：任务中心不自动派，成员只在主助手点名派或用户点「派出」时开工。任务中心后端、界面、派活 MCP 的摘要都用这一句，只在这里定义。 |
+| `TaskCenterEventRecord` | 接口 | 11 |  |
+| `TaskCenterLoaded` | 接口 | 20 |  |
+| `TaskCenterIncrementalLoaded` | 接口 | 31 | 按件重读：只回 rev 变了的行和这一轮完整的每件行版本。 |
+| `TaskCenterStore` | 接口 | 46 |  |
 
 ### `src/task-delivery.ts`
 

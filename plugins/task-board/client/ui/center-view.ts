@@ -2,6 +2,7 @@
  * 右栏任务中心的纯逻辑：一件活归哪一组、执行人怎么叫、做了多久和为什么还没开始怎么说。
  * 组件只管画；时间都由调用方传进来的 now 算，渲染里不取当前时刻。
  */
+import { TASK_CENTER_AWAIT_DISPATCH } from '@feng/contracts';
 import type { CenterTaskItem } from './session';
 import { watchAlertRowText, watchAlertShown } from './watch-alert';
 
@@ -178,8 +179,8 @@ export function stuckMeta(task: CenterTaskItem, now: number, name: string): stri
   return join(span === '' ? '刚卡住' : `卡住 ${span}`, stuckReason(task, name));
 }
 
-/** 排队的件没人点名派时那一句：和后端 AWAIT_DISPATCH 同一句，老后端没给 blocked 时界面自己说。 */
-export const AWAIT_DISPATCH_TEXT = '等主助手或你派';
+/** 排队的件没人点名派时那一句：和后端同一份（契约里定义），老后端没给 blocked 时界面自己说。 */
+export const AWAIT_DISPATCH_TEXT = TASK_CENTER_AWAIT_DISPATCH;
 
 export interface QueueContext {
   readonly nameOf: (memberId: string) => string;
