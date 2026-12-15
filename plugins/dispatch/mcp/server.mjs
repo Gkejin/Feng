@@ -63,6 +63,21 @@ function centerRequestIdOf(command) {
   return typeof value === 'string' ? value : '';
 }
 
+/** 前一条命令等不到回话、连接被作废时，同一条连接上还在等的命令收到的话：可能已经送到风。 */
+export const UNCERTAIN_TEXT =
+  '同一条管道上前一条命令等不到风回话，管道作废了；这条可能已经送到风、已经生效，先查一下再决定要不要重发';
+
+/**
+ * 管道断了要不要换新连接再发一次：连接是自己断的（风关了）照旧重发；
+ * 等不到回话作废的（超时那条、连带被拒的）命令可能已经送到风，只有带请求号（风按它认同一笔）
+ * 或只读的查资料库才重发，群消息这类不带请求号的不重发，免得执行两遍。
+ */
+export function shouldResend(error, command) {
+  if (!(error instanceof Error) || error.uncertain !== true) return true;
+  if (centerRequestIdOf(command) !== '') return true;
+  return isRecord(command) && command['type'] === 'knowledge';
+}
+
 /**
  * 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。
  * 写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，
@@ -276,7 +291,7 @@ export async function connectPipeBridge(path, onclose = null, token = '') {
     if (typeof onclose === 'function') onclose();
     for (const waiter of pending.values()) {
       clearTimeout(waiter.timer);
-      waiter.reject(new Error('风关了，管道断了'));
+      waiter.reject(Object.assign(new Error(UNCERTAIN_TEXT), { uncertain: true }));
     }
     pending.clear();
     socket.destroy();
@@ -288,7 +303,8 @@ export async function connectPipeBridge(path, onclose = null, token = '') {
     return await new Promise((resolveCommand, rejectCommand) => {
       const timer = setTimeout(() => {
         pending.delete(requestId);
-        rejectCommand(timeoutError(command, timeoutMs));
+        // 写出去了只是没等到回话：可能已经生效，标上，外面据此决定要不要重发。
+        rejectCommand(Object.assign(timeoutError(command, timeoutMs), { uncertain: true }));
         abandon();
       }, timeoutMs);
       pending.set(requestId, { resolve: resolveCommand, reject: rejectCommand, timer });
@@ -384,7 +400,7 @@ async function main() {
   const pipeBroken = (error) =>
     pipe === null || (error instanceof Error && error.message === '风关了，管道断了');
   /** 连一次发一次；管道断了或连不上就重连一次再发，再失败才由 failed 按原说法报错。 */
-  async function withPipe(execute, failed) {
+  async function withPipe(execute, failed, command) {
     let lastError;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let live;
@@ -398,8 +414,9 @@ async function main() {
         return await execute(live);
       } catch (error) {
         lastError = error;
-        // 命令被拒（ok:false）照旧报错，只有管道断了才重连重发。
-        if (attempt === 0 && pipeBroken(error)) continue;
+        // 命令被拒（ok:false）照旧报错，只有管道断了才重连重发；等不到回话作废的，
+        // 可能已经生效的命令只重发带请求号的和只读的（shouldResend），别的照实报「可能已生效」。
+        if (attempt === 0 && pipeBroken(error) && shouldResend(error, command)) continue;
         throw error;
       }
     }
@@ -454,6 +471,7 @@ async function main() {
           return await withPipe(
             (live) => live.sendCommand(command),
             async (error) => fallback(command, error),
+            command,
           );
         },
       };
@@ -472,12 +490,14 @@ async function main() {
     return await withPipe(
       (live) => live.sendCommand(command),
       async () => DISPATCH_BACKEND_DOWN,
+      command,
     );
   }
   async function knowledge(command) {
     return await withPipe(
       (live) => live.send(command),
       async (error) => await knowledgeFallback(command, error, knowledgeDirect),
+      command,
     );
   }
   // 角色、名字、会话由派活起会话时写进环境变量：任务中心派出去的辅助蜂群只看得到看任务卡、报卡住、报一声还在做。

@@ -7,6 +7,12 @@ export declare function timeoutError(
   timeoutMs: number,
 ): Error & { writeTimeout?: boolean; requestId?: string };
 
+/** 前一条命令等不到回话、连接被作废时，同连接上还在等的命令收到的话。 */
+export declare const UNCERTAIN_TEXT: string;
+
+/** 管道断了要不要换新连接重发：可能已生效的只重发带请求号的和查资料库。 */
+export declare function shouldResend(error: unknown, command: unknown): boolean;
+
 /** 连上的一根任务中心管道：发命令、关连接。 */
 export interface PipeLink {
   sendCommand(command: unknown): Promise<unknown>;

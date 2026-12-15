@@ -256,10 +256,12 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `commandTimeoutMs(command)` | 函数 | 28 | 按命令算该等多久：两处等回复的地方都用它，别各写一份。 |
 | `formatWaitDuration(ms)` | 函数 | 35 | 把等了几毫秒写成给人看的话：不满一分钟按秒写，满一分钟才按分钟写（30 秒别报成 1 分钟）。 |
 | `isWriteCenterCommand(command)` | 函数 | 54 | 这条管道命令是不是会写任务中心/派活的命令。 |
-| `timeoutError(command, timeoutMs)` | 函数 | 71 | 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，结构化标记让 MCP 那头认得出，回头按请求号查回执、别直接重发一遍。 |
-| `knowledgeFallback(command, error, direct)` | 函数 | 99 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
-| `defaultTaskMcpPipePath()` | 函数 | 205 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
-| `connectPipeBridge(path, onclose, token)` | 函数 | 219 |  |
+| `UNCERTAIN_TEXT` | 常量 | 67 | 前一条命令等不到回话、连接被作废时，同一条连接上还在等的命令收到的话：可能已经送到风。 |
+| `shouldResend(error, command)` | 函数 | 75 | 管道断了要不要换新连接再发一次：连接是自己断的（风关了）照旧重发；等不到回话作废的（超时那条、连带被拒的）命令可能已经送到风，只有带请求号（风按它认同一笔）或只读的查资料库才重发，群消息这类不带请求号的不重发，免得执行两遍。 |
+| `timeoutError(command, timeoutMs)` | 函数 | 86 | 超时的话把命令类型和等了多久写进去，别只丢一句「超时」。写命令命令已经送进基座排着、忙完照样执行：超时回包改说「可能已经生效」并带请求号，结构化标记让 MCP 那头认得出，回头按请求号查回执、别直接重发一遍。 |
+| `knowledgeFallback(command, error, direct)` | 函数 | 114 | 管道查知识库失败后的兜底：风没开时先直查本地笔记，直查也失败才抛原来的错。没给数据文件夹时也没有直查桥。 |
+| `defaultTaskMcpPipePath()` | 函数 | 220 | 连哪条管道：FENG_MCP_PIPE 最优先，其次照基座地址文件里记的实际管道，都没有才按数据文件夹算（兼容老版本）。没设 FENG_DATA_DIR 的外部脚本也能连上正在跑的风。 |
+| `connectPipeBridge(path, onclose, token)` | 函数 | 234 |  |
 
 ### `mcp/wait.mjs`
 

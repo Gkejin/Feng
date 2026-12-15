@@ -4,17 +4,18 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isTaskMcpCommand, isTaskMcpKnowledgeCommand, taskMcpPipeName } from '@feng/contracts';
 const serverUrl = new URL('../../plugins/dispatch/mcp/server.mjs', import.meta.url).href;
-const { commandTimeoutMs, connectPipeBridge, formatWaitDuration } = (await import(
-  serverUrl
-)) as unknown as {
-  commandTimeoutMs: (command: Record<string, unknown>) => number;
-  formatWaitDuration: (ms: number) => string;
-  connectPipeBridge: (path: string) => Promise<{
-    close: () => Promise<void>;
-    sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
-    send: (message: Record<string, unknown>) => Promise<unknown>;
-  }>;
-};
+const { commandTimeoutMs, connectPipeBridge, formatWaitDuration, shouldResend, UNCERTAIN_TEXT } =
+  (await import(serverUrl)) as unknown as {
+    commandTimeoutMs: (command: Record<string, unknown>) => number;
+    shouldResend: (error: unknown, command: Record<string, unknown>) => boolean;
+    UNCERTAIN_TEXT: string;
+    formatWaitDuration: (ms: number) => string;
+    connectPipeBridge: (path: string) => Promise<{
+      close: () => Promise<void>;
+      sendCommand: (command: Record<string, unknown>) => Promise<unknown>;
+      send: (message: Record<string, unknown>) => Promise<unknown>;
+    }>;
+  };
 
 async function closeChild(child: ChildProcessWithoutNullStreams) {
   if (child.exitCode !== null) return;
@@ -232,12 +233,10 @@ describe('任务中心本机 MCP 管道', () => {
       // 它要么也报超时、要么报连接断了（外面见这句会重连），总之不再干等。
       await gemini;
       expect(seen.geminiDone).toBe(true);
-      expect(['任务中心管道超时（等了 30 秒）', '风关了，管道断了']).toContain(
-        seen.gemini?.message,
-      );
-      // 连接作废了，还在等的知识库查询当场收到「断了」，不再等满两分钟。
+      expect(['任务中心管道超时（等了 30 秒）', UNCERTAIN_TEXT]).toContain(seen.gemini?.message);
+      // 连接作废了，还在等的知识库查询当场收到「可能已送到」，不再等满两分钟。
       await knowledge;
-      expect(seen.knowledge?.message).toBe('风关了，管道断了');
+      expect(seen.knowledge?.message).toBe(UNCERTAIN_TEXT);
     } finally {
       await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -300,6 +299,53 @@ describe('任务中心本机 MCP 管道', () => {
       await expect(
         bridge.sendCommand({ pluginId: 'dispatch', event: 'dispatch/command', payload: {} }),
       ).rejects.toThrow('风关了，管道断了');
+    } finally {
+      await bridge.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('等不到回话作废连接：超时那条和连带被拒的标「可能已生效」，只有带请求号的和查资料库才重发', async () => {
+    const path = testPipePath();
+    const server = createServer((socket) => {
+      socket.on('data', () => undefined);
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((resolve) => server.listen(path, () => resolve()));
+    const bridge = await connectPipeBridge(path);
+    const groupMessage = {
+      pluginId: 'groups',
+      event: 'groups/command',
+      payload: { op: 'message', text: '大家好' },
+    };
+    try {
+      const errors: (Error & { uncertain?: boolean })[] = [];
+      const first = bridge
+        .sendCommand({ pluginId: 'task-board', event: 'task-board/command', payload: {} })
+        .catch((error: Error) => errors.push(error));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = bridge.sendCommand(groupMessage).catch((error: Error) => errors.push(error));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await vi.advanceTimersByTimeAsync(30000);
+      await first;
+      await second;
+      expect(errors).toHaveLength(2);
+      expect(errors.every((error) => error.uncertain === true)).toBe(true);
+      // 群消息不带请求号：不重发，照实报可能已生效。
+      expect(shouldResend(errors[1], groupMessage)).toBe(false);
+      expect(errors[1]?.message).toBe(UNCERTAIN_TEXT);
+      // 带请求号的写命令、查资料库：风按请求号认得出同一笔 / 只读，重发无害。
+      const withId = {
+        pluginId: 'dispatch',
+        event: 'dispatch/command',
+        payload: { op: 'dispatch', requestId: 'r-1' },
+      };
+      expect(shouldResend(errors[1], withId)).toBe(true);
+      expect(shouldResend(errors[1], { type: 'knowledge', op: 'search', question: '按钮' })).toBe(
+        true,
+      );
+      // 风自己关掉的管道（命令没送出去）照旧重发。
+      expect(shouldResend(new Error('风关了，管道断了'), groupMessage)).toBe(true);
     } finally {
       await bridge.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
