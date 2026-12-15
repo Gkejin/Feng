@@ -152,7 +152,7 @@ const TASK_FIELDS = {
     type: 'string',
     enum: ['auto', 'new', 'continue'],
     description:
-      '做完前一件（dependsOn 里的）后怎么接这件：continue 接着用前一件的会话，上下文缓存还在；new 新开会话；auto（默认）读写同一批文件才接着用',
+      '做完前一件（dependsOn 里的）后怎么接这件：continue 接着用前一件的会话，上下文缓存还在；new 新开会话；auto（默认）读写同一批文件才接着用；前一件交回后静置超过缓存时长（风 12 小时、其余 1 小时）一律新开',
   },
   moreRounds: {
     type: 'boolean',

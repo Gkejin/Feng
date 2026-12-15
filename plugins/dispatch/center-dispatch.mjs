@@ -1,4 +1,5 @@
 import { normalizeEffort } from '@feng/contracts';
+import { cacheExpired } from './cache-ttl.mjs';
 import { heavyModeOf, inFengRepo } from './heavy.mjs';
 import { taskIdOfSession } from './session-registry.mjs';
 
@@ -2056,6 +2057,11 @@ export function createCenterDispatcher(deps) {
    */
   async function continueWith(center, finished, sessionId, entry) {
     if (deps.paused()) return false;
+    // 交回后静置太久（等验收隔了几个小时）模型那边的缓存已经过期，续用只是背着更长的上下文，不如开新会话。
+    if (cacheExpired(entry.memberId, finished.submission?.at, deps.now())) {
+      deps.log?.(`任务中心：${entry.memberId} 的会话交回后静置超过缓存时长，后面那件开新会话做`);
+      return false;
+    }
     const nextId = center.followUp(finished.id, entry.memberId);
     const next = center.view().tasks.find((item) => item.id === nextId);
     if (next === undefined || (!next.readOnly && entry.worktreePath === '')) return false;

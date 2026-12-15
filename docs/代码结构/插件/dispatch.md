@@ -100,28 +100,35 @@
 | `availableMemoryBytes({…})` | 函数 | 86 | 读一次可用内存（字节）。platform、runPowerShell、readFile、fallback、now 都可注入，测试不碰真系统。 |
 | `clearAvailableMemoryCache()` | 函数 | 105 | 测试用：清掉缓存，换一份注入的读数。 |
 
+### `cache-ttl.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `cacheTtlMs(memberId)` | 函数 | 11 | 这个成员的会话缓存能保多久（毫秒）。 |
+| `cacheExpired(memberId, lastActiveAt, now)` | 函数 | 16 | 从 lastActiveAt 到 now 静置的时长超过缓存时长，就该开新会话。拿不到上次动静的时刻按还新鲜算。 |
+
 ### `center-dispatch.mjs`
 
 任务中心派活：有能领的活、有空位的成员，就替成员领一件、给它备好工作目录、起会话；会话说完就把改动交上去等调度验收，出错就按原因记失败、下回换人换模型；通过了就并回去，再看后面那件能不能接着在同一个会话里做。命中方案规则的活（方案并行稿）：先由几家各出一份方案（只出方案不动手），稿齐了交给整合的那家合成一份，原稿跟着交付留着。只经任务清单的「任务中心」服务读写任务，不碰它的内部数据；起会话、建工作副本、跑 git 都由插件注入。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `classifyFailure(title, body)` | 函数 | 29 |  |
-| `stuckReasonOf(reply)` | 函数 | 41 | 回复里单独一行写「卡住：原因」就当报卡住。弱模型常在前面加列表、引用、加粗记号，或写成「卡住了：」，都认；写「卡住：无」「卡住：没有」的是说没卡住。 |
-| `emptyReturnDecision(reply, changedFiles, retriedVersion, taskVersion)` | 函数 | 58 | 空交回怎么处理（和派满风 emptyReturnPlan 一个规矩）：回复去掉空白是空的、也没有改动文件才算空交回；只读件没改动文件是常态，按回复是不是空的判；回复不空、只缺「状态：」行不算空交回。同一版本已经放回过一次就记卡住，否则放回重派一次（version 供调度器记「这版放回过」的记号）。 |
-| `executorPrompt(card, continued)` | 函数 | 83 | 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。 continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。 |
-| `draftPrompt(card)` | 函数 | 104 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
-| `integratePrompt(card, drafts)` | 函数 | 118 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
-| `mergeConflictReturnReason(conflictFiles)` | 函数 | 138 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
-| `returnPrompt(reason, card)` | 函数 | 146 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
-| `clashPathOf(own, other)` | 函数 | 316 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
-| `COMMIT_HOOK_FILES` | 常量 | 351 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
-| `touchesHookFile(task)` | 函数 | 363 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
-| `pick(task, runningModes)` | 函数 | 386 |  |
-| `waitMsSinceQueued(task, now)` | 函数 | 404 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
-| `isSafeTask(task)` | 函数 | 414 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
-| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 426 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
-| `createCenterDispatcher(deps)` | 函数 | 450 |  |
+| `classifyFailure(title, body)` | 函数 | 30 |  |
+| `stuckReasonOf(reply)` | 函数 | 42 | 回复里单独一行写「卡住：原因」就当报卡住。弱模型常在前面加列表、引用、加粗记号，或写成「卡住了：」，都认；写「卡住：无」「卡住：没有」的是说没卡住。 |
+| `emptyReturnDecision(reply, changedFiles, retriedVersion, taskVersion)` | 函数 | 59 | 空交回怎么处理（和派满风 emptyReturnPlan 一个规矩）：回复去掉空白是空的、也没有改动文件才算空交回；只读件没改动文件是常态，按回复是不是空的判；回复不空、只缺「状态：」行不算空交回。同一版本已经放回过一次就记卡住，否则放回重派一次（version 供调度器记「这版放回过」的记号）。 |
+| `executorPrompt(card, continued)` | 函数 | 84 | 交给成员的整段话：任务卡加上规矩。思考能力弱的模型照着也能做。 continued：上一件通过了、这件接着在同一个会话里做，开头先说清上一件已经结束。 |
+| `draftPrompt(card)` | 函数 | 105 | 交给出稿成员的话：几家各出一份，只出方案不动手。 |
+| `integratePrompt(card, drafts)` | 函数 | 119 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
+| `mergeConflictReturnReason(conflictFiles)` | 函数 | 139 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
+| `returnPrompt(reason, card)` | 函数 | 147 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
+| `clashPathOf(own, other)` | 函数 | 317 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
+| `COMMIT_HOOK_FILES` | 常量 | 352 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 364 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
+| `pick(task, runningModes)` | 函数 | 387 |  |
+| `waitMsSinceQueued(task, now)` | 函数 | 405 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
+| `isSafeTask(task)` | 函数 | 415 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
+| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 427 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
+| `createCenterDispatcher(deps)` | 函数 | 451 |  |
 
 ### `center-wiring.mjs`
 
