@@ -491,23 +491,42 @@ export function expiredTrash(state, now = Date.now(), keepMs = TRASH_KEEP_MS) {
  * 成员还在这个会话里回话时不删，返回 null。
  */
 export function deleteSession(state, sessionId) {
-  const index = state.sessions.findIndex((item) => item.id === sessionId);
-  if (index === -1 || isRunningIn(state, sessionId)) return null;
-  const [session] = state.sessions.splice(index, 1);
-  state.messages = state.messages.filter((message) => message.sessionId !== sessionId);
-  state.inbox = state.inbox.filter((entry) => entry.sessionId !== sessionId);
-  state.context = state.context.filter((row) => row.sessionId !== sessionId);
-  if (state.drafts instanceof Map) state.drafts.delete(sessionId);
-  if (state.queues instanceof Map) state.queues.delete(sessionId);
-  if (state.running instanceof Map) state.running.delete(sessionId);
-  if (state.sideQuestions instanceof Map) state.sideQuestions.delete(sessionId);
-  // 预览来源可能已经替这个会话打开过：留着会指向不存在的会话，一并丢掉。
+  return deleteSessions(state, [sessionId])[0] ?? null;
+}
+
+/**
+ * 一次彻底删一批会话：消息、收件箱、压缩记录这几张大表各过一遍，不按会话一个个整表过滤
+ * （删小组、清「最近删除」一次几十个会话时，逐个过滤是会话数 × 消息数，走查 55）。
+ * 成员还在回话的会话跳过。回删掉的会话，顺序同 state.sessions。
+ */
+export function deleteSessions(state, sessionIds) {
+  const wanted = new Set(sessionIds);
+  const removed = [];
+  const kept = [];
+  for (const item of state.sessions) {
+    if (wanted.has(item.id) && !isRunningIn(state, item.id)) removed.push(item);
+    else kept.push(item);
+  }
+  if (removed.length === 0) return removed;
+  // 原地换掉：别处拿着的是同一个数组。
+  state.sessions.splice(0, state.sessions.length, ...kept);
+  const gone = new Set(removed.map((item) => item.id));
+  state.messages = state.messages.filter((message) => !gone.has(message.sessionId));
+  state.inbox = state.inbox.filter((entry) => !gone.has(entry.sessionId));
+  state.context = state.context.filter((row) => !gone.has(row.sessionId));
+  for (const id of gone) {
+    if (state.drafts instanceof Map) state.drafts.delete(id);
+    if (state.queues instanceof Map) state.queues.delete(id);
+    if (state.running instanceof Map) state.running.delete(id);
+    if (state.sideQuestions instanceof Map) state.sideQuestions.delete(id);
+  }
+  // 预览来源可能已经替这些会话打开过：留着会指向不存在的会话，一并丢掉。
   if (isRecord(state.previews) && Array.isArray(state.previews.sources)) {
     state.previews.sources = state.previews.sources.filter(
-      (source) => str(isRecord(source) ? source['sessionId'] : undefined) !== sessionId,
+      (source) => !gone.has(str(isRecord(source) ? source['sessionId'] : undefined)),
     );
   }
-  return session;
+  return removed;
 }
 
 export function restoreSession(state, sessionId) {

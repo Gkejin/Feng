@@ -8,6 +8,7 @@ import {
   createSession,
   DEFAULT_GROUP_NAME,
   deleteSession,
+  deleteSessions,
   MESSAGE_TEXT_LIMIT,
   openPreview,
   sideQuestion,
@@ -89,6 +90,34 @@ describe('删会话连它的临时状态一起清', () => {
     expect(state.sideQuestions.has('s-a')).toBe(false);
     expect(state.sideQuestions.has('s-b')).toBe(true);
     expect(state.previews.sources.map((source) => source['name'])).toEqual(['乙的预览']);
+  });
+});
+
+describe('一次删一批会话（删小组、清最近删除）', () => {
+  it('几个会话的消息一起清掉，在回话的那个跳过，别的会话一条不动', () => {
+    const state = createGroupState(1);
+    createGroup(state, { name: '甲群', members: ['claude'] });
+    for (const id of ['s-a', 's-b', 's-c', 's-d']) createSession(state, { id });
+    for (const id of ['s-a', 's-b', 's-c', 's-d']) {
+      appendMessage(state, { sessionId: id, memberId: 'user', role: 'user', text: `${id} 的话` });
+    }
+    // s-c 还有成员在回话：这一批里跳过它。
+    state.running = new Map([['s-c', new Map([['claude', 1]])]]);
+    const sessionsRef = state.sessions;
+
+    const removed = deleteSessions(state, ['s-a', 's-b', 's-c']);
+
+    expect(removed.map((session) => session.id)).toEqual(['s-a', 's-b']);
+    expect(state.sessions).toBe(sessionsRef);
+    expect(state.sessions.map((session) => session.id)).toEqual(
+      expect.arrayContaining(['s-c', 's-d']),
+    );
+    expect(state.sessions.some((session) => ['s-a', 's-b'].includes(session.id))).toBe(false);
+    const left = state.messages.map((message) => message.sessionId);
+    expect(left).not.toContain('s-a');
+    expect(left).not.toContain('s-b');
+    expect(left).toEqual(expect.arrayContaining(['s-c', 's-d']));
+    expect(deleteSessions(state, ['不存在'])).toEqual([]);
   });
 });
 
