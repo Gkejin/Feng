@@ -22,5 +22,3 @@ export function collectDelivery(deps: {
 export function statusSummaryOf(text?: string): string;
 /** 交回写明没做成就回状态行，否则回空串。 */
 export function notDoneLineOf(text?: string): string;
-/** 交回里给人看的正文：去掉思考段、行首状态行和说法提醒段，代码块原样留。 */
-export function handoffBodyOf(text?: string): string;

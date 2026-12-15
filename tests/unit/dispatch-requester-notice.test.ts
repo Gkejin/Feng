@@ -256,36 +256,6 @@ describe('成员交回后往派活方对话发通知', () => {
     });
   });
 
-  it('「做完了」通知去掉状态行、说法提醒和思考段，只留正文头一句', async () => {
-    const h = await makeHarness();
-    await h.dispatch({ ...task, taskId: 't-clean', sessionId: 'm-clean' });
-    await h.emit(ATTENTION_EVENT, {
-      ...completed('m-clean'),
-      body: '',
-      lastReply: [
-        '<think>先想想怎么回</think>',
-        '说法提醒：这张卡里没写用哪个时区，',
-        '按本机时间回。',
-        '',
-        '**状态：做完**（没改文件）',
-        '',
-        '到点触发了',
-      ].join('\n'),
-    });
-
-    const messages = h.messages();
-    expect(messages).toHaveLength(1);
-    expect(messages[0]!.payload['text']).toBe('Marvis做完了「把文件导出来」：到点触发了');
-  });
-
-  it('交回去完格式什么都不剩：通知只说做完了，不挂空冒号', async () => {
-    const h = await makeHarness();
-    await h.dispatch({ ...task, taskId: 't-empty', sessionId: 'm-empty' });
-    await h.emit(ATTENTION_EVENT, { ...completed('m-empty'), body: '', lastReply: '状态：做完' });
-
-    expect(h.messages()[0]!.payload['text']).toBe('Marvis做完了「把文件导出来」');
-  });
-
   it('没带 requesterConversationId 的不发', async () => {
     const h = await makeHarness();
     const withoutRequester: Rpc = {
