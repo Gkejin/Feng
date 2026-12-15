@@ -159,10 +159,18 @@ export function translateFengEvent(event, turn) {
           : [{ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: message } }],
     };
   }
+  if (type === 'model') {
+    // 风回话途中拿到上游实际答话的模型：先报给右栏，不等这条回完。
+    const model = text(record['model']).trim();
+    if (model === '' || model === turn.model) return { updates: [] };
+    turn.model = model;
+    return { updates: [{ sessionUpdate: 'config_option_update', model }] };
+  }
   if (type === 'message_end') {
     const message = isRecord(record['message']) ? record['message'] : {};
     if (message['role'] !== 'assistant') return { updates: [] };
-    const model = text(message['model']).trim();
+    // 报实际答话的模型（responseModel）；经路由时 model 只是设置里写的路由组名。
+    const model = text(message['responseModel']).trim() || text(message['model']).trim();
     const modelChanged = model !== '' && model !== turn.model;
     if (modelChanged) turn.model = model;
     return {
