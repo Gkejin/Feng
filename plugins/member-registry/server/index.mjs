@@ -1,5 +1,6 @@
 /** 成员注册表插件：把共享注册表登记为服务，供驱动从注册表取启动参数。 */
 // 内置成员名单在 registry.mjs 一处定义：外部消息不许借 register 盖掉、也不许借 unregister 撤掉它们。
+import { membersOfDisabledPlugins } from '../members.mjs';
 import { configureClaudeFromWhere, isBuiltinMemberId, sharedRegistry } from '../registry.mjs';
 
 const MEMBER_REGISTRY_COMMAND_EVENT = 'member-registry/command';
@@ -62,8 +63,23 @@ export function visibleMembers(registry = sharedRegistry, env = process.env) {
     .filter((member) => showTestOnly || registry.get(member.id)?.testOnly !== true);
 }
 
+/** 设置里关掉的插件编号；读不到按没关算（成员插件开着时它自己会放回，不会多撤）。 */
+function disabledPluginIdsOf(ctx) {
+  try {
+    const settings = ctx?.['settings:service'];
+    const value =
+      typeof settings?.get === 'function' ? settings.get('plugins.disabled') : undefined;
+    return Array.isArray(value) ? value.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export default async function apply(ctx, resources) {
   configureClaudeFromWhere(await whereClaude(resources?.exec));
+  // 关掉的成员插件重启后不装载、没人撤：默认名单和派活登记的那几位按设置在这里先撤出，
+  // 插件再开时它自己 apply 会放回（reinstate）。
+  sharedRegistry.withdraw(membersOfDisabledPlugins(disabledPluginIdsOf(ctx)));
   const stopProvide = resources.provide('registry', sharedRegistry);
   /** 名单只报编号和显示名：别的插件（群服务建群时）经消息拿，不碰启动参数。 */
   const emitState = () => {

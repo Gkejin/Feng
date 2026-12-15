@@ -15,6 +15,9 @@
       "registry"
     ],
     "requires": [],
+    "optional": [
+      "settings:service"
+    ],
     "slots": [],
     "permissions": []
   },

@@ -267,3 +267,38 @@ describe('成员注册表插件：经消息撤销', () => {
     expect(registryPlugin.validateUnregistration('custom')).toEqual({ ok: true, reason: '' });
   });
 });
+
+describe('关掉的成员插件，重启后不回到派活名单', () => {
+  it('注册表装载时按设置里关掉的插件撤出成员；那个插件再开时放回', async () => {
+    const { sharedRegistry } = await import('../../plugins/member-registry/registry.mjs');
+    const dataDir = mkdtempSync(join(tmpdir(), 'feng-member-registry-disabled-'));
+    // 重启后的样子：设置里 member-claude、member-feng 关着，它们不装载、不会自己撤。
+    const settings = {
+      get: (key: string) =>
+        key === 'plugins.disabled' ? ['member-claude', 'member-feng'] : undefined,
+    };
+    const { ctx } = makeCtx({ 'settings:service': settings }, dataDir);
+    const cleanup: Cleanup = await registryPlugin.default(
+      ctx as unknown as Parameters<typeof registryPlugin.default>[0],
+      makeResources(dataDir),
+    );
+    try {
+      expect(sharedRegistry.has('claude')).toBe(false);
+      expect(sharedRegistry.resolveLaunch('claude')).toBeNull();
+      expect(sharedRegistry.has('codex')).toBe(true);
+      // 派活起来照常登记风：风成员插件关着，只停在撤下的那份里，不进名单。
+      registerFengMember(sharedRegistry, {});
+      expect(sharedRegistry.has('feng')).toBe(false);
+
+      // 用户再打开 Claude 成员插件：它 apply 时放回。
+      const apply = await loadApply('../../plugins/member-claude/server/index.mjs');
+      const member = makeCtx({ [MEMBER_REGISTRY_SERVICE]: sharedRegistry }, dataDir);
+      const stopMember = await apply(member.ctx, makeResources(dataDir));
+      expect(sharedRegistry.has('claude')).toBe(true);
+      await stopMember();
+    } finally {
+      await cleanup();
+      sharedRegistry.reinstate(['claude', 'feng']);
+    }
+  });
+});
