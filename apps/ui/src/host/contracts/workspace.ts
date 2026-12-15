@@ -181,7 +181,8 @@ export const EMPTY_WORKSPACE_STORE: ReadonlyStore<WorkspaceData> = createStore(
 export function currentSessionId(data: WorkspaceData, groupId: string): string {
   let best: SessionView | null = null;
   for (const session of data.sessions) {
-    if (session.groupId !== groupId || session.archived) {
+    // 进了「最近删除」的不算当前对话：小组预览、中栏跟随都该落到剩下的里最新那条（真机复测第 6 条）。
+    if (session.groupId !== groupId || session.archived || session.deletedAt !== undefined) {
       continue;
     }
     if (best === null || session.updatedAt >= best.updatedAt) {
