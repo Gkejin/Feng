@@ -1,6 +1,6 @@
 /* global process, URL, setTimeout, clearTimeout */
 /** ACP 驱动核心（M5）：stdio JSON-RPC + 会话生命周期 + 事件投影。只依赖插件宿主下发的 job/stdio 能力。 */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -524,6 +524,9 @@ export function createAcpDriver(ctx, resources, options = {}) {
   let decisionDispose = null;
   let sessionDeletedDispose = null;
   let permissionSeq = 0;
+  // 卡号带上这次拉起的标记：审批队列存盘、重启后还在，驱动的序号却从头数；同一条成员会话
+  // 重启后再问，不带标记就和重启前那张同号，被审批当成旧卡吞掉，成员一直等不到。
+  const bootTag = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
   const traffic =
     options.traffic ??
     createTrafficRecorder({
@@ -1080,7 +1083,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     }
     permissionSeq += 1;
     const toolCallId = firstText(toolCall['toolCallId']) || `permission-${permissionSeq}`;
-    const approvalId = `acp-${session.sessionId}-${toolCallId}-${permissionSeq.toString(36)}`;
+    const approvalId = `acp-${session.sessionId}-${toolCallId}-${bootTag}-${permissionSeq.toString(36)}`;
     const card = permissionCard(session, { ...toolCall, toolCallId }, approvalId);
     if (readOnly) {
       card.readOnly = true;
@@ -1131,7 +1134,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const fields = questionFieldsFrom(params['requestedSchema']);
     permissionSeq += 1;
     const toolCallId = `ask-${permissionSeq.toString(36)}`;
-    const approvalId = `acp-${session.sessionId}-${toolCallId}`;
+    const approvalId = `acp-${session.sessionId}-${toolCallId}-${bootTag}`;
     const question = firstText(params['message']) || '成员没有写清要问什么';
     const card = {
       id: approvalId,

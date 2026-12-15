@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createAcpDriver } from '../../plugins/acp-driver/driver.mjs';
+import { createApprovalState, enqueueCard } from '../../plugins/approvals/state.mjs';
 import type { AcpDriverContext, AcpDriverResources } from '../../plugins/acp-driver/driver.mjs';
 
 /** O2：权限请求接进审批队列、会话各自排队、停止立刻生效。全部用内存里的假成员，不起进程。 */
@@ -645,5 +646,25 @@ describe('O3 成员问你、进程退出、认不出的编号、自动放行', (
     await until(() => results.length === 1, '成员收到答复');
     expect(results[0]?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'ok-once' } });
     expect(stepUpdates(harness.emitted, 'call-1').at(-1)?.['approval']).toBe('auto');
+  });
+  it('风重启后同一条会话再问：卡号不和重启前那张撞，不被当成旧卡吞掉', async () => {
+    // 审批队列存盘、重启后还在；驱动重新拉起，序号从头数。两次都在同一条成员会话里问第一个问题。
+    const state = createApprovalState();
+    const ids: string[] = [];
+    for (let boot = 0; boot < 2; boot += 1) {
+      const harness = createHarness();
+      const results: Frame[] = [];
+      harness.script(askQuestion(results));
+      harness.command({ op: 'prompt', memberId: 'claude', sessionId: 'c3~claude', text: '跑' });
+      await until(() => enqueued(harness.emitted).length === 1, '问题进队');
+      const card = enqueued(harness.emitted)[0] ?? {};
+      ids.push(String(card['approvalId']));
+      const result = enqueueCard(state, card);
+      expect(result.duplicate ?? false).toBe(false);
+      // 重启前那张已经答完。
+      result.card.status = 'approved';
+    }
+    expect(ids[0]).not.toBe(ids[1]);
+    expect(state.queue).toHaveLength(2);
   });
 });

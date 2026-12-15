@@ -122,8 +122,9 @@ function asText(value: unknown): string {
 /** 假成员发一条 session/request_permission，请求编号用来核驱动有没有把批准结果写回。 */
 function hRequestPermission(out: PassThrough, toolCallId: string) {
   const requestId = 900 + permissionSeq++;
-  // 驱动把成员上送的 toolCallId 原样塞进审批卡编号，测试据此确认卡确实挂上了。
-  const cardId = 'acp-s-idle-' + toolCallId + '-1';
+  // 驱动把成员上送的 toolCallId 原样塞进审批卡编号（后面还跟着这次拉起的标记和序号），
+  // 测试按这个开头认出卡确实挂上了。
+  const cardPrefix = 'acp-s-idle-' + toolCallId + '-';
   out.write(
     JSON.stringify({
       jsonrpc: '2.0',
@@ -135,7 +136,7 @@ function hRequestPermission(out: PassThrough, toolCallId: string) {
       },
     }) + '\n',
   );
-  return { requestId, cardId };
+  return { requestId, cardPrefix };
 }
 
 /** 推进假时钟并冲掉异步链，让 driver 的 await / then 走完。 */
@@ -258,13 +259,14 @@ describe('ACP 成员静默预警', () => {
     await advance(0);
     expect(h.promptRequestId()).toBeDefined();
 
-    const { requestId, cardId } = h.requestPermission('wait-approval');
+    const { requestId, cardPrefix } = h.requestPermission('wait-approval');
     await advance(0);
     const cards = h
       .of('approvals/command')
       .filter((event) => event.payload['op'] === 'enqueue')
       .map((event) => asText(asCard(event.payload['card'])['approvalId']));
-    expect(cards).toContain(cardId);
+    const cardId = cards.find((id) => id.startsWith(cardPrefix)) ?? '';
+    expect(cardId).not.toBe('');
     // 人还没点批准时，驱动不能提前答成员：这是「确实挂在审批队列里」的可见结果。
     expect(h.sent.some((item) => item.id === requestId)).toBe(false);
 

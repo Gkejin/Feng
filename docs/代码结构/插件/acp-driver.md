@@ -52,18 +52,18 @@
 
 发出的事件（`ctx.emit`）：
 
-- `event`（`driver.mjs:535`）
-- `acp/read-only`（`driver.mjs:1399`）
-- `acp/pause`（`driver.mjs:1530`）
+- `event`（`driver.mjs:538`）
+- `acp/read-only`（`driver.mjs:1402`）
+- `acp/pause`（`driver.mjs:1533`）
 - `plugin/log`（`server/index.mjs:13`）
 - `acp/traffic`（`server/index.mjs:62`）
 - `acp-driver/traffic`（`server/index.mjs:75`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2529`）
-- `groups/session-deleted`（`driver.mjs:2531`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2534`）
+- `approvals/decision`（`driver.mjs:2532`）
+- `groups/session-deleted`（`driver.mjs:2534`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2537`）
 - `member/attention`（`server/index.mjs:110`）
 
 ## 文件
