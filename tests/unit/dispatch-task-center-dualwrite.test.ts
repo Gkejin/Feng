@@ -158,6 +158,41 @@ describe('dispatch_task 同时记进任务中心', () => {
     expect(task?.review?.note).toContain('dispatch_task');
   });
 
+  it('成员交回写着「状态：没做完」：不按做完验收，记成卡住带上那行', async () => {
+    // 2026-12-15 mcp-3088-1797328580356：风没有联网工具，交回写「状态：没做完：……」，照样被记成已完成。
+    const harness = await makeHarness();
+    await harness.dispatch(payloadOf('dt-6'));
+
+    await harness.emit(ATTENTION_EVENT, {
+      sessionId: 'm9-dt-6',
+      reason: 'completed',
+      title: '做完一轮',
+      body: '第 1 轮完成。',
+      lastReply:
+        '说法提醒：这次说得清楚。\n\n状态：没做完：没有联网搜索工具，查不到官方页面\n\n**卡在哪**\n- 要能读网页的工具',
+    });
+
+    const task = harness.tasks()[0] as CenterTask & { stuckReason: string };
+    expect(task.status).toBe('stuck');
+    expect(task.stuckReason).toContain('状态：没做完：没有联网搜索工具');
+    expect(task.review).toBeNull();
+  });
+
+  it('交回写「状态：做完」、正文里提到别人没做完：照常验收', async () => {
+    const harness = await makeHarness();
+    await harness.dispatch(payloadOf('dt-7'));
+
+    await harness.emit(ATTENTION_EVENT, {
+      sessionId: 'm9-dt-7',
+      reason: 'completed',
+      title: '做完一轮',
+      body: '第 1 轮完成。',
+      lastReply: '状态：做完，提交 abc1234\n上一轮的人写过「状态：没做完」，这次补齐了',
+    });
+
+    expect(harness.tasks()[0]?.status).toBe('accepted');
+  });
+
   it('成员失败：任务中心那件作废，原因照报上来的写', async () => {
     const harness = await makeHarness();
     await harness.dispatch(payloadOf('dt-5'));

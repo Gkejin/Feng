@@ -1,4 +1,5 @@
 /** M9 派活插件：中心提交跟踪、换人重派与启动失败兜底（从 server/index.mjs 的 apply 闭包里拆出来的一块）。 */
+import { notDoneLineOf } from '../delivery.mjs';
 import { recordDispatchFailure, setMemberCooldown, upsertRunningSession } from '../state.mjs';
 import { quotaExhaustionOf, quotaFailureText } from './member-quota.mjs';
 import { isRecord, str } from './util.mjs';
@@ -50,9 +51,12 @@ export function createCenterFollowup(shared) {
     shared.centerMirror.delete(sessionId);
     if (reason === 'completed') {
       const handoff = (str(record['lastReply']) || str(record['body'])).split('\n')[0].slice(0, 80);
+      const notDoneLine = notDoneLineOf(str(record['lastReply']) || str(record['body']));
       shared.mirror.notifyRequester(
         mirror,
-        `${shared.memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`,
+        notDoneLine === ''
+          ? `${shared.memberLabel(mirror.memberId)}做完了「${mirror.title}」：${handoff}`
+          : `${shared.memberLabel(mirror.memberId)}没做完「${mirror.title}」：${notDoneLine.slice(0, 80)}`,
       );
       // 照中心里已有的编号领下来的这件：交上去等调度验收，不替调度直接打勾（打勾会跳过待验收）。
       if (mirror.source === 'claim') {
@@ -80,6 +84,26 @@ export function createCenterFollowup(shared) {
       }
       // 验收备注带上成员这一轮说的话：只写标题的话，任务卡上看不出活到底做成了什么样。
       const replyText = (str(record['lastReply']) || str(record['body'])).trim();
+      // 交回写着「状态：没做完」「状态：卡住」：这一轮是正常结束，但活没做成，不能按做完验收。
+      // 记成卡住带上那行，等主助手或用户决定补条件重派还是取消。
+      if (notDoneLine !== '') {
+        const stuck = center['stuck']?.(shared.DISPATCHER_ACTOR, {
+          taskId: mirror.taskId,
+          reason: `成员交回写着没做完（经 dispatch_task 派出）：${notDoneLine.slice(0, 300)}`,
+        });
+        if (stuck?.ok !== true) {
+          shared.mirror.noteCenterStep(
+            center,
+            mirror.taskId,
+            mirror.title,
+            'dispatch_stuck_failed',
+            `交回写着没做完，记卡住没成：${str(stuck?.error, '没回应')}`,
+          );
+        }
+        shared.sessions.forgetUnexpectedExits(mirror.taskId);
+        shared.runCenter(shared.tickCenter);
+        return;
+      }
       const accepted = center['accept']?.(shared.SCHEDULER_ACTOR, {
         taskId: mirror.taskId,
         note: `成员做完，按会话结果验收（经 dispatch_task 派出）：${mirror.title}${
