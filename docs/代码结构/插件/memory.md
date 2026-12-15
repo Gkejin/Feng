@@ -38,6 +38,7 @@
 - 别处递来的草稿：资料库「存进记忆」这类经宿主 `requestMemoryDraft` 递来一段话：记忆页打开、填进一条新便签，确认后点「保存」才写；接住时回一声，记忆插件关着时递的那边就地说怎么打开。出处：`client/ui/index.ts`（onDraft）、`client/ui/MemoryOverlay.tsx`（openMemoryDraft）、`client/ui/MemoryPage.tsx`（draftRequest）
 - 技能退役清单：技能源根目录可放 `风-技能同步.json`，格式 `{"retired":["旧技能目录名"]}`。只删目标里明确列出的技能；未列出的目标技能一律保留，即使源目录已经没有它；
 - 记忆同步到的 AI 应用：每行右上角不再挂「已安装 · 已勾选 / 未勾选」这类状态小字，装没装、出没出错看下面那行说明，行上的 data-status 照旧给测试和辅助工具读。
+- 记忆管理整页：用宿主统一页头（页名只写一次、页动作、最右的关闭），左栏常驻不被盖住，点左栏的对话就回对话。便签清单、几组文件夹没读回来之前出骨架，不说「还没接上记忆文件夹」「文件夹里还没有文件」。
 
 ## 计划开发
 
@@ -182,10 +183,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 88 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 89 | 从 ./memory-hash |
-| `isMarkdownPath(path)` | 函数 | 127 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
-| `MemoryPage({…})` | 函数 | 358 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 90 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 91 | 从 ./memory-hash |
+| `isMarkdownPath(path)` | 函数 | 129 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
+| `MemoryPage({…})` | 函数 | 360 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -242,6 +243,8 @@
 | `SAVE_CONFLICT_TEXT` | 常量 | 227 | 保存时发现被别处改过（文件和便签一样）。 |
 | `RESTORE_VERSION_CONFIRM` | 常量 | 230 | 「回到这一版…」的确认。 |
 | `fileVersionSummary(version)` | 函数 | 233 | 修改记录里一版的摘要：几行几字。 |
+| `FolderListView` | 类型 | 242 | 左栏一组文件夹列表（通用记忆、记忆、经验、技能、外部工具）此刻该画什么：便签那份清单还没回来时不知道记忆文件夹接没接上，按加载中画；接上了但这组还没读回来，也是加载中。 2026-12-14 真机走查：打开先写「还没接上记忆文件夹」「「记忆」文件夹里还没有文件」，十几秒后才列出来（走查第 47 条）。 |
+| `folderListView(input)` | 函数 | 244 |  |
 
 ### `client/ui/note-delete.ts`
 

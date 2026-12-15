@@ -42,7 +42,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [roles, setRoles] = useState<RoleAssignment>({});
   const [usage, setUsage] = useState<Usage | null>(null);
-  const [services, setServices] = useState<ServiceView[]>([]);
+  /** null：还在读；读回来之前不说「还没有配模型服务」（走查第 49 条）。 */
+  const [services, setServices] = useState<ServiceView[] | null>(null);
   const [editing, setEditing] = useState<ProfileView | 'new' | null>(null);
   const [budget, setBudget] = useState({ amount: '', currency: 'CNY' });
   const refresh = useCallback(
@@ -72,7 +73,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         接口地址和密钥在风的设置 → 模型服务里配（OpenAI 兼容和 Anthropic
         两种格式都行），这里只挑用哪项服务的哪个模型。写小说插件拿不到密钥。
       </p>
-      {services.length === 0 ? (
+      {services !== null && services.length === 0 ? (
         <p className="mb-[var(--space-2)] text-[length:var(--text-label)] text-amber-600">
           风里还没有配模型服务。先到风的设置 → 模型服务里添加一项，再回来这里。
         </p>
@@ -106,7 +107,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       <Button
         small
         kind="primary"
-        disabled={services.length === 0}
+        disabled={services === null || services.length === 0}
         onClick={() => setEditing('new')}
       >
         添加模型
@@ -195,7 +196,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
       {editing ? (
         <ProfileEditor
           profile={editing === 'new' ? null : editing}
-          services={services}
+          services={services ?? []}
           busy={busy}
           onClose={() => setEditing(null)}
           onSaved={() => {

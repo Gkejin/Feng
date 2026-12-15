@@ -54,13 +54,17 @@ describe('对话流居中限宽', () => {
     const rule = block('.col-center .flow .entry-text:not(.is-folded) .md :is(table, pre)');
     expect(rule).toContain('left: 50%');
     expect(rule).toContain('translate: -50% 0');
-    expect(rule).toContain(
-      'max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 2 - 80px))',
-    );
+    expect(rule).toContain('max-width: min(1100px, 100cqw - 80px)');
     expect(block('.col-center .flow')).toContain('container-type: inline-size');
   });
 
-  // 放宽的上限：正文中心到消息流两边的距离取近的一边的两倍，不小于 CSS 里给的上限，就不会伸出主区。
+  it('成员的回答正文铺满整行正文那一栏，和执行条、输入框同一列（走查第 70 条）', () => {
+    expect(block('.col-center .flow .entry:not(.is-user) .entry-text')).toContain(
+      'max-width: 100%',
+    );
+  });
+
+  // 放宽的上限：正文铺满整行减名字槽，正文中心到消息流两边的距离取近的一边的两倍，不小于 CSS 里给的上限，就不会伸出主区。
   it.each([
     [600, 480],
     [600, 720],
@@ -68,12 +72,12 @@ describe('对话流居中限宽', () => {
     [1300, 480],
     [1300, 720],
     [1600, 816],
-  ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
+  ])('消息流宽 %i、阅读宽度 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
     const row = Math.min(flow, measure * 1.5 + 80);
-    const body = Math.min(measure, row - 80);
+    const body = row - 80;
     const start = (flow - row) / 2;
     const center = start + 80 + body / 2;
-    const cap = flow - 80 - Math.max(0, measure / 2 - 80);
+    const cap = flow - 80;
     expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(cap - 0.001);
   });
 });

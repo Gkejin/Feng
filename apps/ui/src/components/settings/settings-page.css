@@ -1,7 +1,8 @@
 /* S09r1 页面框架：全屏单列、吸顶区、760px 中列。颜色/字号/圆角只取 tokens.css 语义令牌。 */
 .settings-page {
   position: fixed;
-  inset: var(--titlebar-height) 0 0;
+  /* 落在中栏：左栏常驻不盖（左边界和别的整页同一个数，见 styles/layout.css 的 --page-left）。 */
+  inset: var(--titlebar-height) 0 0 var(--page-left);
   /* 设置页压在插件整页之上：整页开着时开设置要看得见 */
   z-index: calc(var(--z-sticky) + 1);
   overflow-y: auto;
@@ -46,16 +47,10 @@
 
 .settings-inner {
   width: 100%;
-  max-width: 760px;
+  /* 和别的整页同一条内容宽度（host/kit/page-frame.css）。 */
+  max-width: var(--page-content-max);
   margin: 0 auto;
-  padding: 0 var(--space-4);
-}
-
-/* 宽屏（1600 起）内容列放到 960：目录贴着正文、整块居中，窗口再宽两边也不空出一大块（字号改造清单第 9 条）。 */
-@media (min-width: 1600px) {
-  .settings-inner {
-    max-width: 960px;
-  }
+  padding: 0 var(--space-6);
 }
 
 /* 窄档（窗口不到 1024，和主界面三档同一条线、也是左侧目录收起的那条线）：左右各让 12，内容多留点宽。 */
@@ -65,36 +60,11 @@
   }
 }
 
-.settings-topbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: var(--space-12);
+/* 吸顶区里搜索框离页头留一档。 */
+.settings-sticky > .settings-inner {
+  padding-top: var(--space-4);
 }
 
-.settings-page-title {
-  font-family: var(--font-serif);
-  font-size: var(--text-xl);
-  font-weight: var(--font-weight-semibold);
-  line-height: var(--leading-xl);
-}
-
-.settings-close {
-  width: var(--space-8);
-  height: var(--space-8);
-  margin-left: auto;
-  border-radius: var(--radius-md);
-  color: var(--c-fg-muted);
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
-}
-
-.settings-close:hover {
-  background: var(--c-surface-hover);
-  color: var(--c-fg);
-}
-
-.settings-close:focus-visible,
 .settings-search:focus-visible,
 .settings-search-clear:focus-visible,
 .settings-suggestion:focus-visible {

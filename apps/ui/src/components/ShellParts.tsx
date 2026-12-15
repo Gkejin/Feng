@@ -94,7 +94,13 @@ export function TitleBar({
   useEffect(() => watchTitleBarColors(ref.current), []);
   return (
     <header className="titlebar" ref={ref}>
-      {narrow && <NarrowEntry region="left" label="对话列表" icon="list" />}
+      {/* 窄档只留一组栏按钮，排在最左：左栏、右栏图标各画在哪一边（走查第 83 条：左右各一个一样的「☰」分不清）。 */}
+      {narrow && (
+        <div className="tb-entries" role="group" aria-label="展开侧栏">
+          <NarrowEntry region="left" label="对话列表" icon="sidebarLeft" />
+          <NarrowEntry region="right" label={rightName} icon="sidebarRight" />
+        </div>
+      )}
       <h1 className="titlebar-name">风</h1>
       {notice !== '' && (
         <button type="button" className="titlebar-notice" onClick={onNotice}>
@@ -106,7 +112,6 @@ export function TitleBar({
         <Slot name="app.status" />
         {jump !== undefined && <ActivityInbox onJump={jump} />}
       </p>
-      {narrow && <NarrowEntry region="right" label={rightName} icon="list" />}
     </header>
   );
 }
@@ -121,6 +126,8 @@ export interface SideShortcut {
   readonly pageKey?: string;
   /** 插件报的「有问题」：有说法时入口右边出一个警示色小点，读屏念「<入口名>，<说法>」。 */
   readonly alert?: SideAlertSource;
+  /** 中栏正开着这一页：入口标成当前页（左栏常驻，看得出自己在哪）。 */
+  readonly current?: boolean;
   readonly onOpen: () => void;
 }
 
@@ -276,6 +283,7 @@ export function SideFootButton({
       className={'side-foot-item' + (phase === '' ? '' : ` is-${phase}`)}
       data-testid={leaving ? undefined : item.testId}
       aria-label={alert === '' ? undefined : `${item.label}，${alert}`}
+      aria-current={item.current === true ? 'page' : undefined}
       aria-hidden={leaving || undefined}
       disabled={leaving}
       tabIndex={leaving ? -1 : undefined}

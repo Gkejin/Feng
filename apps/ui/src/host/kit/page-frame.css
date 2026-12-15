@@ -1,0 +1,76 @@
+/*
+ * 中栏整页的页头和内容宽度（PageFrame.tsx）：所有整页同一条页头、同一条内容宽度。
+ * 页头 44 高：页名（宋体，只写这一次）、页自己的动作、最右的关闭；底下一道浅分隔线。
+ * 内容列最宽 --page-content-max、居中，左右留同一档边距；画布、写小说这类工作台用 is-full 铺满。
+ */
+.page-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-4) 0 var(--space-6);
+  border-bottom: 1px solid var(--c-line-subtle);
+  background: var(--c-surface);
+}
+
+.page-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-serif);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg);
+}
+
+.page-title:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 页动作靠右排，关闭钉在最右。 */
+.page-head-actions,
+.page-head-slot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.page-head-actions {
+  margin-left: auto;
+}
+
+.page-close {
+  flex: none;
+}
+
+.page-frame-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.page-actions-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* 内容列：所有整页同一条宽度，宽屏不铺满、两边留白有上限，窄了贴边留同一档边距。 */
+.page-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--page-content-max);
+  margin-inline: auto;
+  padding: var(--space-6) var(--space-6) var(--space-12);
+}
+
+.page-content.is-full {
+  max-width: none;
+  padding: 0;
+}

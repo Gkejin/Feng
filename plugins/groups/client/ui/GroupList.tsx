@@ -147,6 +147,8 @@ export function GroupList() {
   const lookOf = useLookOf();
   const waitingCards = usePendingCards();
   const workspace = useWorkspaceService();
+  /** 点左栏的对话或小组就回到对话：中栏开着的整页（任务中心、设置、记忆…）先收起，左栏一直在。 */
+  const toChat = (): void => host.layout.show('center');
   const [keyword, setKeyword] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -575,7 +577,10 @@ export function GroupList() {
               className="session-item"
               aria-current={selected ? 'true' : undefined}
               title={session.fullTitle ?? title}
-              onClick={() => openSession(session.id)}
+              onClick={() => {
+                toChat();
+                openSession(session.id);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenuAt({ x: event.clientX, y: event.clientY });
@@ -759,6 +764,7 @@ export function GroupList() {
                       type="button"
                       className="group-item"
                       onClick={() => {
+                        toChat();
                         void switchGroup(group.id);
                         onKeyword('');
                       }}
@@ -784,6 +790,7 @@ export function GroupList() {
                         type="button"
                         className="session-item search-match"
                         onClick={() => {
+                          toChat();
                           void jumpToSession(session.id);
                           onKeyword('');
                         }}
@@ -814,6 +821,7 @@ export function GroupList() {
                         type="button"
                         className="session-item search-match message-match"
                         onClick={() => {
+                          toChat();
                           host.navigation.request('message', {
                             sessionId: hit.sessionId,
                             itemId: hit.messageId,
@@ -843,7 +851,10 @@ export function GroupList() {
                     type="button"
                     className="group-item"
                     aria-current={group.id === data.activeGroupId ? 'true' : undefined}
-                    onClick={() => void switchGroup(group.id)}
+                    onClick={() => {
+                      toChat();
+                      void switchGroup(group.id);
+                    }}
                   >
                     <span className="group-name">{group.name}</span>
                     {pending > 0 ? (

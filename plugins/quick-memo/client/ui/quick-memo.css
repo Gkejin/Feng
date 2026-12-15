@@ -1,33 +1,41 @@
-/* 随手记整页：上面写一条和筛选，中间清单自己滚，勾选后底部浮一条操作条。颜色、字号、间距全取令牌。 */
+/* 随手记整页：页名在宿主页头；顶上一行写一条和筛选，中间清单自己滚，勾选后底部浮一条操作条。颜色、字号、间距全取令牌。 */
 .qm-page {
   position: absolute;
   inset: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-4) 0;
   overflow: hidden;
   background: var(--c-canvas);
   color: var(--c-fg);
 }
 
-.qm-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+/* 内容列宽度和别的整页一样（.page-content），底部不留宿主那段内边距：清单自己滚到底。 */
+.qm-page.page-content {
+  padding-bottom: 0;
 }
 
-.qm-title {
-  margin: 0;
-  font-size: var(--text-lg);
-  line-height: var(--leading-lg);
-  font-weight: var(--font-weight-semibold);
+/* 一行工具条：写一条（占得最宽）、项目标签、记下、页签、项目筛选、搜索；放不下才折行。 */
+.qm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .qm-composer {
   display: flex;
-  flex-direction: column;
+  flex: 3 1 24em;
+  align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.qm-composer .qm-composer-text {
+  flex: 1 1 12em;
+  min-width: 0;
+  min-height: 34px;
+  resize: none;
 }
 
 .qm-composer-text,
@@ -39,7 +47,6 @@
   line-height: var(--leading-sm);
 }
 
-.qm-composer-row,
 .qm-edit-row {
   display: flex;
   flex-wrap: wrap;
@@ -52,11 +59,9 @@
   max-width: 20em;
 }
 
-.qm-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+.qm-composer .qm-project-input {
+  flex: 0 1 10em;
+  min-width: 8em;
 }
 
 .qm-tabs {
@@ -99,12 +104,13 @@
 }
 
 .qm-filter-project {
-  max-width: 14em;
+  flex: 0 1 10em;
+  min-width: 8em;
 }
 
 .qm-search {
-  flex: 1 1 12em;
-  min-width: 10em;
+  flex: 1 1 10em;
+  min-width: 8em;
 }
 
 .qm-hint {

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DISABLED_PLUGINS_SETTING_KEY } from '@feng/contracts';
 import { FoldLabel, messageOf } from '@host';
 import { Icon } from '../../host/kit/icons';
+import { PageHead } from '../../host/kit/PageFrame';
 import { useCenterRunningCounts } from '../settings/member-running';
 import { joinTitles, pluginsNeededBy, pluginsStoppedBy } from '../settings/plugin-deps';
 import { UserPluginList } from '../settings/UserPlugins';
@@ -98,7 +99,7 @@ export function PluginCenterPage({
   } | null>(null);
   const noticeTimer = useRef<number | null>(null);
   const titleId = useId();
-  const heading = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     heading.current?.focus();
@@ -267,16 +268,16 @@ export function PluginCenterPage({
       aria-labelledby={titleId}
       data-testid="plugin-center-page"
     >
-      <header className="plugin-page-head">
-        <button className="btn" type="button" onClick={onBack} data-testid="plugin-page-back">
-          ← 回到对话
-        </button>
-        <strong id={titleId} ref={heading} tabIndex={-1}>
-          插件中心
-        </strong>
-      </header>
-      <div className="plugin-page-body plugin-center-body">
-        <div className="plugin-center-inner">
+      <PageHead
+        title="插件中心"
+        titleId={titleId}
+        titleRef={heading}
+        titleTestId="plugin-page-title"
+        onClose={onBack}
+        closeTestId="plugin-page-back"
+      />
+      <div className="page-frame-body plugin-center-body">
+        <div className="page-content plugin-center-inner">
           <p className="plugin-center-lead">
             按需打开要用的功能。开了以后页顶会告诉你去哪儿找，关了就收起；关掉不会删你的资料。
           </p>

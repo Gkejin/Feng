@@ -79,13 +79,25 @@
   padding: 0 0 var(--space-2);
 }
 
+/*
+ * 左栏宽度：骨架三栏和中栏整页（设置、插件中心、插件页、记忆页）共用一个数，整页从左栏右边起铺，
+ * 左栏常驻、只换中栏（界面架构重整「目标骨架」）。窄档左栏是浮层，整页从窗口左边起（tokens.css 的默认 0）。
+ */
+.app[data-layout='wide'] {
+  --page-left: clamp(232px, 15vw, 280px);
+}
+
+.app[data-layout='medium'] {
+  --page-left: 232px;
+}
+
 /* 宽屏多出来的地方先给两边栏（左栏最宽 280、右栏最宽 400），中栏不留大片空白；1280 时还是 232 / 272。 */
 .app[data-layout='wide'] .main {
-  grid-template-columns: clamp(232px, 15vw, 280px) minmax(0, 1fr) clamp(272px, 20vw, 400px);
+  grid-template-columns: var(--page-left) minmax(0, 1fr) clamp(272px, 20vw, 400px);
 }
 
 .app[data-layout='medium'] .main {
-  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-columns: var(--page-left) minmax(0, 1fr);
   /* 28 入口条 + 中栏右让位 12 = 40 */
   padding-right: var(--space-10);
 }
@@ -218,7 +230,14 @@
   font-weight: var(--font-weight-semibold);
 }
 
-/* 窄档：标题栏两个入口（图标 + 件数），左右栏以浮层展开，中栏始终占满内容列（规格 3.2）。 */
+/* 窄档：标题栏最左一组两个入口（图标 + 件数），左右栏以浮层展开，中栏始终占满内容列（规格 3.2）。 */
+.tb-entries {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .tb-entry {
   app-region: no-drag;
   height: 24px;

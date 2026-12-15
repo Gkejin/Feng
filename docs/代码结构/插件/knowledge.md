@@ -34,6 +34,7 @@
 - 搜图：图片搜索页按关键词、颜色、风格找图片和设计稿；颜色和风格由外壳分析图片像素得出，留一张最长边 96 的缩略图，缩略图能直接拖出去用；svg 读出宽高当预览，pdf、psd、fig、sketch、ai 这类设计源文件只按文件名和所在文件夹搜、不解析内容；图片索引存成数据文件夹里的一份 JSON，读坏了或被删了都能重建。出处：`server/knowledge-search.mjs`（searchImages、analyzeImage、svgDimensions、createFileImageIndexStore）、`server/index.mjs`（images、hostImageAnalyzer）、`client/ui/KnowledgeCenter.tsx`
 - 给各家 AI 与管家的工具：经本机管道给模型和管家群里的风两个只读工具：knowledge_search 搜笔记，默认走统一索引，命中不足或带 smart 时按需扩词重排，回包 mode 写明这次是「字面与标题索引」「索引加对话模型扩词重排」还是「含可选向量混合」；knowledge_read 读原文，一次最多 300 行、6 万字，长笔记分次读。只读设置里的资料文件夹及各配置范围，笔记里写着的密钥、令牌先打码再发。出处：`server/knowledge-mcp.mjs`、`plugins/dispatch/mcp/core.mjs`（BUTLER_TOOL_NAMES 含 KNOWLEDGE_TOOL_NAMES）、`server/index.mjs`（mcp）
 - 命令、服务与热装卸：命令通道接 graph、images、recommend、passages、mcp 五种操作，参数按旧 IPC 口径校验，结果放 result 里回传；插件对外提供 search、passages、recommend、graph、images、mcp、ask 七个服务方法，ask 用主力对话模型按检索到的段落作答；卸载时停掉缓存定时器、清空扫描缓存和在途请求登记，不重启应用。出处：`server/commands.mjs`、`server/index.mjs`
+- 资料卡片：卡上只出一行摘要（表格不进摘要、去掉 markdown 记号、超长省略），不再在卡里「展开全文」；「存进记忆」「复制为任务」悬停或键盘 Tab 进卡片时才出现（触屏一直显示）。「已读进 N 份资料」读完才写，没读完不写 0。内容同页面统一宽度。
 
 ## 计划开发
 
@@ -137,6 +138,9 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `plainExcerpt(text, title)` | 函数 | 46 | title：笔记标题；和它一样的那行一级标题去掉，不重复显示。 |
+| `CARD_EXCERPT_CHARS` | 常量 | 70 | 卡片上最多露几个字：多的用省略号收住，点标题看全文，卡片上不再挂「展开全文」。 |
+| `cardExcerpt(text, title)` | 函数 | 82 | 资料卡片上的摘要：只留正文句子，表格整块不上卡片（表头「编号 · 规则 · 判据」这类是内部格式，2026-12-14 走查第 50 条）；整篇只有表格时才退回用表格里的数据行（不含表头）。超过 CARD_EXCERPT_CHARS 个字用省略号收住。 |
+| `notesSummary(input)` | 函数 | 106 | 「全部资料」页签顶上那行：读完了才报篇数，还没读完不写「已读进 0 份」（走查第 49 条）；正在读由下面列表的位置说（「正在读这个文件夹里的资料…」），这行不重复。 |
 
 ### `client/ui/index.ts`
 
@@ -184,7 +188,7 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `ButlerFilledHint()` | 函数 | 13 | 交给风回答以后的轻提示：资料库整页已经收起，这层挂在 app.overlay 里，在提示条的位置说一句「已填进输入框，核对后点发送」，读屏读得到；约 4 秒后自己收起，鼠标停在上面时不收，移开再等 4 秒。 |
-| `KnowledgePage()` | 函数 | 47 | 资料库整页：和任务中心、画布一样占满主区域，页头「← 回到对话」由宿主外框给。跳去对话、设置、记忆前先收起整页（layout.show 会先收整页），不然整页盖着看不见跳去的地方。 |
+| `KnowledgePage()` | 函数 | 47 | 资料库整页：落在中栏，页头（页名、关闭）由宿主外框给，内容列和别的整页同一条宽度（.page-content）。跳去对话、设置、记忆前先收起整页（layout.show 会先收整页），不然整页盖着看不见跳去的地方。 |
 
 ### `client/ui/session.ts`
 

@@ -1,43 +1,27 @@
-/* 项目工作台整页：顶栏标题和「登记项目」，下面筛选条，再下面一列项目卡；颜色、间距、字号全用令牌，深浅主题跟着走。 */
+/* 项目工作台整页：页名和「登记项目」在统一页头里；这里整页一层滚动，内容跟别的页面同宽（--page-content-max）。
+   颜色、间距、字号全用令牌，深浅主题跟着走。 */
 .pj-page {
   position: absolute;
   inset: 0;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  overflow: hidden auto;
+}
+
+.pj-inner {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-6) var(--space-6) 0;
-  background: var(--c-canvas);
-  color: var(--c-fg);
-  overflow: hidden;
-}
-
-.pj-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.pj-head-title {
-  min-width: 0;
-}
-
-.pj-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
-  font-weight: var(--font-weight-semibold);
 }
 
 .pj-subtitle {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   color: var(--c-fg-muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
 
-.pj-head .btn {
-  flex-shrink: 0;
+.pj-add {
   gap: var(--space-1);
 }
 
@@ -143,10 +127,7 @@
 }
 
 .pj-body {
-  flex: 1;
-  min-height: 0;
-  padding-bottom: var(--space-6);
-  overflow: hidden auto;
+  min-width: 0;
 }
 
 .pj-state {

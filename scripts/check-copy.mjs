@@ -153,6 +153,8 @@ export const RETIRED_NAMES = Object.freeze({
   再出一次: '再做一次',
   出新版: '做新版',
   对话信息: '对话概览',
+  // 2026-12-16 界面架构重整：随手记的「已归档」「回收站」统一叫「归档」，删除先归档、彻底删除只在归档里做。
+  移入回收站: '归档',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;

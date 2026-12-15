@@ -1,7 +1,11 @@
 /* 记忆管理独立页：宽档三栏 232 / 自适应 / 272；窄于 1280 右栏收成入口条，点开是抽屉。 */
 .memory-page {
   position: fixed;
-  inset: var(--titlebar-height) 0 var(--statusbar-height);
+  /* 落在中栏：左栏常驻不盖，左边界和别的整页同一个数（--page-left，见宿主 styles/layout.css）。 */
+  top: var(--titlebar-height);
+  right: 0;
+  bottom: var(--statusbar-height);
+  left: var(--page-left, 0px);
   /* 记忆页压在设置页和拖动影子之上，和原来一致 */
   z-index: calc(var(--z-sticky) + 3);
   display: flex;
@@ -9,20 +13,6 @@
   background: var(--c-canvas);
   color: var(--c-fg);
   font-size: var(--text-base);
-}
-
-.memory-page-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--c-line-subtle);
-  background: var(--c-surface);
-}
-
-.memory-page-head strong {
-  font-size: var(--text-lg);
 }
 
 .memory-page-sub,
@@ -48,14 +38,8 @@
   padding-inline: 0;
 }
 
-.memory-page-actions {
-  display: flex;
-  gap: var(--space-2);
-  margin-left: auto;
-}
-
-/* 「同步」「检查」展开着时按钮保持按下的样子，看得出下面那块是谁打开的。 */
-.memory-page-actions .btn[aria-expanded='true'] {
+/* 「同步」「检查」展开着时按钮保持按下的样子，看得出下面那块是谁打开的。页头是宿主的 PageHead。 */
+.memory-page .page-head-actions .btn[aria-expanded='true'] {
   border-color: var(--c-fg-subtle);
   background: var(--c-surface-selected);
 }

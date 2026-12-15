@@ -72,6 +72,10 @@
   );
 
   --measure-text: 480px;
+  /* 中栏整页（任务中心、资料库、设置…）的内容列最宽：所有整页同一条，宽屏两边留白有上限（kit/page-frame.css）。 */
+  --page-content-max: 1200px;
+  /* 整页的左边界：默认从窗口左边起（窄档）；宽、中档由 layout.css 按左栏宽度改写。 */
+  --page-left: 0px;
   /* 「回到这句之前」收起的一行：左边让出名字槽（64）加一条间距，和正文列对齐。 */
   --entry-fold-indent: calc(64px + var(--space-4));
 

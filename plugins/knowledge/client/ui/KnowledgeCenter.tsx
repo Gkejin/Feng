@@ -17,7 +17,7 @@ import {
   openPluginCenter,
   sameFolder,
 } from './KnowledgeAsk';
-import { plainExcerpt } from './excerpt';
+import { cardExcerpt, notesSummary, plainExcerpt } from './excerpt';
 import { knowledgeFailure, plainReason, stillShowing } from './knowledge-failure';
 import {
   askBelongsTo,
@@ -459,6 +459,12 @@ export function KnowledgeCenter({
         : imagesFiltered
           ? '没找到符合条件的图片，换个关键词、颜色或风格再试'
           : '这个文件夹里还没有图片或设计稿。放进去后再点「搜索图片」，或点上面的「换一个文件夹」';
+  const summaryText = notesSummary({
+    directory,
+    scanned: notesScanned,
+    notes: nodes.length,
+    links: links.length,
+  });
   const visibleNodes = nodes.filter((node) => {
     const needle = query.trim().toLocaleLowerCase();
     return needle === '' || `${node.title}\n${node.text}`.toLocaleLowerCase().includes(needle);
@@ -537,10 +543,7 @@ export function KnowledgeCenter({
               {loading ? '正在读资料…' : '刷新资料'}
             </button>
           </div>
-          <p className="knowledge-hint">
-            已读进 {nodes.length} 份资料、{links.length} 处链接；目前只读 Markdown 笔记（.md
-            文件），不会改你的原文件。
-          </p>
+          {summaryText === '' ? null : <p className="knowledge-hint">{summaryText}</p>}
           {openNode !== undefined ? (
             <article className="knowledge-detail" aria-label={openNode.title}>
               <div className="knowledge-detail-head">
@@ -634,12 +637,14 @@ export function KnowledgeCenter({
                       {node.title}
                     </button>
                   </h3>
-                  <ClippedText text={excerptOf(node)} limit={120} />
+                  {/* 卡片只露正文句子、不挂「展开全文」：看全文点标题。 */}
+                  <p className="knowledge-excerpt">{cardExcerpt(node.text, node.title)}</p>
                   <p title={node.path}>{insideFolder(directory, node.path)}</p>
                   <span className="knowledge-node-stats">
                     链接了 {node.links.length} 处 · 被链接 {backlinks} 处
                   </span>
-                  <div className="knowledge-actions">
+                  {/* 存进记忆、复制为任务：悬停或键盘移进这张卡才出现，几百张卡不各挂两个按钮。 */}
+                  <div className="knowledge-actions knowledge-node-actions">
                     <button
                       className="ctl"
                       type="button"

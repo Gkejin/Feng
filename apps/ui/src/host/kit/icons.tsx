@@ -22,6 +22,8 @@ import IconFileExport from '@tabler/icons-react/icons/IconFileExport';
 import IconGitBranch from '@tabler/icons-react/icons/IconGitBranch';
 import IconGripVertical from '@tabler/icons-react/icons/IconGripVertical';
 import IconLayoutBoard from '@tabler/icons-react/icons/IconLayoutBoard';
+import IconLayoutSidebar from '@tabler/icons-react/icons/IconLayoutSidebar';
+import IconLayoutSidebarRight from '@tabler/icons-react/icons/IconLayoutSidebarRight';
 import IconList from '@tabler/icons-react/icons/IconList';
 import IconMessageQuestion from '@tabler/icons-react/icons/IconMessageQuestion';
 import IconPaperclip from '@tabler/icons-react/icons/IconPaperclip';
@@ -100,6 +102,9 @@ const ICONS = {
   clock: IconClock,
   settings: IconSettings,
   board: IconLayoutBoard,
+  // 窄档标题栏那一组栏按钮：左栏、右栏各画在哪一边，一眼分得开（走查第 83 条）
+  sidebarLeft: IconLayoutSidebar,
+  sidebarRight: IconLayoutSidebarRight,
 };
 
 export type IconName = keyof typeof ICONS;

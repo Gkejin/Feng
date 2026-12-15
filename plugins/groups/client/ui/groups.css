@@ -446,7 +446,7 @@
   color: var(--c-danger-fg);
 }
 
-/* 「最近删除」：一句保留期说明；里面的行只是标题，不可点进。 */
+/* 「最近删除」：保留期说明在开关的悬停提示里；里面的行只是标题，不可点进。 */
 .session-item.is-trashed {
   cursor: default;
   color: var(--c-fg-muted);

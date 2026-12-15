@@ -446,8 +446,8 @@ test('M11 记忆管理独立页：左栏进入、深链规则、改一行保存�
     await expect(editor).toBeFocused();
     await expect(fullSearch).toBeHidden();
 
-    // 页头返回和别的整页一个叫法。
-    await expect(page.getByTestId('memory-back')).toHaveText('← 回到对话');
+    // 页头关闭和别的整页同一个样子：页头最右的 ×，读屏念「关闭记忆管理」（走查第 48 条）。
+    await expect(page.getByTestId('memory-back')).toHaveAccessibleName('关闭记忆管理');
     await page.getByTestId('memory-back').click();
     await expect(memoryPage).toHaveCount(0);
     await expect(page.getByTestId('open-memory-page')).toBeFocused();

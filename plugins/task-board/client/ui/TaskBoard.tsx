@@ -430,7 +430,7 @@ export function TaskBoard() {
   return (
     // 整页外框（宿主的 PluginPage）已经是名为「任务中心」的区域，这里不再套一层同名区域。
     <div className="tc tc-page" ref={boardRef}>
-      <div className="tc-page-inner">
+      <div className="page-content tc-page-inner">
         <div className="tc-bar">
           <p className="tc-summary" role="status">
             {board.loaded ? summary : ''}
@@ -449,7 +449,9 @@ export function TaskBoard() {
         </div>
         <CenterSwitches allPaused={workspace.allPaused} onFail={setNote} />
         {center.schedulerAway && (
-          <p className="tc-note">主会话不在：在做的照做，交回的等它回来验收</p>
+          <p className="tc-note">
+            负责派活和验收的主会话现在没开：已经在做的照常做完，交回的等它再开时验收
+          </p>
         )}
         {center.storeProblem !== '' && <p className="tc-note is-warn">{center.storeProblem}</p>}
         {note !== '' && (

@@ -112,7 +112,7 @@ export function RunningSection({
     held.set(key, group);
   }
   const idleText = [
-    open.length > 0 ? `空着：${listOf(open)}` : '',
+    open.length > 0 ? `空闲：${listOf(open)}` : '',
     ...[...held.values()].map((group) => heldText(group.reason, group.reset, listOf(group.items))),
     paused.length > 0 ? `暂停着：${listOf(paused)}` : '',
     off.length > 0 ? `没开：${listOf(off)}` : '',

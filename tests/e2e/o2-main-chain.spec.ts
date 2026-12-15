@@ -57,7 +57,7 @@ async function openBoard(page: Page): Promise<void> {
 }
 
 async function closeBoard(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '回到对话' }).click();
+  await page.getByTestId('plugin-page-back').click();
   await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 

@@ -300,13 +300,14 @@ test('任务中心：点「新任务」写一句发出，栏里露出刚发的�
     const title = '端到端新任务：写一句总结';
     await compose.getByLabel('要做什么').fill(title);
     await compose.getByLabel('要做什么').press('Enter');
-    // 发出后表单收起，那件在栏里就地展开：先说它现在怎样
+    // 发出后表单收起，那件在栏里就地展开：行里那句说它现在怎样，展开的正文不再重复同一句（走查第 45 条）
     await expect(compose).toHaveCount(0);
     const row = region.locator('li.tc-item').filter({ hasText: title });
     await expect(row.locator('.tc-row-title')).toHaveText(title);
     await expect(row.locator('button.tc-row')).toHaveAttribute('aria-expanded', 'true');
     await expect(row.locator('.tc-detail')).toBeVisible();
-    await expect(row.locator('.tc-lead')).toBeVisible();
+    await expect(row.locator('.tc-row-meta')).toBeVisible();
+    await expect(row.locator('.tc-lead')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }
@@ -518,7 +519,7 @@ test('任务中心：方案并行稿——几家各出一份、整合的那家�
   }
 });
 
-test('任务中心：宽屏铺开；「已结束」一页 20 件，上一页、下一页翻看', async () => {
+test('任务中心：内容列跟别的页同宽；「已结束」只列最近 20 件、组头只数这 20 件', async () => {
   test.setTimeout(240_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -532,30 +533,25 @@ test('任务中心：宽屏铺开；「已结束」一页 20 件，上一页、�
         'publish',
         readOnlyTask(`结束的第 ${String(index)} 件`, { id, dispatchNow: false }),
       );
-      await schedule(electronApp, 'cancel', { taskId: id, reason: '测翻页' });
+      await schedule(electronApp, 'cancel', { taskId: id, reason: '测近期' });
     }
     const region = await board(page);
-    // 宽屏不再只用中间 1200 宽：内容列跟着铺开。
+    // 走查第 48 条：所有整页同一条内容宽度（--page-content-max），宽屏居中、两边留白有上限。
     const inner = await region.locator('.tc-page-inner').boundingBox();
-    expect(inner?.width ?? 0).toBeGreaterThan(1400);
+    const max = await region
+      .locator('.tc-page-inner')
+      .evaluate((element) =>
+        Number.parseFloat(getComputedStyle(element).getPropertyValue('--page-content-max')),
+      );
+    expect(inner?.width ?? 0).toBeLessThanOrEqual(max + 1);
+    // 走查第 45 条：只列近期已结束的，组头不写历来总数。
     const finished = region.locator('section[aria-label="已结束"]');
-    await expect(finished.locator('.tc-count')).toHaveText('45');
+    await expect(finished.locator('.tc-count')).toHaveText('20');
     await finished.getByRole('button', { name: /已结束/ }).click();
     const rows = finished.locator('.tc-list').first().locator('.tc-item');
     await expect(rows).toHaveCount(20);
-    const pager = finished.getByRole('navigation', { name: '已结束翻页' });
-    await expect(pager).toContainText('第 1 / 3 页');
-    await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled();
-    await pager.getByRole('button', { name: '下一页' }).click();
-    await expect(pager).toContainText('第 2 / 3 页');
-    await expect(rows).toHaveCount(20);
-    await pager.getByRole('button', { name: '下一页' }).click();
-    await expect(pager).toContainText('第 3 / 3 页');
-    await expect(rows).toHaveCount(5);
-    await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled();
-    await pager.getByRole('button', { name: '回到最近的' }).click();
-    await expect(pager).toContainText('第 1 / 3 页');
-    await expect(rows).toHaveCount(20);
+    await expect(rows.first()).toContainText('结束的第 45 件');
+    await expect(finished.getByRole('navigation')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

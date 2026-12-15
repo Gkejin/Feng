@@ -22,7 +22,8 @@
     "公开体检：开源项目卡上的「公开体检」跑 `server/gate.mjs` 全仓扫描：密钥令牌、本机用户目录、私人词、聊天原话、用户数据目录和数据库文件、超过 5 MB 的文件，逐条给文件和行号，绝不回显命中的原文；跳过依赖、构建产物、版本库自身、链接和根 `.gitignore` 忽略的路径，最多看 20000 个文件、40 层目录，没走完就不算通过、卡片和结果都写明「没查完」；超过 2 MB 读不了内容的文本文件（图片、压缩包这类按扩展名跳过）报一条「内容没查到」，增量和只查密钥模式也报；结果摘要记进清单显示在卡片上。",
     "门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、门禁档位和派活首句（`server/rules.mjs`）。",
     "私人词表与忽略清单：私人词默认读风数据文件夹的 `设置/私人词.txt`，环境变量 `FENG_PRIVATE_WORDS` 能指别处；项目根目录可放 `.secrets-allow`，写进去的文件不做密钥检查。",
-    "命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。"
+    "命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。",
+    "整页外框：页名「项目」只在统一页头写一次，「登记项目」在页头右侧；内容同页面统一宽度（--page-content-max），整页一层滚动。"
   ],
   "计划": [
     "派活和工作副本接线：`plugins/dispatch` 拼成员首句时调 `rulesForPath`，`plugins/worktrees` 并回前调 `runGate(projectId, files)`；接口已就绪，这两个插件还没改。",

@@ -1,6 +1,6 @@
 /** 插件根组件：作品选择 + 三栏（大纲/设定 · 正文 · 场景卡与检查）。 */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FoldLabel, NoticeFrame } from '@host';
+import { FoldLabel, listPhase, NoticeFrame, PageActions } from '@host';
 import type { ContextOverrides, Id, Issue, Novel } from '../../src/core/types';
 import { createNovelClient, type NovelClient, type NovelTransport } from './client';
 import {
@@ -77,8 +77,8 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex items-center gap-[var(--space-2)] border-b border-border px-[var(--space-4)] py-[var(--space-2)] text-[length:var(--text-base)]">
-        <span className="font-semibold">写小说</span>
+      {/* 页名「写小说」由宿主统一页头写一次；这两个按钮放进页头右侧（走查第 48 条）。不在风的整页里时就地排一行。 */}
+      <PageActions>
         {novelId ? (
           <Button
             small
@@ -90,11 +90,10 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
             作品列表
           </Button>
         ) : null}
-        <span className="flex-1" />
         <Button small onClick={() => setSettings(true)}>
           模型与用量
         </Button>
-      </header>
+      </PageActions>
       <ErrorLine error={error} />
       {novelId ? (
         <Workspace
@@ -107,7 +106,7 @@ function Shell({ initialNovelId }: { initialNovelId: Id | null }) {
         />
       ) : (
         <NovelList
-          novels={novels ?? []}
+          novels={novels}
           trashedNovels={trashedNovels}
           onOpen={setNovelId}
           onCreated={(id) => setNovelId(id)}
@@ -126,7 +125,8 @@ function NovelList({
   onCreated,
   onChanged,
 }: {
-  novels: Novel[];
+  /** null：还在读，显示读取中，不说「还没有作品」（走查第 47 条：加载中不显示空）。 */
+  novels: Novel[] | null;
   /** 「最近删除」里的作品：列表底部折叠着，每部能恢复（复审 R13）。 */
   trashedNovels: TrashedNovel[];
   onOpen: (id: Id) => void;
@@ -159,152 +159,162 @@ function NovelList({
   const now = Date.now();
   const [title, setTitle] = useState('');
   const [logline, setLogline] = useState('');
+  const phase = listPhase({ loaded: novels !== null, count: novels?.length ?? 0 });
   return (
-    <div className="mx-auto w-full max-w-2xl p-[var(--space-6)]">
-      <ErrorLine error={error} />
-      <div className="mb-[var(--space-4)] flex items-center">
-        <h1 className="flex-1 text-[length:var(--text-xl)] font-semibold">我的作品</h1>
-        <Button kind="primary" onClick={() => setCreating(true)}>
-          新建作品
-        </Button>
-      </div>
-      {novels.length === 0 ? (
-        <p className="text-[length:var(--text-base)] text-muted-foreground">
-          还没有作品。新建一部，先在“模型与用量”里接上你的 API。
-        </p>
-      ) : (
-        novels.map((n) => (
-          <div
-            key={n.id}
-            className="novel-card mb-[var(--space-2)] rounded border border-border"
-            data-novel-id={n.id}
-            onContextMenu={(event) => {
-              // 右键也能出菜单，和左栏对话行一样。
-              event.preventDefault();
-              setMenu({ id: n.id, confirm: false });
-            }}
-          >
-            <div className="flex items-start">
-              <button
-                type="button"
-                onClick={() => onOpen(n.id)}
-                className="block min-w-0 flex-1 p-[var(--space-3)] text-left hover:bg-muted"
-              >
-                <div className="font-medium">{n.title}</div>
-                <div className="text-[length:var(--text-label)] text-muted-foreground">
-                  {n.logline || '（还没写一句话故事）'}
-                </div>
-              </button>
-              <button
-                type="button"
-                className="m-[var(--space-2)] rounded px-[var(--space-2)] py-[var(--space-1)] text-muted-foreground hover:bg-muted"
-                aria-label={`「${n.title}」的操作`}
-                aria-expanded={menu?.id === n.id}
-                onClick={() => setMenu(menu?.id === n.id ? null : { id: n.id, confirm: false })}
-              >
-                ⋯
-              </button>
-            </div>
-            {menu?.id === n.id ? (
-              menu.confirm ? (
-                <div
-                  className="flex flex-wrap items-center gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
-                  role="group"
-                  aria-label={`确认删除「${n.title}」`}
-                >
-                  <span className="flex-1 text-[length:var(--text-label)]">
-                    删除「{n.title}」？设定、大纲和正文一起移到下面的「最近删除」，7 天内能恢复
-                  </span>
-                  <Button kind="danger" disabled={busy} onClick={() => trash(n)}>
-                    删除
-                  </Button>
-                  <Button onClick={() => setMenu(null)}>不删</Button>
-                </div>
-              ) : (
-                <div
-                  className="flex gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
-                  role="group"
-                  aria-label={`「${n.title}」的操作`}
-                >
-                  <Button kind="danger" onClick={() => setMenu({ id: n.id, confirm: true })}>
-                    删除作品
-                  </Button>
-                </div>
-              )
-            ) : null}
-          </div>
-        ))
-      )}
-      {trashedNovels.length > 0 ? (
-        <details className="novel-trash mt-[var(--space-4)]" data-testid="novel-trash">
-          <summary className="cursor-pointer text-[length:var(--text-label)] text-muted-foreground">
-            <FoldLabel label="最近删除" count={trashedNovels.length} unit="部" />
-          </summary>
-          <ul className="mt-[var(--space-2)]" aria-label="最近删除的作品">
-            {trashedNovels.map((n) => (
-              <li
-                key={n.id}
-                className="flex items-center gap-[var(--space-2)] border-b border-border py-[var(--space-2)]"
-              >
-                <span className="min-w-0 flex-1 truncate">{n.title}</span>
-                <span className="text-[length:var(--text-sm)] text-muted-foreground">
-                  {daysLeft(n.purgeAt, now)} 天后彻底删除
-                </span>
-                <Button small disabled={busy} onClick={() => restore(n)}>
-                  恢复
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-      {trashed !== null ? (
-        <NoticeFrame className="app-notice" role="status">
-          <span className="app-notice-text">
-            已删除「{trashed.title}」，7 天内可以撤销，也能在「最近删除」里恢复
-          </span>
-          <button
-            type="button"
-            className="link-btn"
-            disabled={busy}
-            onClick={() => restore(trashed)}
-          >
-            撤销
-          </button>
-          <button
-            type="button"
-            className="link-btn app-notice-close"
-            onClick={() => setTrashed(null)}
-          >
-            关上
-          </button>
-        </NoticeFrame>
-      ) : null}
-      {creating ? (
-        <Modal title="新建作品" onClose={() => setCreating(false)}>
-          <ErrorLine error={error} />
-          <Field label="书名">
-            <TextInput value={title} onChange={setTitle} />
-          </Field>
-          <Field label="一句话故事（可以以后再写）">
-            <TextArea rows={2} value={logline} onChange={setLogline} />
-          </Field>
-          <Button
-            kind="primary"
-            disabled={busy || !title.trim()}
-            onClick={() =>
-              void run(async () => {
-                const n = await client.call<Novel>('createNovel', {
-                  data: { title: title.trim(), logline },
-                });
-                onCreated(n.id);
-              })
-            }
-          >
-            创建
+    <div className="novel-list-scroll">
+      <div className="page-content novel-list">
+        <PageActions>
+          <Button kind="primary" onClick={() => setCreating(true)}>
+            新建作品
           </Button>
-        </Modal>
-      ) : null}
+        </PageActions>
+        <ErrorLine error={error} />
+        {phase === 'loading' ? (
+          <p
+            className="text-[length:var(--text-base)] text-muted-foreground"
+            role="status"
+            aria-busy="true"
+          >
+            正在读作品列表…
+          </p>
+        ) : phase === 'empty' || novels === null ? (
+          <p className="text-[length:var(--text-base)] text-muted-foreground">
+            还没有作品。新建一部，先在“模型与用量”里接上你的 API。
+          </p>
+        ) : (
+          novels.map((n) => (
+            <div
+              key={n.id}
+              className="novel-card mb-[var(--space-2)] rounded border border-border"
+              data-novel-id={n.id}
+              onContextMenu={(event) => {
+                // 右键也能出菜单，和左栏对话行一样。
+                event.preventDefault();
+                setMenu({ id: n.id, confirm: false });
+              }}
+            >
+              <div className="flex items-start">
+                <button
+                  type="button"
+                  onClick={() => onOpen(n.id)}
+                  className="block min-w-0 flex-1 p-[var(--space-3)] text-left hover:bg-muted"
+                >
+                  <div className="font-medium">{n.title}</div>
+                  <div className="text-[length:var(--text-label)] text-muted-foreground">
+                    {n.logline || '（还没写一句话故事）'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="m-[var(--space-2)] rounded px-[var(--space-2)] py-[var(--space-1)] text-muted-foreground hover:bg-muted"
+                  aria-label={`「${n.title}」的操作`}
+                  aria-expanded={menu?.id === n.id}
+                  onClick={() => setMenu(menu?.id === n.id ? null : { id: n.id, confirm: false })}
+                >
+                  ⋯
+                </button>
+              </div>
+              {menu?.id === n.id ? (
+                menu.confirm ? (
+                  <div
+                    className="flex flex-wrap items-center gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
+                    role="group"
+                    aria-label={`确认删除「${n.title}」`}
+                  >
+                    <span className="flex-1 text-[length:var(--text-label)]">
+                      删除「{n.title}」？设定、大纲和正文一起移到下面的「最近删除」，7 天内能恢复
+                    </span>
+                    <Button kind="danger" disabled={busy} onClick={() => trash(n)}>
+                      删除
+                    </Button>
+                    <Button onClick={() => setMenu(null)}>不删</Button>
+                  </div>
+                ) : (
+                  <div
+                    className="flex gap-[var(--space-2)] border-t border-border px-[var(--space-3)] py-[var(--space-2)]"
+                    role="group"
+                    aria-label={`「${n.title}」的操作`}
+                  >
+                    <Button kind="danger" onClick={() => setMenu({ id: n.id, confirm: true })}>
+                      删除作品
+                    </Button>
+                  </div>
+                )
+              ) : null}
+            </div>
+          ))
+        )}
+        {trashedNovels.length > 0 ? (
+          <details className="novel-trash mt-[var(--space-4)]" data-testid="novel-trash">
+            <summary className="cursor-pointer text-[length:var(--text-label)] text-muted-foreground">
+              <FoldLabel label="最近删除" count={trashedNovels.length} unit="部" />
+            </summary>
+            <ul className="mt-[var(--space-2)]" aria-label="最近删除的作品">
+              {trashedNovels.map((n) => (
+                <li
+                  key={n.id}
+                  className="flex items-center gap-[var(--space-2)] border-b border-border py-[var(--space-2)]"
+                >
+                  <span className="min-w-0 flex-1 truncate">{n.title}</span>
+                  <span className="text-[length:var(--text-sm)] text-muted-foreground">
+                    {daysLeft(n.purgeAt, now)} 天后彻底删除
+                  </span>
+                  <Button small disabled={busy} onClick={() => restore(n)}>
+                    恢复
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+        {trashed !== null ? (
+          <NoticeFrame className="app-notice" role="status">
+            <span className="app-notice-text">
+              已删除「{trashed.title}」，7 天内可以撤销，也能在「最近删除」里恢复
+            </span>
+            <button
+              type="button"
+              className="link-btn"
+              disabled={busy}
+              onClick={() => restore(trashed)}
+            >
+              撤销
+            </button>
+            <button
+              type="button"
+              className="link-btn app-notice-close"
+              onClick={() => setTrashed(null)}
+            >
+              关上
+            </button>
+          </NoticeFrame>
+        ) : null}
+        {creating ? (
+          <Modal title="新建作品" onClose={() => setCreating(false)}>
+            <ErrorLine error={error} />
+            <Field label="书名">
+              <TextInput value={title} onChange={setTitle} />
+            </Field>
+            <Field label="一句话故事（可以以后再写）">
+              <TextArea rows={2} value={logline} onChange={setLogline} />
+            </Field>
+            <Button
+              kind="primary"
+              disabled={busy || !title.trim()}
+              onClick={() =>
+                void run(async () => {
+                  const n = await client.call<Novel>('createNovel', {
+                    data: { title: title.trim(), logline },
+                  });
+                  onCreated(n.id);
+                })
+              }
+            >
+              创建
+            </Button>
+          </Modal>
+        ) : null}
+      </div>
     </div>
   );
 }

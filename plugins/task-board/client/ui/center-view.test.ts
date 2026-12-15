@@ -12,6 +12,7 @@ import {
   doerName,
   movedLabel,
   padLatin,
+  plainGoal,
   queueReason,
   runningMeta,
   sectionOf,
@@ -507,5 +508,24 @@ describe('待验收、已结束行写改了几个文件', () => {
 
   it('已取消的不写文件数', () => {
     expect(changedCountText(makeTask({ status: 'cancelled', changedFiles: ['a.ts'] }))).toBe('');
+  });
+});
+
+describe('目标正文不露路径和行号（走查第 45 条）', () => {
+  it('路径只留文件名，「第 N-M 行」去掉', () => {
+    expect(
+      plainGoal('改 apps/ui/src/components/settings/DispatchRules.tsx 第 1014-1025 行的说法'),
+    ).toBe('改 DispatchRules.tsx 的说法');
+  });
+  it('文件名后挂的 :行号、#L 行号去掉，Windows 路径也只留文件名', () => {
+    expect(plainGoal('看 src/a.ts:12-30 和 docs/方案/云端待办.md')).toBe('看 a.ts 和 云端待办.md');
+    expect(plainGoal('见 C:\\demo\\src\\x.ts#L3-L9 再说，第3行。')).toBe('见 x.ts 再说。');
+  });
+  it('网址、没有目录的名字、普通句子原样留着', () => {
+    expect(plainGoal('参考 https://example.com/a/b.html 写')).toBe(
+      '参考 https://example.com/a/b.html 写',
+    );
+    expect(plainGoal('把 README.md 读一遍')).toBe('把 README.md 读一遍');
+    expect(plainGoal('整理一下设置页的说法')).toBe('整理一下设置页的说法');
   });
 });

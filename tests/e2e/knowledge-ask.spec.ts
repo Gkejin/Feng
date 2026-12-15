@@ -219,7 +219,7 @@ async function openAsk(page: Page) {
 }
 
 async function closeKnowledge(page: Page): Promise<void> {
-  // 资料库是整页：点页头「← 回到对话」收起。
+  // 资料库是整页：点页头最右的关闭收起。
   await page.getByTestId('plugin-page-back').click();
   await expect(page.getByTestId('knowledge-center')).toBeHidden();
 }

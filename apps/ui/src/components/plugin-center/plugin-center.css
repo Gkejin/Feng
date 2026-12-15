@@ -1,19 +1,6 @@
-/* 插件中心整页：外框沿用插件整页（.plugin-page），页体是一条 760px 的中列，按分类往下排。 */
+/* 插件中心整页：外框沿用插件整页（.plugin-page），页头和内容宽度用宿主的 PageHead、.page-content，按分类往下排。 */
 .plugin-center-body {
   overflow-y: auto;
-}
-
-.plugin-center-inner {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-8);
-}
-
-/* 页名打开时会拿到焦点：浏览器只在键盘过来时画圈（:focus-visible），这里换成主题的焦点色。 */
-.plugin-center .plugin-page-head strong:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-  border-radius: var(--radius-xs);
 }
 
 .plugin-center-lead {

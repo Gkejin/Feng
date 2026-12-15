@@ -204,7 +204,7 @@ test('S29 命令面板：鼠标点也能执行，通知从面板打开', async (
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-kind="inbox-popover"]')).toBeHidden();
 
-    // 任务中心是一张整页：命令面板「打开任务中心」打开它，页头「回到对话」收起。
+    // 任务中心是一张整页：命令面板「打开任务中心」打开它，页头最右的关闭收起。
     await openPalette(page);
     await page.getByRole('option', { name: /打开任务中心/ }).click();
     await expect(page.getByTestId('command-palette')).toBeHidden();

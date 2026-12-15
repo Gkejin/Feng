@@ -28,6 +28,7 @@
 - 门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、门禁档位和派活首句（`server/rules.mjs`）。
 - 私人词表与忽略清单：私人词默认读风数据文件夹的 `设置/私人词.txt`，环境变量 `FENG_PRIVATE_WORDS` 能指别处；项目根目录可放 `.secrets-allow`，写进去的文件不做密钥检查。
 - 命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。
+- 整页外框：页名「项目」只在统一页头写一次，「登记项目」在页头右侧；内容同页面统一宽度（--page-content-max），整页一层滚动。
 
 ## 计划开发
 

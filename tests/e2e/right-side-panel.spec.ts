@@ -169,10 +169,14 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
 
     // 新建的小组折着：先点开它，里面的两段对话才列出来。
     await page.getByRole('button', { name: /^右栏核对/ }).click();
-    // 工作环境：空白对话里一句说明；有回话的对话里成员一块，文件夹缩写、悬停是完整路径，权限不露英文原值。
+    // 工作环境：空白对话里整组不画（走查第 93 条：没内容的块不显示，不写「为什么空」）；
+    // 有回话的对话里成员一块，文件夹缩写、悬停是完整路径，权限不露英文原值。
     await page.getByRole('button', { name: /^空白对话/ }).click();
     const env = side.locator('section[data-kind="side-env"]');
-    await expect(env).toContainText('这次对话还没有成员报告在哪个文件夹干活');
+    await expect(env).toHaveCount(0);
+    await expect(side.locator('section[data-kind="side-context"]')).toHaveCount(0);
+    // 定时任务不属于哪段对话，不在对话右栏（走查第 83、93 条）。
+    await expect(side.locator('[data-kind="side-schedules"]')).toHaveCount(0);
     await page.getByRole('button', { name: /^有回话/ }).click();
     await groups(page, { op: 'send', sessionId: SESSION, memberIds: [FAKE.id], text: '你好' });
     const card = env.locator(`.side-env[data-member="${FAKE.id}"]`);
@@ -193,8 +197,7 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     );
     // 切到空白对话再切回来：不串对话。
     await page.getByRole('button', { name: /^空白对话/ }).click();
-    await expect(env).toContainText('这次对话还没有成员报告在哪个文件夹干活');
-    await expect(env.locator('.side-env')).toHaveCount(0);
+    await expect(env).toHaveCount(0);
     // 这段对话没有改动文件：整组不画，不留标题和空状态占地方。
     await expect(side.locator('section[data-kind="side-changes"]')).toHaveCount(0);
     await page.getByRole('button', { name: /^有回话/ }).click();

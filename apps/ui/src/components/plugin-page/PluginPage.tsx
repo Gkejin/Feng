@@ -1,11 +1,12 @@
 /**
- * 插件整页工作区的外框：页头只放「← 回到对话」和页名，下面整块交给插件画。
- * 和记忆管理页同一种盖法（盖住三栏、留出标题栏和状态栏）；Esc 不关页，画布这类要拿 Esc 取消选中。
+ * 插件整页的外框：落在中栏（左栏常驻，不盖住左栏），页头用宿主的 PageFrame：页名只写这一次、页动作、最右的关闭。
+ * 回到对话直接点左栏的对话；关闭只是多一条路。Esc 不关页，画布这类要拿 Esc 取消选中。
  * 打开（换了一张页）时焦点落到页名上：从插件中心「去看看」、左栏入口过来，读屏先念这是哪一页。
  * 页里的组件自己先拿了焦点（比如记忆页「你加的规矩」编辑框）就不抢：外框的 effect 比里面的晚跑（t1980）。
  */
 import { useEffect, useRef } from 'react';
 import { PageSlot, type PageEntry } from '../../host/react';
+import { PageFrame } from '../../host/kit/PageFrame';
 import './plugin-page.css';
 
 /** 外框和当下拿着焦点的元素：只用到判断要的那一点，单测里拿普通对象就能造。 */
@@ -26,7 +27,7 @@ export function PluginPage({
   readonly page: PageEntry;
   readonly onBack: () => void;
 }) {
-  const title = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!titleTakesFocus(root.current, document.activeElement)) return;
@@ -39,17 +40,18 @@ export function PluginPage({
       aria-label={page.meta.label}
       data-testid={`plugin-page-${page.pluginId}-${page.meta.id}`}
     >
-      <header className="plugin-page-head">
-        <button className="btn" type="button" onClick={onBack} data-testid="plugin-page-back">
-          ← 回到对话
-        </button>
-        <strong ref={title} tabIndex={-1} data-testid="plugin-page-title">
-          {page.meta.label}
-        </strong>
-      </header>
-      <div className="plugin-page-body">
+      <PageFrame
+        className="plugin-page-body"
+        head={{
+          title: page.meta.label,
+          titleRef: title,
+          titleTestId: 'plugin-page-title',
+          onClose: onBack,
+          closeTestId: 'plugin-page-back',
+        }}
+      >
         <PageSlot pageKey={page.key} />
-      </div>
+      </PageFrame>
     </section>
   );
 }

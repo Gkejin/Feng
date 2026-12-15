@@ -1,6 +1,6 @@
 /*
  * 任务中心整页的排法：外框（页头 44）由宿主给，这里管页体。
- * 内容列最宽 1680 居中（宽屏不再只占中间一半）；工具条、两个开关、提示行在上，等你处理整宽置顶，下面左右两列，窄了合成一列。
+ * 内容列用宿主统一的 .page-content（最宽 --page-content-max 居中，和别的整页同宽）；工具条、两个开关、提示行在上，等你处理整宽置顶，下面左右两列，窄了合成一列。
  * 行、组头、详情的样子照 task-board.css 和 center-detail.css，不在这里另改。
  * 规格见记忆仓库 项目/风/调研/界面参考/任务中心页/任务中心页.md「规格草稿」。
  */
@@ -11,12 +11,6 @@
   margin-top: 0;
   overflow-y: auto;
   container-type: inline-size;
-}
-
-.tc-page-inner {
-  max-width: 1680px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-8) var(--space-12);
 }
 
 /* 工具条：左边一句概况，右边「新任务」。 */

@@ -2,7 +2,7 @@
  * 项目工作台整页：顶部按「全部 / 开源 / 私人」筛选和搜索，下面一张张项目卡。
  * 四种状态都有交代：正在读清单、读失败（带重试）、还没登记任何项目、筛完没有匹配；长名字和长路径不撑破卡片。
  */
-import { dayLabel, Icon, useHost, type PluginHost } from '@host';
+import { dayLabel, Icon, PageActions, useHost, type PluginHost } from '@host';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ask, isChangeEvent, STATE_EVENT } from './api';
 import {
@@ -222,129 +222,132 @@ function ProjectsWorkbench({ host }: { readonly host: PluginHost }) {
 
   return (
     <div className="pj-page">
-      <header className="pj-head">
-        <div className="pj-head-title">
-          <h1 className="pj-title">项目</h1>
-          <p className="pj-subtitle">
-            登记电脑上的开源项目和私人项目，源码留在原处，风只记位置和规矩。
-          </p>
-        </div>
+      {/* 页名由统一页头写一次；「登记项目」放进页头右侧（走查第 48 条）。 */}
+      <PageActions>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary pj-add"
           disabled={pendingId === 'register'}
           onClick={() => void startRegister()}
         >
           <Icon name="plus" small />
           {pendingId === 'register' ? '正在选文件夹…' : '登记项目'}
         </button>
-      </header>
-
-      <div className="pj-toolbar">
-        <div className="pj-filters" role="group" aria-label="按分类筛选">
-          {FILTERS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="pj-filter"
-              aria-pressed={filter === item.id}
-              onClick={() => setFilter(item.id)}
-            >
-              {item.label} {counts[item.id]}
-            </button>
-          ))}
-        </div>
-        <label className="pj-search">
-          <Icon name="search" small />
-          <input
-            className="pj-search-input"
-            type="search"
-            value={query}
-            placeholder="搜项目名、说明或路径"
-            aria-label="搜索项目"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-      </div>
-
-      {notice === null ? null : (
-        <p className={notice.tone === 'ok' ? 'pj-notice is-ok' : 'pj-notice is-warn'} role="status">
-          {notice.text}
-          <button
-            type="button"
-            className="pj-notice-close"
-            aria-label="关掉这条提示"
-            onClick={() => setNotice(null)}
-          >
-            <Icon name="x" small />
-          </button>
+      </PageActions>
+      <div className="page-content pj-inner">
+        <p className="pj-subtitle">
+          登记电脑上的开源项目和私人项目，源码留在原处，风只记位置和规矩。
         </p>
-      )}
 
-      <div className="pj-body">
-        {load.kind === 'loading' ? (
-          <p className="pj-state is-loading" aria-busy="true" role="status">
-            正在读项目清单…
-          </p>
-        ) : load.kind === 'error' ? (
-          <div className="pj-state is-error" role="alert">
-            <p>项目清单没读出来：{load.error}</p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setLoad({ kind: 'loading' });
-                void refresh();
-              }}
-            >
-              重试
-            </button>
-          </div>
-        ) : projects.length === 0 ? (
-          <div className="pj-state is-empty">
-            <p className="pj-empty-title">还没登记项目</p>
-            <p>
-              点「登记项目」选一个电脑上已有的项目文件夹，再点选开源或私人就好；文件夹不会被搬动。
-            </p>
-          </div>
-        ) : shown.length === 0 ? (
-          <div className="pj-state is-empty">
-            <p>没有符合条件的项目。</p>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setFilter('all');
-                setQuery('');
-              }}
-            >
-              清空筛选
-            </button>
-          </div>
-        ) : (
-          <ul className="pj-list">
-            {shown.map((project) => (
-              <ProjectCard
-                key={project.id}
-                project={project}
-                now={now}
-                pending={pendingId === project.id}
-                onReveal={() => void reveal(project)}
-                onGate={() => void runGate(project)}
-                onMemory={() => openMemory(project)}
-                onEdit={() => {
-                  setDialogError('');
-                  setDialog({ kind: 'edit', project });
-                }}
-                onRelocate={() => void relocate(project)}
-                onRemove={() => {
-                  setDialogError('');
-                  setDialog({ kind: 'remove', project });
-                }}
-              />
+        <div className="pj-toolbar">
+          <div className="pj-filters" role="group" aria-label="按分类筛选">
+            {FILTERS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="pj-filter"
+                aria-pressed={filter === item.id}
+                onClick={() => setFilter(item.id)}
+              >
+                {item.label} {counts[item.id]}
+              </button>
             ))}
-          </ul>
+          </div>
+          <label className="pj-search">
+            <Icon name="search" small />
+            <input
+              className="pj-search-input"
+              type="search"
+              value={query}
+              placeholder="搜项目名、说明或路径"
+              aria-label="搜索项目"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+        </div>
+
+        {notice === null ? null : (
+          <p
+            className={notice.tone === 'ok' ? 'pj-notice is-ok' : 'pj-notice is-warn'}
+            role="status"
+          >
+            {notice.text}
+            <button
+              type="button"
+              className="pj-notice-close"
+              aria-label="关掉这条提示"
+              onClick={() => setNotice(null)}
+            >
+              <Icon name="x" small />
+            </button>
+          </p>
         )}
+
+        <div className="pj-body">
+          {load.kind === 'loading' ? (
+            <p className="pj-state is-loading" aria-busy="true" role="status">
+              正在读项目清单…
+            </p>
+          ) : load.kind === 'error' ? (
+            <div className="pj-state is-error" role="alert">
+              <p>项目清单没读出来：{load.error}</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setLoad({ kind: 'loading' });
+                  void refresh();
+                }}
+              >
+                重试
+              </button>
+            </div>
+          ) : projects.length === 0 ? (
+            <div className="pj-state is-empty">
+              <p className="pj-empty-title">还没登记项目</p>
+              <p>
+                点「登记项目」选一个电脑上已有的项目文件夹，再点选开源或私人就好；文件夹不会被搬动。
+              </p>
+            </div>
+          ) : shown.length === 0 ? (
+            <div className="pj-state is-empty">
+              <p>没有符合条件的项目。</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setFilter('all');
+                  setQuery('');
+                }}
+              >
+                清空筛选
+              </button>
+            </div>
+          ) : (
+            <ul className="pj-list">
+              {shown.map((project) => (
+                <ProjectCard
+                  key={project.id}
+                  project={project}
+                  now={now}
+                  pending={pendingId === project.id}
+                  onReveal={() => void reveal(project)}
+                  onGate={() => void runGate(project)}
+                  onMemory={() => openMemory(project)}
+                  onEdit={() => {
+                    setDialogError('');
+                    setDialog({ kind: 'edit', project });
+                  }}
+                  onRelocate={() => void relocate(project)}
+                  onRemove={() => {
+                    setDialogError('');
+                    setDialog({ kind: 'remove', project });
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
 
       {dialog?.kind === 'register' ? (

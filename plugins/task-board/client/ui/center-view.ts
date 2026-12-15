@@ -323,3 +323,26 @@ export function changedCountText(task: CenterTaskItem): string {
   if (count > 0) return `改了 ${String(count)} 个文件`;
   return task.readOnly ? '没改文件' : '没报改了什么';
 }
+
+/** 一段路径：至少一个「目录/」再接带扩展名的文件名；前面紧挨着字母、冒号、斜杠的不算（网址里的路径不动）。 */
+const PATH_IN_TEXT =
+  /(?<![\w:/\\.])(?:[A-Za-z]:[/\\])?(?:[^\s/\\:：，,。；;、（）()「」『』"'`<>[\]]+[/\\])+([^\s/\\:：，,。；;、（）()「」『』"'`<>[\]]+\.[A-Za-z0-9]+)/gu;
+/** 「第 1014-1025 行」「第12行」这类行号说明。 */
+const LINE_WORDS = /\s*第\s*\d+(?:\s*[-–~～到至]\s*\d+)?\s*行/gu;
+/** 文件名后面挂的「:12」「:12-30」「:12:5」「#L12-L30」。 */
+const LINE_SUFFIX = /(\.[A-Za-z0-9]+)(?::\d+(?:[-–]\d+)?(?::\d+)?|#L\d+(?:-L?\d+)?)/gu;
+
+/**
+ * 给人看的目标正文：路径只留文件名，行号去掉（走查第 45 条：「apps/…/DispatchRules.tsx 第 1014-1025 行」
+ * 这种程序细节不露在正文里）。原文照旧收在「详细要求和改动」里，什么都不丢。
+ */
+export function plainGoal(text: string): string {
+  return text
+    .replace(PATH_IN_TEXT, '$1')
+    .replace(LINE_SUFFIX, '$1')
+    .replace(LINE_WORDS, ' ')
+    .replace(/[ \t]{2,}/gu, ' ')
+    .replace(/ +(?=[，。；、：）」』,.;:)])/gu, '')
+    .replace(/[，、；,;]\s*(?=[。.！？!?]|$)/gu, '')
+    .trim();
+}

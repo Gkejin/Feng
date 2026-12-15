@@ -147,6 +147,9 @@ export interface RuntimeOptions {
 }
 
 /** 后端插件编号 → 预加载里给它发命令的那个口子。 */
+/** 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 */
+export const PAGE_OPENING_EVENT = 'feng-page-opening';
+
 const BACKEND_CHANNELS: Readonly<
   Record<
     string,
@@ -447,10 +450,12 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
         },
       },
       layout: {
-        // 插件要哪一栏露出来，多半是要跳去对话看：先收起盖在三栏上的整页，跳过去才看得见。
+        // 插件要哪一栏露出来，多半是要跳去对话看：先收起中栏的整页（插件页、设置、插件中心），
+        // 再请自己管页的（记忆页）让位，跳过去才看得见。
         show: (region) => {
           if (alive()) {
             store.setState({ page: '' });
+            if (typeof window !== 'undefined') window.dispatchEvent(new Event(PAGE_OPENING_EVENT));
           }
           show(region);
         },

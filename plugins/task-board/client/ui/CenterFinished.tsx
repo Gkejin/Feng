@@ -16,21 +16,20 @@ import { fetchFinishedPage } from './center-actions';
 import { doerOf, FINISHED_PAGE, finishedOrder, isFinishedTask, withLocated } from './center-view';
 import { HISTORY_PAGE, historyMeta, historyPage, historyTitle } from './approval-history';
 
-interface Pages {
+interface Recent {
   readonly tasks: readonly CenterTaskItem[];
-  readonly page: number;
   readonly problem: string;
 }
 
-/** 一共几页：至少 1 页。 */
-export function finishedPageCount(total: number): number {
-  return Math.max(1, Math.ceil(Math.max(0, total) / FINISHED_PAGE));
+/** 组头写的件数：只数列出来的近期那几件，不写历来总数（走查第 45 条：「已结束 2190」只增不减）。 */
+export function recentFinishedCount(total: number): number {
+  return Math.min(Math.max(0, total), FINISHED_PAGE);
 }
 
 /**
- * 已结束：默认收起；展开露最近 20 件，下面「上一页 / 第 n / m 页 / 下一页」一页一页翻，
- * 一次只摆 20 行（2026-12-14 真机走查：已结束堆了 2000 多件，一路「再看」越拉越长）。
- * 新后端只发没结束的件、已结束的按页要；老后端整份都发，就在本地切页。
+ * 已结束：默认收起；展开只列最近结束的 20 件，不翻更早的（走查第 45 条：已结束堆了 2000 多件，
+ * 组头数字只增不减，看着像没人清理）。更早的件还在存档里，数据一件不丢：别处叫过来定位的那件照样能露出来。
+ * 新后端只发没结束的件、已结束的按页要（这里只要第 1 页）；老后端整份都发，就在本地取最近的。
  * 审批记录自己从审批服务取：先列 20 张，「再看更早的」每次多 20 张；decided 只用来判断整组出不出。
  * 别处叫过来定位的那件已结束的（located）：整组自己展开，那件放在最上面。
  */
@@ -60,10 +59,7 @@ export function FinishedSection({
     setSeenLocated(locatedId);
     if (locatedId !== '') setOpen(true);
   }
-  /** 翻到第几页，从 1 数。 */
-  const [page, setPage] = useState(1);
-  const [pages, setPages] = useState<Pages | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [recent, setRecent] = useState<Recent | null>(null);
   const paged = center.finishedTotal >= 0;
   const local = useMemo(
     () =>
@@ -71,43 +67,36 @@ export function FinishedSection({
         ? []
         : center.tasks
             .filter((task) => !task.container && isFinishedTask(task))
-            .sort(finishedOrder),
+            .sort(finishedOrder)
+            .slice(0, FINISHED_PAGE),
     [center.tasks, paged],
   );
   const total = paged ? center.finishedTotal : local.length;
-  const pageCount = finishedPageCount(total);
-  // 件数少了（清掉一批）翻到的页不在了，就退回最后一页。
-  const current = Math.min(page, pageCount);
   const approvals = useStore(useService(APPROVALS)?.store ?? EMPTY_APPROVALS_STORE);
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
   // 多取一张只为知道还有没有更早的。
   const history = historyPage(decidedCards(approvals, historyShown + 1), historyShown);
 
-  // 展开着时翻页，或已结束的件数变了（刚做完、刚取消），就取这一页；取回来之前照旧显示上一份，不闪。
+  // 展开着时，或已结束的件数变了（刚做完、刚取消），就取最近的那一页；取回来之前照旧显示上一份，不闪。
   useEffect(() => {
     if (!open || !paged) return undefined;
     let alive = true;
-    setLoadingMore(true);
-    void fetchFinishedPage(host, current).then((result) => {
+    void fetchFinishedPage(host, 1).then((result) => {
       if (!alive) return;
-      setLoadingMore(false);
-      setPages((before) =>
+      setRecent((before) =>
         result.ok
-          ? { tasks: result.tasks, page: current, problem: '' }
-          : { tasks: before?.tasks ?? [], page: before?.page ?? 0, problem: result.reason },
+          ? { tasks: result.tasks, problem: '' }
+          : { tasks: before?.tasks ?? [], problem: result.reason },
       );
     });
     return () => {
       alive = false;
     };
-  }, [open, paged, current, center.finishedTotal, host]);
+  }, [open, paged, center.finishedTotal, host]);
 
   if (total <= 0 && decided.length === 0) return null;
 
-  const start = (current - 1) * FINISHED_PAGE;
-  const loaded = paged ? (pages?.tasks ?? []) : local.slice(start, start + FINISHED_PAGE);
-  // 定位插在最上面的那件只在第一页露。
-  const tasks = current === 1 ? withLocated(loaded, located) : loaded;
+  const tasks = withLocated(paged ? (recent?.tasks ?? []) : local, located);
   // 定稿：已完成、已取消各带标签和时间（「已完成 · 14:20 · Claude」「已取消 · 昨天 18:05」）。
   const metaOf = (task: CenterTaskItem): string => {
     const at = task.finishedAt > 0 ? dayLabel(task.finishedAt, kit.now) : '';
@@ -124,13 +113,13 @@ export function FinishedSection({
           open={open}
           onToggle={() => setOpen(!open)}
           label="已结束"
-          count={Math.max(0, total)}
+          count={recentFinishedCount(total)}
           unit="件"
         />
       </h3>
       {open && (
         <>
-          {paged && pages === null && <p className="tc-empty">正在读取…</p>}
+          {paged && recent === null && <p className="tc-empty">正在读取…</p>}
           {tasks.length > 0 && (
             <ul className="tc-list">
               {tasks.map((task, index) => (
@@ -145,43 +134,10 @@ export function FinishedSection({
               ))}
             </ul>
           )}
-          {pages !== null && pages.problem !== '' && (
+          {recent !== null && recent.problem !== '' && (
             <p className="tc-note is-warn" role="alert">
-              没能读到已结束的任务：{pages.problem}。收起「已结束」再展开试试
+              没能读到已结束的任务：{recent.problem}。收起「已结束」再展开试试
             </p>
-          )}
-          {pageCount > 1 && (pages !== null || !paged) && (
-            <nav className="tc-pager" aria-label="已结束翻页">
-              <button
-                type="button"
-                className="tc-more"
-                disabled={current <= 1 || loadingMore}
-                onClick={() => setPage(current - 1)}
-              >
-                上一页
-              </button>
-              <span className="tc-pager-at" aria-live="polite" aria-busy={loadingMore}>
-                {loadingMore ? '正在读取…' : `第 ${String(current)} / ${String(pageCount)} 页`}
-              </span>
-              <button
-                type="button"
-                className="tc-more"
-                disabled={current >= pageCount || loadingMore}
-                onClick={() => setPage(current + 1)}
-              >
-                下一页
-              </button>
-              {current > 1 && (
-                <button
-                  type="button"
-                  className="tc-more"
-                  disabled={loadingMore}
-                  onClick={() => setPage(1)}
-                >
-                  回到最近的
-                </button>
-              )}
-            </nav>
           )}
           {history.rows.length > 0 && (
             <>

@@ -31,6 +31,7 @@ import {
 // 插件页里的「设置」分区（记忆页、资料库）和这页用同一份表单：装载时交给宿主。
 providePluginSettingsForm(SettingsForm);
 import { useFocusFence, useOpenerFocus } from '../preview/overlay';
+import { PageHead } from '../../host/kit/PageFrame';
 import { attachTruncationTitles } from '../../layout';
 import './settings-page.css';
 
@@ -406,7 +407,8 @@ export function SettingsPage({
 
   // 一打开焦点进搜索框，关上还给打开前的地方；开着时 Tab 不往背后跑，标题栏的窗口按钮照常能到。
   useOpenerFocus(searchRef);
-  useFocusFence(rootRef, searchRef, '.titlebar');
+  // 左栏常驻：焦点可以去左栏（点对话回到对话），只拦漏到中栏背后的。
+  useFocusFence(rootRef, searchRef, '.titlebar, .col-left');
 
   // 窗口窄了成员名、左侧目录会被截断：指针移上去时截断了才补悬停全名。
   useEffect(() => {
@@ -803,21 +805,11 @@ export function SettingsPage({
     );
 
   return (
-    <div className="settings-page" role="dialog" aria-modal="true" aria-label="设置" ref={rootRef}>
-      {/* 顶栏与搜索合成一个吸顶区；标题、搜索框、内容列共用同一条 760px 中列。 */}
+    <div className="settings-page" role="dialog" aria-label="设置" ref={rootRef}>
+      {/* 页头（和别的整页同一套）与搜索合成一个吸顶区；搜索框和内容列共用同一条内容宽度。 */}
       <div className="settings-sticky">
+        <PageHead title="设置" onClose={onClose} closeLabel="关闭设置" />
         <div className="settings-inner">
-          <header className="settings-topbar">
-            <span className="settings-page-title">设置</span>
-            <button
-              type="button"
-              className="settings-close"
-              aria-label="关闭设置"
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </header>
           <div className="settings-searchbar">
             <div className="settings-search-wrap">
               <svg className="settings-search-icon" viewBox="0 0 24 24" aria-hidden="true">
