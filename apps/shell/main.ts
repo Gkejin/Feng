@@ -4377,6 +4377,10 @@ async function start(): Promise<void> {
     () => currentHandshake?.port ?? 0,
     () => currentHandshake?.token ?? '',
     () => dataBlock,
+    // 协议层给出启动页（首屏、或基座重启期间的重新加载）就记下：握手一到 onHandshake 换回真界面。
+    () => {
+      windowShowsStartupPage = true;
+    },
   );
   attachPluginProtocol(
     () => currentHandshake?.port ?? 0,

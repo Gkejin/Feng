@@ -135,6 +135,34 @@ describe('attachUiProtocol 的界面兼容端点', () => {
     },
   );
 
+  it('握手没到（端口为 0）时界面文档给启动页并告诉主进程；连上后不再报（复审 R12）', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('<html>真界面</html>'));
+    vi.stubGlobal('fetch', fetchSpy);
+    let port = 0;
+    const onStartupPage = vi.fn();
+    attachUiProtocol(
+      () => port,
+      () => 'secret-token',
+      () => null,
+      onStartupPage,
+    );
+    const handler = handle.mock.calls.find((call) => call[0] === 'app')?.[1] as (request: {
+      url: string;
+    }) => Promise<Response>;
+
+    // 基座重启期间点了「重新加载」：拿到启动页，主进程得知窗口停在启动页。
+    const startup = await handler({ url: 'app://local/' });
+    expect(startup.status).toBe(200);
+    expect(onStartupPage).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // 新握手到了：界面文档转给基座，不再报启动页。
+    port = 52134;
+    await handler({ url: 'app://local/' });
+    expect(onStartupPage).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('数据目录写不进去时界面文档只回挡板页，不打基座', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);

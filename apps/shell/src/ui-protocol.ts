@@ -210,6 +210,7 @@ export function attachUiProtocol(
   getPort: () => number,
   getToken: () => string,
   getDataBlock: () => DataBlock | null = () => null,
+  onStartupPage: () => void = () => undefined,
 ): void {
   electron.protocol.handle(APP_SCHEME, async (request) => {
     // 数据目录写不进去时基座没起，窗口只给挡板。
@@ -230,6 +231,9 @@ export function attachUiProtocol(
     }
     // 窗口不再等握手才建，握手没到就没人伺服界面，这时先给启动页。
     if (getPort() === 0 && isUiDocumentRequest(request.url)) {
+      // 告诉主进程窗口现在停在启动页：基座重启期间点「重新加载」也会走到这里，
+      // 不记下这一笔，新握手到了不会换回真界面，窗口一直停在启动页（复审 R12）。
+      onStartupPage();
       return new Response(startupPageHtml(), {
         status: 200,
         headers: {
