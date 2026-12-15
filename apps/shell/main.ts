@@ -3161,6 +3161,8 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'schedule-remove',
     'schedule-list',
     'schedule-set-catchup',
+    'schedule-run-now',
+    'schedule-update',
     'selfRelease',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
