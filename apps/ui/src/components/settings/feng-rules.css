@@ -195,8 +195,8 @@
   margin: 0;
   margin-right: auto;
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .feng-rules-status.is-error {

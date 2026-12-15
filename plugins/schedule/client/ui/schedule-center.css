@@ -163,8 +163,8 @@
 .schedule-meta,
 .schedule-confirm {
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* 「上次跑」后面的「看这次结果」：字跟这一行一样大，仍是能点的链接。 */

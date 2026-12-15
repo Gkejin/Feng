@@ -215,7 +215,7 @@
   border-radius: 999px;
   background: var(--c-surface-raised);
   box-shadow: var(--shadow-md);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
   line-height: var(--leading-label);
   color: var(--c-fg-subtle);
   white-space: nowrap;
@@ -420,6 +420,12 @@
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
   color: var(--c-fg-subtle);
+}
+
+/* 整句说明不用 12 号小字（字号改造清单第 8 条）：只给数字、时间、快捷键这类短标记用 caption。 */
+.entry-usage {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 .entry-notice {

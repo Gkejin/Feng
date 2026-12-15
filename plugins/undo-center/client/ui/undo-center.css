@@ -87,7 +87,7 @@
 
 .undo-item-body .undo-preview {
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
 }
 
 /* 看完整差异：就地展开在这一条下面的按行对比。最高 360px（约窗口高的四成）自己滚；等宽字、保留换行，长行横着滚、不折行。
@@ -188,7 +188,7 @@
 
 .undo-muted {
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
 }
 
 /* 撤回发出后在等批准：跟可撤回的红字区分开，用警示色、加粗一档。 */

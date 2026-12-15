@@ -322,8 +322,8 @@
 
 .restore-option small {
   color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
 }
 
 /* 查不到恢复点、有成员在回话时：还能聚焦、读屏照读原因，点了不动 */

@@ -906,7 +906,7 @@
 .app-notice-details {
   position: relative;
   flex: none;
-  font-size: var(--text-caption);
+  font-size: var(--text-sm);
 }
 
 .app-notice-details summary {

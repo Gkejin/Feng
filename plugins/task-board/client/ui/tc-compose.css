@@ -18,6 +18,12 @@
   color: var(--c-fg-subtle);
 }
 
+/* 整句说明不用 12 号小字（字号改造清单第 8 条）：只给数字、时间、快捷键这类短标记用 caption。 */
+.tc-compose-hint {
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
 /* 提示是要读的话用小号正文；快捷键那行是图注，留最小档。 */
 .tc-compose-hint {
   font-size: var(--text-sm);

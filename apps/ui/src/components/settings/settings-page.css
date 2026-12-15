@@ -680,8 +680,8 @@
   border-radius: var(--radius-md);
   background: var(--c-surface-raised);
   color: var(--c-danger-fg);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
 }
 
 .settings-danger-button:hover,
