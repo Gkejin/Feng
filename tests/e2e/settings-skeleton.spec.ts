@@ -71,6 +71,21 @@ test('设置页：按别名搜索命中「看不清」也定位到字号', async
   }
 });
 
+// 复审 R17：theme.custom 只在搜索索引里，搜它的别名以前显示「找到 1 项」页面却是空的。
+test('设置页：搜「自定义主题」主题那块和「自己的主题」照样出来并定位', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await openSettingsAndWait(page);
+    await page.getByTestId('settings-search').fill('自定义主题');
+    const field = page.locator('[data-settings-key="theme.custom"]');
+    await expect(field).toBeVisible();
+    await expect(field).toBeInViewport();
+    await expect(page.locator('[data-settings-key="update.mode"]')).toHaveCount(0);
+  } finally {
+    await electronApp.close();
+  }
+});
+
 test('设置页：无结果时给三条建议，点建议可命中', async () => {
   const { electronApp, page } = await launchApp();
   try {

@@ -314,6 +314,24 @@ function sectionShown(shown: ReadonlySet<string> | null, keys: Iterable<string>)
   return false;
 }
 
+/**
+ * 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。
+ * theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。
+ * 「只看我改过的」开着时，主题这几项要有改过的才留。
+ */
+export function themeSectionShown(options: {
+  readonly hasAppearance: boolean;
+  readonly shownKeys: ReadonlySet<string> | null;
+  readonly onlyModified: boolean;
+  readonly modified: ReadonlySet<string>;
+}): boolean {
+  if (!options.hasAppearance) return false;
+  if (!sectionShown(options.shownKeys, THEME_KEYS)) return false;
+  if (!options.onlyModified) return true;
+  for (const key of THEME_KEYS) if (options.modified.has(key)) return true;
+  return false;
+}
+
 /** 自画的节各管哪几项：照 DISPATCH_INDEX 的组名分。 */
 function dispatchKeysOf(groupName: string, except: readonly string[] = []): readonly string[] {
   return DISPATCH_INDEX.filter(
@@ -1005,8 +1023,12 @@ export function SettingsPage({
                 </button>
               ) : null}
               {renderSettingsForm(leadingDeclarations)}
-              {appearanceDeclaration === undefined ||
-              !sectionShown(shownKeys, THEME_KEYS) ? null : (
+              {!themeSectionShown({
+                hasAppearance: appearanceIndex >= 0,
+                shownKeys,
+                onlyModified,
+                modified,
+              }) ? null : (
                 <ThemeSettings
                   values={values}
                   modified={modified}

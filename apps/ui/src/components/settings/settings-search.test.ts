@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DISPATCH_INDEX, searchHits, searchShownKeys, settingsIndex } from './SettingsPage';
+import {
+  DISPATCH_INDEX,
+  searchHits,
+  searchShownKeys,
+  settingsIndex,
+  themeSectionShown,
+} from './SettingsPage';
 import { pluginSettingPlaceText } from '../../host/plugin-settings';
 import { requestOpenUsage, takeUsageOpen } from '../status/UsageCard';
 
@@ -86,5 +92,54 @@ describe('搜索时只留命中的项', () => {
 
   it('自画节的项照样留：搜「额度」留订阅额度', () => {
     expect(searchShownKeys(index, '额度')?.has('usage.quota')).toBe(true);
+  });
+});
+
+describe('搜「自定义主题」主题那块照样画出来（复审 R17）', () => {
+  const index = settingsIndex([
+    {
+      id: 'appearance',
+      group: '外观',
+      schema: { properties: { theme: {}, 'theme.package': {}, 'reading.fontSize': {} } },
+    },
+  ]);
+
+  it('theme.custom 藏在外观声明外，搜它的别名也命中，主题那块要留', () => {
+    const shownKeys = searchShownKeys(index, '自定义主题');
+    expect(shownKeys?.has('theme.custom')).toBe(true);
+    expect(
+      themeSectionShown({
+        hasAppearance: true,
+        shownKeys,
+        onlyModified: false,
+        modified: new Set(),
+      }),
+    ).toBe(true);
+  });
+
+  it('搜别的没命中主题项时不留；没有外观这组时不留', () => {
+    const shownKeys = new Set(['reading.fontSize']);
+    expect(
+      themeSectionShown({
+        hasAppearance: true,
+        shownKeys,
+        onlyModified: false,
+        modified: new Set(),
+      }),
+    ).toBe(false);
+    expect(
+      themeSectionShown({
+        hasAppearance: false,
+        shownKeys: null,
+        onlyModified: false,
+        modified: new Set(),
+      }),
+    ).toBe(false);
+  });
+
+  it('只看我改过的：主题项改过才留', () => {
+    const base = { hasAppearance: true, shownKeys: null, onlyModified: true } as const;
+    expect(themeSectionShown({ ...base, modified: new Set(['reading.fontSize']) })).toBe(false);
+    expect(themeSectionShown({ ...base, modified: new Set(['theme.package']) })).toBe(true);
   });
 });
