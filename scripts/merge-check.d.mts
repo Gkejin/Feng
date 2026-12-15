@@ -17,3 +17,7 @@ export const CHECK_NAMES: Record<string, string>;
 export function failedTestFilesOf(output: string): string[];
 /** 入口指进 dist/ 却没编译的 workspace 包。 */
 export function unbuiltPackages(cwd: string): string[];
+/** 改了插件 .mjs 时跑的三份插件边界单测。 */
+export const PLUGIN_BOUNDARY_TESTS: string[];
+/** 改了插件界面或外壳 main.ts 时跑的外壳放行单测。 */
+export const SHELL_ALLOWED_OPS: string;

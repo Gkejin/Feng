@@ -5,7 +5,12 @@
 //   代码结构文档（改到应用、包、插件、工具或功能文件、代码结构页：gen-code-docs --check）
 //   功能文件（改了 docs/功能/ 或 tests/e2e/：check-feature-docs）
 //   端到端覆盖登记（改了 tests/e2e/：affected-checks --只查登记）
+//   eslint、格式（改到的代码文件）
+//   界面文案（应用、契约、插件源码里改到的非测试文件：check-copy --files）
+//   插件边界单测（改了插件 .mjs 跑导入边界、插件依赖、插件边界三份；插件界面或外壳 main.ts 跑外壳放行）
+//   外壳本体范围（改了 apps/shell/src 第一层或 apps/ui/src/components：check-shell-scope）
 //   相关单测（改到的代码文件：vitest related）
+// 提交钩子只剩私人路径和密钥扫描（做错收不回），这几样原来在钩子里，2026-12-15 挪到这里。
 // 查的是分支检出所在的那份工作副本（主仓或 git worktree），用它自己的脚本和依赖；分支没检出在任何地方就报错。
 // 全过退出 0；不过列出哪项、哪些文件，退出 1。提交时不查这些（用户不要提交钩子），合并前一次查齐。
 
@@ -53,10 +58,48 @@ export function worktreeOf(porcelain, branch) {
 const CODE = /\.(?:ts|tsx|mts|cts|mjs|js|cjs)$/u;
 
 /** 改到的文件 → 要跑哪几项、各带哪些文件（existing 是工作副本里还在的那些，删掉的不传给工具）。 */
+/** 三份插件静态单测要扫整个插件目录、跑 ESLint，忙机上单例超过默认 30 秒，放宽到 120 秒。 */
+export const PLUGIN_BOUNDARY_TESTS = [
+  'tests/unit/plugin-server-import-boundary.test.ts',
+  'tests/unit/o3-plugin-deps.test.ts',
+  'tests/unit/plugin-boundaries.test.ts',
+];
+export const SHELL_ALLOWED_OPS = 'tests/unit/shell-allowed-ops.test.ts';
+
+/** 文案检查的源码范围：和全仓扫描同一口径，跳过 .test./.spec. 文件。 */
+const COPY_SOURCE =
+  /^(?:apps\/ui\/src|apps\/shell|apps\/base\/src|packages\/contracts\/src|plugins)\/.*\.(?:mjs|ts|tsx)$/u;
+
 export function selectChecks(changed, existing = changed) {
   const has = (test) => changed.some(test);
   const css = existing.filter((file) => file.endsWith('.css'));
   const checks = [];
+  const lintable = existing.filter((file) => CODE.test(file));
+  if (lintable.length > 0) {
+    checks.push({ id: 'eslint', files: lintable });
+    checks.push({ id: 'prettier', files: lintable });
+  }
+  const copy = existing.filter(
+    (file) => COPY_SOURCE.test(file) && !/\.(?:test|spec)\.[^/]+$/u.test(file),
+  );
+  if (copy.length > 0) checks.push({ id: 'copy', files: copy });
+  const staticTests = [];
+  if (has((file) => /^plugins\/.*\.mjs$/u.test(file))) staticTests.push(...PLUGIN_BOUNDARY_TESTS);
+  if (
+    has(
+      (file) =>
+        /^plugins\/[^/]+\/client\/.*\.(?:ts|tsx)$/u.test(file) || file === 'apps/shell/main.ts',
+    )
+  )
+    staticTests.push(SHELL_ALLOWED_OPS);
+  if (staticTests.length > 0) checks.push({ id: 'static-tests', files: staticTests });
+  if (
+    has(
+      (file) =>
+        /^apps\/shell\/src\/[^/]+\.ts$/u.test(file) || file.startsWith('apps/ui/src/components/'),
+    )
+  )
+    checks.push({ id: 'shell-scope', files: [] });
   if (
     has(
       (file) =>
@@ -100,6 +143,11 @@ export function selectChecks(changed, existing = changed) {
 }
 
 export const CHECK_NAMES = {
+  eslint: 'eslint',
+  prettier: '格式（prettier）',
+  copy: '界面文案',
+  'static-tests': '插件边界单测',
+  'shell-scope': '外壳本体范围',
   typecheck: '类型检查',
   stylelint: '样式规范（stylelint）',
   tokens: '样式令牌',
@@ -202,7 +250,48 @@ async function runCheck(cwd, check) {
   if (check.id === 'typecheck') return typecheck(cwd);
   let result;
   let files = [];
-  if (check.id === 'stylelint') {
+  if (check.id === 'eslint') {
+    result = run(cwd, 'npx', [
+      'eslint',
+      '-c',
+      'config/eslint.config.js',
+      '--no-warn-ignored',
+      ...check.files,
+    ]);
+    files = check.files.filter((file) =>
+      result.output.replaceAll('\\', '/').includes(file.replaceAll('\\', '/')),
+    );
+  } else if (check.id === 'prettier') {
+    result = run(cwd, 'npx', [
+      'prettier',
+      '--config',
+      'config/.prettierrc',
+      '--ignore-path',
+      'config/.prettierignore',
+      '--check',
+      ...check.files,
+    ]);
+    files = check.files.filter((file) => result.output.includes(file));
+  } else if (check.id === 'copy') {
+    result = run(cwd, process.execPath, ['scripts/check-copy.mjs', '--files', ...check.files]);
+    files = check.files.filter((file) => result.output.includes(file));
+  } else if (check.id === 'static-tests') {
+    const timeout = PLUGIN_BOUNDARY_TESTS.some((test) => check.files.includes(test))
+      ? ['--testTimeout=120000']
+      : [];
+    result = run(cwd, 'npx', [
+      'vitest',
+      'run',
+      '--config',
+      'config/vitest.config.ts',
+      '--coverage=false',
+      ...timeout,
+      ...check.files,
+    ]);
+    files = failedTestFilesOf(result.output);
+  } else if (check.id === 'shell-scope') {
+    result = run(cwd, process.execPath, ['scripts/check-shell-scope.mjs']);
+  } else if (check.id === 'stylelint') {
     result = run(cwd, 'npx', [
       'stylelint',
       '--config',

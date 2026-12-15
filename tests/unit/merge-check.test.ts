@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   errorFilesOf,
   failedTestFilesOf,
+  PLUGIN_BOUNDARY_TESTS,
   selectChecks,
+  SHELL_ALLOWED_OPS,
   typecheckProjects,
   worktreeOf,
 } from '../../scripts/merge-check.mjs';
@@ -22,13 +24,55 @@ describe('合并前检查', () => {
   });
 
   it('按改到的文件挑要跑的几项', () => {
-    expect(ids(['apps/ui/src/a.tsx'])).toEqual(['typecheck', 'tokens', 'code-docs', 'units']);
-    expect(ids(['plugins/x/index.mjs'])).toEqual(['code-docs', 'units']);
+    expect(ids(['apps/ui/src/a.tsx'])).toEqual([
+      'eslint',
+      'prettier',
+      'copy',
+      'typecheck',
+      'tokens',
+      'code-docs',
+      'units',
+    ]);
+    expect(ids(['plugins/x/index.mjs'])).toEqual([
+      'eslint',
+      'prettier',
+      'copy',
+      'static-tests',
+      'code-docs',
+      'units',
+    ]);
     expect(ids(['plugins/x/ui.css'])).toEqual(['stylelint', 'tokens', 'code-docs']);
     expect(ids(['docs/功能/x.json'])).toEqual(['code-docs', 'feature-docs']);
-    expect(ids(['tests/e2e/a.spec.ts'])).toEqual(['typecheck', 'feature-docs', 'e2e-cover']);
-    expect(ids(['scripts/a.mjs'])).toEqual(['units']);
+    expect(ids(['tests/e2e/a.spec.ts'])).toEqual([
+      'eslint',
+      'prettier',
+      'typecheck',
+      'feature-docs',
+      'e2e-cover',
+    ]);
+    expect(ids(['scripts/a.mjs'])).toEqual(['eslint', 'prettier', 'units']);
     expect(ids(['docs/诊断/a.md'])).toEqual([]);
+  });
+
+  it('原提交钩子挪过来的几样：插件边界单测、外壳放行、外壳本体范围、文案只查非测试源码', () => {
+    const files = (changed: string[], id: string): string[] | undefined =>
+      selectChecks(changed).find((check) => check.id === id)?.files;
+    expect(files(['plugins/task-board/center-service.mjs'], 'static-tests')).toEqual(
+      PLUGIN_BOUNDARY_TESTS,
+    );
+    expect(files(['plugins/render-run/client/ui/ExecutionBar.tsx'], 'static-tests')).toEqual([
+      SHELL_ALLOWED_OPS,
+    ]);
+    expect(files(['apps/shell/main.ts'], 'static-tests')).toEqual([SHELL_ALLOWED_OPS]);
+    expect(
+      files(['plugins/task-board/a.mjs', 'plugins/render-run/client/ui/b.ts'], 'static-tests'),
+    ).toEqual([...PLUGIN_BOUNDARY_TESTS, SHELL_ALLOWED_OPS]);
+    expect(ids(['apps/shell/src/shell-log.ts'])).toContain('shell-scope');
+    expect(ids(['apps/ui/src/components/x/a.tsx'])).toContain('shell-scope');
+    expect(ids(['apps/ui/src/some-panel.ts'])).not.toContain('static-tests');
+    expect(files(['plugins/x/a.mjs', 'plugins/x/a.test.mjs', 'scripts/b.mjs'], 'copy')).toEqual([
+      'plugins/x/a.mjs',
+    ]);
   });
 
   it('vitest 配置文件不传给 related：传了 vitest 会重跑全部单测', () => {

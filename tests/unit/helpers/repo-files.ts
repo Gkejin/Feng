@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url';
  * 新文件），内容用一次 git cat-file --batch 读暂存区版本。别的会话没暂存、没提交的文件既不进
  * 列表也读不到，挡不住别人的提交（t1956：前端会话没提交的 place-request.test.ts 越界导入）。
  *
- * 开关由 config/lint-staged.config.mjs 的 copyAndStaticTests 设置：函数任务在 lint-staged 主进程
- * 执行，那里设的 process.env 被它 spawn 的 vitest 子进程继承；手动跑 vitest 时没有这个变量，
- * 四份单测照旧扫工作区。切换只认这一个环境变量。
+ * 提交钩子 2026-12-15 起不再跑这四份（挪到合并前检查 scripts/merge-check.mjs，查分支检出的工作区，
+ * 不设这个变量）；变量和开关留着给 scripts/affected-checks.mjs 的 lintStagedSnapshotEnv 用。
+ * 手动跑 vitest 时没有这个变量，四份单测照旧扫工作区。切换只认这一个环境变量。
  */
 export const STAGED_ENV = 'FENG_LINT_STAGED_SNAPSHOT';
 
