@@ -26,6 +26,11 @@ const ASSET_MIME = Object.freeze({
   webp: 'image/webp',
   gif: 'image/gif',
 });
+/** 缩略图文件名：外壳存图时另存一张「原名-thumb.png」，和外壳 thumbnailName 同一个规矩。 */
+export function thumbnailPathOf(absolute) {
+  return `${absolute.replace(/\.[A-Za-z0-9]+$/u, '')}-thumb.png`;
+}
+
 /** 新增条目按请求号去重时记住最近多少个：只为接住速记小框超时后同一份草稿的重发。 */
 const RECENT_ADD_LIMIT = 100;
 /** 项目清单最多取多少个名字进下拉。 */
@@ -178,11 +183,15 @@ export default function apply(ctx, resources) {
         if (await store.attachmentInUse(path)) continue;
         const absolute = attachmentAbsolute(path);
         if (absolute === null) continue;
-        try {
-          if (typeof scopedFs.trash === 'function') await scopedFs.trash(absolute);
-          else await scopedFs.remove(absolute);
-        } catch (error) {
-          log(ctx, 'warn', `随手记附件没删掉：${errorTextOf(error)}`);
+        // 原图和外壳另存的缩略图一起走；老条目没有缩略图，不存在就跳过。
+        for (const target of [absolute, thumbnailPathOf(absolute)]) {
+          try {
+            if (target !== absolute && !(await scopedFs.exists(target))) continue;
+            if (typeof scopedFs.trash === 'function') await scopedFs.trash(target);
+            else await scopedFs.remove(target);
+          } catch (error) {
+            log(ctx, 'warn', `随手记附件没删掉：${errorTextOf(error)}`);
+          }
         }
       }
     }
@@ -213,11 +222,17 @@ export default function apply(ctx, resources) {
         if (typeof scopedFs.readBytes !== 'function') {
           return { ok: false, error: '这个版本的风读不了图片，更新风后再看' };
         }
-        const bytes = await scopedFs.readBytes(absolute, { maxBytes: MAX_ASSET_BYTES });
+        // 整页列表只要缩略图：有外壳另存的小图就读它，不把原图（最大 20 MB）整张读进界面；老条目才读原图。
+        const thumb = thumbnailPathOf(absolute);
+        const useThumb = await scopedFs.exists(thumb).catch(() => false);
+        const bytes = await scopedFs.readBytes(useThumb ? thumb : absolute, {
+          maxBytes: MAX_ASSET_BYTES,
+        });
         return {
           ok: true,
           path: attachmentPathOf(record['path']),
-          dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`,
+          thumbnail: useThumb,
+          dataUrl: `data:${useThumb ? 'image/png' : mime};base64,${Buffer.from(bytes).toString('base64')}`,
         };
       }
       case 'memo.projects': {

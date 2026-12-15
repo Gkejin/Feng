@@ -17,6 +17,7 @@ import {
   QUICK_MEMO_SOURCE_CHANNEL,
   snapToEdge,
   TEXT_TOO_LONG,
+  thumbnailName,
   TIMED_OUT,
   TOO_MANY_IMAGES,
   type QuickMemoHostDeps,
@@ -284,7 +285,9 @@ describe('随手记速记小窗', () => {
     expect(t.written).toEqual([]);
     await t.host.handleInvoke(id, { action: 'save', text: '', keepSource: true });
     const name = attachmentName(new Date(2026, 11, 13, 9, 5, 7), 'abc123');
-    expect(t.written).toEqual([join('数据', '插件数据', 'quick-memo', '随手记', '附件', name)]);
+    const dir = join('数据', '插件数据', 'quick-memo', '随手记', '附件');
+    // 原图和小框那张缩略图各一份：整页只读缩略图。
+    expect(t.written).toEqual([join(dir, name), join(dir, thumbnailName(name))]);
     expect(t.commands[0]).toMatchObject({ attachments: [`附件/${name}`] });
   });
 
@@ -358,7 +361,7 @@ describe('随手记速记小窗', () => {
     await expect(
       t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
     ).resolves.toEqual({ ok: false, error: '磁盘满了，没存上' });
-    expect(t.removed).toHaveLength(1);
+    expect(t.removed).toHaveLength(2);
   });
 
   it('插件一直不回：到点报太慢', async () => {
@@ -380,13 +383,13 @@ describe('随手记速记小窗', () => {
     await expect(
       t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
     ).resolves.toEqual({ ok: false, error: TIMED_OUT });
-    expect(t.written).toHaveLength(1);
+    expect(t.written).toHaveLength(2);
     expect(t.removed).toEqual([]);
     t.setReply({ ok: true });
     await expect(
       t.host.handleInvoke(id, { action: 'save', text: '记一笔', keepSource: true }),
     ).resolves.toEqual({ ok: true });
-    expect(t.written).toHaveLength(1);
+    expect(t.written).toHaveLength(2);
     expect(t.commands).toHaveLength(2);
     expect(t.commands[1]!['requestId']).toBe(t.commands[0]!['requestId']);
     expect(t.commands[1]!['attachments']).toEqual(t.commands[0]!['attachments']);
@@ -421,7 +424,7 @@ describe('随手记速记小窗', () => {
         state: { requestId: secondId, op: 'memo.add', ok: false, error: '磁盘满了' },
       }),
     ).toBe(true);
-    await vi.waitFor(() => expect(t.removed).toHaveLength(1));
+    await vi.waitFor(() => expect(t.removed).toHaveLength(2));
   });
 
   it('不认领别人的回执', () => {

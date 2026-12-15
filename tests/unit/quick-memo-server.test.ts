@@ -761,3 +761,32 @@ describe('速记小框超时后重发不多存（复审 R22）', () => {
     app.dispose();
   });
 });
+
+describe('整页缩略图不读原图（复审 R23）', () => {
+  it('有外壳另存的缩略图就回它，老条目没有才回原图；彻底删除连缩略图一起送回收站', async () => {
+    const app = makeCtx();
+    const dir = join(ROOT, '随手记', '附件');
+    app.fs.blobs.set(join(dir, 'a-1.jpg'), new Uint8Array([9, 9, 9, 9]));
+    app.fs.blobs.set(join(dir, 'a-1-thumb.png'), new Uint8Array([1, 2, 3]));
+    app.fs.blobs.set(join(dir, 'old-1.png'), new Uint8Array([7]));
+    const small = await app.send('memo.asset', { path: '附件/a-1.jpg' });
+    expect(small).toMatchObject({
+      ok: true,
+      thumbnail: true,
+      dataUrl: 'data:image/png;base64,AQID',
+    });
+    const old = await app.send('memo.asset', { path: '附件/old-1.png' });
+    expect(old).toMatchObject({
+      ok: true,
+      thumbnail: false,
+      dataUrl: 'data:image/png;base64,Bw==',
+    });
+
+    const added = await app.send('memo.add', { text: '甲', attachments: ['附件/a-1.jpg'] });
+    const id = (added['entry'] as Entry).id;
+    await app.send('memo.setStatus', { ids: [id], status: 'trashed' });
+    await app.send('memo.purge', { ids: [id] });
+    expect(app.fs.trashed).toEqual([join(dir, 'a-1.jpg'), join(dir, 'a-1-thumb.png')]);
+    app.dispose();
+  });
+});

@@ -130,6 +130,21 @@ export interface QuickMemoHost {
 interface PendingImage {
   readonly id: string;
   readonly png: Buffer;
+  /** 小框里显示的那张缩略图（PNG data: 地址）；保存时另存一份给整页显示，整页不用读原图。 */
+  readonly thumb: string;
+}
+
+/** 缩略图文件名：原图名去掉扩展名接「-thumb.png」，和原图放在同一层。 */
+export function thumbnailName(name: string): string {
+  return `${name.replace(/\.[A-Za-z0-9]+$/u, '')}-thumb.png`;
+}
+
+/** data:image/png;base64,… 解成字节；不是 PNG 的 data: 地址给 null，不存。 */
+function pngBytesOf(dataUrl: string): Buffer | null {
+  const prefix = 'data:image/png;base64,';
+  if (!dataUrl.startsWith(prefix)) return null;
+  const bytes = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+  return bytes.length === 0 ? null : bytes;
 }
 
 /** 等回话超时的那次保存：命令已送出，插件可能稍后照样存下，所以图先不删。 */
@@ -346,6 +361,17 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
           await deps.fs.writeFile(path, image.png);
           written.push(path);
           names.push(`${ATTACHMENT_FOLDER}/${name}`);
+          // 缩略图另存一张：整页列表只读这张小的，不把原图整张读进界面。没存成不挡保存，整页回落读原图。
+          const thumb = pngBytesOf(image.thumb);
+          if (thumb !== null) {
+            const thumbPath = join(dir, thumbnailName(name));
+            try {
+              await deps.fs.writeFile(thumbPath, thumb);
+              written.push(thumbPath);
+            } catch (error: unknown) {
+              warn('随手记缩略图没存上，整页会读原图', error);
+            }
+          }
         }
       }
       const reply = waitReply(requestId);
@@ -408,7 +434,7 @@ export function createQuickMemoHost(deps: QuickMemoHostDeps): QuickMemoHost {
     if (image === null || image.png.length === 0) return { ok: false, error: NO_IMAGE };
     if (image.png.length > MAX_IMAGE_BYTES) return { ok: false, error: IMAGE_TOO_LARGE };
     const id = `img-${randomId()}`;
-    images = [...images, { id, png: image.png }];
+    images = [...images, { id, png: image.png, thumb: image.thumb }];
     return { ok: true, id, thumb: image.thumb };
   }
 

@@ -50,11 +50,34 @@ type OpenDialog =
   | { readonly kind: 'purge'; readonly ids: readonly string[] }
   | null;
 
-/** 缩略图读回来的图在这一页里记着，翻页签、刷新列表不重读。 */
+/**
+ * 缩略图读回来的图在这一页里记着，翻页签、刷新列表不重读。
+ * 最多记 THUMB_CACHE_LIMIT 张，超了丢最久没看的；整页关掉就清空，不常驻渲染进程。
+ */
+const THUMB_CACHE_LIMIT = 60;
 const thumbCache = new Map<string, string>();
 
+function cachedThumb(path: string): string {
+  const hit = thumbCache.get(path);
+  if (hit === undefined) return '';
+  // 看过一次挪到最新：Map 按放进去的先后排，删了再放就排到最后。
+  thumbCache.delete(path);
+  thumbCache.set(path, hit);
+  return hit;
+}
+
+function rememberThumb(path: string, dataUrl: string): void {
+  thumbCache.delete(path);
+  thumbCache.set(path, dataUrl);
+  while (thumbCache.size > THUMB_CACHE_LIMIT) {
+    const oldest = thumbCache.keys().next().value;
+    if (oldest === undefined) break;
+    thumbCache.delete(oldest);
+  }
+}
+
 function Thumb({ host, path }: { host: PluginHost; path: string }) {
-  const [src, setSrc] = useState(() => thumbCache.get(path) ?? '');
+  const [src, setSrc] = useState(() => cachedThumb(path));
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (src !== '') return undefined;
@@ -63,7 +86,7 @@ function Thumb({ host, path }: { host: PluginHost; path: string }) {
       if (!alive) return;
       const dataUrl = reply.ok ? reply.fields['dataUrl'] : undefined;
       if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
-        thumbCache.set(path, dataUrl);
+        rememberThumb(path, dataUrl);
         setSrc(dataUrl);
       } else {
         setFailed(true);
@@ -650,6 +673,8 @@ const BULK_LABELS: Readonly<Record<BulkAction, string>> = {
 
 export function QuickMemoPage() {
   const host = useHost();
+  // 整页关掉就把缩略图缓存清了，下次打开重新读（读的是外壳另存的小图，很快）。
+  useEffect(() => () => thumbCache.clear(), []);
   const [status, setStatus] = useState<MemoStatus>('pending');
   const [projectFilter, setProjectFilter] = useState('');
   const [query, setQuery] = useState('');
