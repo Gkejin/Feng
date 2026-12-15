@@ -582,7 +582,7 @@ describe('Gemini 连接器：参数与配对', () => {
 });
 
 describe('Gemini 连接器：排队与回答', () => {
-  it('status 帧带上连接器版本，普通 status 仍保持老三件', async () => {
+  it('status 帧带上连接器版本和认附件，普通 status 仍保持老三件', async () => {
     const ctx = await makeBridge();
     expect(ctx.bridge.status()).toEqual({ connected: false, problem: '', version: '' });
     expect(ctx.bridge.status(true)).toEqual({
@@ -590,6 +590,8 @@ describe('Gemini 连接器：排队与回答', () => {
       problem: '',
       version: '',
       connectorVersion: cfg.CONNECTOR_VERSION,
+      // 带版本的状态探针同时报这个连接器认附件：代问方据此决定带附件的题能不能转过来。
+      features: ['files'],
     });
   });
 

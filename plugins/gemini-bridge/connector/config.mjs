@@ -561,6 +561,9 @@ export function saveAnswer(saveDir, fields, now = new Date()) {
     '- 时间：' + stamp,
     '- 站：' + (site === 'search' ? '谷歌搜索 AI 模式' : 'Gemini 网页版'),
     ...(site === 'search' ? [] : ['- 深度研究：' + (fields.deepResearch === true ? '是' : '否')]),
+    ...(Array.isArray(fields.attachments) && fields.attachments.length > 0
+      ? ['- 附件：' + fields.attachments.map((name) => String(name)).join('、')]
+      : []),
     '',
     '## 提示词',
     '',

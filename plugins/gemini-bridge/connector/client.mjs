@@ -13,6 +13,7 @@ import {
   writeBootstrap,
 } from './config.mjs';
 import { TOOLS } from './mcp.mjs';
+import { FILES_FEATURE, checkFiles } from './attachments.mjs';
 
 /** 老版 bridge.mjs 占端口失败时抛的原文（新版带 EADDRINUSE 代号）。 */
 const BUSY_MESSAGE = '已有一个 Gemini 连接器在跑';
@@ -23,6 +24,9 @@ const PROBE_TIMEOUT_MS = 2000;
 // 一次探不通就判成「别的程序占着」，两边会各占一个端口、配对互相盖掉。
 const PROBE_RETRY_DELAY_MS = 300;
 const CLOSED_ERROR = '连接器已关闭';
+// 代问对端是不认附件的老连接器：交过去它会只发提示词、把附件丢掉，所以不交。
+const RELAY_NO_FILES_ERROR =
+  '占着端口的是旧版 Gemini 连接器、不认附件：退出旧连接器（或重开风）后再交带附件的题';
 const REQUEST_TIMEOUT_MS = 30 * 1000;
 // 一次 wait 最多等 9 分钟（低于客户端每次工具调用的上限），到点没好就回 running 让调用方再调。
 const WAIT_MAX_MINUTES = 9;
@@ -281,7 +285,7 @@ export function createGateway(options) {
     }
   }
 
-  async function request(op, args, timeoutMs = REQUEST_TIMEOUT_MS) {
+  async function request(op, args, timeoutMs = REQUEST_TIMEOUT_MS, extra = {}) {
     let ws;
     if (portTaken !== '') return { ok: false, error: portTaken };
     try {
@@ -300,7 +304,7 @@ export function createGateway(options) {
         resolveReply(frame);
       });
       try {
-        ws.send(JSON.stringify({ id, op, args }));
+        ws.send(JSON.stringify({ ...extra, id, op, args }));
       } catch {
         globalThis.clearTimeout(timer);
         pending.delete(id);
@@ -393,10 +397,26 @@ export function createGateway(options) {
     return null;
   }
 
-  async function ask(prompt, deepResearch = false, site = DEFAULT_SITE) {
+  async function ask(prompt, deepResearch = false, site = DEFAULT_SITE, files = undefined) {
     if (disposed) return { status: 'failed', error: CLOSED_ERROR };
     const bridge = await takeLocal();
-    if (bridge !== null) return bridge.ask(prompt, deepResearch, site);
+    if (bridge !== null) return bridge.ask(prompt, deepResearch, site, files);
+    const list = Array.isArray(files) ? files : [];
+    if (list.length > 0) {
+      // 代问前先在本机查一遍附件（同一台电脑，路径一样），报错不用绕到对端；对端交题时还会再查。
+      const checked = checkFiles(list, typeof site === 'string' ? site : DEFAULT_SITE);
+      if (!checked.ok) return { status: 'failed', error: checked.error };
+      // 对端得认附件：老连接器不认 files，会只发提示词、把附件丢掉。
+      const probe = await request('status', undefined, REQUEST_TIMEOUT_MS, {
+        withConnectorVersion: true,
+      });
+      const data = probe['ok'] === true ? asRecord(probe['data']) : {};
+      const known = Array.isArray(data['features']) ? data['features'] : [];
+      if (!known.includes(FILES_FEATURE)) {
+        return toResult(probe['ok'] === true ? { ok: false, error: RELAY_NO_FILES_ERROR } : probe);
+      }
+      return toResult(await request('ask', { prompt, deepResearch, site, files: list }));
+    }
     return toResult(await request('ask', { prompt, deepResearch, site }));
   }
 
@@ -488,7 +508,11 @@ export async function startGatewayStdio(gateway) {
       const prompt = args['prompt'];
       if (typeof prompt !== 'string' || prompt === '') return textResult('prompt 不能为空', true);
       const site = typeof args['site'] === 'string' ? args['site'] : undefined;
-      return textResult(await gateway.ask(prompt, args['deepResearch'] === true, site));
+      const files = args['files'];
+      if (files !== undefined && !Array.isArray(files)) {
+        return textResult('files 要是本机文件路径的数组', true);
+      }
+      return textResult(await gateway.ask(prompt, args['deepResearch'] === true, site, files));
     }
     if (name === 'gemini_result') {
       const id = args['id'];

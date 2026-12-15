@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -104,7 +104,12 @@ async function startFakeRelay(port, token, options = {}) {
           dropped += 1;
           return;
         }
-        reply({ id: frame.id, ok: true, data: { connected: true, problem: '', version: '1.0.0' } });
+        const data = { connected: true, problem: '', version: '1.0.0' };
+        // 新连接器在带版本的状态探针里报认附件；旧连接器不报。
+        if (frame.withConnectorVersion === true && options.features !== undefined) {
+          data.features = options.features;
+        }
+        reply({ id: frame.id, ok: true, data });
         return;
       }
       if (frame.op === 'result') {
@@ -427,5 +432,54 @@ describe('Gemini 连接器：端口被占时代问', () => {
     expect(readFileSync(join(dirs.extensionDir, 'src', 'bootstrap.js'), 'utf8')).toContain(
       '127.0.0.1:' + relayPort + '/gemini-bridge',
     );
+  });
+});
+
+describe('Gemini 连接器：代问带附件', () => {
+  function attachment() {
+    const root = mkdtempSync(join(tmpdir(), 'gemini-gateway-file-'));
+    tempDirs.push(root);
+    const path = join(root, 'a.png');
+    writeFileSync(path, Buffer.alloc(8, 1));
+    return path;
+  }
+
+  it('占端口的是认附件的连接器：先探它认不认，再把附件路径转过去', async () => {
+    const port = await freePort();
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    const relay = await startFakeRelay(port, token, { features: ['files'] });
+    const { gateway } = await makeGateway(port, token);
+    const path = attachment();
+
+    expect(await gateway.ask('看图', false, 'gemini', [path])).toEqual({ id: '7' });
+    expect(relay.seen.at(-2)).toMatchObject({ op: 'status', withConnectorVersion: true });
+    expect(relay.seen.at(-1)).toMatchObject({
+      op: 'ask',
+      args: { prompt: '看图', deepResearch: false, site: 'gemini', files: [path] },
+    });
+  });
+
+  it('占端口的是不认附件的旧连接器：带附件的题当场判失败，不只把提示词转过去', async () => {
+    const port = await freePort();
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    const relay = await startFakeRelay(port, token);
+    const { gateway } = await makeGateway(port, token);
+
+    const result = await gateway.ask('看图', false, 'gemini', [attachment()]);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('旧版 Gemini 连接器');
+    expect(relay.seen.some((frame) => frame.op === 'ask')).toBe(false);
+  });
+
+  it('代问前就查限制：不认的类型当场报错，不去问对端', async () => {
+    const port = await freePort();
+    const token = loadOrCreateToken(makeDirs().saveDir);
+    const relay = await startFakeRelay(port, token, { features: ['files'] });
+    const { gateway } = await makeGateway(port, token);
+
+    const result = await gateway.ask('看看', false, 'search', ['/tmp/notes.exe']);
+    expect(result.status).toBe('failed');
+    expect(result.error).toContain('传不了');
+    expect(relay.seen.some((frame) => frame.op === 'ask')).toBe(false);
   });
 });

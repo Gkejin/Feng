@@ -19,12 +19,12 @@
     {
       "matches": ["https://gemini.google.com/*"],
       "run_at": "document_idle",
-      "js": ["src/content.js"]
+      "js": ["src/attach.js", "src/content.js"]
     },
     {
       "matches": ["https://www.google.com/search*"],
       "run_at": "document_idle",
-      "js": ["src/ai-mode-content.js"]
+      "js": ["src/attach.js", "src/ai-mode-content.js"]
     }
   ],
   "background": {
