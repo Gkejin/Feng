@@ -1,6 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type * as NodeOs from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createCenterService } from '../../plugins/task-board/center-service.mjs';
@@ -11,9 +10,12 @@ import { createCenterService } from '../../plugins/task-board/center-service.mjs
  * 用例随机挂在「解除后 stall 回到 null」（2026-12-06 查到：三次里挂一次，挂的那次可用内存 1.78GB）。
  * 这里把可用内存固定成够起好几件的量，用例只看停摆进出，不看当时机器剩多少内存。
  */
-vi.mock('node:os', async (importOriginal) => ({
-  ...(await importOriginal<typeof NodeOs>()),
-  freemem: () => 8 * 1024 ** 3,
+// 插件经 process.getBuiltinModule 取 node:os，Windows 上还另起 PowerShell 读 GlobalMemoryStatusEx，
+// mock node:os 拦不住（以前这么写，固定 8GB 从没生效过，忙机上照样随机挂、单跑也会卡在 PowerShell 上超时）：
+// 直接把读可用内存的那个模块换掉（2026-12-15）。
+vi.mock('../../plugins/dispatch/available-memory.mjs', () => ({
+  availableMemoryBytes: () => 8 * 1024 ** 3,
+  clearAvailableMemoryCache: () => undefined,
 }));
 
 /**
@@ -98,8 +100,11 @@ async function harness() {
           state: { center: center.view(), tasks: [] },
         });
       }
+      // 让派活这一拍的异步活跑完：用 setImmediate 让出，不用 setTimeout(0)。
+      // Windows 上 setTimeout(0) 一次要等一个定时器刻度（约 15 毫秒），40 次就是 0.6 秒，
+      // 一条用例六七拍就 3.6 秒多，机器一忙就过 5 秒超时（2026-12-15 单跑也挂过）。
       for (let turn = 0; turn < 40; turn += 1) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
     },
     /** 发出去的派活状态，按顺序。 */
