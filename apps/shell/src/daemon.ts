@@ -679,7 +679,7 @@ export function stopChild(child: UtilityProcess, timeoutMs = SHUTDOWN_TIMEOUT_MS
 export interface SupervisedDaemon {
   getState: () => DaemonState;
   stop: () => void;
-  /** 托盘「退出风（含后台）」用：停完再等基座真退，强杀兜底后才 resolve。 */
+  /** 托盘「彻底退出（含后台）」用：停完再等基座真退，强杀兜底后才 resolve。 */
   stopAndWait: () => Promise<void>;
   /** 复用崩溃守护的软关停＋退避重拉，不新开第二条重启通路；返回是否真的发起了重启。 */
   restart: () => boolean;
@@ -1184,7 +1184,7 @@ export function startSupervisedBase(
       stopWaits.push(endPendingChild(pending));
     }
     if (adoptedPid !== null) {
-      // 托盘「退出风（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
+      // 托盘「彻底退出（含后台）」要连脱离窗口起的基座一起停：以前这里一律放手，用户以为全退了，
       // 后台其实还占着数据和单实例锁。现在照样先请它收手，等不到退出再强杀。
       // 只关窗口、Alt+F4 这些只退界面的出口不进 stop，基座照旧继续跑。
       stopWaits.push(endAdoptedBase(adoptedPid, adoptedAddress ?? undefined));

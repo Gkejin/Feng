@@ -855,7 +855,7 @@ describe('基座地址文件', () => {
         status: 'running',
       });
       daemon.stop();
-      // 连上的后台也归 stop 管：托盘「退出风（含后台）」要连它一起停。
+      // 连上的后台也归 stop 管：托盘「彻底退出（含后台）」要连它一起停。
       expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -1202,7 +1202,7 @@ describe('基座地址文件', () => {
       );
       daemon.stop();
       expect(forkBase).not.toHaveBeenCalled();
-      // 托盘「退出风（含后台）」：外面起的那个基座也一起停，不能留着继续占数据目录。
+      // 托盘「彻底退出（含后台）」：外面起的那个基座也一起停，不能留着继续占数据目录。
       expect(retire).toHaveBeenCalledWith(process.pid, { port: 52134, token: 'file-token' });
       expect(daemon.getState().handshake).toBeNull();
     } finally {
@@ -1294,7 +1294,7 @@ describe('窗口自己起后台（脱离窗口）', () => {
       });
 
       daemon.stop();
-      // 托盘「退出风（含后台）」：脱离窗口起的基座也一起停，只请它收手，不发 parentPort 消息。
+      // 托盘「彻底退出（含后台）」：脱离窗口起的基座也一起停，只请它收手，不发 parentPort 消息。
       expect(retire).toHaveBeenCalledWith(7401, { port: 52135, token: 'detached-token' });
     } finally {
       rmSync(root, { recursive: true, force: true });

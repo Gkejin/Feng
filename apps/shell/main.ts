@@ -1119,7 +1119,7 @@ async function quitResidualBaseThenExit(): Promise<void> {
 // 风已开着时再带 --更新 起一次（命令行里跑 风.exe --更新）：走和「检查更新」「重启完成更新」两个按钮同一套更新服务，
 // 不开窗口；不带这个参数的照旧把窗口叫出来。
 // 启动器换版时起的 风.exe --退出 也走这里：窗口关着、只剩后台的那份风没有窗口可收 WM_CLOSE，
-// 认出这个参数就照「退出风（含后台）」那条路退（先请基座收手、再停基座、再关界面），几秒内退干净。
+// 认出这个参数就照「彻底退出（含后台）」那条路退（先请基座收手、再停基座、再关界面），几秒内退干净。
 app.on('second-instance', (_event, argv) => {
   if (argv.includes(QUIT_ARG)) {
     quitApp();
@@ -2018,7 +2018,7 @@ const quitShell = createShellQuitter({
   shutdownShell: shutdownShellUi,
 });
 
-/** 连基座一起退：托盘「退出风（含后台）」、系统关机、换版本交接、启动失败走这条。 */
+/** 连基座一起退：托盘「彻底退出（含后台）」、系统关机、换版本交接、启动失败走这条。 */
 function quitApp(trigger: ShellQuitTrigger = 'tray-quit'): void {
   // 一进退出就先立标记：更新流程正收尾时再来的转交请求一律忽略，别叠第二次换版。
   quitting = true;
@@ -4583,7 +4583,7 @@ async function updateFromCommandLine(
   const fail = (message: string, error?: unknown): void => {
     shellLog(message, error);
     // 第二实例只是转交：查不到、备不好都不许把正在跑的主实例带走。
-    // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「退出风（含后台）」那条路一起收掉。
+    // 风没开着时这一份就是唯一的实例：裸退会把它拉起的后台留成孤儿，走「彻底退出（含后台）」那条路一起收掉。
     if (!options.forwarded) quitApp();
   };
   // 更新中或已经在退出：连着来的转交请求只记一行日志，不再查、不再起第二个启动器。

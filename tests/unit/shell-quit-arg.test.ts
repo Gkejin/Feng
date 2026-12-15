@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 // 换版时旧版只在后台跑（窗口关着）：启动器发的 WM_CLOSE 没有窗口可收，2026-12-09 01:30 的
 // %TEMP%\风启动器.log 里连着 5 行「还在等旧版退：pid … 风 没窗口」，然后「旧版 90 秒没退，超时强杀」。
-// 现在同一步再起一次 程序\风.exe --退出，外壳认出这个参数就走「退出风（含后台）」那条路自己退。
+// 现在同一步再起一次 程序\风.exe --退出，外壳认出这个参数就走「彻底退出（含后台）」那条路自己退。
 // 两边是隔着进程的两个程序，只能对源码里这条通道本身下断言：参数串、认它的分支、起它的那一刻。
 const SOURCE_ROOT = join(__dirname, '..', '..');
 const SHELL_MAIN = readFileSync(join(SOURCE_ROOT, 'apps', 'shell', 'main.ts'), 'utf8');

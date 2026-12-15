@@ -43,7 +43,7 @@ describe('托盘菜单', () => {
       '打开风',
       'separator',
       '关闭窗口',
-      '退出风（含后台）',
+      '彻底退出（含后台）',
     ]);
   });
 
@@ -55,7 +55,7 @@ describe('托盘菜单', () => {
       '随手记',
       'separator',
       '关闭窗口',
-      '退出风（含后台）',
+      '彻底退出（含后台）',
     ]);
     menu[1]!.click?.();
     expect(onQuickMemo).toHaveBeenCalledTimes(1);
@@ -80,7 +80,7 @@ describe('托盘菜单', () => {
       '回到正常启动',
       'separator',
       '关闭窗口',
-      '退出风（含后台）',
+      '彻底退出（含后台）',
     ]);
     menu[1]!.click?.();
     expect(handlers.onStartWith).toHaveBeenCalledWith('normal');
@@ -98,7 +98,7 @@ describe('托盘菜单', () => {
     setTrayMode(tray, handlers, 'normal');
     expect(setContextMenu).toHaveBeenCalledTimes(1);
     const menu = setContextMenu.mock.calls[0]![0] as TestMenuItem[];
-    expect(labelsOf(menu)).toEqual(['打开风', 'separator', '关闭窗口', '退出风（含后台）']);
+    expect(labelsOf(menu)).toEqual(['打开风', 'separator', '关闭窗口', '彻底退出（含后台）']);
     // 重建后回调还是原来那几个，点「打开风」照样开窗口。
     menu[0]!.click?.();
     expect(handlers.onShow).toHaveBeenCalledTimes(1);
@@ -115,7 +115,7 @@ describe('托盘菜单', () => {
       '回到正常启动',
       'separator',
       '关闭窗口',
-      '退出风（含后台）',
+      '彻底退出（含后台）',
     ]);
     menu[1]!.click?.();
     expect(handlers.onStartWith).toHaveBeenCalledWith('normal');

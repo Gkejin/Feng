@@ -63,7 +63,7 @@ export interface TrayHandlers {
   onShow: () => void;
   /** 只关界面：窗口和界面进程退掉，基座留着继续跑。 */
   onCloseWindow: () => void;
-  /** 退出风（含后台）：先让基座收手，再连基座一起退。 */
+  /** 彻底退出（含后台）：先让基座收手，再连基座一起退。 */
   onQuit: () => void;
   /** 以指定档位重新启动应用（含回到正常启动）。 */
   onStartWith: (mode: StartMode) => void;
@@ -76,7 +76,7 @@ export interface TrayHandlers {
 }
 
 /**
- * 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、退出风（含后台）。
+ * 菜单只留普通用户用得上的：打开主窗口、随手记、关闭窗口、彻底退出（含后台）。
  * 「用上次能用的配置启动」「安全模式启动」不放入托盘菜单，避免给普通用户增加干扰；
  * 启动出错时应用自己退回上次能用的配置、界面顶上给提示。只有正处在非正常档时多一项「回到正常启动」，免得困在里面。
  */
@@ -96,7 +96,7 @@ export function buildTrayMenuTemplate(handlers: TrayHandlers): MenuItemConstruct
     { type: 'separator' },
     // 两项分开：关窗口只退界面，基座留着继续干活；要连基座一起退点下面这项，先收手再关。
     { label: '关闭窗口', click: handlers.onCloseWindow },
-    { label: '退出风（含后台）', click: handlers.onQuit },
+    { label: '彻底退出（含后台）', click: handlers.onQuit },
   ];
 }
 
@@ -108,7 +108,7 @@ export type ShellQuitScope = 'ui-only' | 'with-base';
 
 /**
  * 关窗口、Alt+F4、before-quit（app.quit()、换版本交接）只退界面：基座留着继续跑，下次打开风直接连上；
- * 托盘「退出风（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。
+ * 托盘「彻底退出（含后台）」和系统关机、注销要连基座一起退，先让基座把手里的话收干净。
  */
 export function quitScopeOf(trigger: ShellQuitTrigger): ShellQuitScope {
   return trigger === 'tray-quit' || trigger === 'session-end' ? 'with-base' : 'ui-only';
