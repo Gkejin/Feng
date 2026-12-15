@@ -30,6 +30,7 @@ import { acquireBuildLock, unpackedDirOf } from './build-output.mjs';
 import { buildLauncher, LAUNCHER_MAX_BYTES } from './build-launcher.mjs';
 import { sourceChangesDuring, sourceSnapshot } from './build-source-guard.mjs';
 import { ensureBuildDir, versionInfoOf } from './build-dir.mjs';
+import { assertNotMarvisNode } from './node-guard.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/u, '');
 const publishDir = join(root, '发布');
@@ -450,6 +451,8 @@ function releaseNotes(previousCommit, dirty, head, gitFn = git) {
 }
 
 async function main() {
+  // PATH 上两个 Node：Marvis 自带的排前面时先停下，别拿错版本出包、跑检查。
+  assertNotMarvisNode();
   const lock = await acquireBuildLock(root);
   let failed = false;
   try {

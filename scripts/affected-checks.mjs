@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { assertNotMarvisNode } from './node-guard.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const E2E_DIR = 'tests/e2e';
@@ -783,6 +784,8 @@ function runTestBuildChecks(base) {
 }
 
 function main() {
+  // PATH 上两个 Node：Marvis 自带的排前面时先停下，别拿错版本出包、跑检查。
+  assertNotMarvisNode();
   const { declarations, problems } = readDeclarations(ROOT);
   if (process.argv.includes('--只查登记')) {
     for (const problem of problems) console.error(problem);
