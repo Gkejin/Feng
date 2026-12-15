@@ -3,9 +3,11 @@
 // 共用工作区里别人没暂存的改动也会让 tsc 报错：报错文件都不在这次暂存里、且工作区有没暂存的改动，
 // 只提醒不挡；报错落在这次暂存的文件上，或落在工作区和仓库一样的文件上（错就在已提交的代码里），照挡。
 // lint-staged 调它时不带文件参数，暂存清单这里自己从 git 取，免得文件多时被拆成几批、tsc 跑几遍。
+// 快慢：各工程带增量缓存（node_modules/.cache/feng-typecheck/，只在本机、不进仓库），4 个一起跑。
+// 不带缓存时根工程忙机上一份就要 70 秒，带上后七八秒；一次提交整份清单热跑约十几秒。
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
@@ -50,7 +52,39 @@ function git(args) {
   });
 }
 
-function main() {
+/** 同时跑几个 tsc：再多机器忙时反而慢，几个会话一起提交也不至于把处理器占满。 */
+const PARALLEL = 4;
+const CACHE_DIR = join(repoRoot, 'node_modules', '.cache', 'feng-typecheck');
+
+/** 一个工程的增量缓存文件名：路径里的斜杠换成 __。 */
+export function buildInfoName(project) {
+  return `${project.replaceAll(/[\\/]/gu, '__')}.tsbuildinfo`;
+}
+
+/** 跑一个工程的 tsc，带增量缓存；回 { status, output }。 */
+function checkProject(tsc, project) {
+  return new Promise((resolve) => {
+    const child = spawn(
+      process.execPath,
+      [
+        tsc,
+        '-p',
+        project,
+        '--noEmit',
+        '--incremental',
+        '--tsBuildInfoFile',
+        join(CACHE_DIR, buildInfoName(project)),
+      ],
+      { cwd: repoRoot },
+    );
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += String(chunk)));
+    child.stderr.on('data', (chunk) => (output += String(chunk)));
+    child.on('close', (status) => resolve({ status, output }));
+  });
+}
+
+async function main() {
   const staged = execFileSync(
     'git',
     ['-c', 'core.quotepath=false', 'diff', '--cached', '--name-only', '--diff-filter=ACM'],
@@ -61,19 +95,23 @@ function main() {
   if (staged.length === 0) return 0;
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
   const tsc = createRequire(join(repoRoot, 'package.json')).resolve('typescript/bin/tsc');
-  let output = '';
-  let failed = false;
-  for (const project of typecheckProjects(pkg.scripts?.typecheck)) {
-    const run = spawnSync(process.execPath, [tsc, '-p', project, '--noEmit'], {
-      cwd: repoRoot,
-      encoding: 'utf8',
-    });
-    output += (run.stdout ?? '') + (run.stderr ?? '');
-    if (run.status !== 0) {
-      failed = true;
-      break;
+  mkdirSync(CACHE_DIR, { recursive: true });
+  const projects = typecheckProjects(pkg.scripts?.typecheck);
+  const results = new Array(projects.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < projects.length) {
+      const at = next;
+      next += 1;
+      results[at] = await checkProject(tsc, projects[at]);
     }
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, projects.length) }, worker));
+  const failed = results.some((result) => result.status !== 0);
+  const output = results
+    .filter((result) => result.status !== 0)
+    .map((result) => result.output)
+    .join('');
   if (!failed) return 0;
   const { block, warn } = blockingOf(errorFilesOf(output), {
     staged,
@@ -94,5 +132,5 @@ function main() {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exit(main());
+  process.exitCode = await main();
 }

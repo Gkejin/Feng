@@ -11,3 +11,5 @@ export function blockingOf(
     isTrackedClean: (file: string) => boolean;
   },
 ): { block: boolean; warn: string[] };
+/** 一个工程的增量缓存文件名：路径里的斜杠换成 __。 */
+export function buildInfoName(project: string): string;
