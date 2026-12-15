@@ -794,8 +794,13 @@ function acquireCopyLock(path, info) {
   }
 }
 
-/** 把一次跑的结果并进账本（别的分片同时在记也不会互相盖掉）。 */
-export function record(root, results) {
+/** 把一次跑的结果并进账本（别的分片同时在记也不会互相盖掉）。回真写进去的套名。
+ * onlyNewer 为真（云端并入）时和并副本账本同一口径（mergeLedgerEntries）：本机没有、或本机 at 早于这条的才写，
+ * 别拿云端旧提交的结果盖掉本机后来跑过的条目（复审 R20）。本机自己跑的照旧直接写。
+ */
+export function record(root, results, options = {}) {
+  const onlyNewer = options.onlyNewer === true;
+  let written = [];
   withLock(root, () => {
     let ledger;
     try {
@@ -804,7 +809,14 @@ export function record(root, results) {
       failedWithPending(root, { specs: results }, error);
     }
     applyPending(root, ledger);
-    for (const [spec, entry] of Object.entries(results)) ledger.specs[spec] = entry;
+    if (onlyNewer) {
+      const merged = mergeLedgerEntries(ledger, { specs: results });
+      ledger.specs = merged.ledger.specs;
+      written = merged.merged;
+    } else {
+      for (const [spec, entry] of Object.entries(results)) ledger.specs[spec] = entry;
+      written = Object.keys(results).sort();
+    }
     try {
       writeLedgerFile(root, ledger);
     } catch (error) {
@@ -812,6 +824,7 @@ export function record(root, results) {
     }
     clearPending(root);
   });
+  return written;
 }
 
 /** Playwright JSON reporter 落盘用的环境变量：完整绝对路径要给 OUTPUT_FILE。
@@ -1606,25 +1619,30 @@ export function mergeCloudRun(root, runId = '', log = console.log) {
     headSha: run.headSha,
     at: String(run.createdAt ?? new Date().toISOString()),
   });
-  record(root, results);
+  // 只写本机没有、或本机记得比云端这次早的：本机后来跑过的不被云端旧提交的结果盖掉（复审 R20）。
+  const written = record(root, results, { onlyNewer: true });
   writeSummary(root, currentPrints(root));
   mkdirSync(dirname(doneFile), { recursive: true });
   atomicWriteFileSync(doneFile, JSON.stringify([...done, id].slice(-50)) + '\n', 'utf8');
-  const failed = Object.entries(results).filter(([, entry]) => entry.result !== '过');
+  const failed = written
+    .filter((spec) => results[spec]?.result !== '过')
+    .map((spec) => [spec, results[spec]]);
+  const kept = Object.keys(results).length - written.length;
   log(
     '云端全量检查 ' +
       id +
       '（提交 ' +
       String(run.headSha).slice(0, 12) +
       '）并进账本 ' +
-      Object.keys(results).length +
+      written.length +
       ' 套：过 ' +
-      (Object.keys(results).length - failed.length) +
+      (written.length - failed.length) +
       '，没过 ' +
-      failed.length,
+      failed.length +
+      (kept > 0 ? '；本机记得更晚的 ' + kept + ' 套没动' : ''),
   );
   for (const [spec] of failed) log('没过：' + spec);
-  return Object.keys(results).length;
+  return written.length;
 }
 
 /**

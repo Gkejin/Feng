@@ -131,7 +131,12 @@ export function pending(
   ledger: Ledger,
   options?: { all?: boolean; smokePassed?: boolean },
 ): string[];
-export function record(root: string, results: Record<string, LedgerEntry>): void;
+/** 回真写进去的套名；onlyNewer 为真时只写本机没有、或本机 at 早于这条的（云端并入用）。 */
+export function record(
+  root: string,
+  results: Record<string, LedgerEntry>,
+  options?: { onlyNewer?: boolean },
+): string[];
 export function jsonReportEnv(reportPath: string): Record<string, string>;
 export function ledgerJsonlPath(reportPath: string): string;
 export function ledgerReporterEnv(reportPath: string): Record<string, string>;

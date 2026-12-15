@@ -1142,6 +1142,49 @@ describe('账本读盘出错不冲掉历史', () => {
     }
   });
 
+  it('云端并入（onlyNewer）只写本机没有或本机记得更早的，本机后来跑过的不被旧结果盖掉（复审 R20）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
+    try {
+      const at = (day: string) => `2026-12-${day}T00:00:00.000Z`;
+      mkdirSync(join(dir, 'docs/测试状态'), { recursive: true });
+      writeFileSync(
+        ledgerPath(dir),
+        JSON.stringify({
+          specs: {
+            // 本机在提交 B 上修好后 15 号记成过：比云端 14 号那次晚。
+            'tests/e2e/fixed.spec.ts': { result: '过', at: at('15'), commit: 'bbb' },
+            // 本机 13 号记的旧结果：比云端那次早，该被云端更新。
+            'tests/e2e/old.spec.ts': { result: '没过', at: at('13'), commit: 'zzz' },
+          },
+          manual: {},
+        }),
+        'utf8',
+      );
+      const cloud = (result: '过' | '没过') => ({
+        result,
+        at: at('14'),
+        commit: 'aaa',
+        来源: '云端',
+      });
+      const written = record(
+        dir,
+        {
+          'tests/e2e/fixed.spec.ts': cloud('没过'),
+          'tests/e2e/old.spec.ts': cloud('过'),
+          'tests/e2e/new.spec.ts': cloud('过'),
+        },
+        { onlyNewer: true },
+      );
+      expect(written).toEqual(['tests/e2e/new.spec.ts', 'tests/e2e/old.spec.ts']);
+      const specs = readLedger(dir).specs;
+      expect(specs['tests/e2e/fixed.spec.ts']).toMatchObject({ result: '过', commit: 'bbb' });
+      expect(specs['tests/e2e/old.spec.ts']).toMatchObject({ result: '过', commit: 'aaa' });
+      expect(specs['tests/e2e/new.spec.ts']).toMatchObject({ result: '过', commit: 'aaa' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('账本文件不存在：record 照常新建，换会话能读回', () => {
     const dir = mkdtempSync(join(tmpdir(), 'e2e-ledger-test-'));
     try {
