@@ -121,7 +121,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `GroupList()` | 函数 | 141 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
+| `GroupList()` | 函数 | 140 | 左栏：搜索、群、当前群下的对话、成员。当前群靠墨色竖线，当前对话靠底色加字重。 |
 
 ### `client/ui/GroupSettingsDialog.tsx`
 
@@ -200,16 +200,15 @@
 | `renameSession(sessionId, title)` | 函数 | 541 |  |
 | `restoreSession(sessionId)` | 函数 | 545 |  |
 | `trashSessionsAndSwitch(sessionIds)` | 函数 | 587 | 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。 |
-| `trashGroupSessionsAndSwitch(groupId)` | 函数 | 597 | 删一个群里的全部对话（连归档的），群本身留着；都进「最近删除」，7 天内能恢复。回值同上。 |
-| `trashSessionAndSwitch(sessionId)` | 函数 | 611 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
-| `untrashSession(sessionId)` | 函数 | 618 | 从「最近删除」拿回来。 |
-| `untrashSessionAndOpen(sessionId)` | 函数 | 623 | 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 |
-| `untrashSessions(sessionIds, reopenId)` | 函数 | 629 | 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 |
-| `purgeSession(sessionId)` | 函数 | 636 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
-| `emptyTrash(groupId)` | 函数 | 641 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
-| `archiveSessionAndSwitch(sessionId)` | 函数 | 651 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
-| `searchSessions(keyword)` | 函数 | 674 |  |
-| `clearSearch()` | 函数 | 683 |  |
+| `trashSessionAndSwitch(sessionId)` | 函数 | 597 | 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 |
+| `untrashSession(sessionId)` | 函数 | 604 | 从「最近删除」拿回来。 |
+| `untrashSessionAndOpen(sessionId)` | 函数 | 609 | 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 |
+| `untrashSessions(sessionIds, reopenId)` | 函数 | 616 | 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 |
+| `purgeSession(sessionId)` | 函数 | 623 | 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 |
+| `emptyTrash(groupId)` | 函数 | 628 | 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 |
+| `archiveSessionAndSwitch(sessionId)` | 函数 | 638 | 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。 |
+| `searchSessions(keyword)` | 函数 | 661 |  |
+| `clearSearch()` | 函数 | 670 |  |
 
 ### `client/ui/stale-alert.ts`
 

@@ -664,6 +664,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/contracts
 
+  plugins/my-resources: {}
+
   plugins/novel:
     dependencies:
       '@feng/contracts':

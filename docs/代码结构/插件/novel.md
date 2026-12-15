@@ -12,7 +12,7 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 删除作品：作品列表里卡片「⋯」或右键选「删除作品」，二次确认后移到最近删除，列表下的提示条能撤销，放满 7 天才彻底删 | 写小说作品列表卡片「⋯」菜单、右键菜单 | `novel-page.spec.ts` | 无 |
+| 删除作品：作品列表里卡片「⋯」或右键选「删除作品」，二次确认后移到最近删除，列表下的提示条能撤销；提示条关了也能在作品列表底部「最近删除」里逐部恢复，写着几天后彻底删除，放满 7 天才彻底删 | 写小说作品列表卡片「⋯」菜单、右键菜单 | `novel-page.spec.ts` | 无 |
 | 写小说：在风里写长篇，按章节管理并调用成员协作 | 左栏插件组「写小说」 | `novel-page.spec.ts` | M-写小说新建 |
 
 ## 要点
@@ -31,16 +31,14 @@
 - 定稿回写：一章写完，记录员列出这一章带来的变化（摘要、人物状态、新条目、伏笔推进或回收），确认后才写进设定集。
 - 版本：每次生成、改写、恢复都存一版（每场留最近 50 版），可查看和恢复。
 - 用量和预算：每次调用记 token；配置里填了价格就算花费，可设每日上限，到了就停。
-- 删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）
+- 删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销，`listTrashedNovels` 列「最近删除」并带彻底删除时刻 `purgeAt`；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、listTrashedNovels、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）
 - 存档：`src/store/store.ts` 只经 `ctx.fs()` 写插件数据目录下的「写小说/」：`meta.json`（模型配置、用量）、`novels/`（作品和设定）、`chapters/`（每章的场景正文）、`versions/`（历史版本）。先写临时文件再改名；改动停 0.8 秒合并写一次，关插件前写完。读到坏文件挪进 `broken/` 并记日志，其余照常打开。
 - 装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。
 
 ## 计划开发
 
-- 本体接线：插件要的命令通道和事件放行还不在风的本体里，见同目录外的 `feng-core-novel.patch`（契约包登记 `novel/command`、`novel/state`、`novel/event`，外壳加 `host:novel-command` 和 op 白名单，预加载加 `novelCommand`，界面宿主的 `BACKEND_CHANNELS` 加 `novel`，根 `typecheck` 加本插件的 tsconfig）。不打这份补丁，页面能打开，但发出的命令没有通道。
 - 真流式：外壳的 `modelServicesCall` 现在不流式、30 秒超时，所以长场景靠分段写。外壳以后支持流式或可调超时，分段可以去掉。
-- 用风自己的组件：界面现在是插件自带的一套小组件（`client/ui/kit.tsx`），以后换成宿主 kit 里对应的按钮、输入框和弹窗。
-- 界面冒烟测试只在单独试用环境里跑（要 jsdom，风根目录没装），没在真实窗口里看过排版。
+- 用风自己的组件：弹窗已换成宿主的 Dialog；按钮、输入框还是插件自带的小组件（`client/ui/kit.tsx`），以后换成宿主 kit 里对应的。
 
 ## 插件清单
 
@@ -112,6 +110,7 @@
 | --- | --- | --- | --- |
 | `NovelAppProps` | 接口 | 24 |  |
 | `NovelApp(props)` | 函数 | 32 |  |
+| `daysLeft(purgeAt, now)` | 函数 | 53 | 离彻底删除还剩几天，不足一天按 1 天说。 |
 
 ### `client/ui/NovelPage.tsx`
 
@@ -479,10 +478,10 @@ token 估算。
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `METHODS` | 常量 | 25 |  |
-| `MethodName` | 类型 | 145 |  |
-| `CallResponse` | 类型 | 147 |  |
-| `createDispatcher(svc)` | 函数 | 150 |  |
-| `describeError(e)` | 函数 | 166 |  |
+| `MethodName` | 类型 | 150 |  |
+| `CallResponse` | 类型 | 152 |  |
+| `createDispatcher(svc)` | 函数 | 155 |  |
+| `describeError(e)` | 函数 | 171 |  |
 
 ### `src/service/logger.ts`
 

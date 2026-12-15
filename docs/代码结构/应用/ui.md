@@ -513,8 +513,9 @@
 | `PluginSectionNote()` | 函数 | 277 | 插件带来的节，标题右边那行小字：让人知道这节跟着插件开关一起出现、消失。 |
 | `searchHits(index, query)` | 函数 | 288 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
 | `searchShownKeys(index, query)` | 函数 | 301 | 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。 |
-| `SettingsPageProps` | 接口 | 324 |  |
-| `SettingsPage({…})` | 函数 | 348 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
+| `themeSectionShown(options)` | 函数 | 322 | 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。 theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。「只看我改过的」开着时，主题这几项要有改过的才留。 |
+| `SettingsPageProps` | 接口 | 342 |  |
+| `SettingsPage({…})` | 函数 | 366 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
 ### `src/components/settings/theme-settings.ts`
 
@@ -1172,39 +1173,40 @@
 | `UsageRow` | 接口 | 29 |  |
 | `MemberEnv` | 接口 | 40 | 成员会话当前的环境：群后端把 acp-driver 的 session/env 转进 groups/state 的 env，按成员记最新一份。 |
 | `ActivityState` | 接口 | 164 |  |
-| `memberSessionKey(conversationId, memberId)` | 函数 | 234 | 群后端给每个成员在每段对话里开一条会话，会话号写成「群对话号~成员编号」（groups/timeline.mjs memberSessionKey）。 |
-| `ofConversation(bySession, conversationId)` | 函数 | 239 | 一段对话里各成员的那一份：成员编号 → 这段对话的值；没有对话号（临时新对话）时一份都没有。 |
-| `pointsToLive(item, groups, sessions)` | 函数 | 310 | 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 |
-| `applyActivityEvent(type, event)` | 函数 | 323 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
-| `startActivity(host)` | 函数 | 452 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
-| `kindOf(value)` | 函数 | 470 |  |
-| `useActivityItems()` | 函数 | 477 |  |
-| `useActivityUndo()` | 函数 | 481 |  |
-| `useActivityOpenRequest()` | 函数 | 485 |  |
-| `UsageScope` | 常量 | 493 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
-| `usageRowIn(state, memberId, scope)` | 函数 | 496 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
-| `noUsageIn(state, memberId, scope)` | 函数 | 507 | 这个成员报过用量却没报 token 数没有，范围同上。 |
-| `compactCountIn(state, memberId, scope)` | 函数 | 514 | 这个成员压缩过几次，范围同上。 |
-| `useUsageRow(memberId)` | 函数 | 524 |  |
-| `useNoUsage(memberId)` | 函数 | 529 |  |
-| `useCompactCount(memberId)` | 函数 | 534 |  |
-| `useUsageByMember()` | 函数 | 540 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
-| `useConversationUsage(conversationId)` | 函数 | 545 | 这段对话里各成员的用量。 |
-| `useMemberEnv()` | 函数 | 551 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
-| `useConversationEnv(conversationId)` | 函数 | 556 | 这段对话里各成员的环境。 |
-| `useNoUsageMembers()` | 函数 | 562 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
-| `useConversationNoUsage(conversationId)` | 函数 | 567 | 这段对话里报过用量却没报 token 数的成员。 |
-| `noUsageMembersOf(sessions, conversationId)` | 函数 | 573 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
-| `useQuotaRows()` | 函数 | 582 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
-| `useGroupNames()` | 函数 | 586 |  |
-| `activityState()` | 函数 | 590 |  |
-| `markRead(ids)` | 函数 | 595 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
-| `undoRead()` | 函数 | 603 |  |
-| `discardUndo()` | 函数 | 611 |  |
-| `requestOpenInbox()` | 函数 | 616 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
-| `formatCount(value)` | 函数 | 621 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
-| `percent(row)` | 函数 | 628 |  |
-| `formatCost(row)` | 函数 | 634 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
+| `memberSessionKey(conversationId, memberId)` | 函数 | 240 | 群后端给每个成员在每段对话里开一条会话，会话号写成「群对话号~成员编号」（groups/timeline.mjs memberSessionKey）。 |
+| `ofConversation(bySession, conversationId)` | 函数 | 245 | 一段对话里各成员的那一份：成员编号 → 这段对话的值；没有对话号（临时新对话）时一份都没有。 |
+| `sortByLiveTargets(items, parked, live)` | 函数 | 326 | 按整状态把通知分成三份：还指向在的 → 显示；指向「最近删除」里的对话（小组还在）→ 暂存；别的丢掉。暂存里的对话撤销回来了，就带着原来的已读没读放回显示。没带整状态（live 为 null）时照旧全显示。 |
+| `pointsToLive(item, groups, sessions)` | 函数 | 354 | 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 |
+| `applyActivityEvent(type, event)` | 函数 | 367 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
+| `startActivity(host)` | 函数 | 504 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
+| `kindOf(value)` | 函数 | 522 |  |
+| `useActivityItems()` | 函数 | 529 |  |
+| `useActivityUndo()` | 函数 | 533 |  |
+| `useActivityOpenRequest()` | 函数 | 537 |  |
+| `UsageScope` | 常量 | 545 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
+| `usageRowIn(state, memberId, scope)` | 函数 | 548 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
+| `noUsageIn(state, memberId, scope)` | 函数 | 559 | 这个成员报过用量却没报 token 数没有，范围同上。 |
+| `compactCountIn(state, memberId, scope)` | 函数 | 566 | 这个成员压缩过几次，范围同上。 |
+| `useUsageRow(memberId)` | 函数 | 576 |  |
+| `useNoUsage(memberId)` | 函数 | 581 |  |
+| `useCompactCount(memberId)` | 函数 | 586 |  |
+| `useUsageByMember()` | 函数 | 592 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
+| `useConversationUsage(conversationId)` | 函数 | 597 | 这段对话里各成员的用量。 |
+| `useMemberEnv()` | 函数 | 603 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
+| `useConversationEnv(conversationId)` | 函数 | 608 | 这段对话里各成员的环境。 |
+| `useNoUsageMembers()` | 函数 | 614 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
+| `useConversationNoUsage(conversationId)` | 函数 | 619 | 这段对话里报过用量却没报 token 数的成员。 |
+| `noUsageMembersOf(sessions, conversationId)` | 函数 | 625 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
+| `useQuotaRows()` | 函数 | 634 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
+| `useGroupNames()` | 函数 | 638 |  |
+| `activityState()` | 函数 | 642 |  |
+| `markRead(ids)` | 函数 | 647 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
+| `undoRead()` | 函数 | 655 |  |
+| `discardUndo()` | 函数 | 663 |  |
+| `requestOpenInbox()` | 函数 | 668 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
+| `formatCount(value)` | 函数 | 673 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
+| `percent(row)` | 函数 | 680 |  |
+| `formatCost(row)` | 函数 | 686 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
 
 ### `src/host/kit/attachments.ts`
 
