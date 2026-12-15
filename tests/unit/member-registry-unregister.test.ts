@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return */
 // 覆盖：plugins/member-registry、plugins/member-claude、plugins/member-codex、plugins/member-antigravity、plugins/member-feng、plugins/member-marvis
 /**
- * 成员插件关掉后要从成员登记表撤下、再开时放回（待修核心缺陷清单第 2 项）。
+ * 成员插件关掉后要从成员登记表撤下、再开时放回（核心缺陷第 2 项，已完成）。
  * 注册表用真的 createRegistry / defaultRegistry，五个成员插件用真的入口，只造最小的 ctx 与 resources。
  */
 import { mkdtempSync } from 'node:fs';
