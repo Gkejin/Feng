@@ -1,6 +1,13 @@
 // 覆盖：plugins/my-resources/client/ui
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launchApp, setWindowWidth } from './helpers/appWindow';
+import {
+  capturing,
+  launchApp,
+  prepareShot,
+  setWindowWidth,
+  shotOutputDir,
+} from './helpers/appWindow';
 
 /** 从今天往后推几天，写成日期框要的 YYYY-MM-DD（按本机日子）。 */
 function dayFromToday(days: number): string {
@@ -12,6 +19,7 @@ function dayFromToday(days: number): string {
 }
 
 test('我的资源：空状态、新增两条快到期的排前面、编辑、删除要二次确认', async () => {
+  test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -40,6 +48,15 @@ test('我的资源：空状态、新增两条快到期的排前面、编辑、�
     await expect(cards.first()).toContainText('测试近的会员');
     await expect(cards.first()).toContainText('2 天后到期');
     await expect(view.getByText('共 2 条，1 条快到期或日子已过')).toBeVisible();
+
+    // 截图开关打开时（CAPTURE_UI_SHOTS=我的资源）三档宽度各拍一张，对着界面设计规范看留白和字号。
+    if (capturing('我的资源')) {
+      for (const width of [1024, 1440, 2048]) {
+        await prepareShot({ electronApp, page, theme: 'light', width });
+        await page.screenshot({ path: join(shotOutputDir(), `我的资源-${String(width)}.png`) });
+      }
+      await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
+    }
 
     // 编辑：改成暂停，排到后面去。
     await view.getByRole('button', { name: '编辑「测试近的会员」' }).click();

@@ -351,3 +351,12 @@
     animation: none;
   }
 }
+
+/* 宽屏留白（界面设计规范「留白有分寸」）：整页内容最宽 1280、居中，标题行、提示条和卡片同一条左右边；
+   不让「新增资源」和提示条拉到窗口最右、卡片挤在左边。 */
+.mr-page > :is(.mr-head, .mr-summary, .mr-notice, .mr-body) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+}
