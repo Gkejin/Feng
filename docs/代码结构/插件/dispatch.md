@@ -64,7 +64,7 @@
 
 发出的事件（`ctx.emit`）：
 
-- `acp/state`（`center-wiring.mjs:991`）
+- `acp/state`（`center-wiring.mjs:999`）
 - `task-board/command`（`server/index.mjs:599`）
 - `acp/command`（`server/index.mjs:603`）
 - `plugin/log`（`server/index.mjs:654`）
@@ -72,9 +72,9 @@
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch/state`（`center-wiring.mjs:284`）
-- `health/report`（`center-wiring.mjs:300`）
-- `worktrees/state`（`center-wiring.mjs:803`）
+- `dispatch/state`（`center-wiring.mjs:286`）
+- `health/report`（`center-wiring.mjs:304`）
+- `worktrees/state`（`center-wiring.mjs:807`）
 - `shutdown/prepare`（`server/index.mjs:744`）
 - `dispatch/command`（`server/index.mjs:749`）
 - `groups/session-deleted`（`server/index.mjs:762`）
@@ -134,14 +134,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `statusEntries(output)` | 函数 | 136 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
-| `planDuty(configured, failed)` | 函数 | 154 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
-| `planRequest(card, task, {…})` | 函数 | 162 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
-| `availableMemberIdsOf(registry, env)` | 函数 | 182 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
-| `freeMemoryBytes(env, fallback)` | 函数 | 216 | 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量（名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走系统真实可用内存。 Windows 用 GlobalMemoryStatusEx 的 ullAvailPhys，Linux 读 MemAvailable；读不到退回 os.freemem。 |
-| `memorySlots(freeBytes)` | 函数 | 226 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
-| `freeSlotsOf(memberId, {…})` | 函数 | 237 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
-| `wireCenterDispatcher(deps)` | 函数 | 269 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
+| `statusEntries(output)` | 函数 | 138 | `git status --porcelain=v1 -z` 的输出：每条「两位状态 空格 路径」，用 NUL 隔开；改名、复制的后面再跟一条原来的路径，两条都收，原来那条标 old（文件已经不在那儿了）。 |
+| `planDuty(configured, failed)` | 函数 | 156 | 任务中心挑成员时的在岗表：外壳交来的在岗表（休息中的已标成不在岗）打底，这件失败过的成员再标成不在岗。 |
+| `planRequest(card, task, {…})` | 函数 | 164 | 交给派活规则的请求：任务卡全文只用来算字数；打标签只看任务自己写的标题、目标、步骤和补充，不看卡片模板里「步骤：」「怎么验：」这些每张卡都有的固定字样；步骤数照任务的步骤算。 |
+| `availableMemberIdsOf(registry, env)` | 函数 | 184 | 本机可用成员名单：注册表里登记过、不是只给测试用的假成员（端到端换了假成员时照名单全收）。读不到名单给 null，调用方只按活的类型划候选，不因为读不到就把人全划掉。 |
+| `freeMemoryBytes(env, fallback)` | 函数 | 218 | 默认的可读内存：端到端要能在内存紧张的本机上验派活，只认测试注入的这一条环境变量（名字带 E2E，用户设置里没有它，也不写进用户文档）；没设或不是正数就走系统真实可用内存。 Windows 用 GlobalMemoryStatusEx 的 ullAvailPhys，Linux 读 MemAvailable；读不到退回 os.freemem。 |
+| `memorySlots(freeBytes)` | 函数 | 228 | 按可用内存还能起几个会话：留 1.5GB 给系统、每个会话按 0.6GB 算，不小于 0。 |
+| `freeSlotsOf(memberId, {…})` | 函数 | 239 | 成员还剩几个空位：在休息的一个都不给，否则上限减去在跑的；可用内存不够再按内存闸门收（取二者小者），原因经 log 记一行（同一句 10 分钟内不重复）。可用内存默认取 os.freemem，可从外面注入函数或字节数，测试还可注入 log、now。 |
+| `wireCenterDispatcher(deps)` | 函数 | 271 | deps：ctx、resources、startAndPrompt(config, prompt)、emitAcp(op, payload)、emitWorktree(op, payload)、promptCheckpoint({ taskId, memberId, worktreePath })、 dispatchRulesService()、runningCountsByMember()、limitOf(memberId)、duty()、resting(memberId)、paused()、log(text)、 freemem()（可用内存字节数，默认读 os.freemem，测试可注入函数或字节数）。 duty() 是外壳交来的在岗表（休息中的也标成不在岗），resting(memberId) 说它此刻在不在休息，labelOf(memberId) 给成员的名字。 |
 
 ### `client/index.mjs`
 
@@ -228,7 +228,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `isWriteCenterTool(name)` | 函数 | 771 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
 | `checkToolArgs(name, args)` | 函数 | 1049 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
 | `toolNamesFor(role, options)` | 函数 | 1089 |  |
-| `createMcpServer(options)` | 函数 | 1507 |  |
+| `createMcpServer(options)` | 函数 | 1528 |  |
 
 ### `mcp/direct.mjs`
 

@@ -16,17 +16,17 @@ interface ButlerAllowlistModule {
 const KEY = 'dispatch.builtinTakesFengPins';
 
 describe('内置派活接管点名风的开关登记', () => {
-  it('契约登记成通用组布尔项，默认关，说明写明开了不再交给派满风', () => {
+  it('契约登记成通用组布尔项，默认开（关着时点名给风的件没人起会话）', () => {
     const definition = definitionOf(KEY);
     expect(definition).toMatchObject({
       key: KEY,
       group: '通用',
       kind: 'boolean',
-      defaultValue: false,
+      defaultValue: true,
       advanced: true,
       description: '内置派活接管点名风，不再交给派满风',
     });
-    expect(defaultSettingValues()[KEY]).toBe(false);
+    expect(defaultSettingValues()[KEY]).toBe(true);
   });
 
   it('设置页分组和索引里都看不到它（隐藏项）', async () => {
@@ -46,7 +46,7 @@ describe('内置派活接管点名风的开关登记', () => {
     expect(module.ALLOWED_SETTING_KEYS).toContain(KEY);
   });
 
-  it('派活接线照旧现读这个键：开着接管点名风的件，默认关时仍交给派满风', async () => {
+  it('派活接线照旧现读这个键：开着接管点名风的件，关掉时仍交给派满风', async () => {
     const source = await import('node:fs/promises').then((fs) =>
       fs.readFile(new URL('../../plugins/dispatch/center-wiring.mjs', import.meta.url), 'utf8'),
     );

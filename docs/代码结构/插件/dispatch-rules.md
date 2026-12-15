@@ -47,11 +47,11 @@
 
 发出的事件（`ctx.emit`）：
 
-- `dispatch-rules/state`（`server/index.mjs:333`）
+- `dispatch-rules/state`（`server/index.mjs:334`）
 
 订阅的事件（`ctx.on`）：
 
-- `dispatch-rules/command`（`server/index.mjs:401`）
+- `dispatch-rules/command`（`server/index.mjs:402`）
 
 ## 文件
 
@@ -77,4 +77,4 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `defaultDispatchRules()` | 函数 | 42 |  |
-| `default(ctx, resources)` | 函数 | 281 |  |
+| `default(ctx, resources)` | 函数 | 282 |  |
