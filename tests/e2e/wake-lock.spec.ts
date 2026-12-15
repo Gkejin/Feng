@@ -35,6 +35,9 @@ test('示例插件空闲假信号驱动真实唤醒锁申请与释放', async ()
   const { electronApp, page } = await launchApp({ samplePanel: true });
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    // 示例插件不在必需组，握手之后才装（scheduleDeferredPlugins）：「已连接」时它可能还没装好，
+    // 这时发事件会回「还没加载」。界面拿到它的面板说明基座已经把它装上，再往下发。
+    await expect(page.locator('iframe[title="示例面板"]').first()).toBeAttached();
     await page.evaluate(async () => {
       await window.fengApp.patchSettings({ 'wakeLock.enabled': true });
     });

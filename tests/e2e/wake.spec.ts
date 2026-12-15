@@ -87,6 +87,8 @@ test('S14：唤醒锁状态跟成员活动与开关走，入口开关在设置�
     });
     electronApp = launched.electronApp;
     const page = launched.page;
+    // 示例插件握手之后才装：等界面拿到它的面板，再发它的事件，免得撞上「还没加载」。
+    await expect(page.locator('iframe[title="示例面板"]').first()).toBeAttached();
     await open(page);
     const sw = page.locator('[data-settings-key="wakeLock.enabled"] [role="switch"]');
     await expect(sw).toHaveAttribute('aria-checked', 'true');
