@@ -416,6 +416,40 @@ export function openDispatchSession(state, input) {
   return session;
 }
 
+/**
+ * 派活发给成员的那句话记进这段对话，当用户这边的一句：不然对话里只有成员的回答，
+ * 看不出当初派了什么（定时任务那段「定时：…」对话就是这样，走查第 80 条）。
+ * 记的是派活原话，不带派活卡和规则；同一句话紧挨着重发（起会话失败重试）不再记第二遍。
+ * 会话不在或话是空的回 null。
+ */
+export function appendDispatchPrompt(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['sessionId']);
+  const text = str(record['prompt']).trim();
+  if (sessionId === '' || text === '') return null;
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) return null;
+  const last = findLastInSession(state, sessionId);
+  if (last !== null && isUserMessage(last) && last.text === clipMessageText(text)) return null;
+  return appendMessage(state, {
+    sessionId,
+    groupId: session.groupId,
+    text,
+    memberId: 'user',
+    role: 'user',
+    at: number(record['at'], Date.now()),
+    detail: { source: 'dispatch' },
+  });
+}
+
+/** 这段对话里最后一条消息（按表里的顺序），没有回 null。 */
+function findLastInSession(state, sessionId) {
+  for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+    if (state.messages[index].sessionId === sessionId) return state.messages[index];
+  }
+  return null;
+}
+
 export function renameSession(state, sessionId, title) {
   const session = state.sessions.find((item) => item.id === sessionId);
   if (session === undefined) {

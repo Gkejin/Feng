@@ -10,6 +10,16 @@
 
 export const MEMBER_ID = 'codex';
 
+/**
+ * 思考档：经启动参数 -c model_reasoning_effort=… 下发（buildLaunchArgs 的 effort 选项）。
+ * 取值按官方配置说明写的 minimal、low、medium、high、xhigh；xhigh 只有部分模型认，模型不认时由 codex 自己报错。
+ * 选「不思考」发最低的 minimal（不同模型认不认 none 说法不一，不冒险发）；选 max 发 xhigh。
+ */
+export const THINKING = Object.freeze({
+  key: 'effort',
+  levels: Object.freeze(['minimal', 'low', 'medium', 'high', 'xhigh']),
+});
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -13,8 +13,20 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EFFORT_CHOICES } from './agent/stream-json.mjs';
 
 export const MEMBER_ID = 'claude';
+
+/**
+ * 思考档：经 ACP 会话配置 effort 下发，取值就是官方 claude --effort 认的那几档（agent/stream-json.mjs 的
+ * EFFORT_CHOICES，default 除外）。官方没有关思考，选「不思考」发最低档。
+ */
+export const THINKING = Object.freeze({
+  key: 'effort',
+  levels: Object.freeze(
+    EFFORT_CHOICES.map((choice) => choice.value).filter((value) => value !== 'default'),
+  ),
+});
 
 /** 本插件在插件根下的目录名，和 plugins/member-claude 清单里的 id 一致。 */
 const PLUGIN_ID = 'member-claude';

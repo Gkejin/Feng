@@ -15,6 +15,7 @@ import {
   questionFieldsFrom,
   SESSION_ENV_EVENT,
 } from '@feng/contracts';
+import { fitConfigValue } from './config-values.mjs';
 import { createTrafficRecorder } from './traffic.mjs';
 import { scopeCardFields, scopeFromPayload, scopeNeedsAskMode, scopeVerdictFor } from './scope.mjs';
 
@@ -852,6 +853,19 @@ export function createAcpDriver(ctx, resources, options = {}) {
     });
   }
 
+  function warnConfigValue(session, configId, value) {
+    emit(MEMBER_UPDATE_EVENT, {
+      type: MEMBER_UPDATE_EVENT,
+      pluginId: PLUGIN_ID,
+      memberId: session.memberId,
+      sessionId: session.sessionId,
+      ...conversationOf(session),
+      round: session.round,
+      kind: 'config',
+      text: `警告：成员的配置项 ${configId} 没有「${value}」这个选项，跳过覆盖，按成员自己的默认走。`,
+    });
+  }
+
   async function applyConfigOverrides(session) {
     const overrides = configOverridesFrom(session.configOverrides);
     const entries = Object.entries(overrides).filter(
@@ -861,9 +875,16 @@ export function createAcpDriver(ctx, resources, options = {}) {
       return;
     }
     const reportedIds = configOptionIds(session);
-    for (const [configId, value] of entries) {
+    for (const [configId, requested] of entries) {
       if (!reportedIds.has(configId)) {
         warnConfigOverride(session, configId);
+        continue;
+      }
+      // 照成员报的可选值再对一次：思考档不认挑最接近的，别的项不认就跳过提醒，不让整条会话起不来。
+      const option = session.configOptions.find((item) => asRecord(item)['id'] === configId);
+      const value = fitConfigValue(configId, option, requested);
+      if (value === null) {
+        warnConfigValue(session, configId, requested);
         continue;
       }
       const setResult = await session.rpc.request('session/set_config_option', {

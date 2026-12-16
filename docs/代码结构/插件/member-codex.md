@@ -73,13 +73,14 @@ Codex 成员适配：headless 启动参数、登录体检、额度识别的解�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MEMBER_ID` | 常量 | 11 | Codex 成员适配：headless 启动参数、登录体检、额度识别的解析逻辑。 |
-| `buildLaunchArgs(options)` | 函数 | 18 | 生成 codex exec 的 headless 启动参数。续接走 exec resume [SESSION_ID]。 |
-| `buildLaunchEnv()` | 函数 | 53 | 代码生成配置用的环境：不设置全局禁用变量，记忆由 developer_instructions 逐会话注入。 |
-| `buildAuthStatusArgs()` | 函数 | 58 | 登录体检命令：codex login status（exit 0 表示已登录）。 |
-| `parseAuthStatus(stdout, exitCode)` | 函数 | 63 | 解析 codex login status 的输出；文本里出现 not logged in 或 exit 1 都视为未登录。 |
-| `checkAuth(executor)` | 函数 | 76 | 用注入的执行器跑登录体检。 |
-| `parseQuota(events)` | 函数 | 85 | 额度识别：从 codex exec --json 的事件流里提取 token 用量。事件形如 { type: 'turn.completed', usage: { input_tokens, cached_input_tokens, output_tokens } }。 |
-| `checkQuota(executor, events)` | 函数 | 150 | 用注入的执行器跑额度识别（登录体检 + 事件流用量）。 |
+| `THINKING` | 常量 | 18 | 思考档：经启动参数 -c model_reasoning_effort=… 下发（buildLaunchArgs 的 effort 选项）。取值按官方配置说明写的 minimal、low、medium、high、xhigh；xhigh 只有部分模型认，模型不认时由 codex 自己报错。选「不思考」发最低的 minimal（不同模型认不认 none 说法不一，不冒险发）；选 max 发 xhigh。 |
+| `buildLaunchArgs(options)` | 函数 | 28 | 生成 codex exec 的 headless 启动参数。续接走 exec resume [SESSION_ID]。 |
+| `buildLaunchEnv()` | 函数 | 63 | 代码生成配置用的环境：不设置全局禁用变量，记忆由 developer_instructions 逐会话注入。 |
+| `buildAuthStatusArgs()` | 函数 | 68 | 登录体检命令：codex login status（exit 0 表示已登录）。 |
+| `parseAuthStatus(stdout, exitCode)` | 函数 | 73 | 解析 codex login status 的输出；文本里出现 not logged in 或 exit 1 都视为未登录。 |
+| `checkAuth(executor)` | 函数 | 86 | 用注入的执行器跑登录体检。 |
+| `parseQuota(events)` | 函数 | 95 | 额度识别：从 codex exec --json 的事件流里提取 token 用量。事件形如 { type: 'turn.completed', usage: { input_tokens, cached_input_tokens, output_tokens } }。 |
+| `checkQuota(executor, events)` | 函数 | 160 | 用注入的执行器跑额度识别（登录体检 + 事件流用量）。 |
 
 ### `server/index.mjs`
 

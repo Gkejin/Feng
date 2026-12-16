@@ -28,6 +28,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 - 「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。
 - 新会话默认接谁（G3）：`sessions.defaultMember`（通用组，默认 `feng`），设置页暂不显示，由「接上后端的界面」那个 PR 做成下拉（风或已接入的成员）。`butler.model` 的叫法和说明改成「主助手」，不再用旧名字。
 - 会话模式和问答卡（G8）：`chat.goalMaxRounds`（目标模式默认最多几轮，1–100，默认 20）、`questions.silentSkipSeconds`（问答卡多少秒没人答就静默跳过，0–86400，默认 0 一直等），都在通用组的「高级」里。
+- 思考程度契约（给设置页下拉用）：设置键 `feng.thinkingLevel`，枚举，取值和顺序就是 `THINKING_LEVELS`：`auto`（自动，默认）、`none`（关思考）、`minimal`（极低）、`low`（低）、`medium`（中）、`high`（高）、`xhigh`（极高）、`max`（最高），中文名在设置表单的 `OPTION_LABELS`；存的是英文原值，认不出的一律按 `auto`（`normalizeThinkingLevel`）。这一项管风自己用哪档；派给别的成员时同一套八档经成员注册表换成各家的写法（`memberThinkingValue`），下拉不用为成员另配取值（`packages/contracts/src/settings.ts`、`thinking-level.ts`）
 
 ## 计划开发
 
