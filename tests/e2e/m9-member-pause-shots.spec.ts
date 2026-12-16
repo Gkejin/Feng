@@ -72,6 +72,11 @@ for (const scenario of [
           await prepareShotFrame({ electronApp, page, theme, width });
 
           await memberCommand('pauseMember');
+          if (scenario.busy) {
+            // 等驱动真把这一轮停下（左栏不再标「在回话」）再继续：停下的轮数是驱动停完才记的，
+            // 原来点左栏按钮时有「暂停中」可等，改走群命令后两条连着发，继续会赶在停下之前。
+            await expect(sessionRow).not.toContainText('在回话');
+          }
           await memberCommand('resumeMember');
 
           const notice = page.locator('.member-resume-notice').filter({ hasText: '已恢复，停了' });

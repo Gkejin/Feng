@@ -84,12 +84,34 @@ function seedTasks(dataDir: string, repoDir: string): void {
 }
 
 /** 报告导出走浏览器下载：主进程把下载直接存到导出目录，不弹保存框。 */
+/** 下载落盘后的结果：文件名和 Electron 报的终态（completed / cancelled / interrupted）。 */
+interface SavedDownload {
+  readonly name: string;
+  readonly state: string;
+}
+
+type DownloadLog = typeof globalThis & { __reportDownloads?: SavedDownload[] };
+
+/**
+ * 网页里点「导出」存成的文件都落到 dir。Chromium 先写临时文件、下完才改成正式名字，
+ * 所以另记每个下载的终态：断言前先等这几个都到终态，不在下载还没写完时就数目录。
+ */
 async function saveDownloadsTo(electronApp: ElectronApplication, dir: string): Promise<void> {
   await electronApp.evaluate(({ session }, target) => {
+    const log: SavedDownload[] = [];
+    (globalThis as DownloadLog).__reportDownloads = log;
     session.defaultSession.on('will-download', (_event, item) => {
       item.setSavePath(`${target}/${item.getFilename()}`);
+      item.once('done', (_done, state) => {
+        log.push({ name: item.getFilename(), state });
+      });
     });
   }, dir);
+}
+
+/** 到现在为止下完（不论成没成）的下载。 */
+async function savedDownloads(electronApp: ElectronApplication): Promise<SavedDownload[]> {
+  return electronApp.evaluate(() => [...((globalThis as DownloadLog).__reportDownloads ?? [])]);
 }
 
 async function openTaskCenterPage(page: Page) {
@@ -156,6 +178,11 @@ test('任务中心工作统计按成员、三份报告导出、单件资料包�
       }
       // 有报错就把原文带进失败信息；用软断言，报告导不出时后面的资料包和日记照样往下验。
       expect.soft(await reports.getByRole('alert').allTextContents()).toEqual([]);
+      // 按钮变回能点时文件可能还在写：等三个下载都到终态，再看是不是都下完、目录里是不是三份。
+      await expect.poll(async () => (await savedDownloads(electronApp)).length).toBe(3);
+      expect
+        .soft((await savedDownloads(electronApp)).map((item) => item.state))
+        .toEqual(['completed', 'completed', 'completed']);
       expect.soft(readdirSync(reportDir).filter((name) => name.endsWith('.md'))).toHaveLength(3);
       for (const name of readdirSync(reportDir)) {
         expect.soft(readFileSync(join(reportDir, name), 'utf8').trim()).not.toBe('');
