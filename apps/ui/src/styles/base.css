@@ -39,3 +39,25 @@ p {
 #root > main > p:last-of-type {
   color: var(--c-fg-muted);
 }
+
+/*
+ * 下拉统一样式（走查 57）：全软件的原生下拉框去掉系统外观，箭头用两段渐变画在右边、跟文字同色，
+ * 边框、底色、圆角仍由各处自己的类给。:not([multiple]) 把权重抬过单个类名，各处写 background 简写也盖不掉箭头。
+ */
+select:not([multiple]) {
+  padding-right: var(--space-8);
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right calc(var(--space-3) + 5px) center,
+    right var(--space-3) center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+
+select:not([multiple]):disabled {
+  cursor: default;
+}

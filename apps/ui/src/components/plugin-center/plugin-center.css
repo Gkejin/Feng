@@ -3,11 +3,6 @@
   overflow-y: auto;
 }
 
-.plugin-center-lead {
-  margin: 0 0 var(--space-4);
-  color: var(--c-fg-muted);
-}
-
 .plugin-center-notice {
   display: flex;
   align-items: center;
@@ -78,9 +73,17 @@
   padding: var(--space-2) 0;
 }
 
-.plugin-center-line > svg {
+/* 插件自己的图标（走查 82）：线条图标和成员官方图标放在同样大的方块里，一列对齐。 */
+.plugin-center-glyph {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-sm);
   color: var(--c-fg-muted);
+  object-fit: contain;
 }
 
 .plugin-center-text {
@@ -89,22 +92,67 @@
 }
 
 .plugin-center-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
   font-size: var(--text-label);
   line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
 }
 
-.plugin-center-summary {
+.plugin-center-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 详情：返回、页头一行（图标、名字、开关）、介绍、它自己的设置。 */
+.plugin-center-detail-back {
+  margin-bottom: var(--space-4);
+}
+
+.plugin-center-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.plugin-center-detail-name {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  color: var(--c-fg-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
 }
 
-.plugin-center-old-off {
-  margin: 0 0 var(--space-2) var(--space-8);
+.plugin-center-detail-summary {
+  margin: var(--space-3) 0 0;
+  color: var(--c-fg);
 }
 
-.plugin-center-row > .field-error {
+.plugin-center-detail-settings {
+  margin-top: var(--space-8);
+}
+
+.plugin-center-detail-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 插件放进来的那一节本来是给设置页画的，自带的大标题上边距在详情里收掉。 */
+.plugin-center-detail-settings > .settings-group {
+  margin: 0;
+}
+
+.plugin-center-row > .field-error,
+.plugin-center-detail > .field-error {
   margin: 0 0 var(--space-2);
 }

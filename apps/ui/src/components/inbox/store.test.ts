@@ -5,11 +5,17 @@ import {
   applyActivityEvent,
   formatCost,
   formatCount,
+  discardUndo,
   markRead,
   percent,
   pointsToLive,
+  setConversationInView,
+  setViewingSession,
+  startActivity,
+  undoRead,
   type UsageRow,
 } from './store';
+import type { PluginHost } from '../../host/define';
 
 function row(over: Partial<UsageRow> = {}): UsageRow {
   return {
@@ -152,5 +158,88 @@ describe('删了小组、对话后，指向它们的通知不留', () => {
     applyActivityEvent('groups/state', { state: { groups, sessions: [{ id: 's1' }], inbox: [] } });
     expect(activityState().items.map((item) => item.id)).not.toContain('n-back');
     expect(activityState().parked).toHaveLength(0);
+  });
+});
+
+describe('通知看过的自动清、存回群后端', () => {
+  const groups = [{ id: 'g-seen', name: '看过群' }];
+  const sessions = [{ id: 's-seen' }, { id: 's-other' }];
+  const entry = (id: string, sessionId: string, kind: string, at: number) => ({
+    id,
+    sessionId,
+    groupId: 'g-seen',
+    memberId: 'm',
+    kind,
+    at,
+  });
+
+  function fakeHost(sent: Record<string, unknown>[]): PluginHost {
+    return {
+      events: { on: () => () => undefined },
+      backend: {
+        command: (payload: Record<string, unknown>) => {
+          sent.push(payload);
+          return Promise.resolve(undefined);
+        },
+      },
+    } as unknown as PluginHost;
+  }
+
+  it('正看着的对话：新回复和进展随到随清，等你回复留着；盖着设置页时不清', () => {
+    const sent: Record<string, unknown>[] = [];
+    const stop = startActivity(fakeHost(sent));
+    try {
+      setConversationInView(false);
+      setViewingSession('s-seen');
+      applyActivityEvent('groups/state', {
+        state: {
+          groups,
+          sessions,
+          inbox: [
+            entry('a-new', 's-seen', 'new_reply', 10),
+            entry('a-wait', 's-seen', 'waiting_reply', 10),
+            entry('a-other', 's-other', 'new_reply', 10),
+          ],
+        },
+      });
+      const unread = () =>
+        activityState()
+          .items.filter((item) => item.id.startsWith('a-') && !item.read)
+          .map((item) => item.id)
+          .sort();
+      expect(unread()).toEqual(['a-new', 'a-other', 'a-wait']);
+      // 回到对话区：正开着的那个对话补清，别的对话、等你回复都不动；直接存回后端。
+      setConversationInView(true);
+      expect(unread()).toEqual(['a-other', 'a-wait']);
+      expect(sent).toContainEqual({ op: 'inboxRead', ids: ['a-new'] });
+      expect(activityState().undo).not.toContain('a-new');
+    } finally {
+      setViewingSession('');
+      stop();
+    }
+  });
+
+  it('手点看过先留着能撤回，撤回窗口过了才存；同一条来了新消息又算没看过', () => {
+    const sent: Record<string, unknown>[] = [];
+    const stop = startActivity(fakeHost(sent));
+    try {
+      applyActivityEvent('groups/state', {
+        state: { groups, sessions, inbox: [entry('b-1', 's-other', 'new_reply', 10)] },
+      });
+      markRead(['b-1']);
+      expect(sent).toHaveLength(0);
+      undoRead();
+      expect(activityState().items.find((item) => item.id === 'b-1')?.read).toBe(false);
+      markRead(['b-1']);
+      discardUndo();
+      expect(sent).toContainEqual({ op: 'inboxRead', ids: ['b-1'] });
+      // 后端复用编号、时刻往后挪：又一条没看过的。
+      applyActivityEvent('groups/state', {
+        state: { groups, sessions, inbox: [entry('b-1', 's-other', 'new_reply', 20)] },
+      });
+      expect(activityState().items.find((item) => item.id === 'b-1')?.read).toBe(false);
+    } finally {
+      stop();
+    }
   });
 });

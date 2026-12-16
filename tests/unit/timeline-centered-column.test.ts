@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   defaultMaxWidth,
-  measureHint,
+  measureText,
   readingMeasure,
 } from '../../apps/ui/src/components/reading/measure';
 
@@ -82,21 +82,21 @@ describe('对话流居中限宽', () => {
   });
 });
 
-// 行宽默认 600（每行最多约 40 字），去掉写死的 40em 上限，只认设置里的值；设置页说明跟着滑杆换算字数。
+// 行宽默认 600（阅读宽度约 40 字、对话正文约 60 字），去掉写死的 40em 上限，只认设置里的值；设置页滑杆旁的数按对话正文换算字数。
 describe('行宽只认设置里的值', () => {
   const read = (file: string): string =>
     readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
-  it('默认 600，约 40 字', () => {
+  it('默认 600：阅读宽度 40em，对话正文约 60 字', () => {
     expect(defaultMaxWidth()).toBe(600);
-    expect(measureHint(undefined)).toBe('每行最多约 40 字，窗口窄时自动收窄');
+    expect(measureText(undefined)).toBe('对话每行约 60 字');
     expect(readingMeasure(undefined)).toBe('40em');
     expect(read('apps/ui/src/styles/tokens.css')).toContain('--reading-measure: calc(600em / 15);');
   });
 
-  it('滑杆拖到别的数，说明里的字数跟着变', () => {
-    expect(measureHint(480)).toBe('每行最多约 32 字，窗口窄时自动收窄');
-    expect(measureHint(800)).toBe('每行最多约 53 字，窗口窄时自动收窄');
+  it('滑杆拖到别的数，旁边的字数跟着变', () => {
+    expect(measureText(480)).toBe('对话每行约 48 字');
+    expect(measureText(750)).toBe('对话每行约 75 字');
     expect(readingMeasure(600)).toBe('40em');
   });
 

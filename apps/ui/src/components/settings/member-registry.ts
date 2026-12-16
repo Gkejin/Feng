@@ -102,29 +102,49 @@ export function installedState(row: MemberHealthRowView | null): boolean | null 
 }
 
 /**
- * 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，
- * 不再一直写「正在查」。
+ * 成员现在什么状态（走查 27：成员卡、记忆同步、可选成员列表说法统一）：
+ * 正在查、体检没查到、没装、没登录、已装好（登录在这里查不了）、能干活，六种只用这一套说法。
+ */
+export type MemberStatus =
+  'checking' | 'unchecked' | 'missing' | 'loggedOut' | 'installed' | 'ready';
+
+export function memberStatus(
+  row: MemberHealthRowView | null,
+  report: MemberHealthReportView | null = null,
+): MemberStatus {
+  if (row === null) return report === null ? 'checking' : 'unchecked';
+  if (installedState(row) === false) return 'missing';
+  const login = row.checks.find((check) => check.name === 'login');
+  if (login?.status === '有问题') return 'loggedOut';
+  if (login?.status === '查不了' && !NO_LOGIN.test(login.detail)) return 'installed';
+  return 'ready';
+}
+
+/** 讲没装的那句，成员卡、记忆同步都用它：「这台电脑上没装 Codex 命令行（codex）」。 */
+export function missingText(member: Pick<RegistryMember, 'name' | 'cliName' | 'command'>): string {
+  return `这台电脑上没装 ${installName(member)}`;
+}
+
+/**
+ * 成员卡下面那句说明：能干活的写它擅长什么接状态，没装的只说没装。
+ * report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。
  */
 export function memberDescription(
   member: RegistryMember,
   row: MemberHealthRowView | null,
   report: MemberHealthReportView | null = null,
 ): string {
-  if (row === null) {
-    return report === null
-      ? '正在查能不能干活…'
-      : '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次';
+  const status = memberStatus(row, report);
+  if (status === 'checking') return '正在查能不能干活…';
+  if (status === 'unchecked') return '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次';
+  if (status === 'missing') return `${missingText(member)}，装好后才能干活`;
+  if (status === 'loggedOut') return member.duty + '；没登录，登录后才能干活';
+  if (status === 'installed') {
+    const login = row?.checks.find((check) => check.name === 'login');
+    const hint = loginHint(login?.detail ?? '');
+    return member.duty + '；已装好' + (hint === '' ? '' : '，' + hint);
   }
-  if (installedState(row) === false) {
-    return `这台电脑上还没装 ${installName(member)}，装完就能一起干活`;
-  }
-  const login = row.checks.find((check) => check.name === 'login');
-  if (login?.status === '有问题') return member.duty + '；没登录时派不了活';
-  if (login?.status === '查不了' && !NO_LOGIN.test(login.detail)) {
-    const hint = loginHint(login.detail);
-    return member.duty + '；已装好，这里查不到登录状态' + (hint === '' ? '' : '：' + hint);
-  }
-  return member.duty + '；现在能干活';
+  return member.duty + '；能干活';
 }
 
 /** 体检登录项写明本来就不用登录（风自己、只查装没装的帮手），照旧算能干活。 */
@@ -138,15 +158,12 @@ function loginHint(detail: string): string {
 }
 
 /**
- * 「去登录」按钮显不显示：Codex 只在确实没登录时给；
- * Claude Code 查不了登录状态时也给，装了才给。
+ * 「去登录」按钮显不显示：确实查出没登录才给（Claude Code、Codex 都一样）；
+ * 登录状态这里查不了时不给，免得开关开着、又叫人去登录，两句打架（走查 27）。
  */
 export function showLoginButton(member: RegistryMember, row: MemberHealthRowView | null): boolean {
-  if (member.id === 'codex') return needsLogin(row);
-  if (member.id !== 'claude' || row === null || installedState(row) === false) return false;
-  return row.checks.some(
-    (check) => check.name === 'login' && (check.status === '有问题' || check.status === '查不了'),
-  );
+  if (member.id !== 'codex' && member.id !== 'claude') return false;
+  return memberStatus(row) === 'loggedOut';
 }
 
 /**

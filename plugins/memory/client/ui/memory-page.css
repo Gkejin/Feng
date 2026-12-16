@@ -878,3 +878,28 @@
 .settings-memory-entry:hover {
   background: var(--c-surface-hover);
 }
+
+/* 设置「成员」末尾的记忆同步（走查 37）：插件插槽外面还包着一层，「上一组 + 这一组」的间距选择器够不着，
+   这里自己和上面成员卡隔开一段，不像上一块的尾巴。 */
+.memory-sync-tier {
+  margin-top: var(--space-8);
+}
+
+/* 勾选框和名字一起点得到。 */
+.memory-sync-pick {
+  cursor: pointer;
+}
+
+.memory-sync-pick input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+
+.memory-sync-pick input:disabled {
+  cursor: default;
+}
+
+.memory-editor-input::placeholder {
+  color: var(--c-fg-subtle);
+}

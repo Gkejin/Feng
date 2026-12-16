@@ -22,6 +22,7 @@ import {
   useMemberLook,
   useService,
   useStore,
+  whenText,
   WORKSPACE,
   worktreesCommand,
   type StoreApi,
@@ -131,8 +132,9 @@ const OP_FAILED: Readonly<Partial<Record<string, string>>> = {
   checkpointHistoryPage: '没能读到更早的恢复点',
 };
 
+/** 「什么时候」用全软件同一种写法（@host 的 whenText）。 */
 function time(value: number): string {
-  return new Date(value).toLocaleString('zh-CN');
+  return whenText(value);
 }
 
 function unique(values: readonly string[]): string[] {

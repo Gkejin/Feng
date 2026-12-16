@@ -28,6 +28,7 @@ import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
 import { PAGE_OPENING_EVENT } from './host/runtime';
 import { PluginPage } from './components/plugin-page/PluginPage';
+import { setConversationInView } from './host/kit/activity-store';
 import { PluginCenterPage } from './components/plugin-center/PluginCenterPage';
 import type { OpenedPlace } from './components/plugin-center/model';
 import { openPreviewUrl, startPreview } from './components/preview/store';
@@ -279,6 +280,11 @@ export function App() {
   useEffect(() => {
     if (pageKey !== '') window.dispatchEvent(new Event(PAGE_OPENING_EVENT));
   }, [pageKey]);
+
+  // 通知「看过的自动清」只认对话真摆在眼前：设置页或插件整页盖着时不算看着。
+  useEffect(() => {
+    setConversationInView(!settingsOpen && pageKey === '');
+  }, [settingsOpen, pageKey]);
 
   useEffect(() => {
     let active = true;

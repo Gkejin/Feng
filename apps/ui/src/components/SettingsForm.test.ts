@@ -83,7 +83,7 @@ describe('统一 Schema 渲染器', () => {
     const byKey = new Map(fields);
     expect(byKey.get('memory.shareAcrossGroups')?.description).toBe('');
     expect(byKey.get('memory.rulesPath')?.description).toBe('');
-    expect(byKey.get('reading.fontSize')?.description).toBe('正文缩放，最高两百');
+    expect(byKey.get('reading.fontSize')?.description).toBe('字号和间距一起按阶梯放大');
   });
 
   it('每项一处名字与说明，控件按内容分型', () => {
@@ -116,13 +116,19 @@ describe('统一 Schema 渲染器', () => {
     // 声明里删掉的说明不渲染（走查第 81 条）。
     expect(html.match(/规则文本文件路径/g) ?? []).toHaveLength(0);
     expect(html.match(/私有记忆是否跨群共享/g) ?? []).toHaveLength(0);
-    expect(html).toContain('title="正文缩放，最高两百"');
-    expect(html).toMatch(/<span class="sr-only" id="[^"]+-desc">正文缩放，最高两百<\/span>/);
+    // 说明不挂灰色小字，放在名字的悬停提示里，读屏另有一份只给它念的。
+    expect(html).toContain('title="字号和间距一起按阶梯放大"');
+    expect(html).toMatch(/<span class="sr-only" id="[^"]+-desc">字号和间距一起按阶梯放大<\/span>/);
     // 只看按声明渲染的设置项那几行；插件清单那一块另有安排。
     const fieldRows =
       html.match(/<div class="settings-field[ "][^]*?<div class="settings-field-control">/g) ?? [];
     expect(fieldRows.length).toBeGreaterThan(0);
     for (const row of fieldRows) expect(row).not.toContain('settings-field-description');
+    // 阅读三项是带单位的滑块（走查 34、57）：界面缩放写百分数，行高写倍数，行宽按对话正文写每行约几个字。
+    expect(html.match(/type="range"/g) ?? []).toHaveLength(3);
+    expect(html).toMatch(/class="settings-range-value"[^>]*>\d+ %</);
+    expect(html).toMatch(/class="settings-range-value"[^>]*>\d\.\d 倍</);
+    expect(html).toMatch(/class="settings-range-value"[^>]*>对话每行约 \d+ 字</);
     expect(html).toContain('aria-labelledby=');
     expect(html).toContain('aria-describedby=');
   });

@@ -59,6 +59,7 @@ export {
 export {
   ACTIVITY_JUMP,
   requestOpenInbox,
+  setViewingSession,
   startActivity,
   type ActivityItem,
 } from './contracts/activity';
@@ -128,6 +129,7 @@ export {
   senderNameParts,
   shortName,
   shortPath,
+  whenText,
 } from './kit/format';
 export { Icon, TOOL_ICONS } from './kit/icons';
 export { FoldLabel, FoldToggle, type FoldLabelProps, type FoldToggleProps } from './kit/Fold';
@@ -141,6 +143,7 @@ export { Markdown } from './kit/Markdown';
 export { RevealContext, useDisclosure } from './kit/reveal';
 export { openPreview, previewKindOf } from '../components/preview/store';
 export { useNow } from './kit/now';
+export { missingMembersOf, useMissingMembers, withoutMissing } from './kit/member-installed';
 export {
   Slot,
   useFocusTarget,

@@ -212,10 +212,27 @@ test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、
 
 /**
  * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
+ * 左目录是贴在设置页左边的固定侧栏（走查 25）：从顶栏下沿一直到底，和吸顶页头并排、不压在页头上。
+ */
+test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、用量都点得到', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await setWindowWidth(electronApp, WIDE_WIDTH);
+    await page.getByTestId('open-settings-page').click();
+    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    await expectPageCoversBars(page);
+  } finally {
+    await electronApp.close();
+  }
+});
+
+/**
+ * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
  * 左目录的 top 从吸顶区下沿算起，不许压进页头。（2026-12-04 之前让位用内边距，吸顶页头滚上去会滑到 0，
  * 左目录少算这 40 像素顶进页头。）
  */
-test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录从页头下沿开始', async () => {
+test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成侧栏、不压页头', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -236,14 +253,19 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录从页头
           scrollTop: Math.round(root.scrollTop),
           stickyTop: Math.round(stickyBox.top),
           stickyBottom: Math.round(stickyBox.bottom),
+          stickyLeft: Math.round(stickyBox.left),
           navTop: Math.round(nav.getBoundingClientRect().top),
+          navLeft: Math.round(nav.getBoundingClientRect().left),
+          navRight: Math.round(nav.getBoundingClientRect().right),
         };
       });
 
     const atOpen = await geometry();
     expect(atOpen, '量得到吸顶页头和左目录').not.toBeNull();
     expect(atOpen!.stickyTop, '打开时吸顶页头在顶栏下沿').toBe(TITLEBAR_HEIGHT);
-    expect(atOpen!.navTop, '打开时左目录不压页头').toBeGreaterThanOrEqual(atOpen!.stickyBottom);
+    expect(atOpen!.navTop, '左目录从顶栏下沿开始').toBe(TITLEBAR_HEIGHT);
+    expect(atOpen!.navLeft, '左目录贴在窗口左边').toBe(0);
+    expect(atOpen!.navRight, '左目录和页头并排、不压页头').toBeLessThanOrEqual(atOpen!.stickyLeft);
 
     // 滚到底：内容全滚过去，吸顶页头还钉在顶栏下沿，左目录还在页头下面。
     await page.evaluate(() => {
@@ -253,7 +275,8 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录从页头
     await expect.poll(async () => (await geometry())?.scrollTop ?? 0, '滚到底').toBeGreaterThan(0);
     const atBottom = await geometry();
     expect(atBottom!.stickyTop, '滚到底吸顶页头仍在顶栏下沿').toBe(TITLEBAR_HEIGHT);
-    expect(atBottom!.navTop, '滚到底左目录不压页头').toBeGreaterThanOrEqual(atBottom!.stickyBottom);
+    expect(atBottom!.navTop, '滚到底左目录还钉在顶栏下沿').toBe(TITLEBAR_HEIGHT);
+    expect(atBottom!.navRight, '滚到底左目录仍不压页头').toBeLessThanOrEqual(atBottom!.stickyLeft);
   } finally {
     await electronApp.close();
   }

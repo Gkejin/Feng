@@ -111,7 +111,7 @@ describe('体检视图模型', () => {
       'codex',
       '有问题',
       'suggested',
-      '这台电脑上还没装 Codex，装完就能一起干活',
+      '这台电脑上没装 Codex，装好后才能干活',
       [item({ name: 'installed', status: '有问题' })],
     );
     expect(toneOf(notInstalled)).toBe('unknown');

@@ -619,18 +619,16 @@
   margin: 0 var(--space-6) var(--space-2);
 }
 
-/* 危险区与普通项物理分开：抬起底、危险色描边，按钮文字写清动作与对象。 */
+/* 危险区放在整页最后，用一条分隔线和普通项分开；不铺红框，只有按钮用危险色描边。 */
 .settings-danger {
   margin-top: var(--space-12);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--c-danger);
-  border-radius: var(--radius-md);
-  background: var(--c-surface-raised);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--c-line);
 }
 
 .settings-danger-title {
   margin: 0;
-  color: var(--c-danger-fg);
+  color: var(--c-fg);
   font-size: var(--text-sm);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-sm);
@@ -962,12 +960,11 @@
   text-align: right;
 }
 
+/* 版本号和路径跟这一行同一种字、同样大小，不再换等宽粗字混排（走查 61）；数字等宽对齐。 */
 .settings-about-version,
 .settings-about-path {
   color: var(--c-fg);
-  font-family: var(--font-mono);
-  font-size: var(--text-label);
-  line-height: var(--leading-label);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 
@@ -1006,9 +1003,29 @@
   cursor: pointer;
 }
 
+/* 选中：加深边框，右上角一个勾；不铺底色（走查 39）。 */
 .settings-theme-card:has(input:checked) {
   border-color: var(--c-fg);
   box-shadow: inset 0 0 0 1px var(--c-fg);
+}
+
+.settings-theme-check {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  z-index: calc(var(--z-base) + 1);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--space-4) + var(--space-1));
+  height: calc(var(--space-4) + var(--space-1));
+  border-radius: var(--radius-pill);
+  background: var(--c-fg);
+  color: var(--c-canvas);
+}
+
+.settings-theme-card:has(input:checked) .settings-theme-check {
+  display: inline-flex;
 }
 
 .settings-theme-card:focus-within {
@@ -1025,56 +1042,143 @@
   white-space: nowrap;
 }
 
-.settings-theme-card[data-preview='eye-care'] {
-  --theme-card-canvas: var(--theme-preview-eye-canvas);
-  --theme-card-surface: var(--theme-preview-eye-surface);
-  --theme-card-ink: var(--theme-preview-eye-ink);
-  --theme-card-accent: var(--theme-preview-eye-accent);
-}
-
-.settings-theme-card[data-preview='paper'] {
-  --theme-card-canvas: var(--theme-preview-paper-canvas);
-  --theme-card-surface: var(--theme-preview-paper-surface);
-  --theme-card-ink: var(--theme-preview-paper-ink);
-  --theme-card-accent: var(--theme-preview-paper-accent);
-}
-
-.settings-theme-card[data-preview='ink'] {
-  --theme-card-canvas: var(--theme-preview-ink-canvas);
-  --theme-card-surface: var(--theme-preview-ink-surface);
-  --theme-card-ink: var(--theme-preview-ink-ink);
-  --theme-card-accent: var(--theme-preview-ink-accent);
-}
-
-.settings-theme-swatch {
-  display: flex;
-  align-items: flex-end;
+/*
+ * 迷你窗口预览（走查 39）：按这套主题的配色画一扇小窗口——左栏、两条对话气泡、输入框和强调色的发送钮，
+ * 浅色、深色各一扇并排，一眼看出两版差别。纯 CSS 画，颜色取 tokens.css 里的 --theme-preview-*。
+ */
+.settings-theme-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-1);
-  min-height: var(--space-8);
-  padding: var(--space-2);
+}
+
+.settings-theme-mini {
+  display: grid;
+  grid-template-columns: 28% minmax(0, 1fr);
+  height: calc(var(--space-12) + var(--space-4));
+  overflow: hidden;
+  border: 1px solid var(--theme-mini-line);
   border-radius: var(--radius-sm);
-  background: var(--theme-card-canvas);
+  background: var(--theme-mini-canvas);
 }
 
-.settings-theme-swatch span {
-  display: block;
-  width: var(--space-1);
+.settings-theme-mini-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--theme-mini-gap);
+  padding: var(--space-1);
+  border-right: 1px solid var(--theme-mini-line);
+  background: var(--theme-mini-sunken);
+}
+
+/* 左栏里两条会话 */
+.settings-theme-mini-side::before,
+.settings-theme-mini-side::after {
+  height: 3px;
   border-radius: var(--radius-pill);
-  background: var(--theme-card-ink);
+  background: var(--theme-mini-ink);
+  content: '';
+  opacity: 0.45;
 }
 
-.settings-theme-swatch span:nth-child(1) {
-  height: var(--space-2);
+.settings-theme-mini-side::before {
+  opacity: 0.8;
 }
 
-.settings-theme-swatch span:nth-child(2) {
-  height: var(--space-3);
-  background: var(--theme-card-surface);
+.settings-theme-mini-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--theme-mini-gap);
+  padding: var(--space-1);
 }
 
-.settings-theme-swatch span:nth-child(3) {
-  height: var(--space-4);
-  background: var(--theme-card-accent);
+.settings-theme-mini-bubble {
+  width: 70%;
+  height: 7px;
+  border-radius: var(--radius-2);
+  background: var(--theme-mini-surface);
+  box-shadow: inset 0 0 0 1px var(--theme-mini-line);
+}
+
+/* 用户那条靠右 */
+.settings-theme-mini-bubble.is-user {
+  width: 50%;
+  margin-left: auto;
+  background: var(--theme-mini-sunken);
+}
+
+.settings-theme-mini-input {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 10px;
+  margin-top: auto;
+  padding: 0 var(--space-0-5);
+  border-radius: var(--radius-2);
+  background: var(--theme-mini-surface);
+  box-shadow: inset 0 0 0 1px var(--theme-mini-line);
+}
+
+.settings-theme-mini-send {
+  width: 10px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--theme-mini-accent);
+}
+
+.settings-theme-card[data-preview='eye-care'] .settings-theme-mini[data-tone='light'] {
+  --theme-mini-canvas: var(--theme-preview-eye-light-canvas);
+  --theme-mini-surface: var(--theme-preview-eye-light-surface);
+  --theme-mini-sunken: var(--theme-preview-eye-light-sunken);
+  --theme-mini-line: var(--theme-preview-eye-light-line);
+  --theme-mini-ink: var(--theme-preview-eye-light-ink);
+  --theme-mini-accent: var(--theme-preview-eye-light-accent);
+}
+
+.settings-theme-card[data-preview='eye-care'] .settings-theme-mini[data-tone='dark'] {
+  --theme-mini-canvas: var(--theme-preview-eye-dark-canvas);
+  --theme-mini-surface: var(--theme-preview-eye-dark-surface);
+  --theme-mini-sunken: var(--theme-preview-eye-dark-sunken);
+  --theme-mini-line: var(--theme-preview-eye-dark-line);
+  --theme-mini-ink: var(--theme-preview-eye-dark-ink);
+  --theme-mini-accent: var(--theme-preview-eye-dark-accent);
+}
+
+.settings-theme-card[data-preview='paper'] .settings-theme-mini[data-tone='light'] {
+  --theme-mini-canvas: var(--theme-preview-paper-light-canvas);
+  --theme-mini-surface: var(--theme-preview-paper-light-surface);
+  --theme-mini-sunken: var(--theme-preview-paper-light-sunken);
+  --theme-mini-line: var(--theme-preview-paper-light-line);
+  --theme-mini-ink: var(--theme-preview-paper-light-ink);
+  --theme-mini-accent: var(--theme-preview-paper-light-accent);
+}
+
+.settings-theme-card[data-preview='paper'] .settings-theme-mini[data-tone='dark'] {
+  --theme-mini-canvas: var(--theme-preview-paper-dark-canvas);
+  --theme-mini-surface: var(--theme-preview-paper-dark-surface);
+  --theme-mini-sunken: var(--theme-preview-paper-dark-sunken);
+  --theme-mini-line: var(--theme-preview-paper-dark-line);
+  --theme-mini-ink: var(--theme-preview-paper-dark-ink);
+  --theme-mini-accent: var(--theme-preview-paper-dark-accent);
+}
+
+.settings-theme-card[data-preview='ink'] .settings-theme-mini[data-tone='light'] {
+  --theme-mini-canvas: var(--theme-preview-ink-light-canvas);
+  --theme-mini-surface: var(--theme-preview-ink-light-surface);
+  --theme-mini-sunken: var(--theme-preview-ink-light-sunken);
+  --theme-mini-line: var(--theme-preview-ink-light-line);
+  --theme-mini-ink: var(--theme-preview-ink-light-ink);
+  --theme-mini-accent: var(--theme-preview-ink-light-accent);
+}
+
+.settings-theme-card[data-preview='ink'] .settings-theme-mini[data-tone='dark'] {
+  --theme-mini-canvas: var(--theme-preview-ink-dark-canvas);
+  --theme-mini-surface: var(--theme-preview-ink-dark-surface);
+  --theme-mini-sunken: var(--theme-preview-ink-dark-sunken);
+  --theme-mini-line: var(--theme-preview-ink-dark-line);
+  --theme-mini-ink: var(--theme-preview-ink-dark-ink);
+  --theme-mini-accent: var(--theme-preview-ink-dark-accent);
 }
 
 .settings-theme-card-text,
@@ -1088,14 +1192,6 @@
   font-size: var(--text-label);
   font-weight: var(--font-weight-semibold);
   line-height: var(--leading-label);
-}
-
-.settings-theme-name span {
-  margin-left: var(--space-2);
-  color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  font-weight: var(--font-weight-normal);
-  line-height: var(--leading-caption);
 }
 
 .settings-theme-description {
@@ -1134,24 +1230,28 @@
   color: var(--c-fg);
 }
 
-/* 左侧分类目录：放在内容列左边的空白里，从吸顶区下沿开始（top 由脚本按吸顶区实际高度给）。
-   内容列 760 宽居中，左边空白放得下 120 宽的目录才显示，窄了靠搜索找。
-   显示的那条线和主界面中档同一条（1024，见 apps/ui/src/layout.ts 的 MEDIUM_MIN）：1024 时左边空白 132，
-   目录 16 + 120 只压进内容列的内边距，不碰正文。 */
+/*
+ * 左侧目录（走查 25）：贴在设置页左边的固定侧栏，从设置页顶上一直到底（top、left、height 由 SettingsNav
+ * 按设置页实际位置给），各节一级平铺、同一种样式；大类之间隔一段空。宽档才显示，
+ * 设置页给它让出左边一条，标题、搜索和正文在右边那块里居中。显示的那条线和主界面中档同一条
+ * （1024，见 apps/ui/src/layout.ts 的 MEDIUM_MIN）：1024 时侧栏 192 + 正文 760 + 两边内边距 32，放得下。
+ */
 .settings-nav {
   position: fixed;
-  left: var(--space-4);
-  z-index: calc(var(--z-base) + 1);
+  top: 0;
+  left: 0;
+  z-index: calc(var(--z-base) + 2);
   display: none;
   flex-direction: column;
-  gap: var(--space-1);
-  width: 120px;
-  /* 节多时目录自己滚，不伸出窗口底边 */
-  bottom: 0;
+  gap: var(--space-4);
+  width: var(--settings-nav-width);
+  height: 100%;
   overflow-y: auto;
-  /* 目录短、能滚轮翻：不画滚动条，免得一条粗竖杠压在目录和正文之间 */
+  /* 节多时侧栏自己滚：不画滚动条，免得一条粗竖杠压在侧栏和正文之间 */
   scrollbar-width: none;
-  padding: var(--space-3) 0 var(--space-4);
+  padding: var(--space-4) var(--space-3);
+  border-right: 1px solid var(--c-line-subtle);
+  background: var(--c-canvas);
 }
 
 @media (min-width: 1024px) {
@@ -1159,11 +1259,8 @@
     display: flex;
   }
 
-  /* 目录（120）贴在正文左边隔 32，和正文合成一块居中（走查第 3 条）：
-     整列往右挪 60，目录那一侧多出来的宽度左右各分一半。目录的 left 由 SettingsNav 按正文位置算。 */
-  .settings-inner {
-    position: relative;
-    left: 60px;
+  .settings-page {
+    padding-left: var(--settings-nav-width);
   }
 }
 
@@ -1171,11 +1268,18 @@
   display: none;
 }
 
+.settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+/* 一级同一种样式：正文字号、次要色；悬停加深，正在看的那节用选中底加深字。 */
 .settings-nav-item {
   display: block;
   width: 100%;
-  min-height: 32px;
-  padding: var(--space-1) var(--space-2);
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-3);
   overflow: hidden;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1193,28 +1297,6 @@
 .settings-nav-item:hover {
   background: var(--c-surface-hover);
   color: var(--c-fg);
-}
-
-.settings-nav-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-/* 大类是一级：正文色；展开时加粗，下面各节缩进一档，选中那节用底色 */
-.settings-nav-category {
-  color: var(--c-fg);
-}
-
-.settings-nav-category[data-open='true'] {
-  font-weight: var(--font-weight-semibold);
-}
-
-.settings-nav-section {
-  padding-left: var(--space-4);
-  min-height: 28px;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
 }
 
 .settings-nav-item[aria-current='true'] {

@@ -8,7 +8,9 @@ import {
   REGISTRY_MEMBERS,
   serviceRef,
   useHost,
+  useMissingMembers,
   useService,
+  withoutMissing,
 } from '@host';
 import {
   COMMAND_REPLY_TIMEOUT_MS,
@@ -140,6 +142,7 @@ export function ScheduleCenter() {
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  const missing = useMissingMembers();
   // 「几点」没填完整（清空了、只敲了一半）时先记在这里，不改 cron：以前一清空就按 9:00 拼回，改不了时间（复审第四节）。
   // null 表示跟着 cron 显示；输入框是必填，空着点保存表单会挡下。
   const [timeDraft, setTimeDraft] = useState<string | null>(null);
@@ -370,7 +373,11 @@ export function ScheduleCenter() {
               value={draft.memberId}
               onChange={(event) => setDraft({ ...draft, memberId: event.target.value })}
             >
-              {REGISTRY_MEMBERS.map((member) => (
+              {/* 没装的成员不列（走查 27）；已经派给它的那条照旧显示，不把旧数据改掉。 */}
+              {REGISTRY_MEMBERS.filter(
+                (member) =>
+                  member.id === draft.memberId || withoutMissing([member], missing).length > 0,
+              ).map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
                 </option>

@@ -1,4 +1,4 @@
-// 覆盖：apps/shell apps/ui/src/components/settings plugins/dispatch
+// 覆盖：apps/shell apps/ui/src/components/settings apps/ui/src/components/plugin-center plugins/dispatch
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +13,9 @@ test('风那一块「Magpie 换模型」：复制位置时按风的家写好插�
     electronApp = launched.electronApp;
     const { page } = launched;
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.keyboard.press('Control+Comma');
-    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    // Magpie 换模型的设置在插件中心它的详情里（走查 60）。
+    await page.getByTestId('open-plugin-center').click();
+    await page.getByTestId('plugin-center-open-magpie-agent').click();
 
     const row = page.locator('[data-settings-key="dispatch.feng.magpie"]');
     await row.scrollIntoViewIfNeeded();

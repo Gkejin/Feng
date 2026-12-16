@@ -1,4 +1,4 @@
-// 覆盖：plugins/session-cleanup
+// 覆盖：plugins/session-cleanup apps/ui/src/components/plugin-center
 import {
   existsSync,
   mkdirSync,
@@ -148,15 +148,15 @@ function makeFixture(): Fixture {
 
 type Launched = Awaited<ReturnType<typeof launchApp>>;
 
-/** 起应用、给插件指好清理脚本、开设置：停在「清理帮手对话」那一组，汇总里风和 Marvis 各一行。 */
+/** 起应用、给插件指好清理脚本、开插件中心「清理帮手对话」的详情（走查 60 搬出设置页），汇总里风和 Marvis 各一行。 */
 async function openCleanup(fixture: Fixture): Promise<Launched> {
   const launched = await launchApp({ env: fixture.env });
   const page = launched.page;
   const pluginData = join(launched.dataDir ?? fixture.root, 'session-cleanup');
   mkdirSync(pluginData, { recursive: true });
   writeFileSync(join(pluginData, '设置.json'), JSON.stringify({ script: CLEAN_SCRIPT }));
-  await page.keyboard.press('Control+Comma');
-  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await page.getByTestId('open-plugin-center').click();
+  await page.getByTestId('plugin-center-open-session-cleanup').click();
   await expect(page.getByTestId('s04-session-cleanup')).toBeVisible();
   await expect(page.getByTestId('s04-summary-row')).toHaveCount(2);
   return launched;

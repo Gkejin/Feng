@@ -32,7 +32,7 @@ test('模型服务：搜得到，添加时存密钥只露末尾四位，删除�
 
     await section.getByRole('button', { name: '添加服务' }).click();
     const dialog = page.getByRole('dialog', { name: '添加模型服务' });
-    await expect(dialog.getByRole('radio', { name: 'Anthropic' })).toHaveAttribute(
+    await expect(dialog.getByRole('radio', { name: 'OpenAI 兼容' })).toHaveAttribute(
       'aria-checked',
       'true',
     );
@@ -42,7 +42,7 @@ test('模型服务：搜得到，添加时存密钥只露末尾四位，删除�
     await dialog.getByRole('button', { name: '保存' }).click();
     await expect(dialog).toHaveCount(0);
 
-    const row = section.getByRole('listitem').filter({ hasText: 'Anthropic' });
+    const row = section.getByRole('listitem').filter({ hasText: 'OpenAI 兼容' });
     await expect(row).toContainText('密钥已存 ····9876');
     await expect(row).toContainText('还没选模型');
     await expect(section.getByLabel('风用的模型')).toHaveValue('');
@@ -137,7 +137,7 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
       await noKey.getByRole('radio', { name: 'OpenAI 兼容' }).click();
       await noKey.getByLabel('名字').fill('免密服务');
       await noKey.getByRole('checkbox', { name: /不用密钥/ }).check();
-      await noKey.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await noKey.getByLabel('Base URL').fill(fake.baseUrl);
       await noKey.getByRole('button', { name: '连接并取模型列表' }).click();
       await expect(noKey.locator('.model-service-result')).not.toHaveText('', { timeout: 30_000 });
       expect
@@ -145,6 +145,8 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
         .toBe('连上了，取到 2 个模型，勾上要用的再保存');
       await noKey.getByRole('button', { name: '取消' }).click();
       await expect(noKey).toHaveCount(0);
+      // 测连通时先存过一次，取消就撤回：列表里不留没点保存的服务。
+      await expect(section.getByRole('listitem').filter({ hasText: '免密服务' })).toHaveCount(0);
 
       // 1–3：添加 OpenAI 兼容服务、地址指到假服务，连上取到两个模型，都勾上保存。
       // 假密钥只在这台测试机的临时数据目录里加密保存，只发给 127.0.0.1 上的假服务。
@@ -152,14 +154,16 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
       const dialog = page.getByRole('dialog', { name: '添加模型服务' });
       await dialog.getByRole('radio', { name: 'OpenAI 兼容' }).click();
       await dialog.getByLabel('名字').fill('测试服务');
-      await dialog.getByLabel('服务密钥').fill(['test', 'key', 'not', 'real', '4321'].join('-'));
-      await dialog.getByRole('button', { name: '改地址' }).click();
-      await dialog.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await dialog.getByLabel('API 密钥').fill(['test', 'key', 'not', 'real', '4321'].join('-'));
+      await dialog.getByLabel('Base URL').fill(fake.baseUrl);
       await dialog.getByRole('button', { name: '连接并取模型列表' }).click();
       await expect(dialog.getByRole('status')).toHaveText(
         '连上了，取到 2 个模型，勾上要用的再保存',
         { timeout: 30_000 },
       );
+      // 连上以后密钥框不清空，提示里露出已存的末尾四位。
+      await expect(dialog.getByLabel('API 密钥')).not.toHaveValue('');
+      await expect(dialog.getByText(/已存 ····4321/)).toBeVisible();
       for (const model of ['mock-chat-1', 'mock-embed-1']) {
         await dialog.getByRole('checkbox', { name: model }).check();
       }
@@ -187,9 +191,7 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
       // 5：改成 401 的地址再连：红字报错，勾过的两个模型还勾着；取消不存勾选以外的改动。
       await row.getByRole('button', { name: '改测试服务' }).click();
       const edit = page.getByRole('dialog', { name: '改「测试服务」' });
-      const url = edit.getByLabel('地址', { exact: true });
-      if ((await url.count()) === 0) await edit.getByRole('button', { name: '改地址' }).click();
-      await edit.getByLabel('地址', { exact: true }).fill(fake.badUrl);
+      await edit.getByLabel('Base URL').fill(fake.badUrl);
       await edit.getByRole('button', { name: '连接并取模型列表' }).click();
       const alert = edit.getByRole('alert');
       await expect(alert).toBeVisible({ timeout: 30_000 });
@@ -198,7 +200,7 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
         await expect(edit.getByRole('checkbox', { name: model })).toBeChecked();
       }
       // 地址改回能用的那个再保存，重开以后列表照样是 2 个模型。
-      await edit.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+      await edit.getByLabel('Base URL').fill(fake.baseUrl);
       await edit.getByRole('button', { name: '保存' }).click();
       await expect(edit).toHaveCount(0);
     } finally {

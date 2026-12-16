@@ -280,9 +280,8 @@ test('资料库问答：字面加按意思找、不用这段和撤销、再多�
     await section.getByRole('button', { name: '添加服务' }).click();
     const dialog = page.getByRole('dialog', { name: '添加模型服务' });
     await dialog.getByRole('radio', { name: 'OpenAI 兼容' }).click();
-    await dialog.getByLabel('服务密钥').fill(['test', 'key', 'not', 'real', '4321'].join('-'));
-    await dialog.getByRole('button', { name: '改地址' }).click();
-    await dialog.getByLabel('地址', { exact: true }).fill(fake.baseUrl);
+    await dialog.getByLabel('API 密钥').fill(['test', 'key', 'not', 'real', '4321'].join('-'));
+    await dialog.getByLabel('Base URL').fill(fake.baseUrl);
     await dialog.getByRole('button', { name: '连接并取模型列表' }).click();
     await dialog.getByRole('checkbox', { name: MODEL }).check();
     await dialog.getByRole('button', { name: '保存' }).click();

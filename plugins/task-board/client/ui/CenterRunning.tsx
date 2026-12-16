@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { MemberAvatar, sealText, type MemberLook, type MemberOption } from '@host';
+import {
+  MemberAvatar,
+  sealText,
+  useMissingMembers,
+  withoutMissing,
+  type MemberLook,
+  type MemberOption,
+} from '@host';
 import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
@@ -39,6 +46,7 @@ export function RunningSection({
   readonly why: string;
   readonly onJump: (sessionId: string) => void;
 }) {
+  const missing = useMissingMembers();
   const labelOf = (memberId: string): string => lookOf(memberId).label;
   const nameOf = (memberId: string): string => doerName(memberId, labelOf);
   const lanes = new Map<string, Lane>();
@@ -86,7 +94,8 @@ export function RunningSection({
   };
   const ordered = [...lanes.values()].sort((a, b) => rank(a) - rank(b));
   const busy = new Set(ordered.map((lane) => lane.name));
-  const idle = members.filter((member) => !busy.has(nameOf(member.id)));
+  // 这台电脑上没装的成员不算「空闲」，也不列进别的几截（走查 27）。
+  const idle = withoutMissing(members, missing).filter((member) => !busy.has(nameOf(member.id)));
   const listOf = (items: readonly MemberOption[]): string =>
     items.map((member) => nameOf(member.id)).join('、');
   const off = idle.filter((member) => member.onDuty === false);

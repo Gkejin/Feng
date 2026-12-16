@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { IChangeEvent } from '@rjsf/core';
 import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
@@ -10,7 +18,13 @@ import {
   validateSettingValue,
   type SettingProblem,
 } from '@feng/contracts';
-import { measureHint } from './reading/measure';
+import {
+  isReadingRangeKey,
+  rangeFill,
+  rangeSpecOf,
+  rangeValueOf,
+  snapRange,
+} from './reading/range';
 import { FoldLabel, messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
 import { ShortcutInput } from './quick-ask/ShortcutInput';
@@ -59,9 +73,13 @@ const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   'security.mode': '危险动作先拦下',
   'notify.mode': '什么时候提醒',
   'plugins.disabled': '插件',
+  'reading.fontSize': '界面缩放',
 };
 const DESCRIPTION_OVERRIDES: Readonly<Record<string, string>> = {
   'plugins.disabled': '',
+  'reading.fontSize': '字号和间距一起按阶梯放大',
+  'reading.lineHeight': '正文行与行之间的距离',
+  'reading.maxWidth': '记忆这类整页正文约是它的三分之二；窗口窄时跟着收窄',
   'security.mode': '删文件、改系统这类动作先问你',
   'notify.mode': '在后台时：窗口不在最前面才弹',
   'notify.sound': '提醒时响一声',
@@ -261,6 +279,7 @@ export function acceptValidSettings(values: Readonly<Record<string, unknown>>): 
 type ControlKind =
   | 'switch'
   | 'number'
+  | 'range'
   | 'select'
   | 'segmented'
   | 'text'
@@ -283,6 +302,7 @@ function controlKind(key: string, schema: RJSFSchema): ControlKind {
   if (key === QUICK_ASK_SETTING_KEY || key === QUICK_MEMO_SETTING_KEY) return 'shortcut';
   if (key === 'security.mode') return 'switch';
   if (key === 'notify.mode') return 'segmented';
+  if (isReadingRangeKey(key)) return 'range';
   if (definition?.kind === 'boolean') return 'switch';
   if (definition?.kind === 'enum') return 'select';
   if (definition?.kind === 'stringArray' || schema.type === 'array') return 'textarea';
@@ -495,6 +515,30 @@ function SettingsControl({
       />
     );
   }
+  if (kind === 'range' && isReadingRangeKey(settingKey)) {
+    const spec = rangeSpecOf(settingKey);
+    const current = rangeValueOf(settingKey, value);
+    return (
+      <span className="settings-range-row">
+        <input
+          {...common}
+          type="range"
+          className="settings-range"
+          min={spec.min}
+          max={spec.max}
+          step={spec.step}
+          value={current}
+          style={{ '--range-fill': rangeFill(settingKey, current) } as CSSProperties}
+          onChange={(event) =>
+            onChange(snapRange(settingKey, current, Number(event.target.value)), [])
+          }
+        />
+        <output className="settings-range-value" htmlFor={id}>
+          {spec.show(current)}
+        </output>
+      </span>
+    );
+  }
   if (kind === 'number') {
     return (
       <input
@@ -625,8 +669,7 @@ export function SettingsFieldTemplate({
   const error = ui.fieldErrors.get(key);
   const startup = ui.focusedProblemKey === key ? ui.startupProblems.get(key) : undefined;
   const labelId = id + '-label';
-  // 行宽那一项的说明跟着滑杆的数换算成字数，其余照声明。
-  const shownDescription = key === 'reading.maxWidth' ? measureHint(formData) : rawDescription;
+  const shownDescription = rawDescription;
   const descriptionId = shownDescription ? id + '-desc' : undefined;
   return (
     <div

@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   MEMORY_EXPERIENCE_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
@@ -23,6 +32,7 @@ import {
   useMemberLook,
   useService,
   useStore,
+  whenText,
   WORKSPACE,
   PluginSettings,
   usePluginSettingPending,
@@ -67,6 +77,7 @@ import {
 } from './model';
 import { SEARCH_SCOPE_TEXT, searchSummaryOf } from './search-empty';
 import { searchAllowed, searchesOnKey } from './search-keys';
+import { isSaveShortcut } from './save-keys';
 import {
   refreshAutoRecord,
   refreshClients,
@@ -160,10 +171,9 @@ function isRecord(value: unknown): value is Dict {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 「什么时候」用全软件同一种写法（@host 的 whenText）；读不出时刻写「—」。 */
 function clock(value: number): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '—';
-  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return whenText(value) || '—';
 }
 
 type NameOf = (id: string) => string;
@@ -1183,6 +1193,16 @@ export function MemoryPage({
   const readable = document !== null && isMarkdownPath(document.path);
   const reading = readable && editingPath !== document.path;
   const submitBlocked = !dirty || busy !== '';
+  /**
+   * Ctrl+S（Mac 上 ⌘S）保存正在看的便签或文件（走查 84）：和点「保存」同一条路，没改动、正在忙时不做；
+   * 按键总是拦下，不让浏览器弹「另存网页」。
+   */
+  const saveOnKey = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (!isSaveShortcut(event)) return;
+    event.preventDefault();
+    if (submitBlocked || fengSection !== null) return;
+    void (document === null ? saveBlock() : saveDocument());
+  };
   const searchSummary = searchSummaryOf(searchedQuery, hits.length);
 
   // 外面改了规则文件，切回风的窗口（窗口拿回焦点、页面重新看得见）就重读一遍：
@@ -1517,7 +1537,7 @@ export function MemoryPage({
             }}
             data-testid="memory-delete-note"
           >
-            {deleteButtonText(dirty)}
+            {deleteButtonText()}
           </button>
         ) : null}
       </PageHead>
@@ -1744,7 +1764,7 @@ export function MemoryPage({
           ))}
         </aside>
 
-        <main className="memory-sheet" aria-label="当前内容">
+        <main className="memory-sheet" aria-label="当前内容" onKeyDown={saveOnKey}>
           {nothingOpen ? null : (
             <div className="memory-sheet-head">
               <div className="memory-sheet-title">
@@ -1868,6 +1888,8 @@ export function MemoryPage({
                   className="memory-editor-input"
                   aria-label="正文内容"
                   data-testid="memory-doc-content"
+                  // 便签正文空着时也看得出这里能直接打字（走查 84）
+                  placeholder={document === null ? '在这里写便签正文' : undefined}
                   value={currentContent}
                   onChange={(event) => setCurrentContent(event.target.value)}
                 />
@@ -1939,15 +1961,16 @@ export function MemoryPage({
           data-open={sideOpen ? 'true' : 'false'}
           aria-label="篇幅与搜索"
         >
-          <div className="memory-side-title">篇幅</div>
-          {draft === null ? (
-            <p className="memory-empty-line">打开一条便签才显示篇幅</p>
-          ) : (
-            <CapacityRow
-              label={draft.label || '未命名'}
-              content={draft.content}
-              capacity={capacity}
-            />
+          {/* 篇幅只对便签有：开着别的文件时整块不出，不写「打开一条便签才显示」（走查 84）。 */}
+          {draft === null ? null : (
+            <>
+              <div className="memory-side-title">篇幅</div>
+              <CapacityRow
+                label={draft.label || '未命名'}
+                content={draft.content}
+                capacity={capacity}
+              />
+            </>
           )}
           <div className="memory-side-title">全文搜索</div>
           <div className="memory-fullsearch">

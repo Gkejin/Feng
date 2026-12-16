@@ -1,11 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Dialog, MemberAvatar } from '@host';
+import { Dialog, MemberAvatar, useMissingMembers, withoutMissing } from '@host';
 import { GroupSettingsDialog } from './GroupSettingsDialog';
 import { createGroup, useLookOf, useUi, useWorkspace } from './session';
 import { failureReason } from './send-failure';
 
 function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const members = useWorkspace((store) => store.availableMembers);
+  // 这台电脑上没装的成员不列进可选项（走查 27）。
+  const missing = useMissingMembers();
+  const members = withoutMissing(
+    useWorkspace((store) => store.availableMembers),
+    missing,
+  );
   const lookOf = useLookOf();
   const [name, setName] = useState('');
   const [picked, setPicked] = useState<readonly string[]>([]);

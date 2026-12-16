@@ -690,7 +690,7 @@ function memberHealthLabel(target, fallbackLabel) {
 /** 规格「句子写法」：一句话说清现在什么情况、所以能不能干活；名字在前，不写「名：状态」。 */
 function memberLine(id, target, label, installed, version, login) {
   const gap = /[\u4e00-\u9fff）]$/u.test(label) ? '' : ' ';
-  if (installed.status === STATUS_PROBLEM) return `这台电脑上还没装 ${label}，装完就能一起干活`;
+  if (installed.status === STATUS_PROBLEM) return `这台电脑上没装 ${label}，装好后才能干活`;
   if (installed.status !== STATUS_OK) return `${label}${gap}装没装这次没法查`;
   if (version.timedOut || login.timedOut) return `${label}${gap}这次没查完，重新检查试试`;
   if (target.builtin === true && typeof target.installedLine === 'string')
@@ -745,7 +745,7 @@ async function checkMember(member, target, dependencies) {
     installed.status === STATUS_OK
       ? target.installedLine
       : installed.status === STATUS_PROBLEM
-        ? '这台电脑上还没装 Antigravity 命令行（agy），装好命令行就能一起干活；桌面版另算'
+        ? '这台电脑上没装 Antigravity 命令行（agy），装好后才能干活；桌面版另算'
         : `${label}装没装这次没法查`;
   return { ...row, line };
 }

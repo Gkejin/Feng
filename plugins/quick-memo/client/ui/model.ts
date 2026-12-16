@@ -2,6 +2,7 @@
  * 随手记整页的纯函数：状态名、时间显示、来源一行、勾选的增减、批量操作的可选项。
  * 不碰界面，单测直接引。
  */
+import { whenText } from '@host';
 import type { MemoEntry, MemoStatus, ProjectChoices, StatusCounts } from './api';
 
 /**
@@ -43,25 +44,9 @@ export function mergeNewestFirst(lists: readonly (readonly MemoEntry[])[]): Memo
   );
 }
 
-function pad(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-/**
- * 时间一行：今天的只写几点几分，今年的写月日，往年的带年份。
- * 汉字和数字之间留半角空格（界面文案规矩）。
- */
+/** 时间一行：全软件同一种「什么时候」写法（@host 的 whenText），这里不再自己写一套。 */
 export function timeText(at: number, now: number = Date.now()): string {
-  if (!Number.isFinite(at) || at <= 0) return '';
-  const date = new Date(at);
-  const today = new Date(now);
-  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  if (date.toDateString() === today.toDateString()) return `今天 ${clock}`;
-  const yesterday = new Date(now - 24 * 60 * 60 * 1000);
-  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${clock}`;
-  const monthDay = `${String(date.getMonth() + 1)} 月 ${String(date.getDate())} 日`;
-  if (date.getFullYear() === today.getFullYear()) return `${monthDay} ${clock}`;
-  return `${String(date.getFullYear())} 年 ${monthDay}`;
+  return whenText(at, now);
 }
 
 /** 来源一行：「程序名 · 窗口标题」，缺哪样省哪样；都没有回空串。 */

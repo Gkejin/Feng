@@ -557,8 +557,11 @@ test('S25 通知文案：空栏说清何时有内容、撤回、读屏名带对�
     });
     await page.locator('[data-kind="inbox-trigger"]').click();
     const item = page.locator('[data-kind="inbox-item"]').first();
+    // 全软件同一种写法（whenText）：今年的写「12 月 13 日 09:05」，往年的带年份不带钟点。
     await expect(item.locator('time')).toHaveText(
-      `${day.getMonth() + 1}月${day.getDate()}日 ${clock}`,
+      day.getFullYear() === new Date().getFullYear()
+        ? `${day.getMonth() + 1} 月 ${day.getDate()} 日 ${clock}`
+        : `${day.getFullYear()} 年 ${day.getMonth() + 1} 月 ${day.getDate()} 日`,
     );
     // 「看过了」的读屏名带上成员和小组，盲人不用猜点的是哪一条
     await expect(item.getByRole('button', { name: /^看过了/ })).toHaveAttribute(

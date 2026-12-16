@@ -280,7 +280,14 @@ function EntryRow({
                   event.preventDefault();
                   setEditing(false);
                 }
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                // Ctrl+Enter 和 Ctrl+S 都保存（走查 84：和记忆页便签一样按 Ctrl+S 存）。
+                const save =
+                  (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) ||
+                  ((event.key === 's' || event.key === 'S') &&
+                    (event.ctrlKey || event.metaKey) &&
+                    !event.shiftKey &&
+                    !event.altKey);
+                if (save) {
                   event.preventDefault();
                   void run('memo.update', { id: entry.id, text: draft, project }, '改好了');
                 }
@@ -304,7 +311,20 @@ function EntryRow({
           </form>
         ) : (
           <>
-            <p className="qm-row-text">{expanded ? entry.text : preview.text}</p>
+            {/* 点正文直接改（走查 84），不用先找「编辑」按钮；以前移入回收站的（trashed）不能改。 */}
+            {entry.status === 'trashed' ? (
+              <p className="qm-row-text">{expanded ? entry.text : preview.text}</p>
+            ) : (
+              <button
+                type="button"
+                className="qm-row-text qm-row-text-edit"
+                aria-label="改这条随手记"
+                disabled={busy}
+                onClick={startEdit}
+              >
+                {expanded ? entry.text : preview.text}
+              </button>
+            )}
             {preview.clipped ? (
               <button
                 className="link-btn qm-more"
@@ -335,11 +355,6 @@ function EntryRow({
       </div>
       {editing ? null : (
         <div className="qm-row-actions">
-          {entry.status === 'trashed' ? null : (
-            <button className="btn" type="button" onClick={startEdit} disabled={busy}>
-              编辑
-            </button>
-          )}
           <button
             className="btn"
             type="button"

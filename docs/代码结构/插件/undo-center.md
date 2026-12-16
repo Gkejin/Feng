@@ -158,9 +158,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `moreUndoText(total, shown)` | 函数 | 157 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
-| `mergeUndoPage(shown, page, offset)` | 函数 | 166 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
-| `UndoCenter()` | 函数 | 274 |  |
+| `moreUndoText(total, shown)` | 函数 | 159 | 列表底部那行：后端总数比已显示的多时写「还有 N 条更早的记录」，全显示完就是空串、不出这行。 |
+| `mergeUndoPage(shown, page, offset)` | 函数 | 168 | 后端每次只推一页撤回记录（undoOffset 起的那一页），这里拼回界面已显示的整串：第 0 页换掉最前面那段，已经翻出来的更早记录留着接在后面；更早的一页接在 offset 处；同一条只留一份。 |
+| `UndoCenter()` | 函数 | 276 |  |
 
 ### `client/ui/UndoCenterDialog.tsx`
 

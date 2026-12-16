@@ -170,16 +170,17 @@ test('记忆同步：勾已装的客户端写进托管段和技能、取消勾�
     const memoryPage = page.getByTestId('memory-page');
     await expect(memoryPage).toBeVisible();
 
-    // 1、2：同步分区里，建了目录的显示已安装，没建的未安装且不能勾。
+    // 1、2：同步分区里，建了目录的能勾，没建的写「这台电脑上没装」且不能勾（走查 37 不再写「已安装」）。
     await memoryPage.getByTestId('memory-sync').click();
     const clients = memoryPage.getByTestId('memory-clients');
     await expect(clients).toBeVisible();
     const claude = clients.locator('label', { hasText: 'Claude Code' });
     const codex = clients.locator('label', { hasText: 'Codex CLI' });
     const gemini = clients.locator('label', { hasText: 'Antigravity' });
-    await expect(claude).toContainText('已安装');
-    await expect(codex).toContainText('已安装');
-    await expect(gemini).toContainText('未安装');
+    await expect(claude).not.toContainText('没装');
+    await expect(claude.getByRole('checkbox')).toBeEnabled();
+    await expect(codex.getByRole('checkbox')).toBeEnabled();
+    await expect(gemini).toContainText('这台电脑上没装');
     await expect(gemini.getByRole('checkbox')).toBeDisabled();
 
     // 3：勾上 Claude Code 和 Codex，改一次便签保存，触发同步。

@@ -153,6 +153,27 @@ async function command(payload: Record<string, unknown>): Promise<unknown> {
   return await window.fengApp.modelServicesCommand(payload as never);
 }
 
+/**
+ * 添加服务的类型一排：照 Magpie 接入页的顺序，OpenAI 的写法放最前、默认选它。
+ * 只列外壳真能接的类型（契约里的 MODEL_SERVICE_TYPES），后端不认的写法不摆出来。
+ */
+export const TYPE_ORDER: readonly ModelServiceType[] = (
+  ['openai-compatible', 'anthropic'] as const
+).filter((type) => MODEL_SERVICE_TYPES.includes(type));
+
+/** 每种类型一句话说明它是什么。 */
+export const TYPE_INTRO: Readonly<Record<ModelServiceType, string>> = {
+  'openai-compatible':
+    'OpenAI 的 Chat Completions 写法，大多数服务商和 Magpie、Ollama、LM Studio 都认这种',
+  anthropic: 'Anthropic 的 Messages 写法，Claude 官方接口和认这种写法的中转用它',
+};
+
+/** 示例：风按这个类型拿地址去请求哪个接口，照着能核对地址填得对不对。 */
+export function requestExample(type: ModelServiceType, baseUrl: string): string {
+  const base = baseUrl.trim().replace(/\/+$/u, '') || MODEL_SERVICE_TYPE_INFO[type].baseUrl;
+  return type === 'anthropic' ? `POST ${base}/v1/messages` : `POST ${base}/chat/completions`;
+}
+
 interface Draft {
   readonly id: string;
   readonly type: ModelServiceType;
@@ -169,9 +190,9 @@ function draftOf(service: ModelService | null): Draft {
   if (service === null) {
     return {
       id: '',
-      type: 'anthropic',
-      name: MODEL_SERVICE_TYPE_INFO.anthropic.label,
-      baseUrl: MODEL_SERVICE_TYPE_INFO.anthropic.baseUrl,
+      type: TYPE_ORDER[0] ?? 'openai-compatible',
+      name: MODEL_SERVICE_TYPE_INFO[TYPE_ORDER[0] ?? 'openai-compatible'].label,
+      baseUrl: MODEL_SERVICE_TYPE_INFO[TYPE_ORDER[0] ?? 'openai-compatible'].baseUrl,
       apiKey: '',
       noKey: false,
       models: [],
@@ -470,9 +491,8 @@ function ServiceEditor({
   readonly onSaved: () => Promise<ListView>;
 }) {
   const [draft, setDraft] = useState<Draft>(initial);
-  const [showUrl, setShowUrl] = useState(
-    initial.baseUrl !== MODEL_SERVICE_TYPE_INFO[initial.type].baseUrl,
-  );
+  /** 这个窗口里已经交给外壳存好的密钥：框里照旧留着，再点连接或保存不重复存。 */
+  const [sentKey, setSentKey] = useState('');
   const [available, setAvailable] = useState<readonly string[]>(initial.models);
   const [busy, setBusy] = useState('');
   const [result, setResult] = useState('');
@@ -518,9 +538,10 @@ function ServiceEditor({
       if (id === '') throw new Error('服务已存上，但没读回它的状态；关掉这个窗口再打开看看');
       patch({ id });
     }
-    if (!draft.noKey && draft.apiKey.trim() !== '') {
-      await command({ op: 'setKey', id, apiKey: draft.apiKey.trim() });
-      patch({ apiKey: '' });
+    const key = draft.apiKey.trim();
+    if (!draft.noKey && key !== '' && key !== sentKey) {
+      await command({ op: 'setKey', id, apiKey: key });
+      setSentKey(key);
     }
     return id;
   }
@@ -567,13 +588,34 @@ function ServiceEditor({
     }
   }
 
+  /**
+   * 取消：新建时为了测连通先存过一次，这时撤回那条（连同密钥），列表里不留没点保存的服务。
+   * 改已有服务时取消不动它。
+   */
+  async function cancel(): Promise<void> {
+    if (busy !== '') return;
+    if (initial.id === '' && draft.id !== '') {
+      setBusy('cancel');
+      try {
+        await command({ op: 'remove', id: draft.id });
+        await onSaved();
+      } catch {
+        // 撤不回也照样关窗：那条服务留在列表里，用户能自己删。
+      } finally {
+        setBusy('');
+      }
+    }
+    onClose();
+  }
+
   const info = MODEL_SERVICE_TYPE_INFO[draft.type];
-  const hasKey = keyView?.state === 'available';
+  const hasKey = keyView?.state === 'available' || sentKey !== '';
+  const savedTail = keyView?.state === 'available' ? keyView.maskedTail : sentKey.slice(-4);
   return (
     <Dialog.Root
       open
       onOpenChange={(next) => {
-        if (!next && busy === '') onClose();
+        if (!next) void cancel();
       }}
     >
       <Dialog.Portal>
@@ -592,7 +634,7 @@ function ServiceEditor({
             <fieldset className="field">
               <legend className="field-label">类型</legend>
               <div className="settings-segmented" role="radiogroup" aria-label="类型">
-                {MODEL_SERVICE_TYPES.map((type) => (
+                {TYPE_ORDER.map((type) => (
                   <button
                     key={type}
                     type="button"
@@ -606,18 +648,21 @@ function ServiceEditor({
                   </button>
                 ))}
               </div>
+              <span className="field-hint">{TYPE_INTRO[draft.type]}</span>
             </fieldset>
-            <label className="field" htmlFor={`${formId}-name`}>
-              <span className="field-label">名字</span>
+            {/* 照 Magpie 接入页的顺序：类型、Base URL、API 密钥、模型、示例；地址直接摆出来，不藏在链接后面。 */}
+            <label className="field" htmlFor={`${formId}-url`}>
+              <span className="field-label">Base URL</span>
               <input
-                id={`${formId}-name`}
+                id={`${formId}-url`}
                 className="field-input"
-                value={draft.name}
-                onChange={(event) => patch({ name: event.target.value })}
+                spellCheck={false}
+                value={draft.baseUrl}
+                onChange={(event) => patch({ baseUrl: event.target.value })}
               />
             </label>
             <label className="field" htmlFor={`${formId}-key`}>
-              <span className="field-label">服务密钥</span>
+              <span className="field-label">API 密钥</span>
               <input
                 id={`${formId}-key`}
                 className="field-input"
@@ -629,13 +674,17 @@ function ServiceEditor({
                   draft.noKey
                     ? '这个服务不用密钥'
                     : hasKey
-                      ? `已存 ····${keyView.maskedTail}，不改就空着`
+                      ? `已存 ····${savedTail}，不改就空着`
                       : '粘贴密钥'
                 }
                 value={draft.apiKey}
                 onChange={(event) => patch({ apiKey: event.target.value })}
               />
-              <span className="field-hint">{info.keyHint}</span>
+              <span className="field-hint">
+                {!draft.noKey && hasKey && savedTail !== ''
+                  ? `${info.keyHint}；已存 ····${savedTail}`
+                  : info.keyHint}
+              </span>
             </label>
             {/* 免密跟类型一样，建好就定了：后端改不回带密钥的，要换就删了重新添加。 */}
             <label className="check">
@@ -643,33 +692,10 @@ function ServiceEditor({
                 type="checkbox"
                 checked={draft.noKey}
                 disabled={initial.id !== ''}
-                onChange={(event) => {
-                  patch({ noKey: event.target.checked, apiKey: '' });
-                  // 本机、局域网的服务地址都跟默认的云端地址不一样，勾上就把地址框摆出来。
-                  if (event.target.checked) setShowUrl(true);
-                }}
+                onChange={(event) => patch({ noKey: event.target.checked, apiKey: '' })}
               />
               不用密钥：本机或局域网的服务，比如 Ollama、LM Studio、Magpie
             </label>
-            {showUrl ? (
-              <label className="field" htmlFor={`${formId}-url`}>
-                <span className="field-label">地址</span>
-                <input
-                  id={`${formId}-url`}
-                  className="field-input"
-                  spellCheck={false}
-                  value={draft.baseUrl}
-                  onChange={(event) => patch({ baseUrl: event.target.value })}
-                />
-              </label>
-            ) : (
-              <p className="model-service-url">
-                <span>地址 {draft.baseUrl}</span>
-                <button type="button" className="link-btn" onClick={() => setShowUrl(true)}>
-                  改地址
-                </button>
-              </p>
-            )}
             <div className="model-service-connect">
               <button
                 type="button"
@@ -711,6 +737,21 @@ function ServiceEditor({
                 </div>
               </fieldset>
             )}
+            <div className="field">
+              <span className="field-label">示例</span>
+              <code className="model-service-example">
+                {requestExample(draft.type, draft.baseUrl)}
+              </code>
+            </div>
+            <label className="field" htmlFor={`${formId}-name`}>
+              <span className="field-label">名字</span>
+              <input
+                id={`${formId}-name`}
+                className="field-input"
+                value={draft.name}
+                onChange={(event) => patch({ name: event.target.value })}
+              />
+            </label>
             <label className="check">
               <input
                 type="checkbox"
@@ -720,7 +761,12 @@ function ServiceEditor({
               启用这个服务
             </label>
             <div className="dialog-actions">
-              <button type="button" className="btn" disabled={busy !== ''} onClick={onClose}>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy !== ''}
+                onClick={() => void cancel()}
+              >
                 取消
               </button>
               <button type="submit" className="btn btn-primary" disabled={busy !== ''}>

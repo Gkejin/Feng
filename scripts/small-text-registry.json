@@ -8,7 +8,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/plugin-center/plugin-center.css": {
-    "count": 2,
+    "count": 1,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/preview/preview.css": {
@@ -36,7 +36,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/settings/settings-page.css": {
-    "count": 32,
+    "count": 30,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/components/side-panel/side-panel.css": {
@@ -68,7 +68,7 @@
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/styles/settings-form.css": {
-    "count": 8,
+    "count": 7,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
   "apps/ui/src/styles/states.css": {

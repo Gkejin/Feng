@@ -241,6 +241,47 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-1);
+  /* 归档、删除平时收着，指到这一条或键盘走到这一条时才露出来（走查 84：每条常驻一排按钮）。 */
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.qm-row:hover .qm-row-actions,
+.qm-row:focus-within .qm-row-actions,
+.qm-row[data-checked='true'] .qm-row-actions {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qm-row-actions {
+    transition: none;
+  }
+}
+
+/* 没有悬停的设备（触屏）上一直露着，不然够不着（和资料库、我的资源同一个做法）。 */
+@media (hover: none) {
+  .qm-row-actions {
+    opacity: 1;
+  }
+}
+
+/* 正文本身就是改的入口：看着和正文一样，指上去出改的底色。 */
+.qm-row-text-edit {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--c-fg);
+  /* 字号、行高沿用 .qm-row-text */
+  font-family: inherit;
+  text-align: left;
+  cursor: text;
+}
+
+.qm-row-text-edit:hover {
+  background: var(--c-surface-hover);
 }
 
 .qm-bulk {

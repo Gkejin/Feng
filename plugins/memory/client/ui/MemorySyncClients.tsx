@@ -35,35 +35,48 @@ export function syncReasonText(raw: string | undefined, empty: string): string {
   return parts.length === 0 ? empty : [...new Set(parts)].join('；');
 }
 
-/** 路径只写最后一段，完整路径放悬停，免得一串本机路径占满一行。 */
-function lastPart(path: string): string {
-  return (
-    path
-      .split(/[\\/]/u)
-      .filter((part) => part !== '')
-      .at(-1) ?? path
-  );
-}
-
 export interface MemorySyncClientsProps {
   readonly clients: readonly MemoryClientStatus[];
   readonly sync: MemorySyncResult | null;
   readonly error: string;
+  /** 勾选或取消一个 AI 应用：写设置 memory.syncClients（和记忆页「同步」里那排勾选同一个键）。 */
+  readonly onToggle?: (id: MemoryClientStatus['id']) => void;
+  /** 正在写设置的那个 AI 应用：写完前勾选框不能再点。 */
+  readonly busyId?: string;
+  /** 勾选写不上的原因；空串是没出错。 */
+  readonly toggleError?: string;
 }
 
-/** 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 */
-export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsProps) {
+/** 勾上以后写到哪：不报程序内部的文件夹名，说是它每次都读的记忆文件，完整位置放悬停（走查 37）。 */
+export function syncPlaceText(label: string): string {
+  return `勾上后，风的记忆写进 ${label} 每次启动都读的记忆文件`;
+}
+
+/**
+ * 设置「成员」末尾的「记忆同步到的 AI 应用」（走查 37）：和上面成员卡隔开一段；
+ * 每个装了的 AI 应用一个勾选框，勾的是设置 memory.syncClients；没装的说没装、不给勾。
+ * 风自己不用同步（自带记忆），不列进来。状态只用一套说法：没装、同步出错、勾上写到哪。
+ */
+export function MemorySyncClients({
+  clients,
+  sync,
+  error,
+  onToggle,
+  busyId = '',
+  toggleError = '',
+}: MemorySyncClientsProps) {
+  const shown = clients.filter((client) => client.id !== 'feng');
   return (
-    <div className="settings-member-tier" data-testid="memory-sync-clients">
+    <div className="settings-member-tier memory-sync-tier" data-testid="memory-sync-clients">
       <h3 className="settings-member-tier-title">记忆同步到的 AI 应用</h3>
       <div className="settings-member-list">
-        {clients.map((client) => {
+        {shown.map((client) => {
           const status = !client.installed
             ? 'missing'
             : (client.error ?? '') === ''
               ? 'installed'
               : 'error';
-          // 装没装、出没出错下面那行已经写了，右上角不再挂状态小字（走查第 37、41 条）。
+          const nameId = `memory-sync-client-${client.id}`;
           return (
             <div
               className="settings-member-block"
@@ -72,24 +85,31 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
               data-status={status}
             >
               <div className="settings-member-head">
-                <div className="settings-member-identity">
+                <label className="settings-member-identity memory-sync-pick">
+                  <input
+                    type="checkbox"
+                    checked={client.installed && client.selected}
+                    disabled={!client.installed || onToggle === undefined || busyId !== ''}
+                    aria-labelledby={nameId}
+                    onChange={() => onToggle?.(client.id)}
+                  />
                   <MemberAvatar
                     memberId={client.id}
                     label={client.label}
                     color="var(--c-member-6)"
                   />
-                  <h4 className="settings-member-name">{client.label}</h4>
-                </div>
+                  <h4 className="settings-member-name" id={nameId}>
+                    {client.label}
+                  </h4>
+                </label>
               </div>
               <p className="settings-member-description">
                 {!client.installed ? (
-                  '这台电脑上没装这个 AI 应用，不会同步给它。'
+                  `这台电脑上没装 ${client.label}，勾不了`
                 ) : (client.error ?? '') !== '' ? (
                   `没能同步给它：${syncReasonText(client.error, '原因不明')}`
-                ) : client.path === '' ? (
-                  '风自带这项功能，不需要同步到其他 AI 应用的文件夹。'
                 ) : (
-                  <span title={client.path}>同步到它的 {lastPart(client.path)}</span>
+                  <span title={client.path}>{syncPlaceText(client.label)}</span>
                 )}
               </p>
               {client.hint === undefined ? null : (
@@ -101,6 +121,11 @@ export function MemorySyncClients({ clients, sync, error }: MemorySyncClientsPro
           );
         })}
       </div>
+      {toggleError === '' ? null : (
+        <p className="settings-field-error" role="alert">
+          {toggleError}
+        </p>
+      )}
       {sync?.status === 'error' ? (
         <p className="settings-field-error" role="alert">
           没能同步到这台电脑上的 AI 应用：{syncReasonText(sync.error, '没收到原因')}
