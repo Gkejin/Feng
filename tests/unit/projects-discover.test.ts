@@ -117,7 +117,7 @@ function machine() {
   return { parent, home, portable, fengData, dataDir, openLib, privateTool, localOnly, sibling };
 }
 
-function boot(box: ReturnType<typeof machine>) {
+function boot(box: ReturnType<typeof machine>, extra: Record<string, unknown> = {}) {
   const pluginDir = mkdtempSync(join(tmpdir(), 'feng-projects-plugin-'));
   temps.push(pluginDir);
   const capabilities = createPluginCapabilities('projects', { pluginDir, dataDir: box.dataDir });
@@ -145,6 +145,7 @@ function boot(box: ReturnType<typeof machine>) {
     memoryProjectsRoot: join(box.fengData, '我的', '项目'),
     privateWordsFile: join(box.parent, '没有这个文件.txt'),
     askHost: () => Promise.resolve({ canceled: true }),
+    ...extra,
     provide: (name: string, service: Registry) => {
       if (name === 'registry') registry = service;
       return { dispose: () => undefined };
@@ -270,6 +271,31 @@ describe('自动发现电脑上的项目仓库', () => {
       expect(stored).toContain('https://example.com/someone/open-lib.git');
     } finally {
       app.dispose();
+    }
+  });
+
+  it('翻到时限就交回已经看过的、标没找完，不让界面等到没有响应', async () => {
+    const box = machine();
+    // 假时钟：每问一次往前走 1 秒，时限 3 秒，翻不完家目录就到点。
+    let tick = 0;
+    const app = boot(box, { now: () => (tick += 1_000), discoverBudgetMs: 3_000 });
+    try {
+      const result = await app.registry.discover();
+      expect(result.ok).toBe(true);
+      expect(result.truncated).toBe(true);
+      expect(result.scanned ?? 0).toBeGreaterThan(0);
+      expect((result.discovered ?? []).length).toBeLessThan(4);
+    } finally {
+      app.dispose();
+    }
+    // 时限够用时照常找全，不标没找完。
+    const roomy = boot(box, { discoverBudgetMs: 60_000 });
+    try {
+      const result = await roomy.registry.discover();
+      expect(result.truncated).toBe(false);
+      expect((result.discovered ?? []).length).toBe(4);
+    } finally {
+      roomy.dispose();
     }
   });
 

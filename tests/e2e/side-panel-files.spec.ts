@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, prepareShot, setWindowWidth } from './helpers/appWindow';
+import { currentSessionRow, sessionRow } from './helpers/chat';
 
 /**
  * 右栏「文件」「审阅」（走查第 31 条）：一段对话绑上临时工作区（git 仓库，一份提交后再改一份、加一份），
@@ -86,14 +87,15 @@ test('右栏文件和审阅：绑了工作区才出现，树能用键盘走、�
     await groups(page, { op: 'createSession', id: BLANK, groupId: GROUP, appTitle: '没工作区' });
     await groups(page, { op: 'setSessionWorkspaces', sessionId: SESSION, workspaces: [repo] });
     await groups(page, { op: 'setSessionWorkspaces', sessionId: PLAIN, workspaces: [plain] });
-    await page.getByRole('button', { name: /^文件核对/ }).click();
-
+    // 左栏没有小组这一层：直接点会话行。
     // 没绑工作区：两组都不画。
-    await page.getByRole('button', { name: /^没工作区/ }).click();
+    await sessionRow(page, '没工作区').click();
+    await expect(currentSessionRow(page)).toContainText('没工作区');
     await expect(side.locator('section[data-kind="side-files"]')).toHaveCount(0);
     await expect(side.locator('section[data-kind="side-review"]')).toHaveCount(0);
 
-    await page.getByRole('button', { name: /^有工作区/ }).click();
+    await sessionRow(page, '有工作区').click();
+    await expect(currentSessionRow(page)).toContainText('有工作区');
     const files = side.locator('section[data-kind="side-files"]');
     const tree = files.getByRole('tree', { name: '工作区文件' });
     await expect(tree).toBeVisible();
@@ -164,7 +166,8 @@ test('右栏文件和审阅：绑了工作区才出现，树能用键盘走、�
     await expect(diff.locator('[data-kind="added"]')).toContainText('const b = 20;');
 
     // 不是 git 仓库的工作区：审阅只说一句，不给 git 那两种。
-    await page.getByRole('button', { name: /^普通文件夹/ }).click();
+    await sessionRow(page, '普通文件夹').click();
+    await expect(currentSessionRow(page)).toContainText('普通文件夹');
     const plainReview = side.locator('section[data-kind="side-review"]');
     await expect(plainReview).toContainText('这个工作区不是 git 仓库');
     await expect(plainReview.getByRole('button', { name: '未提交' })).toHaveCount(0);

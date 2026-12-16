@@ -91,7 +91,8 @@ async function seed(page: Page): Promise<void> {
     groupId: 'g-mention',
     appTitle: '点名测试对话',
   });
-  await expect(page.getByRole('heading', { name: '点名测试群' })).toBeVisible();
+  // 没有小组这一层：页头写正看着的会话（切过去后跟随群里这条），不写群名。
+  await expect(page.getByRole('heading', { name: '点名测试对话', level: 2 })).toBeVisible();
 }
 
 test('打字 @ 弹菜单：按字筛、上下键挑、左右换类、回车放进框里、Esc 关掉，@ 按钮弹同一份', async () => {

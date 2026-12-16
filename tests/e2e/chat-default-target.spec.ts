@@ -47,7 +47,8 @@ async function seed(page: Page): Promise<void> {
     groupId: 'g-default-target',
     appTitle: '没点名测试对话',
   });
-  await expect(page.getByRole('heading', { name: '没点名测试群' })).toBeVisible();
+  // 没有小组这一层：页头写正看着的会话（切过去后跟随群里这条），不写群名。
+  await expect(page.getByRole('heading', { name: '没点名测试对话', level: 2 })).toBeVisible();
 }
 
 /** 按几块的范围截一张（外扩一点，别把行切掉）；返回图内容好比对浅深两档。 */
@@ -257,7 +258,8 @@ test('点名不在岗成员时框下说清没人接，带去分工规则，不�
       groupId: 'g-offduty',
       appTitle: '不在岗点名对话',
     });
-    await expect(page.getByRole('heading', { name: '不在岗点名群' })).toBeVisible();
+    // 页头写正看着的会话标题，不写群名。
+    await expect(page.getByRole('heading', { name: '不在岗点名对话', level: 2 })).toBeVisible();
 
     const composer = page.getByRole('textbox', { name: '消息输入框' });
     const dialog = page.getByRole('dialog', { name: '设置' });

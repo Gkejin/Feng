@@ -56,8 +56,15 @@ test('左栏会话模型：主会话在上、侧边会话挂在原会话下、�
       at: Date.now(),
       seq: 1,
     });
-    // 侧边会话：从主会话分出去一段，挂在它下面、往里缩一格。
-    await groups(page, { op: 'forkSession', id: 's-fork', sessionId: 's-main', title: '旁支问题' });
+    // 侧边会话：从主会话分出去一段（mode: 'side'，和界面上「旁问」开侧边会话同一条命令），挂在它下面、往里缩一格。
+    // 不带 mode 的是普通分叉，那是一条新的主会话，不往里缩。
+    await groups(page, {
+      op: 'forkSession',
+      id: 's-fork',
+      sessionId: 's-main',
+      title: '旁支问题',
+      mode: 'side',
+    });
     const list = sessionList(page);
     const fork = list.locator('li[data-session-id="s-fork"]');
     await expect(fork.locator('.session-row')).toHaveClass(/is-nested/u);

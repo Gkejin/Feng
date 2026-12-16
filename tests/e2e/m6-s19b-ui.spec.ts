@@ -65,6 +65,14 @@ test('S19b 还原入口、附件、排队在界面上可用', async () => {
     // createGroup 不切当前群，切过去标题才是 S19b
     await command(page, 'groupsCommand', 'switchGroup', { groupId: 'g-s19b' });
     await expect(page.getByRole('heading', { name: 'S19b' })).toBeVisible();
+    // 没有小组这一层：群里没会话时发第一句会按默认成员新开会话，不落到这个群。
+    // 先在群里开一条（成员照群名单，有假成员），发的话才交给假成员；页头跟着写这条的标题。
+    await command(page, 'groupsCommand', 'createSession', {
+      id: 's-s19b',
+      groupId: 'g-s19b',
+      appTitle: 'S19b 对话',
+    });
+    await expect(page.getByRole('heading', { name: 'S19b 对话', level: 2 })).toBeVisible();
     const logFile = join(dataDir ?? '', 'm6-fake-agent.log');
     await command(page, 'acpCommand', 'start', { sessionId: 's19b-session', logFile });
     const composer = page.getByRole('textbox', { name: '消息输入框' });
