@@ -37,17 +37,13 @@ test('S18 执行条三档确定性标记', async () => {
     const work = page.getByRole('region', { name: FAKE.label + '的执行过程' });
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
 
-    const state = await electronApp.evaluate(
-      () =>
-        (
-          globalThis as typeof globalThis & {
-            __fengAppDebug?: {
-              readonly groupStates?: readonly { readonly sessionId?: string }[];
-            };
-          }
-        ).__fengAppDebug?.groupStates?.slice(-1)[0],
-    );
-    const groupSessionId = typeof state?.sessionId === 'string' ? state.sessionId : '';
+    // 执行状态按「会话号~成员」存：会话号取中栏正看着的那条（左栏标着当前的那一行）。
+    // 不再从群状态快照里拿最后一份：新会话落在首页那个群里，快照推的未必是这条会话。
+    const groupSessionId =
+      (await page
+        .locator('li[data-session-id]')
+        .filter({ has: page.locator('.session-item[aria-current="true"]') })
+        .getAttribute('data-session-id')) ?? '';
     expect(groupSessionId).not.toBe('');
     const sessionId = groupSessionId + '~' + FAKE.id;
 
