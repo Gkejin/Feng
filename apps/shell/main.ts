@@ -2369,7 +2369,7 @@ ipcMain.handle(HOST_NOVEL_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
 });
 
-/** 项目工作台界面能发的命令：列清单、选文件夹看一眼、登记、改、重新定位、移出、查路径、公开体检、打开文件夹。 */
+/** 项目工作台界面能发的命令：列清单、选文件夹看一眼、登记、改、重新定位、移出、在这台电脑上找项目、查路径、公开体检、打开文件夹。 */
 const PROJECTS_COMMAND_OPS = [
   'projects.list',
   'projects.inspect',
@@ -2377,6 +2377,7 @@ const PROJECTS_COMMAND_OPS = [
   'projects.update',
   'projects.relocate',
   'projects.remove',
+  'projects.discover',
   'projects.check',
   'projects.gate',
   'projects.reveal',

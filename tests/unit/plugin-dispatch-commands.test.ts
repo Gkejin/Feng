@@ -71,3 +71,51 @@ describe('插件派活命令：声明的每条都在外壳白名单里', () => {
     expect(missing).toEqual([]);
   });
 });
+
+// 专用通道（项目、画布、我的资源）也是两处放行：界面 ask(host, 'xx.op') 发命令，外壳 main.ts 各自的
+// *_COMMAND_OPS 白名单放行。漏一处，界面那头只看到「没准备好」，按钮等于没用（「在这台电脑上找项目」就这样漏过）。
+function shellOpsOf(constName: string): string[] {
+  const mainText = readFileSync(join(repoRoot, 'apps/shell/main.ts'), 'utf8');
+  const match = new RegExp(`const ${constName} = \\[([\\s\\S]*?)\\] as const;`).exec(mainText);
+  const body = match?.[1];
+  if (body === undefined) {
+    throw new Error(`apps/shell/main.ts 里找不到 ${constName} 白名单数组字面量`);
+  }
+  const ops = [...body.matchAll(/'([^']+)'/g)]
+    .map((m) => m[1])
+    .filter((op): op is string => op !== undefined);
+  if (ops.length === 0) throw new Error(`apps/shell/main.ts 的 ${constName} 读出来是空的`);
+  return ops;
+}
+
+function clientOpsOf(dir: string, prefix: string): string[] {
+  const ops = new Set<string>();
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (/\.tsx?$/u.test(entry.name) && !/\.test\.tsx?$/u.test(entry.name)) {
+        const text = readFileSync(path, 'utf8');
+        for (const m of text.matchAll(/\(host, '([a-zA-Z.-]+)'/g)) {
+          const op = m[1];
+          if (op?.startsWith(`${prefix}.`) === true) ops.add(op);
+        }
+      }
+    }
+  };
+  walk(join(repoRoot, dir));
+  return [...ops].sort();
+}
+
+describe('专用通道：界面发的每条命令都在外壳白名单里', () => {
+  it.each([
+    ['plugins/projects/client', 'projects', 'PROJECTS_COMMAND_OPS'],
+    ['plugins/canvas/client', 'canvas', 'CANVAS_COMMAND_OPS'],
+    ['plugins/my-resources/client', 'resources', 'MY_RESOURCES_COMMAND_OPS'],
+  ])('%s 发的命令外壳都放行', (dir, prefix, constName) => {
+    const sent = clientOpsOf(dir, prefix);
+    expect(sent.length).toBeGreaterThan(0);
+    const allowed = shellOpsOf(constName);
+    expect(sent.filter((op) => !allowed.includes(op))).toEqual([]);
+  });
+});
