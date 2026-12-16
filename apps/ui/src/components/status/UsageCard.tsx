@@ -266,7 +266,7 @@ function UsageBoard({
   const grouped = useMemo(
     () =>
       aggregate(rows.filter((row) => inRange(row.day, range, now)))
-        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名小组' }))
+        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名' }))
         .sort((left, right) => usageMetric(right).value - usageMetric(left).value),
     [groups, rows, range, now],
   );

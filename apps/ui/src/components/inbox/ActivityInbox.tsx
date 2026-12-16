@@ -203,7 +203,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                       />
                       <b>
                         {memberDisplayName(item.memberName, item.memberId)} ·{' '}
-                        {item.groupName || '小组'}
+                        {item.groupName || '会话'}
                       </b>
                       <time dateTime={new Date(item.at).toISOString()}>
                         {whenText(item.at, now)}
@@ -217,7 +217,7 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                         '看过了（' +
                         memberDisplayName(item.memberName, item.memberId) +
                         ' · ' +
-                        (item.groupName || '小组') +
+                        (item.groupName || '会话') +
                         '）'
                       }
                       onClick={(event) => {
