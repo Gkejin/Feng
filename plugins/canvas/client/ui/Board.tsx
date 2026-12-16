@@ -455,29 +455,33 @@ export function Board({
             <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
             <Controls showInteractive={false} />
             {minimap ? <MiniMap pannable zoomable ariaLabel="画布缩略图" /> : null}
-            <Panel position="top-left">
-              <BoardToolbar
-                state={{
-                  loaded,
-                  importing,
-                  blocks: nodes.length,
-                  selected: selected.length,
-                  selectedVideos: selectedVideos.length,
-                  unstarred: doomed.length,
-                  stitching,
-                }}
-                onText={() => addText()}
-                onImages={() => void imports.addImages()}
-                onVideos={(files) => void addFiles(files, viewCenter())}
-                onTemplate={addTemplate}
-                onStitch={() => void stitch()}
-                onQuote={() => void quote()}
-                onClean={() => setCleaning(true)}
-                onExport={() => {
-                  setNote(null);
-                  setExporting(true);
-                }}
-              />
+            {/* 工具条和保存状态放同一行：左栏常驻后中栏变窄，分开两块时保存状态会压住工具条右头的按钮。 */}
+            <Panel position="top-left" className="cv-topbar">
+              <div className="cv-topbar-row">
+                <BoardToolbar
+                  state={{
+                    loaded,
+                    importing,
+                    blocks: nodes.length,
+                    selected: selected.length,
+                    selectedVideos: selectedVideos.length,
+                    unstarred: doomed.length,
+                    stitching,
+                  }}
+                  onText={() => addText()}
+                  onImages={() => void imports.addImages()}
+                  onVideos={(files) => void addFiles(files, viewCenter())}
+                  onTemplate={addTemplate}
+                  onStitch={() => void stitch()}
+                  onQuote={() => void quote()}
+                  onClean={() => setCleaning(true)}
+                  onExport={() => {
+                    setNote(null);
+                    setExporting(true);
+                  }}
+                />
+                <SaveStatus state={file.save} onRetry={() => void file.flush()} />
+              </div>
               {note === null ? null : (
                 <p className="cv-toolbar-note" data-tone={note.tone} role="status">
                   {note.exported === undefined ? (
@@ -498,9 +502,6 @@ export function Board({
                   </button>
                 </p>
               )}
-            </Panel>
-            <Panel position="top-right">
-              <SaveStatus state={file.save} onRetry={() => void file.flush()} />
             </Panel>
             {loaded && nodes.length === 0 ? (
               <div className="cv-empty-card">

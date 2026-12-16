@@ -38,7 +38,7 @@
 - 存档和路径安全：`server/store.mjs` 用「画布.json」存版本、名字、时间、块和线；名字最多 60 字，不许带路径符、`..`、系统保留名；素材只认画布下「素材/」里的相对路径，带 `..` 或绝对路径的一律不要，`client/ui/api.ts` 读回时也会丢掉坏坐标和坏素材路径。
 - 旧素材清理：打开一张画布时 `server/index.mjs` 请 `server/store.mjs` 把「素材/」里没被任何节点引用、最后改动超过一小时的文件经 `scopedFs.trash` 送回收站；还在用的和刚导入的不动，清理失败只记日志不挡开图，保存时不删。
 - 导出：工具条「导出」只要画布上有东西就能点，开 `client/ui/ExportDialog.tsx`：选中的图、全部图（带图上的字）、整张画布拼成一张（只有文字也能导，可出 PNG、JPG、WebP 或文字能再改的 SVG，`client/ui/compose.ts`）、视频块的原文件；1/2/3 倍，自己起文件名。`client/ui/export-run.ts` 画好后经 `host.backend.exportCanvasFiles` 直传外壳写盘（大图不卡 64 KB），旧外壳退回命令通道；最长边超 8192 等比缩回、原图不动，JPG 透明处铺白。
-- 画布导航：`client/ui/Board.tsx` 用点阵背景和缩放控件；缩略图平时不出，画上的东西按当前缩放一屏放不下才出（`client/ui/flow-model.ts` 的 `needsMinimap`）。React Flow 角上的署名用 `proOptions.hideAttribution` 关掉，在设置「关于与更新」里致谢。空画布只留一句说明，不再重复一排加块按钮。
+- 画布导航：`client/ui/Board.tsx` 用点阵背景和缩放控件；缩略图平时不出，画上的东西按当前缩放一屏放不下才出（`client/ui/flow-model.ts` 的 `needsMinimap`）。React Flow 角上的署名用 `proOptions.hideAttribution` 关掉，在设置「关于与更新」里致谢。空画布只留一句说明，不再重复一排加块按钮。顶上一条横跨画布：左边工具条（放不下就折行）、右边保存状态，两样同一行不互相压；空处不接鼠标，照样拖画布。
 - 命令回执和报错：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执，15 秒不回当超时；错误码翻成中文，不认识的原样带上方便对日志；`server/index.mjs` 用 `canvas/state` 事件回每条命令，画布在别处变了另推 changed。
 
 ## 计划开发

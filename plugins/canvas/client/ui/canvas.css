@@ -188,8 +188,31 @@
   overflow: hidden;
 }
 
+/* 画布顶上一条：左边工具条（放不下就折行），右边保存状态；整条横跨画布但只有里面的东西接鼠标，空处照样拖画布。 */
+.react-flow__panel.cv-topbar {
+  right: 0;
+  pointer-events: none;
+}
+
+.cv-topbar-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.cv-topbar-row > *,
+.cv-topbar .cv-toolbar-note {
+  pointer-events: auto;
+}
+
+.cv-topbar-row .cv-save {
+  flex: none;
+  margin-left: auto;
+}
+
 .cv-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2);
