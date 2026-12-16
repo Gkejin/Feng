@@ -31,9 +31,13 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     // 打开时焦点就在输入框，不用再点。
     await expect(page.getByRole('combobox', { name: '搜你想做的事' })).toBeFocused();
 
-    // 已有的动作都在，名字与菜单同名，键位写在右边。
-    await expect(page.getByRole('option', { name: /^新对话/ })).toContainText('Ctrl+N');
-    await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
+    // 已有的动作都在，名字与菜单同名，键位写在右边：画成一颗一颗按键帽，读屏念「Ctrl 加 N」。
+    const newChat = page.getByRole('option', { name: /^新对话/ });
+    await expect(newChat.locator('.keycap')).toHaveText(['Ctrl', 'N']);
+    await expect(newChat.getByRole('img', { name: 'Ctrl 加 N' })).toBeVisible();
+    const settings = page.getByRole('option', { name: /打开设置/ });
+    await expect(settings.locator('.keycap')).toHaveText(['Ctrl', ',']);
+    await expect(settings.getByRole('img', { name: 'Ctrl 加 ,' })).toBeVisible();
     await expect(page.getByRole('option', { name: /打开任务中心/ })).toBeVisible();
     await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();
 

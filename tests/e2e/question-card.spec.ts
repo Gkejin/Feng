@@ -57,8 +57,12 @@ test('问答卡：一次一题、字母键挑、推荐标、多选、其他回�
     await expect(card.getByRole('navigation', { name: '翻题' })).toContainText('第 2 项，共 3 项');
     const second = card.getByRole('group', { name: '要改哪几处' });
     await expect(card.getByText('可多选', { exact: true })).toHaveCount(1);
-    await second.getByRole('checkbox', { name: /页头/ }).check();
-    await second.getByRole('checkbox', { name: /页脚/ }).check();
+    // 真的复选框藏在整行底下只留给读屏和键盘，人点的是整行：点行勾上，两项都勾着。
+    for (const name of ['页头', '页脚']) {
+      await second.locator('.question-option').filter({ hasText: name }).click();
+      await expect(second.getByRole('checkbox', { name: new RegExp(name) })).toBeChecked();
+    }
+    await expect(second.getByRole('checkbox', { checked: true })).toHaveCount(2);
 
     // PageDown 也能翻；第三题是写一句、可不答，空着也能发。
     await page.keyboard.press('PageDown');
