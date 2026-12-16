@@ -23,7 +23,7 @@ export function setSessionWorkspaces(
 export function scopePayloadFor(
   session: Partial<SessionRecord> | null | undefined,
   settingValues: Record<string, unknown> | null | undefined,
-): { permissionTier: PermissionTier; workspaces: string[]; cwd?: string };
+): { permissionTier: PermissionTier; workspaces: string[]; cwd?: string; planLocked?: true };
 export function scopeView(
   session: Partial<SessionRecord> | null | undefined,
   settingValues: Record<string, unknown> | null | undefined,

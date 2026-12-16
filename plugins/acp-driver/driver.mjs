@@ -17,7 +17,14 @@ import {
 } from '@feng/contracts';
 import { fitConfigValue } from './config-values.mjs';
 import { createTrafficRecorder } from './traffic.mjs';
-import { scopeCardFields, scopeFromPayload, scopeNeedsAskMode, scopeVerdictFor } from './scope.mjs';
+import {
+  scopeCardFields,
+  scopeDenyText,
+  scopeForRequest,
+  scopeFromPayload,
+  scopeNeedsAskMode,
+  scopeVerdictFor,
+} from './scope.mjs';
 
 const ACP_COMMAND_EVENT = 'acp/command';
 /** 派活起新会话时带 true：会话号只是派活的编号，不是成员的旧会话，不能走续接。 */
@@ -1104,6 +1111,29 @@ export function createAcpDriver(ctx, resources, options = {}) {
   }
 
   /**
+   * 按档直接拒（计划模式计划还没批时的写和执行）：不出卡、不等你，回成员「不允许」；
+   * 执行条上那一步标没做成，写明为什么，好让你看得出是计划锁拦的，不是你点的不批准。
+   */
+  function denyByScope(session, toolCall, options, verdict) {
+    const toolCallId = firstText(toolCall['toolCallId']);
+    const note = scopeDenyText(verdict);
+    if (toolCallId !== '') {
+      projectUpdate(session, {
+        ...toolCall,
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: 'failed',
+        content: [{ type: 'content', content: { type: 'text', text: note } }],
+      });
+    }
+    log('info', `成员 ${session.memberId} 的一步按计划锁拒了：${firstText(toolCall['title'])}`);
+    const optionId = optionFor(options, false);
+    return optionId === null
+      ? { outcome: { outcome: 'cancelled' } }
+      : { outcome: { outcome: 'selected', optionId } };
+  }
+
+  /**
    * 成员要做需要批准的动作：先停下，卡片进审批队列，等人批了或拒了再按成员给的选项答复。
    * 只回成员给过的 optionId；批准只用「这一次允许」，不替人点「总是允许」。
    */
@@ -1123,13 +1153,17 @@ export function createAcpDriver(ctx, resources, options = {}) {
         : { outcome: { outcome: 'selected', optionId: once['optionId'] } };
     }
     // 会话自己的权限档和工作区（G2）：总开关没开时按档判，能放行的直接回「这一次允许」。
-    const scope = readOnly ? null : (session.scope ?? null);
+    // 计划还没批的锁总开关开着也照判（scopeForRequest）。
+    const scope = scopeForRequest(session.scope ?? null, readOnly);
     const verdict = scopeVerdictFor(
       scope,
       kind,
       pathsOf(toolCall, asRecord(toolCall['rawInput'])),
       session.cwd,
     );
+    if (verdict !== null && verdict.decision === 'deny') {
+      return denyByScope(session, toolCall, options, verdict);
+    }
     if (verdict !== null && verdict.decision === 'allow') {
       const once = options.find(
         (option) => option['kind'] === 'allow_once' && typeof option['optionId'] === 'string',

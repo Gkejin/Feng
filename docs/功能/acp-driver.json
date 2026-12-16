@@ -23,7 +23,8 @@
     "起会话失败（initialize、session/new 失败或超时）后同一会话号不再被当成起来过：重派重新起进程，绝不把没起来的会话交回成完成。",
     "一轮完成只认成员真有回应：收到 stopReason，或期间有消息、工具调用、思考、计划等更新；一个字没回且没有任何活动的轮次按「成员没回话」处理。",
     "按会话权限档判权限请求（G2，`plugins/acp-driver/scope.mjs`）：`prompt` 带了 `permissionTier`、`workspaces` 就记在会话上，成员请求权限时按 `judgeScope` 判，能放行的直接回「这一次允许」（不替人点总是允许），要问的照旧出审批卡并带 `scopeReason`、`permissionTier`、`scopeNote`。仅可查看、或绑了工作区时把成员切到它上报的「每次都问」（ask）模式，解绑后切回原来的模式；成员没有 ask 模式只能管它报上来的那几步，记一条日志。不管哪一档碰 .git/.ssh/.env 和删文件都出卡。「禁止改文件」总开关开着时仍以总开关为准。没带档位的调用方（派活等）不判，和升级前一样。",
-    "问答卡（G8）：表单字段可带 `x-feng-recommended`（一个选项值或一组）标推荐项，签条字段的选项带 `recommended: true`；一张卡可含多题、可多选、可写「其他」（`x-feng-other`）。设置 `questions.silentSkipSeconds` 大于 0 时，问答卡到点没人答就回成员 `cancel`，向审批发 `expire`（理由 `QUESTION_SKIPPED_REASON`），执行条那一步标已失效；秒数每张卡现读，默认 0 一直等。驱动卸载时清掉全部跳过计时。"
+    "问答卡（G8）：表单字段可带 `x-feng-recommended`（一个选项值或一组）标推荐项，签条字段的选项带 `recommended: true`；一张卡可含多题、可多选、可写「其他」（`x-feng-other`）。设置 `questions.silentSkipSeconds` 大于 0 时，问答卡到点没人答就回成员 `cancel`，向审批发 `expire`（理由 `QUESTION_SKIPPED_REASON`），执行条那一步标已失效；秒数每张卡现读，默认 0 一直等。驱动卸载时清掉全部跳过计时。",
+    "计划模式批准前硬拦（PR #19 留下）：`prompt` 带 `planLocked: true` 时（群服务在计划模式、计划还没批时带），`judgeScope` 按「仅可查看」判：读照常，改文件、跑命令、删除和别的动作直接回成员「不允许」，不出卡、不等你，执行条那一步标没做成并写「计划还没批，先不改文件、不跑命令；批了计划再动手」（`SCOPE_ASK_TEXT['plan-unapproved']`）。上锁时成员也切到「每次都问」，好让每一步都报上来；「禁止改文件」总开关开着时照样拒（`scopeForRequest`）。批准后下一句不带锁，回到会话原来的档、切回原来的模式。成员没有 ask 模式时拦不住它不报的那几步，记一条日志。单测 `tests/unit/plan-mode-lock.test.ts`。"
   ],
   "计划": [
     "将恢复点接到真实文件或工作副本回滚，并同步成员侧上下文；目前只还原驱动内的内存状态。",

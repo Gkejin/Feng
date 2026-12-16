@@ -38,6 +38,18 @@ export function sessionModeOf(session) {
   return isRecord(session) && isChatMode(session.mode) ? session.mode : 'normal';
 }
 
+/**
+ * 计划模式下计划还没批：这一轮在拆计划（planPending），或计划卡交出去了还没定（planCard）。
+ * 这时发给驱动的权限带上 planLocked，驱动按「仅可查看」判、写和执行直接拒。
+ * 批准时群服务先删掉 planCard 再替你发「按计划做」，那一轮就照会话原来的档；普通、目标模式和老会话都不锁。
+ */
+export function planLockedOf(session) {
+  return (
+    sessionModeOf(session) === 'plan' &&
+    (session.planPending === true || isRecord(session.planCard))
+  );
+}
+
 function defaultMaxRounds(settingValues) {
   const values = isRecord(settingValues) ? settingValues : {};
   return normalizeGoalMaxRounds(values[GOAL_MAX_ROUNDS_SETTING_KEY], DEFAULT_GOAL_MAX_ROUNDS);
