@@ -91,6 +91,34 @@ describe('设置服务三层来源', () => {
     expect(bumped.get('theme')).toBe('dark');
   });
 
+  it('原样再存一次不改库：值和版本都没变就不动这一行，变了照常写', () => {
+    const { store, settings } = makeService();
+    const row = () =>
+      store.db.prepare('SELECT value, updated_at FROM settings WHERE key = ?').get('theme') as {
+        value: string;
+        updated_at: number;
+      };
+    const changes = () =>
+      Number((store.db.prepare('SELECT total_changes() AS n').get() as { n: number }).n);
+    expect(settings.set('theme', 'dark').applied).toBe(true);
+    const first = row();
+    const before = changes();
+    // 原样再存：照样回「已生效」，但一行都不改（库文件不变，数据仓库没有新改动）。
+    expect(settings.setMany({ theme: 'dark' })).toEqual({ applied: ['theme'], rejected: [] });
+    expect(changes()).toBe(before);
+    expect(row()).toEqual(first);
+    // 值变了照常写。
+    expect(settings.set('theme', 'light').applied).toBe(true);
+    expect(changes()).toBe(before + 1);
+    expect(row().value).toBe(JSON.stringify('light'));
+    // 默认值换了版本、值没变：版本要跟上，这一行照常写。
+    const bumped = createSettingsService(store, { defaultVersion: 'v2' });
+    expect(bumped.all().changedDefaults).toContain('theme');
+    expect(bumped.set('theme', 'light').applied).toBe(true);
+    expect(changes()).toBe(before + 2);
+    expect(bumped.all().changedDefaults).not.toContain('theme');
+  });
+
   it('思考程度默认自动，存得下八档，认不出被拒', () => {
     const { settings } = makeService();
     expect(settings.get('feng.thinkingLevel')).toBe('auto');

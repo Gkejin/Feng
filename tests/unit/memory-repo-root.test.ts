@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createPluginCapabilities } from '../../apps/base/src/kernel/capabilities';
 import { ensureMemoryHome } from '../../apps/shell/src/memory-template';
 import { DATA_REPO_GITIGNORE, mergeDataRepoGitignore } from '../../packages/contracts/src/index';
-import { createMemoryStore, openStore, type Store } from '../../packages/store/src/index';
+import {
+  createMemoryStore,
+  createSettingsService,
+  openStore,
+  type Store,
+} from '../../packages/store/src/index';
 import { findSecrets, redact } from '../../packages/redact/index.mjs';
 
 /**
@@ -235,6 +240,31 @@ describe.skipIf(!hasGit())('数据仓库的根在「数据」这一层（真 git
       dataRoot: box.dataRoot,
     });
     expect(second.status).toBe('up-to-date');
+  });
+
+  it('点上传前原样存一遍远程设置：库文件不变，第二次是「已是最新」；设置真改了才有新提交', async () => {
+    const box = machine();
+    const settings = createSettingsService(box.store);
+    // 记忆页的「立即上传」先把地址和自动推开关存一遍再推（session.ts pushRemoteNow）。
+    const saveBeforePush = (auto: boolean) =>
+      settings.setMany({ 'memory.gitRemoteUrl': box.url, 'memory.gitAutoPush': auto });
+    expect(saveBeforePush(false).rejected).toEqual([]);
+    const first = await syncMemoryToRemote(syncDeps(box), { url: box.url, dataRoot: box.dataRoot });
+    expect(first.status, JSON.stringify(first)).toBe('synced');
+    const pushed = git(box.bare, ['rev-parse', 'main']).trim();
+
+    expect(saveBeforePush(false).applied).toHaveLength(2);
+    const again = await syncMemoryToRemote(syncDeps(box), { url: box.url, dataRoot: box.dataRoot });
+    expect(again.status, JSON.stringify(again)).toBe('up-to-date');
+    expect(git(box.bare, ['rev-parse', 'main']).trim()).toBe(pushed);
+
+    expect(saveBeforePush(true).applied).toHaveLength(2);
+    const changed = await syncMemoryToRemote(syncDeps(box), {
+      url: box.url,
+      dataRoot: box.dataRoot,
+    });
+    expect(changed.status, JSON.stringify(changed)).toBe('synced');
+    expect(git(box.bare, ['rev-list', '--count', 'main']).trim()).toBe('2');
   });
 
   it('旧版建在「我的」里的仓库挪到数据这一层：老提交都在，路径换成「我的/…」，根上不留旧路径', async () => {
