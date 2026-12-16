@@ -22,7 +22,7 @@
 - 登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并找记忆仓库里的同名资料目录（设置里选了记忆文件夹就先看它的 `项目/`，选的是其中一份文件就看所在文件夹的 `项目/`，再看风数据里默认的 `我的/项目/`）；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。
 - 不搬动源码：读项目文件夹只用 `ctx.fs({ readonlyAllow: [项目根] })`，只读不写；整块磁盘和风自己的数据文件夹里的路径不让登记，免得源码进记忆仓库。
 - 清单持久化：`server/store.mjs` 把清单存成插件私有数据目录下的 `项目清单.json`，经 ScopedFs 原子写、写入排队；文件坏了先改名留底再从空清单开始，不悄悄盖掉；同一文件夹不许登记两次（Windows 盘符路径不分大小写）。
-- 自动发现与远程地址：`projects.discover` 在常放代码的地方（家目录和下面的代码、桌面、文档文件夹，已登记项目的上一层，风数据文件夹的上两层，或用户点选的一个文件夹）往下找两层，列出带 `.git` 的项目和它的远程地址、猜的开源或私人（没有远程算私人，有许可证文件才猜开源），已登记的标出来；依赖、隐藏文件夹、嵌套仓库、工作副本和风自己的数据文件夹不列。只列候选，登记仍要用户点。远程地址去掉用户名、口令和参数才记，登记、重新定位和每次读清单都从 `.git/config` 刷新，记进清单的 `remoteUrl`，界面不能手改（`server/discover.mjs`、`server/index.mjs`）。
+- 自动发现与远程地址：`projects.discover` 在常放代码的地方（家目录和下面的代码、桌面、文档文件夹，已登记项目的上一层，风数据文件夹的上两层，或用户点选的一个文件夹）往下找两层，列出带 `.git` 的项目和它的远程地址、猜的开源或私人（没有远程算私人，有许可证文件才猜开源），已登记的标出来；依赖、隐藏文件夹、嵌套仓库、工作副本和风自己的数据文件夹不列。一次最多看 4000 个文件夹、最多翻 45 秒，到上限就交回已经看过的、标「没找完」，界面照常出结果并提示另选文件夹，不会等到界面那头两分钟超时。只列候选，登记仍要用户点。远程地址去掉用户名、口令和参数才记，登记、重新定位和每次读清单都从 `.git/config` 刷新，记进清单的 `remoteUrl`，界面不能手改（`server/discover.mjs`、`server/index.mjs`）。
 - 增删改查：`projects.add`、`projects.update`、`projects.remove`、`projects.check`、`projects.list` 都在 `server/index.mjs`；编辑能改名字、分类、一句话说明、资料目录、并回前门禁开关和只读保护开关，换分类时门禁开关回到新分类的默认。
 - 分类筛选与搜索：`client/ui/model.ts` 按「全部 / 开源 / 私人」筛、按名字、说明和路径搜，标签写着分类名，不只靠颜色。
 - 路径有效性检查：每次读清单都查一遍文件夹：找不到、变成文件、没权限分开说；卡片标「路径找不到」并把「重新定位」放到最前，不自动删记录（`projects.relocate`）。
@@ -62,14 +62,14 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:48`）
-- `projects/state`（`server/index.mjs:416`）
+- `plugin/log`（`server/index.mjs:49`）
+- `projects/state`（`server/index.mjs:439`）
 - `groups/command`（`server/workspace-files.mjs:166`）
 - `projects/files`（`server/workspace-files.mjs:557`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:603`）
+- `projects/command`（`server/index.mjs:626`）
 - `groups/state`（`server/workspace-files.mjs:139`）
 
 ## 文件
@@ -192,17 +192,18 @@
 | `MAX_DISCOVERED` | 常量 | 11 | 一次发现最多交回几个仓库：再多界面也看不过来。 |
 | `MAX_SCANNED_DIRS` | 常量 | 13 | 一次发现最多看多少个文件夹：整块磁盘也走得完，不卡住插件。 |
 | `DEFAULT_DEPTH` | 常量 | 15 | 从每个起点往下看几层：起点下面一层、再下面一层。 |
-| `skippedName(name)` | 函数 | 53 | 这一层名字要不要跳过：隐藏的（. 开头）、系统的（$ 开头）、上面那张表里的。 |
-| `sanitizeRemoteUrl(raw)` | 函数 | 64 | 去掉远程地址里的凭据：`https://用户:令牌@主机/路径` 只留 `https://主机/路径`； `git@主机:路径` 这种 SSH 写法的 git@ 是固定用户名，不是口令，原样留着。查询串和 # 后面的一并去掉（有人把令牌放在那里）。认不出来的回 null。 |
-| `remoteUrlFromConfig(text)` | 函数 | 91 | 从版本库配置的正文里取远程地址：先认 origin，没有 origin 取第一个远程。认的是 `[remote "名字"]` 段里的 `url = …`。 |
-| `gitdirFromPointer(text, root)` | 函数 | 121 | `.git` 是文件时（工作副本、子模块）里面写着 `gitdir: 路径`：回真正的版本库目录。相对路径按项目根算。读不出来回 null。 |
-| `readGitInfo(fsFor, root)` | 函数 | 145 | 看一个文件夹是不是版本库、远程在哪： - kind：'repo' 普通仓库；'worktree' 别的仓库的工作副本；'submodule' 子模块；'none' 不是仓库。 - remoteUrl：去掉凭据后的远程地址，没有就是 null。 fsFor(路径) 给能只读那个路径的作用域。 |
-| `hasLicenseFile(fs, root)` | 函数 | 181 | 根目录有没有许可证文件。 |
-| `guessVisibility({…})` | 函数 | 197 | 猜开源还是私人：只是给界面预选的建议，登记时用户自己点定。没有远程 → 私人（只在这台电脑上）；有许可证文件 → 开源；其余 → 私人。不连网查远程仓库公开与否（插件不联网，也不经手登录）；reason 写明依据，界面照字显示，让用户核对。 |
-| `VISIBILITY_REASON_TEXT` | 常量 | 206 | 猜测依据的人话，界面和派活提示直接用。 |
-| `discoveryRoots({…})` | 函数 | 219 | 自动发现时从哪些文件夹往下找： 1. 已登记项目的上一层（同一个地方多半还放着别的项目）； 2. 风数据文件夹的上一层和再上一层（开发时是风自己的源码仓库和它旁边的项目，便携版是风的文件夹旁边）； 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。去重、只留存在的绝对路径由调用方再判。 |
-| `scanForRepos(fsFor, roots, {…})` | 函数 | 268 | 在起点下面找版本库。找到一个就不再往它里面找（不收子模块和嵌套仓库）。 - fsFor(路径)：只读作用域。 - roots：[{ path, depth }]。 - skipRoots：不进去的目录（风自己的数据文件夹）。 - shouldStop：插件关了就停。回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。 |
-| `shapeDiscovered(items)` | 函数 | 342 | 发现结果按名字排、整理成交给界面的样子。 |
+| `DISCOVER_BUDGET_MS` | 常量 | 20 | 一次发现最多翻多久：到点就交回已经找到的、标「没找完」。界面等回执最多 2 分钟，这里留足余量，文件夹再多、盘再慢也一定在界面放弃之前回话，不让人干等到「没有响应」。 |
+| `skippedName(name)` | 函数 | 58 | 这一层名字要不要跳过：隐藏的（. 开头）、系统的（$ 开头）、上面那张表里的。 |
+| `sanitizeRemoteUrl(raw)` | 函数 | 69 | 去掉远程地址里的凭据：`https://用户:令牌@主机/路径` 只留 `https://主机/路径`； `git@主机:路径` 这种 SSH 写法的 git@ 是固定用户名，不是口令，原样留着。查询串和 # 后面的一并去掉（有人把令牌放在那里）。认不出来的回 null。 |
+| `remoteUrlFromConfig(text)` | 函数 | 96 | 从版本库配置的正文里取远程地址：先认 origin，没有 origin 取第一个远程。认的是 `[remote "名字"]` 段里的 `url = …`。 |
+| `gitdirFromPointer(text, root)` | 函数 | 126 | `.git` 是文件时（工作副本、子模块）里面写着 `gitdir: 路径`：回真正的版本库目录。相对路径按项目根算。读不出来回 null。 |
+| `readGitInfo(fsFor, root)` | 函数 | 150 | 看一个文件夹是不是版本库、远程在哪： - kind：'repo' 普通仓库；'worktree' 别的仓库的工作副本；'submodule' 子模块；'none' 不是仓库。 - remoteUrl：去掉凭据后的远程地址，没有就是 null。 fsFor(路径) 给能只读那个路径的作用域。 |
+| `hasLicenseFile(fs, root)` | 函数 | 186 | 根目录有没有许可证文件。 |
+| `guessVisibility({…})` | 函数 | 202 | 猜开源还是私人：只是给界面预选的建议，登记时用户自己点定。没有远程 → 私人（只在这台电脑上）；有许可证文件 → 开源；其余 → 私人。不连网查远程仓库公开与否（插件不联网，也不经手登录）；reason 写明依据，界面照字显示，让用户核对。 |
+| `VISIBILITY_REASON_TEXT` | 常量 | 211 | 猜测依据的人话，界面和派活提示直接用。 |
+| `discoveryRoots({…})` | 函数 | 224 | 自动发现时从哪些文件夹往下找： 1. 已登记项目的上一层（同一个地方多半还放着别的项目）； 2. 风数据文件夹的上一层和再上一层（开发时是风自己的源码仓库和它旁边的项目，便携版是风的文件夹旁边）； 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。去重、只留存在的绝对路径由调用方再判。 |
+| `scanForRepos(fsFor, roots, {…})` | 函数 | 274 | 在起点下面找版本库。找到一个就不再往它里面找（不收子模块和嵌套仓库）。 - fsFor(路径)：只读作用域。 - roots：[{ path, depth }]。 - skipRoots：不进去的目录（风自己的数据文件夹）。 - shouldStop：插件关了就停。 - outOfTime：翻的时间到了就停，和看满上限一样标 truncated。回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。 |
+| `shapeDiscovered(items)` | 函数 | 350 | 发现结果按名字排、整理成交给界面的样子。 |
 
 ### `server/gate.mjs`
 
@@ -232,7 +233,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 75 |  |
+| `default(ctx, resources)` | 函数 | 76 |  |
 
 ### `server/paths.mjs`
 

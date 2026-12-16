@@ -490,6 +490,18 @@
 | `FengRules({…})` | 函数 | 122 | 设置「成员 > 风」那一行：风的系统提示词搬进了记忆管理（记忆页参考包第 5 节），这里只留一句和「去记忆管理」。点了经记忆页的深链打开记忆页、选中「派活固定规矩」；设置搜「系统提示词」「风的规矩」照旧落到这一行。记忆管理插件关着时深链没人接，按钮改叫「看和改」，在设置里弹出同一块，不替用户打开插件。 |
 | `FengPromptPane({…})` | 函数 | 208 | 记忆页右边打开风系统提示词的一段（宿主组件，经 |
 
+### `src/components/settings/form-sync.ts`
+
+设置表单跟上别处改的值：外观面板拖「界面缩放」、另一个窗口改了设置、快捷键换了档，后端推回新值时，开着的设置页要显示新值；不然表单还拿着旧值，下次随便改一项又把旧值整份写回去。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PendingEchoes` | 类型 | 11 | 表单交出去、还没等到后端推回来的值：设置键 → 最后一次交出去的值。 |
+| `sameSettingValue(left, right)` | 函数 | 14 | 设置值都是 JSON：数、字、真假、数组、对象，按内容比。 |
+| `recordEmitted(pending, before, emitted)` | 函数 | 40 | 表单这次交出去的值里，和上一次表单里不一样的那几项记成待回声。 |
+| `externalChanges(previous, next, pending)` | 函数 | 54 | 外面推来的值里，哪些是别处改的、要写进表单：和上一份推来的比变了的项，去掉表单自己的回声。推回来的正好是表单最后交出去的值：回声，清掉记录、不写；还不是：用户还在改这项，也不写。 |
+| `withExternalValues(formData, changes)` | 函数 | 78 | 把别处改的值写进表单数据（按声明分组的那份）：只动这几项，别的项、表单里还留着的坏值照旧。一项都没变就交回原来那份，免得表单白白重画。 |
+
 ### `src/components/settings/LoginItemRow.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -593,14 +605,15 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DISPATCH_INDEX` | 常量 | 89 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
-| `IndexItem` | 接口 | 218 |  |
-| `settingsIndex(declarations)` | 函数 | 262 | 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。 |
-| `searchHits(index, query)` | 函数 | 298 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
-| `searchShownKeys(index, query)` | 函数 | 311 | 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。 |
-| `themeSectionShown(options)` | 函数 | 332 | 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。 theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。「只看我改过的」开着时，主题这几项要有改过的才留。 |
-| `SettingsPageProps` | 接口 | 352 |  |
-| `SettingsPage({…})` | 函数 | 376 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
+| `PREFERRED_SUGGESTIONS` | 常量 | 49 | 搜不到时给的建议词：写设置页上看得到的那几项的名字（字号那项现在叫「界面缩放」）。只从现有设置项里挑，挑不出就不显示；单测查每个词都还是某一项的名字，改名时跟着改。 |
+| `DISPATCH_INDEX` | 常量 | 92 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
+| `IndexItem` | 接口 | 221 |  |
+| `settingsIndex(declarations)` | 函数 | 265 | 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。 |
+| `searchHits(index, query)` | 函数 | 301 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
+| `searchShownKeys(index, query)` | 函数 | 314 | 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。 |
+| `themeSectionShown(options)` | 函数 | 335 | 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。 theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。「只看我改过的」开着时，主题这几项要有改过的才留。 |
+| `SettingsPageProps` | 接口 | 355 |  |
+| `SettingsPage({…})` | 函数 | 379 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
 ### `src/components/settings/theme-settings.ts`
 
@@ -679,23 +692,23 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 38 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `OPTION_LABELS` | 常量 | 41 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 64 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 91 |  |
-| `fixHintFor(key, message)` | 函数 | 96 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 114 |  |
-| `SettingsDeclarationLike` | 接口 | 177 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 188 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 220 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 236 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 253 |  |
-| `acceptValidSettings(values)` | 函数 | 259 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 290 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 656 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 799 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 916 |  |
-| `SettingsForm({…})` | 函数 | 948 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SETTINGS_ID_PREFIX` | 常量 | 44 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
+| `OPTION_LABELS` | 常量 | 47 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
+| `OPTION_LABELS_NOT_NEEDED` | 常量 | 70 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
+| `settingTitleOf(key)` | 函数 | 97 |  |
+| `fixHintFor(key, message)` | 函数 | 102 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 120 |  |
+| `SettingsDeclarationLike` | 接口 | 183 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 194 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 226 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 242 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 259 |  |
+| `acceptValidSettings(values)` | 函数 | 265 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 296 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 662 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 805 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 922 |  |
+| `SettingsForm({…})` | 函数 | 954 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 

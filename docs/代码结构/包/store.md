@@ -128,7 +128,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `StartupReport` | 接口 | 34 |  |
 | `SettingsService` | 接口 | 39 |  |
 | `SettingsServiceOptions` | 接口 | 54 |  |
-| `createSettingsService(store, options)` | 函数 | 73 |  |
+| `createSettingsService(store, options)` | 函数 | 79 |  |
 
 ### `src/task-center.ts`
 
