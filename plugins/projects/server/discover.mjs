@@ -71,7 +71,9 @@ export function sanitizeRemoteUrl(raw) {
     const cut = rest.indexOf('/');
     const authority = cut < 0 ? rest : rest.slice(0, cut);
     const path = cut < 0 ? '' : rest.slice(cut);
-    const host = authority.includes('@') ? authority.slice(authority.lastIndexOf('@') + 1) : authority;
+    const host = authority.includes('@')
+      ? authority.slice(authority.lastIndexOf('@') + 1)
+      : authority;
     const name = (scheme[1] ?? '').toLowerCase();
     if (host === '' && name !== 'file') return null;
     return `${name}://${host}${path}`;
@@ -122,7 +124,9 @@ export function gitdirFromPointer(text, root) {
   if (match === null) return null;
   const target = (match[1] ?? '').trim();
   if (target === '') return null;
-  return isAbsolute(target) || /^[A-Za-z]:[\\/]/u.test(target) ? resolve(target) : resolve(root, target);
+  return isAbsolute(target) || /^[A-Za-z]:[\\/]/u.test(target)
+    ? resolve(target)
+    : resolve(root, target);
 }
 
 /** 版本库目录是工作副本的（…/.git/worktrees/名字）：回主仓的 .git 目录，配置在那里。 */
@@ -141,29 +145,19 @@ function commonGitDirOf(gitdir) {
 export async function readGitInfo(fsFor, root) {
   const dotGit = join(root, '.git');
   const fs = fsFor(root);
-  let exists = false;
-  try {
-    exists = await fs.exists(dotGit);
-  } catch {
-    exists = false;
-  }
+  const exists = await fs.exists(dotGit).catch(() => false);
   if (!exists) return { kind: 'none', remoteUrl: null };
-  let isDir = false;
-  try {
-    await fs.list(dotGit);
-    isDir = true;
-  } catch {
-    isDir = false;
-  }
+  const isDir = await fs.list(dotGit).then(
+    () => true,
+    () => false,
+  );
   let configFile = join(dotGit, 'config');
   let kind = 'repo';
   if (!isDir) {
-    let pointer = null;
-    try {
-      pointer = gitdirFromPointer(await fs.readText(dotGit), root);
-    } catch {
-      pointer = null;
-    }
+    const pointer = await fs.readText(dotGit).then(
+      (text) => gitdirFromPointer(text, root),
+      () => null,
+    );
     if (pointer === null) return { kind: 'repo', remoteUrl: null };
     const common = commonGitDirOf(pointer);
     if (common !== null) {
@@ -222,7 +216,12 @@ export const VISIBILITY_REASON_TEXT = Object.freeze({
  * 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。
  * 去重、只留存在的绝对路径由调用方再判。
  */
-export function discoveryRoots({ registeredRoots = [], dataRoot = null, home = homedir(), extra = [] } = {}) {
+export function discoveryRoots({
+  registeredRoots = [],
+  dataRoot = null,
+  home = homedir(),
+  extra = [],
+} = {}) {
   const roots = [];
   const push = (value) => {
     const normalized = normalizeRoot(value);
@@ -266,7 +265,11 @@ export function discoveryRoots({ registeredRoots = [], dataRoot = null, home = h
  * - shouldStop：插件关了就停。
  * 回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。
  */
-export async function scanForRepos(fsFor, roots, { skipRoots = [], shouldStop = () => false } = {}) {
+export async function scanForRepos(
+  fsFor,
+  roots,
+  { skipRoots = [], shouldStop = () => false } = {},
+) {
   const repos = [];
   // 记每个文件夹看过时还能往下几层：后一个起点能往下更深时要再看一遍（家目录先按两层看过 code，
   // 以 code 为起点时还得往下找），不然先扫的起点会把后面的挡住。
@@ -339,5 +342,8 @@ async function isPlainDirectory(fs, path) {
 export function shapeDiscovered(items) {
   return items
     .filter((item) => isRecord(item) && typeof item.path === 'string')
-    .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN') || left.path.localeCompare(right.path));
+    .sort(
+      (left, right) =>
+        left.name.localeCompare(right.name, 'zh-CN') || left.path.localeCompare(right.path),
+    );
 }

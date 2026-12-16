@@ -39,12 +39,10 @@ const { default: apply } = (await import(serverUrl)) as {
   default: (ctx: unknown, resources: Record<string, unknown>) => () => void;
 };
 const discoverUrl = new URL('../../plugins/projects/server/discover.mjs', import.meta.url).href;
-const { sanitizeRemoteUrl, remoteUrlFromConfig, guessVisibility } = (await import(
-  discoverUrl
-)) as {
-  sanitizeRemoteUrl(raw: unknown): string | null;
-  remoteUrlFromConfig(text: unknown): string | null;
-  guessVisibility(input: { remoteUrl: string | null; hasLicense: boolean }): {
+const { sanitizeRemoteUrl, remoteUrlFromConfig, guessVisibility } = (await import(discoverUrl)) as {
+  sanitizeRemoteUrl: (raw: unknown) => string | null;
+  remoteUrlFromConfig: (text: unknown) => string | null;
+  guessVisibility: (input: { remoteUrl: string | null; hasLicense: boolean }) => {
     visibility: string;
     reason: string;
   };
@@ -67,7 +65,11 @@ const FAKE_TOKEN = `${['gh', 'p_'].join('')}${'Q1w2E3r4'.repeat(5)}`;
 function gitConfig(remotes: Record<string, string>): string {
   const lines = ['[core]', '\trepositoryformatversion = 0'];
   for (const [name, url] of Object.entries(remotes)) {
-    lines.push(`[remote "${name}"]`, `\turl = ${url}`, `\tfetch = +refs/heads/*:refs/remotes/${name}/*`);
+    lines.push(
+      `[remote "${name}"]`,
+      `\turl = ${url}`,
+      `\tfetch = +refs/heads/*:refs/remotes/${name}/*`,
+    );
   }
   return `${lines.join('\n')}\n`;
 }
@@ -232,7 +234,9 @@ describe('自动发现电脑上的项目仓库', () => {
       expect(open?.remoteUrl).toBe('https://example.com/someone/open-lib.git');
       expect(open?.suggestedVisibility).toBe('open-source');
       expect(open?.hasLicense).toBe(true);
-      expect(byName.get('private-tool')?.remoteUrl).toBe('git@example.com:someone/private-tool.git');
+      expect(byName.get('private-tool')?.remoteUrl).toBe(
+        'git@example.com:someone/private-tool.git',
+      );
       expect(byName.get('private-tool')?.suggestedVisibility).toBe('private');
       expect(byName.get('local-notes')?.remoteUrl).toBeNull();
       expect(byName.get('local-notes')?.visibilityReasonText).toContain('没有远程仓库');
@@ -316,7 +320,9 @@ describe('自动发现电脑上的项目仓库', () => {
       const stored = JSON.parse(readFileSync(join(box.dataDir, '项目清单.json'), 'utf8')) as {
         projects: Record<string, unknown>[];
       };
-      expect(stored.projects[0]?.['remoteUrl']).toBe('https://example.com/someone/side-project.git');
+      expect(stored.projects[0]?.['remoteUrl']).toBe(
+        'https://example.com/someone/side-project.git',
+      );
       // 补远程地址不算改登记信息。
       expect(stored.projects[0]?.['updatedAt']).toBe(1);
     } finally {

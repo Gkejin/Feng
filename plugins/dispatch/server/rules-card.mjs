@@ -154,7 +154,8 @@ export function projectRulesLines(rules) {
   if (lines.length === 0) return [];
   const name = typeof rules.name === 'string' && rules.name.trim() !== '' ? rules.name.trim() : '';
   const kind = rules.visibility === 'open-source' ? '开源' : '私人';
-  const title = name === '' ? `这件活在登记的${kind}项目里：` : `这件活在登记的${kind}项目「${name}」里：`;
+  const title =
+    name === '' ? `这件活在登记的${kind}项目里：` : `这件活在登记的${kind}项目「${name}」里：`;
   return [title, ...lines];
 }
 

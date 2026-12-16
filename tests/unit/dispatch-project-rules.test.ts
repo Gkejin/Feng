@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
  */
 const rulesCardUrl = new URL('../../plugins/dispatch/server/rules-card.mjs', import.meta.url).href;
 const { cardWithRules, projectRulesLines } = (await import(rulesCardUrl)) as {
-  cardWithRules(memberId: string, card: string, task: Record<string, unknown>): Promise<string>;
-  projectRulesLines(rules: unknown): string[];
+  cardWithRules: (memberId: string, card: string, task: Record<string, unknown>) => Promise<string>;
+  projectRulesLines: (rules: unknown) => string[];
 };
 const projectsRulesUrl = new URL('../../plugins/projects/server/rules.mjs', import.meta.url).href;
 const { OPEN_SOURCE_FIRST_LINE, PRIVATE_FIRST_LINE } = (await import(projectsRulesUrl)) as {
@@ -58,7 +58,10 @@ describe('卡首的项目规矩', () => {
     for (const rules of [null, undefined, {}, { firstLine: [] }, { firstLine: 'x' }, []]) {
       expect(projectRulesLines(rules)).toEqual([]);
       expect(
-        await cardWithRules('feng', '把按钮改大', { writeScope: ['src/a.ts'], projectRules: rules }),
+        await cardWithRules('feng', '把按钮改大', {
+          writeScope: ['src/a.ts'],
+          projectRules: rules,
+        }),
       ).toBe(plain);
     }
   });
