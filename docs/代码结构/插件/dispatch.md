@@ -35,6 +35,7 @@
 - 离线待写补写：风没开时，派活和改动作记进待写文件，风打开后按先后补写；查看走只读库；库不在、被占、读不出都退回记待写，不静默写坏（`mcp/offline.mjs`、`mcp/replay-journal-direct.mjs`、`mcp/direct.mjs`）
 - MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）
 - 项目规则提醒：不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`）
+- 按项目分类附规矩：起成员会话时按这件活的仓库（任务带的仓库路径、工作副本登记的原仓库，最后才看工作目录）问项目插件的 `rulesForPath`，落在登记过的项目里就在派活卡最前面写明「这件活在登记的开源／私人项目里」和那一类的规矩；没登记、项目插件没开或查询出错就照旧不加（`server/plan-start.mjs`、`server/rules-card.mjs`）
 - 出新版：改 Feng 源码的活并回去后，排队出一次本机测试版（只跑受影响的检查、出差量包），跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`）
 - 口吻检查：任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`）
 - 事件驱动派活：不挂 30 秒主轮询：任务中心状态帧、会话起停、命令回执、交回收尾各推一拍（`tickCenter`），镜像续租在 ACP 回帧上按节流走，被挡下的待派件在队列变化和空位事件上重试；静默会话探测只还有会话在跑时按需挂一个单次定时器，会话全结束就清掉，空闲时零 `setInterval`（`server/index.mjs`）
@@ -125,14 +126,14 @@
 | `integratePrompt(card, drafts)` | 函数 | 119 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
 | `mergeConflictReturnReason(conflictFiles)` | 函数 | 139 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
 | `returnPrompt(reason, card)` | 函数 | 147 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
-| `clashPathOf(own, other)` | 函数 | 317 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
-| `COMMIT_HOOK_FILES` | 常量 | 352 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
-| `touchesHookFile(task)` | 函数 | 364 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
-| `pick(task, runningModes)` | 函数 | 387 |  |
-| `waitMsSinceQueued(task, now)` | 函数 | 405 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
-| `isSafeTask(task)` | 函数 | 415 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
-| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 427 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
-| `createCenterDispatcher(deps)` | 函数 | 451 |  |
+| `clashPathOf(own, other)` | 函数 | 323 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
+| `COMMIT_HOOK_FILES` | 常量 | 358 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 370 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
+| `pick(task, runningModes)` | 函数 | 393 |  |
+| `waitMsSinceQueued(task, now)` | 函数 | 411 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
+| `isSafeTask(task)` | 函数 | 421 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
+| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 433 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
+| `createCenterDispatcher(deps)` | 函数 | 457 |  |
 
 ### `center-wiring.mjs`
 
@@ -403,7 +404,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createPlanStart(shared)` | 函数 | 57 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createPlanStart(shared)` | 函数 | 60 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/rules-card.mjs`
 
@@ -413,7 +414,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 21 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
 | `shouldRecycleIndexLock({…})` | 函数 | 44 | .git/index.lock 该不该清：没有任何 git 进程在跑，锁文件修改时间又超过 2 分钟，就是死掉的 git 留下的死锁，清掉再提交；有 git 进程在跑说明有人在正常提交，只能等。 gitProcessCount：本机在跑的 git 进程数；lockMtimeMs：锁文件修改时间；nowMs：现在（都是毫秒）。数不清有没有 git 进程时（传 undefined 或非数字）当作还在跑，不清锁。 |
 | `recycleIndexLockCommand(lockPath)` | 函数 | 54 | 清死锁那条命令：把 .git/index.lock 送回收站，不用 rm / del / Remove-Item 直接删。只给成员照着跑，风自己不执行；跑之前先按 shouldRecycleIndexLock 判定确实是死锁。 |
-| `cardWithRules(memberId, card, task)` | 函数 | 146 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑，没有 git 进程且锁文件修改时间超过 2 分钟（死掉的 git 留下的死锁）就把锁送回收站再提交，有 git 进程在跑才照旧每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器（Marvis 换成「可以开 Edge…」那句）；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句，改带只读件规矩和判错前对规格那两句；有写范围的件加「有意行为先别改、停下交回」和「跑受影响单测」那两句；挂在任务中心上的件（center 为真）由任务中心验收后自己提交并回，卡首不加提交那句，受影响单测那句写成「交回前」；经 dispatch_task 直派、没挂中心的照旧加提交那句。所有件都带临时脚本清理和不放后台跑那句。Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly?, center? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
+| `projectRulesLines(rules)` | 函数 | 151 | 项目工作台登记过的项目，派活时卡首先说清这是哪个项目、开源还是私人，再附那一类的规矩（开源项目的公开仓库红线、私人项目照 AGENTS.md 办、只读保护）。rules 是 projects:registry rulesForPath 交回的那份；没登记、项目插件没开都是 null，卡首不加。 |
+| `cardWithRules(memberId, card, task)` | 函数 | 166 |  |
 
 ### `server/run-commands.mjs`
 

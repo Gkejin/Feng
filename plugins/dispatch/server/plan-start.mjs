@@ -35,6 +35,9 @@ import {
 } from '../state.mjs';
 import { isRecord, str } from './util.mjs';
 
+/** 项目工作台的登记清单：派活按项目分类（开源 / 私人）附规矩（G9）。 */
+const PROJECTS_REGISTRY_SERVICE = 'projects:registry';
+
 /**
  * 没点名时的缺省成员：和派活规则自己的缺省一致
  * （plugins/dispatch-rules/plan.mjs 的 CHAT_DEFAULT_TARGET_FALLBACK）。
@@ -635,7 +638,9 @@ export function createPlanStart(shared) {
       ? waitMemberStartAck(str(config.sessionId))
       : null;
     const scope = cardRuleScopeOf(config);
+    const projectRules = await projectRulesFor(config);
     const cardText = await cardWithRules(memberId, prompt, {
+      projectRules,
       cwd: config.cwd,
       exists: (path) => shared.ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
       readOnly: scope.readOnly,
@@ -711,6 +716,47 @@ export function createPlanStart(shared) {
     }
     // 起了会话就挂上静默探测的按需定时器：没有会话时它是空的，不占周期。
     shared.armSessionScan();
+  }
+
+  /**
+   * 这件活落在项目工作台登记的哪个项目里：先看任务带的目标仓库，在工作副本里做的看副本出自哪个仓库，
+   * 都没有再看工作目录。项目插件没开、没登记、查出错都回 null，卡首不加项目规矩。
+   */
+  async function projectRulesFor(config) {
+    const registry = projectsRegistry();
+    if (!isRecord(registry) || typeof registry['rulesForPath'] !== 'function') return null;
+    const cwd = str(config?.cwd);
+    let target = str(config?.repoPath);
+    if (target === '' && cwd !== '') {
+      const row = shared.worktrees?.worktreeRowForCwd?.(cwd);
+      target = isRecord(row) ? str(row['repoPath']) : '';
+    }
+    if (target === '') target = cwd;
+    if (target === '') return null;
+    try {
+      const rules = await registry['rulesForPath'](target);
+      return isRecord(rules) ? rules : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 项目工作台的登记清单服务；项目插件没装、没起来就是 undefined。装载不按依赖排，运行时再取。 */
+  function projectsRegistry() {
+    const reflect = shared.ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        const service = reflect['get'](PROJECTS_REGISTRY_SERVICE);
+        if (service !== undefined && service !== null) return service;
+      } catch {
+        // 没登记：下面直接取一次。
+      }
+    }
+    try {
+      return shared.ctx[PROJECTS_REGISTRY_SERVICE];
+    } catch {
+      return undefined;
+    }
   }
 
   /** 这次运行里已经带过规则和记忆的成员会话（应用重启后，头一件活会再带一次）。 */

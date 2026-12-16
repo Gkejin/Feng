@@ -64,11 +64,14 @@ describe('端到端开跑前清上次没退的 Electron', () => {
 });
 
 describe('运行数据第一层只认四个文件夹', () => {
-  it('多出来的报名字；私人词和空的临时不算；目录不在回空', () => {
+  it('多出来的报名字；私人词、空的临时、数据仓库的 .git 和 .gitignore 不算；目录不在回空', () => {
     const root = mkdtempSync(join(tmpdir(), 'feng-rundata-'));
     temps.push(root);
     for (const name of ['我的', '设置', '缓存', '运行', '临时']) mkdirSync(join(root, name));
     writeFileSync(join(root, '私人词.txt'), '');
+    // 用户数据仓库的根在这一层：.git 和 .gitignore 属于它，不算放错。
+    mkdirSync(join(root, '.git'));
+    writeFileSync(join(root, '.gitignore'), '/缓存/\n');
     expect(misplacedRunData(root)).toEqual([]);
     mkdirSync(join(root, '调试'));
     writeFileSync(join(root, '临时', 'x'), '');

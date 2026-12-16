@@ -65,6 +65,41 @@ describe('打包后风执行器的家', () => {
     expect(seedFengHome(home, defaults)).toEqual([]);
   });
 
+  it('新版改了出厂系统提示词：没改过的正文跟着换，改过的留着，「默认」都换成新版', () => {
+    const defaults = tempDir();
+    writeDefaults(defaults);
+    writeFileSync(join(defaults, '系统提示词', '指挥规矩.md'), '旧规矩');
+    writeFileSync(join(defaults, '系统提示词', '默认', '指挥规矩.md'), '旧规矩');
+    writeFileSync(join(defaults, '系统提示词', '工作方式.md'), '旧工作方式');
+    writeFileSync(join(defaults, '系统提示词', '默认', '工作方式.md'), '旧工作方式');
+    const home = tempDir();
+    seedFengHome(home, defaults);
+    // 用户改了指挥规矩，工作方式没动。
+    writeFileSync(join(home, '系统提示词', '指挥规矩.md'), '用户自己的规矩');
+    // 新版两份出厂正文都改了。
+    for (const [name, text] of [
+      ['工作方式.md', '新工作方式'],
+      ['指挥规矩.md', '新规矩'],
+    ] as const) {
+      writeFileSync(join(defaults, '系统提示词', name), text);
+      writeFileSync(join(defaults, '系统提示词', '默认', name), text);
+    }
+    const added = seedFengHome(home, defaults).sort();
+    expect(added).toEqual(
+      [
+        join('系统提示词', '工作方式.md'),
+        join('系统提示词', '默认', '工作方式.md'),
+        join('系统提示词', '默认', '指挥规矩.md'),
+      ].sort(),
+    );
+    const read = (...parts: string[]) => readFileSync(join(home, ...parts), 'utf8');
+    expect(read('系统提示词', '工作方式.md')).toBe('新工作方式');
+    expect(read('系统提示词', '指挥规矩.md')).toBe('用户自己的规矩');
+    expect(read('系统提示词', '默认', '指挥规矩.md')).toBe('新规矩');
+    // 再打开一次什么都不动。
+    expect(seedFengHome(home, defaults)).toEqual([]);
+  });
+
   it('自带的「改风」技能每次打开都换成随包那份，新版改了跟着换', () => {
     const defaults = tempDir();
     writeDefaults(defaults);

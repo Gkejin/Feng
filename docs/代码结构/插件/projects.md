@@ -20,19 +20,21 @@
 - 登记已有项目：点「登记项目」，`server/index.mjs` 的 `projects.inspect` 请外壳弹选文件夹，回来时名字按文件夹名填好、看是不是版本库、有没有 `README.md` 和 `AGENTS.md`，并找记忆仓库里的同名资料目录（设置里选了记忆文件夹就先看它的 `项目/`，选的是其中一份文件就看所在文件夹的 `项目/`，再看风数据里默认的 `我的/项目/`）；用户点选开源或私人就能登记（`client/ui/Dialogs.tsx`）。
 - 不搬动源码：读项目文件夹只用 `ctx.fs({ readonlyAllow: [项目根] })`，只读不写；整块磁盘和风自己的数据文件夹里的路径不让登记，免得源码进记忆仓库。
 - 清单持久化：`server/store.mjs` 把清单存成插件私有数据目录下的 `项目清单.json`，经 ScopedFs 原子写、写入排队；文件坏了先改名留底再从空清单开始，不悄悄盖掉；同一文件夹不许登记两次（Windows 盘符路径不分大小写）。
+- 自动发现与远程地址：`projects.discover` 在常放代码的地方（家目录和下面的代码、桌面、文档文件夹，已登记项目的上一层，风数据文件夹的上两层，或用户点选的一个文件夹）往下找两层，列出带 `.git` 的项目和它的远程地址、猜的开源或私人（没有远程算私人，有许可证文件才猜开源），已登记的标出来；依赖、隐藏文件夹、嵌套仓库、工作副本和风自己的数据文件夹不列。只列候选，登记仍要用户点。远程地址去掉用户名、口令和参数才记，登记、重新定位和每次读清单都从 `.git/config` 刷新，记进清单的 `remoteUrl`，界面不能手改（`server/discover.mjs`、`server/index.mjs`）。
 - 增删改查：`projects.add`、`projects.update`、`projects.remove`、`projects.check`、`projects.list` 都在 `server/index.mjs`；编辑能改名字、分类、一句话说明、资料目录、并回前门禁开关和只读保护开关，换分类时门禁开关回到新分类的默认。
 - 分类筛选与搜索：`client/ui/model.ts` 按「全部 / 开源 / 私人」筛、按名字、说明和路径搜，标签写着分类名，不只靠颜色。
 - 路径有效性检查：每次读清单都查一遍文件夹：找不到、变成文件、没权限分开说；卡片标「路径找不到」并把「重新定位」放到最前，不自动删记录（`projects.relocate`）。
 - 移出清单不伤文件：确认框明说「只从风的项目清单移出，不删除电脑上的项目文件夹」，`projects.remove` 只改清单。
 - 公开体检：开源项目卡上的「公开体检」跑 `server/gate.mjs` 全仓扫描：密钥令牌、本机用户目录、私人词、聊天原话、用户数据目录和数据库文件、超过 5 MB 的文件，逐条给文件和行号，绝不回显命中的原文；跳过依赖、构建产物、版本库自身、链接和根 `.gitignore` 忽略的路径，最多看 20000 个文件、40 层目录，没走完就不算通过、卡片和结果都写明「没查完」；超过 2 MB 读不了内容的文本文件（图片、压缩包这类按扩展名跳过）报一条「内容没查到」，增量和只查密钥模式也报；结果摘要记进清单显示在卡片上。
-- 门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、门禁档位和派活首句（`server/rules.mjs`）。
+- 门禁接口：`server/index.mjs` 提供服务 `projects:registry`：`list()`、`get(id)`、`discover(extra?)`、`findByPath(path)`、`rulesForPath(path)`、`runGate(projectId, files?)`。给了 `files` 就是并回前的增量检查，开了门禁查全套、没开只查密钥；`rulesForPath` 按最深的登记目录给分类、远程地址、门禁档位和派活首句（`server/rules.mjs`），派活插件起成员会话时照它在首句前加上这件活所在项目的规矩。
 - 私人词表与忽略清单：私人词默认读风数据文件夹的 `设置/私人词.txt`，环境变量 `FENG_PRIVATE_WORDS` 能指别处；项目根目录可放 `.secrets-allow`，写进去的文件不做密钥检查。
 - 命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。
 - 可选的设置服务：`settings:service` 在清单的 optional 里、基座不 inject，读设置时先直接取、抛了就借 `ctx.reflect` 现取，不再一直读成空设置。
 
 ## 计划开发
 
-- 派活和工作副本接线：`plugins/dispatch` 拼成员首句时调 `rulesForPath`，`plugins/worktrees` 并回前调 `runGate(projectId, files)`；接口已就绪，这两个插件还没改。
+- 工作副本接线：`plugins/worktrees` 并回前调 `runGate(projectId, files)` 还没改；派活首句已经按 `rulesForPath` 附上项目规矩。
+- 项目页上的「找电脑上的项目」入口：后端 `projects.discover` 已就绪，界面留给接上后端的界面那一批。
 - 项目卡上的「打开对话」「看任务」和待办数：要等任务中心按项目筛选、帮手小组绑定项目落地。
 - 「看资料」直达资料目录的 `入口.md`：现在只打开记忆管理并提示资料目录名，记忆插件还没有按路径跳转的深链。
 - 公开体检里的「未跟踪文件」和「许可证清单」两项：要跑版本库命令，插件后端不能起子进程，留给外壳代办。
@@ -62,6 +64,9 @@
 订阅的事件（`ctx.on`）：
 
 - `projects/command`（`server/index.mjs:462`）
+- `plugin/log`（`server/index.mjs:46`）
+- `projects/state`（`server/index.mjs:393`）
+- `projects/command`（`server/index.mjs:573`）
 
 ## 文件
 
@@ -137,6 +142,25 @@
 | --- | --- | --- | --- |
 | `ProjectsPage()` | 函数 | 54 |  |
 
+### `server/discover.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MAX_DISCOVERED` | 常量 | 11 | 一次发现最多交回几个仓库：再多界面也看不过来。 |
+| `MAX_SCANNED_DIRS` | 常量 | 13 | 一次发现最多看多少个文件夹：整块磁盘也走得完，不卡住插件。 |
+| `DEFAULT_DEPTH` | 常量 | 15 | 从每个起点往下看几层：起点下面一层、再下面一层。 |
+| `skippedName(name)` | 函数 | 53 | 这一层名字要不要跳过：隐藏的（. 开头）、系统的（$ 开头）、上面那张表里的。 |
+| `sanitizeRemoteUrl(raw)` | 函数 | 64 | 去掉远程地址里的凭据：`https://用户:令牌@主机/路径` 只留 `https://主机/路径`； `git@主机:路径` 这种 SSH 写法的 git@ 是固定用户名，不是口令，原样留着。查询串和 # 后面的一并去掉（有人把令牌放在那里）。认不出来的回 null。 |
+| `remoteUrlFromConfig(text)` | 函数 | 91 | 从版本库配置的正文里取远程地址：先认 origin，没有 origin 取第一个远程。认的是 `[remote "名字"]` 段里的 `url = …`。 |
+| `gitdirFromPointer(text, root)` | 函数 | 121 | `.git` 是文件时（工作副本、子模块）里面写着 `gitdir: 路径`：回真正的版本库目录。相对路径按项目根算。读不出来回 null。 |
+| `readGitInfo(fsFor, root)` | 函数 | 145 | 看一个文件夹是不是版本库、远程在哪： - kind：'repo' 普通仓库；'worktree' 别的仓库的工作副本；'submodule' 子模块；'none' 不是仓库。 - remoteUrl：去掉凭据后的远程地址，没有就是 null。 fsFor(路径) 给能只读那个路径的作用域。 |
+| `hasLicenseFile(fs, root)` | 函数 | 181 | 根目录有没有许可证文件。 |
+| `guessVisibility({…})` | 函数 | 197 | 猜开源还是私人：只是给界面预选的建议，登记时用户自己点定。没有远程 → 私人（只在这台电脑上）；有许可证文件 → 开源；其余 → 私人。不连网查远程仓库公开与否（插件不联网，也不经手登录）；reason 写明依据，界面照字显示，让用户核对。 |
+| `VISIBILITY_REASON_TEXT` | 常量 | 206 | 猜测依据的人话，界面和派活提示直接用。 |
+| `discoveryRoots({…})` | 函数 | 219 | 自动发现时从哪些文件夹往下找： 1. 已登记项目的上一层（同一个地方多半还放着别的项目）； 2. 风数据文件夹的上一层和再上一层（开发时是风自己的源码仓库和它旁边的项目，便携版是风的文件夹旁边）； 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。去重、只留存在的绝对路径由调用方再判。 |
+| `scanForRepos(fsFor, roots, {…})` | 函数 | 268 | 在起点下面找版本库。找到一个就不再往它里面找（不收子模块和嵌套仓库）。 - fsFor(路径)：只读作用域。 - roots：[{ path, depth }]。 - skipRoots：不进去的目录（风自己的数据文件夹）。 - shouldStop：插件关了就停。回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。 |
+| `shapeDiscovered(items)` | 函数 | 342 | 发现结果按名字排、整理成交给界面的样子。 |
+
 ### `server/gate.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -163,7 +187,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 63 |  |
+| `default(ctx, resources)` | 函数 | 73 |  |
 
 ### `server/paths.mjs`
 
@@ -196,13 +220,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `STORE_FILE` | 常量 | 9 |  |
-| `STORE_VERSION` | 常量 | 10 |  |
-| `VISIBILITIES` | 常量 | 11 |  |
-| `MAX_NAME_LENGTH` | 常量 | 12 |  |
-| `MAX_NOTE_LENGTH` | 常量 | 13 |  |
-| `MAX_PROJECTS` | 常量 | 14 |  |
-| `defaultGateEnabled(visibility)` | 函数 | 29 | 开源项目默认开门禁，私人项目默认只查密钥。 |
-| `reviveProject(value)` | 函数 | 76 | 从磁盘读来的一条记录整理成规矩的样子；缺了要紧字段的回 null，丢掉不用。 |
-| `validateFields(input, {…})` | 函数 | 121 | 校验一份要写进清单的字段；partial 为 true 时只校验给了的字段（改）。回 { ok: true, fields } 或 { ok: false, error }。 |
-| `createProjectStore({…})` | 函数 | 169 | 建一个清单存储。 - fs：插件默认作用域的 ScopedFs（能写私有数据目录）。 - dataDir：插件私有数据目录。 - now / random：测试可注入。 - log：(level, message) 留痕，可省。 |
+| `STORE_FILE` | 常量 | 11 |  |
+| `STORE_VERSION` | 常量 | 12 |  |
+| `VISIBILITIES` | 常量 | 13 |  |
+| `MAX_NAME_LENGTH` | 常量 | 14 |  |
+| `MAX_NOTE_LENGTH` | 常量 | 15 |  |
+| `MAX_PROJECTS` | 常量 | 16 |  |
+| `defaultGateEnabled(visibility)` | 函数 | 31 | 开源项目默认开门禁，私人项目默认只查密钥。 |
+| `reviveProject(value)` | 函数 | 78 | 从磁盘读来的一条记录整理成规矩的样子；缺了要紧字段的回 null，丢掉不用。 |
+| `validateFields(input, {…})` | 函数 | 124 | 校验一份要写进清单的字段；partial 为 true 时只校验给了的字段（改）。回 { ok: true, fields } 或 { ok: false, error }。 |
+| `createProjectStore({…})` | 函数 | 176 | 建一个清单存储。 - fs：插件默认作用域的 ScopedFs（能写私有数据目录）。 - dataDir：插件私有数据目录。 - now / random：测试可注入。 - log：(level, message) 留痕，可省。 |
