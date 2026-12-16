@@ -219,10 +219,16 @@ function GitDiff({
   );
 }
 
+/** 换了对话或工作区就整块换新（按 key 重挂）：范围、展开的那行、查过的 git 都从头来。 */
 export function ReviewSection() {
+  const { sessionId, roots, signature } = useShownWorkspaces();
+  if (sessionId === '' || roots.length === 0) return null;
+  return <ReviewBody key={`${sessionId}\n${signature}`} sessionId={sessionId} roots={roots} />;
+}
+
+function ReviewBody({ sessionId, roots }: { sessionId: string; roots: readonly TreeRoot[] }) {
   const runtime = useRuntime();
   const composer = useComposer();
-  const { sessionId, roots, signature } = useShownWorkspaces();
   const items = useUndoItems();
   const [scope, setScope] = useState<ReviewScope>('last');
   const [rootIndex, setRootIndex] = useState(0);
@@ -234,21 +240,13 @@ export function ReviewSection() {
   const [openKey, setOpenKey] = useState('');
   const [notice, setNotice] = useState('');
 
-  useEffect(() => {
-    setRootIndex(0);
-    setBase('');
-    setGit({});
-    setOpenKey('');
-    setNotice('');
-  }, [sessionId, signature]);
-
   const { latest, earlier } = latestRound(visibleChanges(items, sessionId));
   const scopes = reviewScopes(latest.length, git[rootIndex] ?? null);
   const active = pickScope(scope, scopes);
   const gitScope = active === 'uncommitted' || active === 'branch' ? active : null;
 
   useEffect(() => {
-    if (gitScope === null || sessionId === '' || roots.length === 0) return;
+    if (gitScope === null) return;
     let live = true;
     setChanges({ phase: 'loading' });
     void requestWorkspaceFiles(
@@ -267,9 +265,8 @@ export function ReviewSection() {
     return () => {
       live = false;
     };
-  }, [gitScope, sessionId, rootIndex, base, attempt, roots.length]);
+  }, [gitScope, sessionId, rootIndex, base, attempt]);
 
-  if (roots.length === 0) return null;
   const root: TreeRoot = roots.find((item) => item.index === rootIndex) ?? roots[0]!;
 
   const onQuote = (kind: 'add' | 'reply', quote: { from: string; text: string }) =>

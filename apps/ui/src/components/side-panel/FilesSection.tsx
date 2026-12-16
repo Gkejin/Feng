@@ -50,8 +50,14 @@ function rowLabel(row: TreeRow): string {
   return parts.join('，');
 }
 
+/** 换了对话或工作区就整块换新（按 key 重挂）：树从头读、预览关上，之前发出去的回执也不认。 */
 export function FilesSection() {
   const { sessionId, roots, signature } = useShownWorkspaces();
+  if (sessionId === '' || roots.length === 0) return null;
+  return <FilesBody key={`${sessionId}\n${signature}`} sessionId={sessionId} roots={roots} />;
+}
+
+function FilesBody({ sessionId, roots }: { sessionId: string; roots: readonly TreeRoot[] }) {
   const composer = useComposer();
   const [tree, setTree] = useState<TreeState>(EMPTY_TREE_STATE);
   const [focusKey, setFocusKey] = useState('');
@@ -59,21 +65,18 @@ export function FilesSection() {
   const [menu, setMenu] = useState<{ at: MenuPoint; row: TreeRow } | null>(null);
   const [notice, setNotice] = useState('');
   const treeBox = useRef<HTMLUListElement | null>(null);
-  /** 换对话、换工作区、刷新时加一：之前发出去的回执回来也不认。 */
+  /** 点「重新读一遍」时加一：之前发出去的回执回来也不认。 */
   const generation = useRef(0);
-
-  // 换了对话或工作区：树从头读，预览关上。
+  const mounted = useRef(true);
   useEffect(() => {
-    generation.current += 1;
-    setTree(EMPTY_TREE_STATE);
-    setFocusKey('');
-    setOpen(null);
-    setNotice('');
-  }, [sessionId, signature]);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // 展开着、还没读的那几层去要；一层一条命令，回来一条记一条。
   useEffect(() => {
-    if (sessionId === '' || roots.length === 0) return;
     const wanted = dirsToLoad(tree, roots);
     if (wanted.length === 0) return;
     const current = generation.current;
@@ -89,7 +92,7 @@ export function FilesSection() {
         { sessionId, root: item.root, path: item.path },
         workspaceListOf,
       ).then((reply) => {
-        if (generation.current !== current) return;
+        if (!mounted.current || generation.current !== current) return;
         setTree((state) =>
           reply.ok
             ? withListed(state, { ...reply.value, root: item.root, path: item.path })
@@ -109,8 +112,6 @@ export function FilesSection() {
       ?.querySelector(`#${CSS.escape(rowId(focused))}`)
       ?.scrollIntoView({ block: 'nearest' });
   }, [focused]);
-
-  if (roots.length === 0) return null;
 
   const rootOf = (index: number): TreeRoot | undefined =>
     roots.find((root) => root.index === index);
