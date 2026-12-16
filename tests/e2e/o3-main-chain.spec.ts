@@ -55,7 +55,7 @@ async function backToChat(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 
-test('O3 成员问你：不替你答，签条说「同意」「不同意」；点同意后成员接着说完', async () => {
+test('O3 成员问你：不替你答，签条顶上写「需要您的输入」、按钮说「同意」「不同意」；点同意后成员接着说完', async () => {
   test.setTimeout(150_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -63,7 +63,7 @@ test('O3 成员问你：不替你答，签条说「同意」「不同意」；�
     await newSessionWith(page, FAKE.label);
     await say(page, 'o3-ask 跑一下');
     const slip = page.locator('section.slip[data-approval-id]');
-    await expect(slip).toContainText('成员问你');
+    await expect(slip.locator('.slip-head')).toContainText('需要您的输入');
     await expect(slip).toContainText('要不要接着跑全部测试？');
     await expect(slip.getByRole('textbox', { name: '不同意的理由' })).toBeVisible();
     await expect(await waitingRegion(page)).toContainText('问你');

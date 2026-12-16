@@ -13,10 +13,22 @@ import {
   normalizeWorkspaces,
   resolveSessionTier,
 } from '@feng/contracts';
+import { planLockedOf } from './session-mode.mjs';
 import { lastRound } from './timeline.mjs';
 
 function findSession(state, sessionId) {
   return state.sessions.find((item) => item.id === sessionId) ?? null;
+}
+
+/**
+ * 侧边会话和原会话共用工作区（界面架构重整：侧边会话「共用工作区」）：分出来时照抄原会话的档和文件夹。
+ * 原会话没定档、没绑文件夹的，侧边会话也照样跟默认。
+ */
+export function shareSessionScope(fork, source) {
+  const scope = sessionScopeOf(source);
+  if (scope.permissionTier !== '') fork.permissionTier = scope.permissionTier;
+  if (scope.workspaces.length > 0) fork.workspaces = [...scope.workspaces];
+  return fork;
 }
 
 /** 会话自己的档（没定回 ''）和工作区。 */
@@ -74,6 +86,8 @@ export function setSessionWorkspaces(state, sessionId, workspaces, now = Date.no
 /**
  * 发话时带给驱动的三项：实际档位（会话的，或设置里的默认）、工作区、工作目录（第一个工作区）。
  * 没绑工作区不带 cwd，驱动照旧每个会话一个自己的文件夹。
+ * 计划模式计划还没批时多带 planLocked: true（见 session-mode.mjs 的 planLockedOf），档位照旧带会话原来的，
+ * 批准后下一句不带这一项就回到原来的档。
  */
 export function scopePayloadFor(session, settingValues) {
   const scope = sessionScopeOf(session);
@@ -86,6 +100,7 @@ export function scopePayloadFor(session, settingValues) {
     permissionTier: tier,
     workspaces: scope.workspaces,
     ...(scope.workspaces.length > 0 ? { cwd: scope.workspaces[0] } : {}),
+    ...(planLockedOf(session) ? { planLocked: true } : {}),
   };
 }
 

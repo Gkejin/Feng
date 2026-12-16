@@ -39,6 +39,9 @@ export interface ApprovalCardState {
   toolCallId?: string;
   title?: string;
   toolKind?: string;
+  questionFields?: Record<string, unknown>[];
+  /** 问答卡到点静默跳过的时刻。 */
+  skipAt?: number;
 }
 
 export interface ApprovalState {
@@ -52,6 +55,7 @@ export interface ApprovalState {
     steps: string[];
     approved: boolean;
     revised: boolean;
+    dropped?: boolean;
     at: number;
     held?: unknown[];
     approvedAt?: number;
@@ -144,6 +148,16 @@ export function holdPlanWrite(
 export function approvePlan(
   state: ApprovalState,
   planId: string,
+): ApprovalState['plans'][number] | null;
+export function revisePlan(
+  state: ApprovalState,
+  planId: string,
+  reason?: string,
+): ApprovalState['plans'][number] | null;
+export function dropPlan(
+  state: ApprovalState,
+  planId: string,
+  reason?: string,
 ): ApprovalState['plans'][number] | null;
 export function setInterrupt(
   state: ApprovalState,

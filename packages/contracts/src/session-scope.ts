@@ -152,7 +152,8 @@ export const READ_TOOL_KINDS: readonly string[] = Object.freeze([
 /** 改文件类动作：在工作区内且档位允许时可以直接放行。删除不在这里，永远先问。 */
 export const WRITE_TOOL_KINDS: readonly string[] = Object.freeze(['edit', 'move']);
 
-export type ScopeDecision = 'allow' | 'ask';
+/** allow 放行；ask 出卡给你批；deny 不出卡直接拒（计划模式计划还没批时的写和执行）。 */
+export type ScopeDecision = 'allow' | 'ask' | 'deny';
 
 /** 为什么要问：驱动写进审批卡，界面照它说。 */
 export type ScopeAskReason =
@@ -162,7 +163,8 @@ export type ScopeAskReason =
   | 'delete'
   | 'command'
   | 'no-workspace'
-  | 'unknown-kind';
+  | 'unknown-kind'
+  | 'plan-unapproved';
 
 export interface ScopeVerdict {
   readonly decision: ScopeDecision;
@@ -179,6 +181,11 @@ export interface ScopeRequest {
   /** 这一步碰到的路径；可以是相对路径，按 cwd 接上。 */
   readonly paths: readonly string[];
   readonly cwd?: string;
+  /**
+   * 计划模式、计划卡还没批：按「仅可查看」判，读照常，改文件、跑命令和别的动作一律直接拒，不出卡。
+   * 没有这一项（普通、目标模式，老会话）照常按档判。
+   */
+  readonly planLocked?: boolean;
 }
 
 /**
@@ -189,9 +196,14 @@ export interface ScopeRequest {
  * 3. 工作区内修改：绑了工作区时，读和改都要全部落在工作区里才放行；跑命令、别的动作都问。
  *    没绑工作区：每件都问，普通对话保持升级前的样子。
  * 4. 完全权限：放行；绑了工作区仍按工作区外要问（工作区是会话自己选的边界）。
+ * 计划还没批（planLocked）排在最前：不是读类的动作直接拒；读类的再按「仅可查看」往下判。
  */
 export function judgeScope(request: ScopeRequest): ScopeVerdict {
   const kind = request.kind === '' ? 'other' : request.kind;
+  if (request.planLocked === true) {
+    if (!READ_TOOL_KINDS.includes(kind)) return { decision: 'deny', reason: 'plan-unapproved' };
+    return judgeScope({ ...request, tier: 'read-only', planLocked: false });
+  }
   const cwd = request.cwd ?? '';
   const paths = request.paths.filter((path) => typeof path === 'string' && path.trim() !== '');
   const workspaces = normalizeWorkspaces(request.workspaces);
@@ -236,4 +248,5 @@ export const SCOPE_ASK_TEXT: Readonly<Record<ScopeAskReason, string>> = Object.f
   command: '要跑命令，「工作区内修改」只放行工作区里的读写',
   'no-workspace': '这个对话还没选工作区，改动一件件给你批',
   'unknown-kind': '这一步不是读写文件，先问你',
+  'plan-unapproved': '计划还没批，先不改文件、不跑命令；批了计划再动手',
 });

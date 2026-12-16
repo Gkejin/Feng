@@ -39,6 +39,8 @@ export interface SlotProps {
     readonly status?: string;
     /** 已失效的由来：restart 是风重启过。 */
     readonly expiredBy?: string;
+    /** 这一步的种类：question 是成员问你问题（问答卡），卡没到时也说「需要您的输入」。 */
+    readonly kind?: string;
   };
   /** 一轮里等你点头的任务决策门。 */
   readonly 'timeline.decision': NoProps;
@@ -49,6 +51,8 @@ export interface SlotProps {
     readonly steps: readonly string[];
     /** 成员这一轮还在跑：计划没到之前才说「还在路上」。 */
     readonly live?: boolean;
+    /** 指定哪一份计划（计划模式那句「计划交给你批了」带的计划编号）；不给按 taskId 找最近的。 */
+    readonly planId?: string;
   };
   /** 你那句话右上角的几个动作与只退文件后的说明行。 */
   readonly 'timeline.user-actions': {

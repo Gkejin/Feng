@@ -1,5 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon, Slot, shownSessionId, useHost, useMemberLook } from '@host';
+import {
+  APPROVALS,
+  AWAITING_INPUT_LABEL,
+  EMPTY_APPROVALS_STORE,
+  Icon,
+  Slot,
+  sessionsAwaitingInput,
+  shownSessionId,
+  useHost,
+  useMemberLook,
+  useService,
+  useStore,
+} from '@host';
 import { Composer } from './Composer';
 import { SelectionMenu } from './SelectionMenu';
 import { AsideButton, ExportButton, ForkSource, SessionNotice } from './SessionTools';
@@ -42,7 +54,16 @@ export function ChatSheet() {
   const memberLabels = group === null ? [] : group.members.map((member) => lookOf(member.id).label);
   const memberNames = memberLabels.join('、');
   const shortNames = shortMembersLabel(memberLabels);
-  const liveText = running.length > 0 ? `${running.length} 个在回话` : '';
+  // 有问答卡等你回答时，状态那段说「需要您的输入」，盖过「N 个在回话」（成员正停着等你）。
+  const awaiting = useStore(
+    useService(APPROVALS)?.store ?? EMPTY_APPROVALS_STORE,
+    (data) => sessionId !== '' && sessionsAwaitingInput(data).has(sessionId),
+  );
+  const liveText = awaiting
+    ? AWAITING_INPUT_LABEL
+    : running.length > 0
+      ? `${running.length} 个在回话`
+      : '';
 
   useLayoutEffect(() => {
     const meta = metaRef.current;

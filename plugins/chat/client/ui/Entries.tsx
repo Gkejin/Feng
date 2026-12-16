@@ -334,6 +334,7 @@ function WorkBlock({
             title: step.text,
             status: text(step.detail['approval']),
             expiredBy: text(step.detail['approvalExpiredBy']),
+            kind: text(step.detail['kind']),
           }}
         />
       ))}
@@ -352,8 +353,19 @@ function WorkBlock({
   );
 }
 
-/** 应用以自己的名义说的第一句：左列写「风」，不用成员色，也不冒充管家。 */
-export function AppRow({ entry }: { readonly entry: AppEntry }) {
+/**
+ * 应用以自己的名义说的话：左列写「风」，不用成员色，也不冒充管家。
+ * 计划模式那句「计划交给你批了」带着计划卡编号：计划卡就贴在这句下面。
+ */
+export function AppRow({
+  entry,
+  lookOf,
+}: {
+  readonly entry: AppEntry;
+  readonly lookOf?: (memberId: string) => MemberLook;
+}) {
+  const planCard = asDict(asDict(entry.item.detail)['planCard']);
+  const planId = text(planCard['id']);
   return (
     <article className="entry is-app" data-entry="app" aria-label="风说的话">
       <div className="entry-side">
@@ -365,6 +377,18 @@ export function AppRow({ entry }: { readonly entry: AppEntry }) {
           {entry.item.text}
         </p>
         {entry.item.id.startsWith('app-health-') && <AppHealthCard />}
+        {planId !== '' && (
+          <Slot
+            name="timeline.plan"
+            props={{
+              taskId: entry.item.sessionId,
+              planId,
+              memberLabel: lookOf?.(text(planCard['memberId'])).label ?? '',
+              steps: [],
+              live: true,
+            }}
+          />
+        )}
       </div>
     </article>
   );

@@ -115,6 +115,10 @@ export function buildCard(input) {
     ...(Array.isArray(record['questionFields']) && record['questionFields'].length > 0
       ? { questionFields: record['questionFields'].filter(isRecord).map((field) => ({ ...field })) }
       : {}),
+    // 问答卡到点静默跳过的时刻（驱动按设置算好）；界面照它写还剩多少秒。
+    ...(typeof record['skipAt'] === 'number' && Number.isFinite(record['skipAt'])
+      ? { skipAt: record['skipAt'] }
+      : {}),
   };
 }
 
@@ -421,6 +425,14 @@ export function revisePlan(state, planId, reason = '') {
   plan.updatedAt = Date.now();
   plan.reason = reason;
   state.decisions.push({ approvalId: plan.id, allowed: false, reason });
+  return plan;
+}
+
+/** 「不做了」：计划整个不要，记 revised 不再算待批，另记 dropped 好让群服务不叫成员重拆。 */
+export function dropPlan(state, planId, reason = '') {
+  const plan = revisePlan(state, planId, reason);
+  if (plan === null) return null;
+  plan.dropped = true;
   return plan;
 }
 

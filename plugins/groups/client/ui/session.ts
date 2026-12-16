@@ -403,7 +403,14 @@ export function startGroups(host: PluginHost): Disposer {
       const first = text.split(/\r?\n/u)[0] ?? text;
       const title = first.length > 24 ? first.slice(0, 24) + '…' : first;
       const id = newId('s');
-      await command({ op: 'forkSession', id, sessionId, title });
+      // 旁问就是侧边会话（G8）：带原会话最近一条摘要和它之后的对话，共用工作区，能把话捎回原会话。
+      await command({
+        op: 'forkSession',
+        id,
+        sessionId,
+        title,
+        mode: 'side',
+      });
       if (!(await waitForSession(store, id, FORK_WAIT_MS))) throw new Error(FORK_FAILED);
       // 先发问题再跳过去：没发出去就把刚分出的空对话彻底删掉，人留在原对话，问题留在旁问框里再试。
       try {

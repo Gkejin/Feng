@@ -170,6 +170,47 @@ async function askStep(sessionId) {
   });
 }
 
+/**
+ * 问答卡 e2e（走查 99）：一次问三道题——单选（带说明、推荐、允许自己写）、多选、写一句（可不答），
+ * 按你交回的答案说一句；不答就说不答。最长等 10 分钟。
+ */
+async function askCards(sessionId) {
+  const answer = await request('elicitation/create', {
+    sessionId,
+    message: '开工前定几件事',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        lib: {
+          type: 'string',
+          title: '用哪个库',
+          enum: ['a', 'b', 'c'],
+          enumNames: ['甲库', '乙库', '丙库'],
+          'x-feng-descriptions': ['老牌', '轻', '新'],
+          'x-feng-recommended': 'b',
+          'x-feng-other': true,
+        },
+        parts: {
+          type: 'array',
+          title: '要改哪几处',
+          items: { type: 'string', enum: ['head', 'foot'], enumNames: ['页头', '页脚'] },
+        },
+        note: { type: 'string', title: '还有什么要交代' },
+      },
+      required: ['lib', 'parts'],
+    },
+  });
+  const content = answer?.result?.action === 'accept' ? (answer.result.content ?? {}) : null;
+  const parts = Array.isArray(content?.parts) ? content.parts.join('、') : '';
+  update(sessionId, 'agent_message_chunk', {
+    content: {
+      type: 'text',
+      text:
+        content === null ? '\n\n不答也行，我先按老样子做。' : `\n\n收到：${content.lib}；${parts}`,
+    },
+  });
+}
+
 /** O3 e2e：报一个待批的删除就退出进程，不等答复；驱动要把这张卡标成「已失效」。 */
 async function exitWhileWaiting(sessionId) {
   const toolCall = {
@@ -464,6 +505,9 @@ async function handlePrompt(id, params) {
   }
   if (text.includes('o3-ask')) {
     await askStep(sessionId);
+  }
+  if (text.includes('q99-cards')) {
+    await askCards(sessionId);
   }
   if (text.includes('o3-exit')) {
     await exitWhileWaiting(sessionId);

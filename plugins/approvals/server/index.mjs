@@ -5,6 +5,7 @@ import {
   autoApprove,
   checkBeforeExecute,
   createApprovalState,
+  dropPlan,
   editCard,
   enqueueCard,
   enqueuePlan,
@@ -351,15 +352,26 @@ export default async function apply(ctx) {
             });
           }
         }
-      } else if (op === 'revisePlan') {
-        const plan = revisePlan(session, str(record['planId']), str(record['reason']));
+      } else if (op === 'revisePlan' || op === 'dropPlan') {
+        // 「接着改」让成员按意见重拆；「不做了」整个不要，决定里带 dropped，群服务不再叫成员重拆。
+        const dropped = op === 'dropPlan';
+        const plan = (dropped ? dropPlan : revisePlan)(
+          session,
+          str(record['planId']),
+          str(record['reason']),
+        );
         if (plan !== null) {
           emitAudit(ctx, {
             taskId: plan.taskId,
             approvalId: plan.id,
             kind: 'approval',
             actor: '用户',
-            payload: { plan: true, approved: false, reason: str(record['reason']) },
+            payload: {
+              plan: true,
+              approved: false,
+              reason: str(record['reason']),
+              ...(dropped ? { dropped: true } : {}),
+            },
           });
           ctx.emit(APPROVAL_DECISION_EVENT, {
             type: APPROVAL_DECISION_EVENT,
@@ -369,6 +381,7 @@ export default async function apply(ctx) {
             sessionId: session.sessionId,
             allowed: false,
             reason: str(record['reason']),
+            ...(dropped ? { dropped: true } : {}),
           });
         }
       } else if (op === 'executePlan') {

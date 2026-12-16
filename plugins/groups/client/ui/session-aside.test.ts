@@ -101,6 +101,8 @@ describe('旁问和分叉：没成时不留空分叉、不跳过去', () => {
     const ws = workspace();
     await expect(ws.askAside('s-a', '这个怎么办')).resolves.toBe(true);
     const fork = sent.find((payload) => payload['op'] === 'forkSession');
+    // 旁问就是侧边会话：带 mode: 'side'，后端记 kind: 'side'、照抄原会话的档和文件夹。
+    expect(fork?.['mode']).toBe('side');
     expect(shownSessionId(ws.store.getState())).toBe(fork?.['id']);
     expect(sent.some((payload) => payload['op'] === 'purgeSession')).toBe(false);
   });

@@ -3,6 +3,7 @@ import type { GroupState, SessionRecord } from './state.d.mts';
 
 export const PLAN_STEP_LIMIT: number;
 export function sessionModeOf(session: SessionRecord | null | undefined): ChatMode;
+export function planLockedOf(session: Partial<SessionRecord> | null | undefined): boolean;
 export function setSessionMode(
   state: GroupState,
   sessionId: string,
