@@ -55,10 +55,9 @@ for (const scenario of [
         for (const width of SHOT_WIDTHS) {
           const sessionId = `s-pause-${scenario.name}-${theme}-${width}`;
           await startShotSession(page, groupId, sessionId);
-          const sessionRow = page
-            .locator('.session-item')
-            .filter({ hasText: SHOT_SESSIONS[0].title })
-            .last();
+          // 四档的对话同名（都叫夹具里那条对话名），按标题取会取到上一档那条：按这一档的对话编号认行。
+          const sessionRow = page.locator(`[data-session-id="${sessionId}"] .session-item`);
+          await expect(sessionRow).toContainText(SHOT_SESSIONS[0].title);
           await expect(sessionRow).toBeVisible();
           await sessionRow.click();
           if (scenario.busy) {
