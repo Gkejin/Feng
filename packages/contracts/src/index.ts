@@ -161,6 +161,8 @@ import {
   parseWorktreesStateEvent,
 } from './worktrees.js';
 
+import { PROJECTS_FILES_EVENT } from './workspace-files.js';
+
 import type { MemoryStateEvent as MemoryStateEventT } from './memory.js';
 import { MEMORY_COMMAND_EVENT, MEMORY_STATE_EVENT, parseMemoryStateEvent } from './memory.js';
 
@@ -607,6 +609,7 @@ export const PASS_THROUGH_EVENT_NAMES: readonly string[] = [
   UI_FRAME_TEMPLATES_EVENT,
   UI_FRAME_OVERALL_STATUS_EVENT,
   GROUPS_RUNNING_STALE_ALERT_EVENT,
+  PROJECTS_FILES_EVENT,
 ];
 
 export interface PassThroughEvent {
@@ -623,7 +626,8 @@ export interface PassThroughEvent {
     | typeof MODEL_SERVICES_STATE_EVENT
     | typeof UI_FRAME_TEMPLATES_EVENT
     | typeof UI_FRAME_OVERALL_STATUS_EVENT
-    | typeof GROUPS_RUNNING_STALE_ALERT_EVENT;
+    | typeof GROUPS_RUNNING_STALE_ALERT_EVENT
+    | typeof PROJECTS_FILES_EVENT;
   readonly pluginId: string;
   readonly [key: string]: unknown;
 }
@@ -1380,3 +1384,4 @@ export * from './task-mcp-pipe.js';
 export * from './session-scope.js';
 export * from './session-model.js';
 export * from './chat-mode.js';
+export * from './workspace-files.js';
