@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   FoldToggle,
   Icon,
+  isQuestionCard,
   shownSessionId,
   useHost,
   useMissingMembers,
@@ -101,6 +102,10 @@ export function SessionSidebar() {
   }, [data.memberNotice]);
 
   const hot = new Set(waitingCards.map((card) => card.conversationId));
+  // 问答卡等你回答（走查 99）：行上写「需要您的输入」，盖过「等你批准」。
+  const askingInput = new Set(
+    waitingCards.filter((card) => isQuestionCard(card)).map((card) => card.conversationId),
+  );
   const asking = new Set(waitingCards.map((card) => card.memberId));
   const busyMembers = new Set(Object.values(data.running).flat());
   const titleOf = (sessionId: string): string =>
@@ -207,7 +212,13 @@ export function SessionSidebar() {
 
   function liveRow(session: SessionView, nested = false) {
     const locked = (data.running[session.id] ?? []).length > 0;
-    const status = hot.has(session.id) ? 'hot' : locked ? 'live' : '';
+    const status = askingInput.has(session.id)
+      ? 'ask'
+      : hot.has(session.id)
+        ? 'hot'
+        : locked
+          ? 'live'
+          : '';
     const who = executorOf(session, data.groups);
     const actions: readonly RowAction[] = [
       { id: 'archive', label: '归档', icon: 'file', run: () => archive([session]) },

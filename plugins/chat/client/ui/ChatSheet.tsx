@@ -21,7 +21,7 @@ import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_MEMBERS: readonly string[] = [];
 
-/** 中栏那张纸：群名和成员、时间线、输入框。没有群时整张纸只给一个动作：建一个群。 */
+/** 中栏那张纸：会话标题和成员、时间线、输入框。还没有会话时整张纸只给一个动作：开新对话。 */
 export function ChatSheet() {
   const ready = useWorkspace((store) => store.ready);
   const group = useWorkspace(
@@ -35,6 +35,7 @@ export function ChatSheet() {
     const id = shownSessionId(store);
     return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新对话');
   });
+  const headTitle = title === '' ? '新对话' : title;
   const archived = useWorkspace((store) => {
     const id = shownSessionId(store);
     return id === '' ? false : (store.sessions.find((item) => item.id === id)?.archived ?? false);
@@ -46,7 +47,7 @@ export function ChatSheet() {
   const host = useHost();
   const lookOf = useMemberLook(useWorkspaceService());
 
-  // 副行三段：话题、成员、状态；状态永不截，先收成员名，最后才让话题出省略号。
+  // 页头一行写会话标题（单行省略、全文进悬停）；副行两段：成员、状态；状态永不截，放不下先收成员名。
   // 量「完整副行」的自然宽决定要不要收成员名；量不到（首帧、无 DOM）时按全列起，随后纠正。
   const metaRef = useRef<HTMLSpanElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
@@ -76,7 +77,7 @@ export function ChatSheet() {
     const observer = new ResizeObserver(update);
     observer.observe(meta);
     return () => observer.disconnect();
-  }, [title, memberNames, liveText]);
+  }, [memberNames, liveText]);
 
   // S24：Ctrl+N 在任何输入法状态下都开新对话；输入框本体的按键先处理，不在这里拦。
   useEffect(() => {
@@ -121,22 +122,11 @@ export function ChatSheet() {
     <>
       <header className="sheet-head">
         <div className="sheet-heading">
-          <h2 className="sheet-title" title={group.name}>
-            {group.name}
+          {/* 没有小组这一层：页头写正看着的会话，不写库里存放用的群名（老数据里那是「主助手」或旧小组名）。 */}
+          <h2 className="sheet-title" title={headTitle}>
+            {headTitle}
           </h2>
           <span className="sheet-meta" ref={metaRef}>
-            {title !== '' && (
-              <>
-                <span className="meta-topic" title={title}>
-                  {title}
-                </span>
-                {(memberNames !== '' || liveText !== '') && (
-                  <span className="meta-sep" aria-hidden="true">
-                    {' · '}
-                  </span>
-                )}
-              </>
-            )}
             {memberNames !== '' && (
               <>
                 <span className="meta-members">{tier === 'roomy' ? memberNames : shortNames}</span>
@@ -150,7 +140,7 @@ export function ChatSheet() {
             {liveText !== '' && <span className="meta-status">{liveText}</span>}
           </span>
           <span className="sheet-meta-measure" ref={measureRef} aria-hidden="true">
-            {[title, memberNames, liveText].filter((part) => part !== '').join(' · ')}
+            {[memberNames, liveText].filter((part) => part !== '').join(' · ')}
           </span>
         </div>
         <div className="sheet-head-actions">

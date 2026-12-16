@@ -6,6 +6,7 @@
  * - 归档（含升级前这次打开里删进老「最近删除」、还没并进归档的）不进上面两组，只在「已归档」里列。
  * 组件只管画，分组、排序、筛选、悬停那几行字都在这里算，单测直接测。
  */
+import { BUTLER_GROUP_ID } from '@feng/contracts';
 import type { GroupView, SessionView, WorkspaceData } from '@host';
 
 export type SessionOrigin = 'main' | 'dispatched' | 'side';
@@ -155,7 +156,12 @@ export function sessionTipLines(session: SessionView, context: TipContext): read
     const source = context.titleOf(session.sourceSessionId);
     if (source !== '') lines.push(`从「${source}」分出`);
   }
-  if (session.legacyGroupName !== undefined && session.legacyGroupName !== '') {
+  // 首启自动建的那个群不是你起的名字（库里存的是旧叫法），不当「原来在哪」报。
+  if (
+    session.legacyGroupName !== undefined &&
+    session.legacyGroupName !== '' &&
+    session.groupId !== BUTLER_GROUP_ID
+  ) {
     lines.push(`原来在「${session.legacyGroupName}」里`);
   }
   if (session.updatedAt > 0) lines.push(`最近 ${context.whenOf(session.updatedAt)}`);

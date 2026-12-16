@@ -49,11 +49,13 @@
 }
 
 .session-status.is-live,
-.session-status.is-hot {
+.session-status.is-hot,
+.session-status.is-ask {
   color: var(--c-accent-fg);
 }
 
-.session-status.is-hot {
+.session-status.is-hot,
+.session-status.is-ask {
   font-weight: var(--font-weight-semibold);
 }
 

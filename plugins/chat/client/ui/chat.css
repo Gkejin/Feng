@@ -116,14 +116,6 @@
   color: var(--c-fg-subtle);
 }
 
-.meta-topic {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .meta-members {
   flex: none;
   max-width: 100%;

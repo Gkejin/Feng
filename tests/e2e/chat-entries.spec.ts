@@ -46,8 +46,8 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     await say(page, '先说第一句');
     const flow = page.getByRole('log', { name: '对话消息' });
     await expect(flow.getByText('收到第 1 轮：先说第一句')).toBeVisible();
-    // 头上第二行开头是对话标题：分出去、旁问都会换成新对话的标题。
-    const topic = page.locator('.sheet-head .meta-topic');
+    // 页头标题就是对话标题：分出去、开侧边会话都会换成新对话的标题。
+    const topic = page.locator('.sheet-head .sheet-title');
     await expect(topic).not.toHaveText('');
     const original = (await topic.innerText()).trim();
 

@@ -91,10 +91,8 @@ test('U15 接手提示跨群跳到上一位的目标对话', async () => {
 
     const notice = page.locator('[data-kind="handoff"]');
     await expect(notice).toBeVisible();
-    // 左栏没有小组这一层：页头标题还写着所在的群，跳过去后换成上一位的群。
-    await expect(page.locator('.sheet-title')).toHaveText('当前群');
+    // 没有小组这一层，页头写会话标题：按对话 id 认跳前、跳后开着的是哪条。
     await notice.getByRole('button', { name: '看上一位的记录' }).click();
-    await expect(page.locator('.sheet-title')).toHaveText('上一位的群');
     // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
     await expect(
       page.locator('[data-session-id="u15-target-session"] .session-item'),

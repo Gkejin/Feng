@@ -1,10 +1,10 @@
 /**
- * 左栏一行会话（走查 30、72）：执行者头像、标题、在回话 / 等你批准；悬停出和界面一致的提示（不用系统 title）。
+ * 左栏一行会话（走查 30、72）：执行者头像、标题、在回话、等你批准、需要您的输入；悬停出和界面一致的提示（不用系统 title）。
  * 右键、Shift+F10、菜单键都开这一行的菜单：鼠标右键出在鼠标处，键盘开的贴着行尾「⋯」。F2 改名。
  * 勾选模式下整行换成勾选框，点了只勾不打开。
  */
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Icon, MemberAvatar, Popover, type SessionView } from '@host';
+import { AWAITING_INPUT_LABEL, Icon, MemberAvatar, Popover, type SessionView } from '@host';
 import { useHoverTip } from './HoverTip';
 import { renameKeyAction } from './rename-keys';
 
@@ -37,8 +37,8 @@ export interface SessionRowProps {
   readonly label?: ReactNode;
   readonly executor: RowMember | null;
   readonly current: boolean;
-  /** live 在回话，hot 有卡等你批准；空串什么都不标。 */
-  readonly status: '' | 'live' | 'hot';
+  /** live 在回话，hot 有卡等你批准，ask 有问答卡等你回答；空串什么都不标。 */
+  readonly status: '' | 'live' | 'hot' | 'ask';
   /** 挂在别的会话下面（侧边会话）：往里缩一格。 */
   readonly nested?: boolean;
   readonly tipLines: readonly string[];
@@ -50,7 +50,7 @@ export interface SessionRowProps {
   readonly pick?: RowPick;
 }
 
-const STATUS_TEXT = { live: '在回话', hot: '等你批准' } as const;
+const STATUS_TEXT = { live: '在回话', hot: '等你批准', ask: AWAITING_INPUT_LABEL } as const;
 
 export function SessionRow({
   session,

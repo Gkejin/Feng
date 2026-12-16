@@ -71,9 +71,9 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await page.locator('.session-item').filter({ hasText: LONG_TOPIC }).dispatchEvent('click');
-        await expect(page.locator('.sheet-title')).toHaveText('文档站重构');
+        await expect(page.locator('.sheet-title')).toHaveText(LONG_TOPIC);
 
-        // 本次修复：副行挪到群名底下一行，占满左侧整行宽（比原来同行时的 316px 宽）。
+        // 副行在标题底下一行，占满左侧整行宽（比原来同行时的 316px 宽）。
         const titleBox = await page.locator('.sheet-title').boundingBox();
         const metaBox = await page.locator('.sheet-meta').boundingBox();
         expect(titleBox).not.toBeNull();
@@ -82,8 +82,8 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
         // 右边工具栏多了「步骤」两个字，副行实测 331；300 以上就放得下群名底下那一行。
         expect(metaBox!.width).toBeGreaterThan(300);
 
-        // 三段齐全时两处「 · 」分隔；量宽的隐藏副本和副行同字号，收不收成员名才判得准。
-        await expect(page.locator('.sheet-meta .meta-sep')).toHaveText([' · ', ' · ']);
+        // 成员、状态两段之间一处「 · 」；量宽的隐藏副本和副行同字号，收不收成员名才判得准。
+        await expect(page.locator('.sheet-meta .meta-sep')).toHaveText([' · ']);
         const fonts = await page.evaluate(() =>
           ['.sheet-meta', '.sheet-meta-measure'].map((selector) => {
             const node = document.querySelector(selector);
@@ -98,13 +98,13 @@ test('截图：群聊页头副行 · 群名底下一行 / 状态不截 / 成员�
         await expect(status).toHaveCSS('white-space', 'nowrap');
         expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 
-        // 成员段收成「第一位等 N 人」；话题段单行省略、全文进悬停提示。
+        // 成员段收成「第一位等 N 人」；标题单行省略、全文进悬停提示。
         await expect(page.locator('.meta-members')).toHaveText(
           `${HEADER_MEMBERS[0]?.label ?? ''}等 ${HEADER_MEMBERS.length} 人`,
         );
-        await expect(page.locator('.meta-topic')).toHaveAttribute('title', LONG_TOPIC);
+        await expect(page.locator('.sheet-title')).toHaveAttribute('title', LONG_TOPIC);
         const topicLines = await page
-          .locator('.meta-topic')
+          .locator('.sheet-title')
           .evaluate((el) => el.getClientRects().length);
         expect(topicLines).toBe(1);
 
