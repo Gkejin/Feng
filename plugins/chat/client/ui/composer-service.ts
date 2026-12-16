@@ -2,10 +2,13 @@ import {
   createStore,
   EMPTY_CHAT_COMPOSER,
   WORKSPACE,
+  type Attachment,
   type ChatComposerData,
+  type ChatComposerQuote,
   type ChatComposerService,
   type PluginHost,
 } from '@host';
+import { requestAttachments, requestQuote } from './quote-bus';
 
 /** 输入框草稿服务：草稿按对话存，切对话与写入都不经过发送路径。 */
 export function createChatComposerService(host: PluginHost): ChatComposerService {
@@ -51,5 +54,18 @@ export function createChatComposerService(host: PluginHost): ChatComposerService
     return true;
   }
 
-  return { store, setDraft, clearDraft, askButler };
+  /** 右栏文件树、审阅挂引用：和时间线划选同一条路，输入框收走后挂成引用块。 */
+  function addQuote(sessionId: string, quote: ChatComposerQuote): boolean {
+    if (sessionId === '' || quote.text.trim() === '') return false;
+    requestQuote(sessionId, { kind: quote.kind, from: quote.from, text: quote.text });
+    return true;
+  }
+
+  function addAttachments(sessionId: string, attachments: readonly Attachment[]): boolean {
+    if (sessionId === '' || attachments.length === 0) return false;
+    requestAttachments(sessionId, attachments);
+    return true;
+  }
+
+  return { store, setDraft, clearDraft, askButler, addQuote, addAttachments };
 }

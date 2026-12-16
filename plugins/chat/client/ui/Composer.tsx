@@ -40,7 +40,13 @@ import { useMentionPicker } from './MentionList';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { QueueBar } from './QueueBar';
 import { quoteExcerpt, splitQuotes, withQuotes, type Quote } from './quote';
-import { pendingQuotes, quoteBus, takeQuotes } from './quote-bus';
+import {
+  pendingAttachments,
+  pendingQuotes,
+  quoteBus,
+  takeAttachments,
+  takeQuotes,
+} from './quote-bus';
 import { fetchSessionMarkdown, sessionQuote } from './session-quote';
 import { useSlashPicker } from './SlashPicker';
 import { addresseeOf, useMentionList } from './useMentionList';
@@ -260,6 +266,15 @@ export function Composer({
     setQuotes([...latest.current.quotes, ...taken]);
     window.requestAnimationFrame(() => field.current?.focus());
   }, [incoming, sessionId, archived, setQuotes]);
+  // 右栏文件树「添加到会话」送来的文件：和拖进来的一样挂成附件。
+  const incomingFiles = useStore(quoteBus, (data) => pendingAttachments(data, sessionId));
+  useEffect(() => {
+    if (incomingFiles.length === 0 || archived) return;
+    const taken = takeAttachments(sessionId);
+    if (taken.length === 0) return;
+    addAttachments(taken);
+    window.requestAnimationFrame(() => field.current?.focus());
+  }, [incomingFiles, sessionId, archived, addAttachments]);
 
   // 换对话：上一个对话没交的草稿当场交，框里换成这个对话的。
   useEffect(() => {
