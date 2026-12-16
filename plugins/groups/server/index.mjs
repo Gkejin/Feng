@@ -1405,13 +1405,17 @@ export default async function apply(ctx, resources) {
         const targetId = str(record['sessionId'], 'idle');
         const opened =
           sessions.get(targetId) ?? state.sessions.find((item) => item.id === targetId);
-        const target =
-          opened ??
-          createSession(state, {
+        let target = opened;
+        if (target === undefined) {
+          target = createSession(state, {
             id: targetId,
             groupId: state.activeGroupId,
             appTitle: `接手「${str(record['taskTitle'], '上一件活')}」`,
           });
+          // 接手开的是派出会话：记下接手的成员当执行者，左栏「按执行者筛」才认得出是谁在做，
+          // 不会退成小组第一位成员。
+          markDispatched(state, target, { memberId: record['memberId'] });
+        }
         sessions.set(targetId, target);
         const item = appendHandoff(state, {
           ...record,

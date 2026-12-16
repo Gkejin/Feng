@@ -130,6 +130,10 @@ export function PickerPanel({
         aria-label={label}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        // 菜单跟着框里的字走：按 @ 或 / 按钮后光标回到输入框，这不算点到菜单外面，菜单不能因此收起。
+        onFocusOutside={(event) => {
+          if (insideComposer(event.target)) event.preventDefault();
+        }}
       >
         {tabs.length > 1 && (
           <div className="picker-tabs" role="tablist" aria-label={label}>
@@ -221,4 +225,9 @@ export function PickerPanel({
       </Popover.Content>
     </Popover.Portal>
   );
+}
+
+/** 焦点落在输入框那一块（框、@ 和 / 按钮）里：菜单本来就挂在这一块上。 */
+function insideComposer(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.composer-box') !== null;
 }

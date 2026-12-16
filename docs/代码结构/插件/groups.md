@@ -83,23 +83,23 @@
 - `groups/preview`（`server/index.mjs:747`）
 - `groups/session-deleted`（`server/index.mjs:812`）：插件之间不碰对方数据：只报「这个会话没了、里面有谁」，各插件自己清自己的文件和登记。
 - `groups/running-stale-alert`（`server/index.mjs:934`）
-- `avatar/updated`（`server/index.mjs:1438`）
-- `member-registry/command`（`server/index.mjs:1699`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
+- `avatar/updated`（`server/index.mjs:1442`）
+- `member-registry/command`（`server/index.mjs:1703`）：注册表比群服务先装好时，靠这一句要名单；后装好时它装好那一刻自己会报一次。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`server/index.mjs:441`）
 - `groups/command`（`server/index.mjs:950`）
-- `member/update`（`server/index.mjs:1464`）
-- `approvals/decision`（`server/index.mjs:1492`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
-- `approvals/state`（`server/index.mjs:1523`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
-- `acp/pause`（`server/index.mjs:1547`）
-- `member/attention`（`server/index.mjs:1568`）
-- `usage/updated`（`server/index.mjs:1643`）
-- `session/env`（`server/index.mjs:1660`）
-- `context/compacted`（`server/index.mjs:1666`）
-- `render-run/state`（`server/index.mjs:1678`）
-- `member-registry/state`（`server/index.mjs:1693`）
+- `member/update`（`server/index.mjs:1468`）
+- `approvals/decision`（`server/index.mjs:1496`）：拒绝时写了理由：理由作为用户的下一句话发回给提这件事的成员，落在同一个会话里。
+- `approvals/state`（`server/index.mjs:1527`）：窗口不在时定不了的、成员退出后失效的卡，进收件箱「等你回复」，不再无声消失。
+- `acp/pause`（`server/index.mjs:1551`）
+- `member/attention`（`server/index.mjs:1572`）
+- `usage/updated`（`server/index.mjs:1647`）
+- `session/env`（`server/index.mjs:1664`）
+- `context/compacted`（`server/index.mjs:1670`）
+- `render-run/state`（`server/index.mjs:1682`）
+- `member-registry/state`（`server/index.mjs:1697`）
 
 ## 文件
 

@@ -5,7 +5,7 @@
  * 文件：从电脑里选文件或文件夹，按本机位置挂成附件，不复制。
  * 输入框旁的 @ 按钮就是在光标处打一个「@」，弹的是同一份。
  */
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { dayLabel, Icon, MemberAvatar, type MemberLook, type SessionView } from '@host';
 import { MENTION_ALL, mentionToken } from './mention-token';
 import { PickerPanel, rowDomId, usePickerState, type PanelRow, type PanelTab } from './PickerPanel';
@@ -117,6 +117,10 @@ export function useMentionPicker({
   // Esc 关掉时记下那一刻框里的字：接着打字又会打开，不用再按别的键。
   const [dismissed, setDismissed] = useState<string | null>(null);
   const open = match !== null && dismissed !== value;
+  // 框里的字一变就忘掉这次 Esc：删光后再按 @ 按钮、又打出同样的「@」，菜单照样弹。
+  useEffect(() => {
+    if (dismissed !== null && dismissed !== value) setDismissed(null);
+  }, [dismissed, value]);
 
   const members = filterMentionChoices(choices, keyword).slice(0, SHOWN);
   const memberRows: PanelRow[] = members.map((choice) => ({

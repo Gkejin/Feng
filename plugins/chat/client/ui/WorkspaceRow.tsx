@@ -33,13 +33,20 @@ export function WorkspaceRow({
   const list = useRef<HTMLUListElement>(null);
   const full = workspaces.length >= MAX_SESSION_WORKSPACES;
   // 浮层里把最后一个也移除了：浮层跟着没了，焦点落到「选工作区」，不掉到页面最外层。
+  // 清单变空时「选工作区」还在等保存回话（按钮是禁用的，focus 落不上），等它能按了再把焦点放过去。
   const quiet = useRef<HTMLButtonElement>(null);
   const lastCount = useRef(workspaces.length);
+  const refocus = useRef(false);
   useEffect(() => {
-    const lost = document.activeElement === null || document.activeElement === document.body;
-    if (lastCount.current > 0 && workspaces.length === 0 && lost) quiet.current?.focus();
+    if (lastCount.current > 0 && workspaces.length === 0) refocus.current = true;
     lastCount.current = workspaces.length;
   }, [workspaces.length]);
+  useEffect(() => {
+    if (!refocus.current || busy || workspaces.length > 0) return;
+    refocus.current = false;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) quiet.current?.focus();
+  }, [busy, workspaces.length]);
 
   async function save(next: readonly string[]): Promise<boolean> {
     setBusy(true);

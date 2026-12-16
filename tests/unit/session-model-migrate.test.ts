@@ -341,6 +341,24 @@ describe('新建会话和派出会话', () => {
       primaryMemberId: 'claude',
     });
   });
+
+  it('换成员接手新开的会话也是派出会话，执行者记成接手的成员，不退成小组第一位', async () => {
+    const h = await startGroups();
+    h.command({ op: 'newSession', id: 'main', memberId: 'feng' });
+    h.command({
+      op: 'handoff',
+      sessionId: 'h1',
+      memberId: 'claude',
+      taskTitle: '整理目录',
+      text: '前情提要',
+    });
+    h.command({ op: 'state', sessionId: 'h1' });
+    expect(h.session('h1')).toMatchObject({
+      origin: 'dispatched',
+      members: ['claude'],
+      primaryMemberId: 'claude',
+    });
+  });
 });
 
 describe('模型起标题', () => {

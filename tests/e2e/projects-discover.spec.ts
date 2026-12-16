@@ -35,9 +35,13 @@ test('在这台电脑上找项目：另选文件夹找到版本库，勾选后�
     const dialog = page.getByRole('dialog', { name: '在这台电脑上找项目' });
     await expect(dialog).toBeVisible();
     // 先找默认那几处：找完一定有一句「看了几个文件夹，找到几个项目」。
-    await expect(dialog.locator('.pj-discover-summary')).toContainText('看了', {
+    // 先等它出结果或出错，再对整块的字下结论：没找成时报出来的是弹窗里写的原因，不只是「没找到这一句」。
+    const body = dialog.locator('.pj-discover');
+    await expect(body.locator('.pj-discover-summary, .pj-state.is-error')).toBeVisible({
       timeout: 150_000,
     });
+    expect(await body.innerText()).toContain('看了');
+    await expect(body.locator('.pj-discover-summary')).toContainText('看了');
 
     await dialog.getByRole('button', { name: '另选文件夹找' }).click();
     const row = dialog.locator('.pj-discover-row', { hasText: 'discover-demo' });

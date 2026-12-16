@@ -161,6 +161,10 @@ export function useSlashPicker({
   // Esc 关掉时记下那一刻框里的字：接着打字又会打开，不用再按别的键。
   const [dismissed, setDismissed] = useState<string | null>(null);
   const open = typing && dismissed !== value;
+  // 框里的字一变就忘掉这次 Esc：删光后再按 / 按钮、又打出同样的「/」，菜单照样弹。
+  useEffect(() => {
+    if (dismissed !== null && dismissed !== value) setDismissed(null);
+  }, [dismissed, value]);
 
   useEffect(() => {
     if (typing) templates?.search(keyword);
