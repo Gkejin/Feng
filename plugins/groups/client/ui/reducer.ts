@@ -106,11 +106,24 @@ function mergeDrafts(
 function messageMatches(value: unknown): readonly MessageMatch[] {
   return list(value)
     .map(asDict)
-    .map((item) => ({
-      sessionId: text(item['sessionId']),
-      messageId: text(item['messageId']),
-      snippet: text(item['snippet']),
-    }))
+    .map((item) => {
+      const start = item['matchStart'];
+      const end = item['matchEnd'];
+      const hasRange =
+        typeof start === 'number' && typeof end === 'number' && start >= 0 && end > start;
+      return {
+        sessionId: text(item['sessionId']),
+        messageId: text(item['messageId']),
+        snippet: text(item['snippet']),
+        ...(hasRange ? { matchStart: start, matchEnd: end } : {}),
+        ...(typeof item['position'] === 'number' ? { position: item['position'] } : {}),
+        ...(text(item['sessionTitle']) === '' ? {} : { sessionTitle: text(item['sessionTitle']) }),
+        ...(text(item['memberId']) === '' ? {} : { memberId: text(item['memberId']) }),
+        ...(text(item['role']) === '' ? {} : { role: text(item['role']) }),
+        ...(typeof item['at'] === 'number' ? { at: item['at'] } : {}),
+        ...(item['archived'] === true ? { archived: true } : {}),
+      };
+    })
     .filter((item) => item.sessionId !== '' && item.messageId !== '');
 }
 
@@ -194,7 +207,8 @@ function applyGroupsState(data: WorkspaceData, event: Dict): WorkspaceData {
   const matches = Array.isArray(rawMatches)
     ? list(rawMatches).map(parseSession).filter(nonNull)
     : data.matches;
-  const rawMessageMatches = state['messageMatches'];
+  // G3 的 hits 带高亮位置和第几条，有就用它；老后端只有 messageMatches。
+  const rawMessageMatches = Array.isArray(state['hits']) ? state['hits'] : state['messageMatches'];
   // 后台换了群（别的插件或命令行发的 switchGroup）：手上点开的对话不在新群里就放掉、新建到一半的也收起，
   // 回到新群最近那条，空群就是空的，别让页头、消息流和输入框停在上一个群的对话上。
   const activeGroupId = text(state['activeGroupId']);

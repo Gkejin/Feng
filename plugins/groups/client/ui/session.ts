@@ -11,6 +11,7 @@ import {
   EMPTY_APPROVALS_STORE,
   EMPTY_TIMELINE,
   EMPTY_WORKSPACE,
+  EMPTY_PENDING_SCOPE,
   pendingCards,
   requestOpenInbox,
   shownSessionId,
@@ -23,6 +24,7 @@ import {
   type Disposer,
   type MemberLook,
   type MemberOption,
+  type PendingSessionScope,
   type PluginHost,
   type StoreApi,
   type TimelineState,
@@ -262,8 +264,59 @@ export function startGroups(host: PluginHost): Disposer {
     store.setState((data) => ({ drafts: { ...data.drafts, [key]: draft } }));
   };
 
+  /** 临时新对话上先选好的档位、模式、工作区：建好会话后按序交给后端，空的不发。 */
+  const applyPendingScope = async (sessionId: string, scope: PendingSessionScope): Promise<void> => {
+    if (scope.permissionTier !== '') {
+      await command({ op: 'setSessionPermission', sessionId, permissionTier: scope.permissionTier });
+    }
+    if (scope.workspaces.length > 0) {
+      await command({ op: 'setSessionWorkspaces', sessionId, workspaces: [...scope.workspaces] });
+    }
+    if (scope.mode !== '' && scope.mode !== 'normal') {
+      await command({
+        op: 'setSessionMode',
+        sessionId,
+        mode: scope.mode,
+        ...(scope.objective === '' ? {} : { objective: scope.objective }),
+        ...(scope.maxRounds > 0 ? { maxRounds: scope.maxRounds } : {}),
+      });
+    }
+  };
+  const patchPending = (change: Partial<PendingSessionScope>): void => {
+    store.setState((data) => ({ pendingScope: { ...data.pendingScope, ...change } }));
+  };
+
   const service: WorkspaceService = {
     store,
+    setPermissionTier: async (sessionId, tier) => {
+      if (sessionId === '') {
+        patchPending({ permissionTier: tier });
+        return;
+      }
+      await command({ op: 'setSessionPermission', sessionId, permissionTier: tier });
+    },
+    setWorkspaces: async (sessionId, workspaces) => {
+      if (sessionId === '') {
+        patchPending({ workspaces: [...workspaces] });
+        return;
+      }
+      await command({ op: 'setSessionWorkspaces', sessionId, workspaces: [...workspaces] });
+    },
+    setMode: async (sessionId, mode, goal) => {
+      const objective = goal?.objective?.trim() ?? '';
+      const maxRounds = goal?.maxRounds ?? 0;
+      if (sessionId === '') {
+        patchPending({ mode, objective, maxRounds });
+        return;
+      }
+      await command({
+        op: 'setSessionMode',
+        sessionId,
+        mode,
+        ...(objective === '' ? {} : { objective }),
+        ...(maxRounds > 0 ? { maxRounds } : {}),
+      });
+    },
     send: async (body) => {
       const data = store.getState();
       const groupId = data.activeGroupId;
@@ -276,12 +329,20 @@ export function startGroups(host: PluginHost): Disposer {
       const draftKey = draftKeyOf(shown, groupId);
       store.setState({ sendError: '' });
       try {
+        if (shown === '') {
+          // G3：新对话先按设置里的默认成员建好，再把输入框旁先选的档位、模式、工作区交过去，最后发第一句。
+          await command({ op: 'newSession', id: sessionId });
+          // 建好了就停到它上面：后面哪一步没成，再发还是发进这个会话，不再多建一个空会话。
+          lastOpened.set(groupId, sessionId);
+          store.setState({
+            activeSessionId: sessionId,
+            newSessionPending: false,
+            pendingScope: EMPTY_PENDING_SCOPE,
+          });
+          await applyPendingScope(sessionId, data.pendingScope);
+        }
         await command({ op: 'send', groupId, sessionId, draftKey, text: body });
         keepDraft(draftKey, EMPTY_DRAFT);
-        if (shown === '') {
-          lastOpened.set(groupId, sessionId);
-          store.setState({ activeSessionId: sessionId, newSessionPending: false });
-        }
         return true;
       } catch (error: unknown) {
         store.setState({
@@ -538,6 +599,7 @@ export function startNewSession(): void {
   live().store.setState({
     activeSessionId: '',
     newSessionPending: true,
+    pendingScope: EMPTY_PENDING_SCOPE,
     matches: [],
     messageMatches: [],
   });

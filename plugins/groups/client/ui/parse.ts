@@ -61,7 +61,50 @@ export function parseSession(value: unknown): SessionView | null {
     ...(text(record['sourceSessionId']) === ''
       ? {}
       : { sourceSessionId: text(record['sourceSessionId']) }),
+    ...sessionModel(record),
   };
+}
+
+const ORIGINS = new Set(['main', 'dispatched', 'side']);
+
+/** G2、G3、G8 的会话字段：逐项兜底，认不出就不带（老后端、老数据照旧画）。 */
+function sessionModel(record: Record<string, unknown>): Partial<SessionView> {
+  const out: Record<string, unknown> = {};
+  const origin = text(record['origin']);
+  if (ORIGINS.has(origin)) out['origin'] = origin;
+  const members = list(record['members']).filter(
+    (item): item is string => typeof item === 'string' && item !== '',
+  );
+  if (members.length > 0) out['members'] = members;
+  for (const key of [
+    'primaryMemberId',
+    'dispatchedBy',
+    'mainSessionId',
+    'legacyGroupName',
+    'permissionTier',
+    'mode',
+    'titleSource',
+    'fullTitle',
+  ]) {
+    const value = text(record[key]);
+    if (value !== '') out[key] = value;
+  }
+  const workspaces = list(record['workspaces']).filter(
+    (item): item is string => typeof item === 'string' && item.trim() !== '',
+  );
+  if (workspaces.length > 0) out['workspaces'] = workspaces;
+  const goal = asDict(record['goal']);
+  if (text(goal['objective']) !== '' || text(goal['status']) !== '') {
+    out['goal'] = {
+      objective: text(goal['objective']),
+      maxRounds: count(goal['maxRounds']),
+      rounds: count(goal['rounds']),
+      status: text(goal['status']),
+    };
+  }
+  const planCard = asDict(record['planCard']);
+  if (text(planCard['id']) !== '') out['planCardId'] = text(planCard['id']);
+  return out as Partial<SessionView>;
 }
 
 export function parseItem(value: unknown): TimelineItem | null {

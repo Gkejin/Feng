@@ -40,13 +40,72 @@ export interface SessionView {
   readonly fullTitle?: string;
   /** 建对话的时刻：派活起的对话没有「你说的话」，执行条用时从这里起算。 */
   readonly createdAt?: number;
+  /** 会话来路（G3）：main 你亲自聊的主会话、dispatched 派出会话、side 侧边会话；老数据没有就按主会话。 */
+  readonly origin?: 'main' | 'dispatched' | 'side';
+  /** 这个会话里能接话的成员，第一位是新建时接的那位。 */
+  readonly members?: readonly string[];
+  /** 新建时接的成员；没点名先发给它。 */
+  readonly primaryMemberId?: string;
+  /** 派出会话：谁派的（成员编号）。 */
+  readonly dispatchedBy?: string;
+  /** 派出会话：属于哪个主会话。 */
+  readonly mainSessionId?: string;
+  /** 升级前所在小组的名字，只用来显示和搜索。 */
+  readonly legacyGroupName?: string;
+  /** 这个会话自己定的权限档（G2）；空串或没有就跟设置里的默认档。 */
+  readonly permissionTier?: string;
+  /** 这个会话绑的本机文件夹（G2），第一个是成员的工作目录。 */
+  readonly workspaces?: readonly string[];
+  /** 会话模式（G8）：normal、plan、goal；没有就是普通。 */
+  readonly mode?: string;
+  /** 目标模式的进度。 */
+  readonly goal?: SessionGoalView;
+  /** 计划模式里正等你批的计划卡编号；批了或没在等就没有。 */
+  readonly planCardId?: string;
+  /** 标题来源：first-message、model-summary、app-generated、renamed。 */
+  readonly titleSource?: string;
 }
+
+/** 目标模式跑到哪了，照 packages/contracts 的 GoalState。 */
+export interface SessionGoalView {
+  readonly objective: string;
+  readonly maxRounds: number;
+  readonly rounds: number;
+  readonly status: string;
+}
+
+/** 新会话还没发第一句前在输入框旁选好的档位、模式和工作区：发第一句时一起交给后端。 */
+export interface PendingSessionScope {
+  readonly permissionTier: string;
+  readonly mode: string;
+  readonly objective: string;
+  readonly maxRounds: number;
+  readonly workspaces: readonly string[];
+}
+
+export const EMPTY_PENDING_SCOPE: PendingSessionScope = {
+  permissionTier: '',
+  mode: 'normal',
+  objective: '',
+  maxRounds: 0,
+  workspaces: [],
+};
 
 /** 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 */
 export interface MessageMatch {
   readonly sessionId: string;
   readonly messageId: string;
   readonly snippet: string;
+  /** G3 搜索：命中词在 snippet 里的位置 [matchStart, matchEnd)，界面高亮；老后端没有就不高亮。 */
+  readonly matchStart?: number;
+  readonly matchEnd?: number;
+  /** 这条消息在会话里是第几条（从 1 数）。 */
+  readonly position?: number;
+  readonly sessionTitle?: string;
+  readonly memberId?: string;
+  readonly role?: string;
+  readonly at?: number;
+  readonly archived?: boolean;
 }
 
 export interface TimelineState {
@@ -121,6 +180,8 @@ export interface WorkspaceData {
   readonly messageMatches: readonly MessageMatch[];
   /** S24：有一行还没发出第一句的临时新对话。 */
   readonly newSessionPending: boolean;
+  /** 临时新对话在输入框旁先选好的档位、模式、工作区；发第一句时建会话一起带上。 */
+  readonly pendingScope: PendingSessionScope;
 }
 
 export const EMPTY_WORKSPACE: WorkspaceData = {
@@ -141,6 +202,7 @@ export const EMPTY_WORKSPACE: WorkspaceData = {
   matches: [],
   messageMatches: [],
   newSessionPending: false,
+  pendingScope: EMPTY_PENDING_SCOPE,
 };
 
 export interface WorkspaceService {
@@ -168,6 +230,19 @@ export interface WorkspaceService {
   readonly askAside: (sessionId: string, question: string) => Promise<boolean>;
   /** 往上翻：按游标要更早的一页。 */
   readonly loadOlder: (sessionId: string) => Promise<void>;
+  /**
+   * G2：定这个会话的权限档（空串回到跟设置里的默认档）；sessionId 空串时记在临时新对话上，发第一句时带过去。
+   * 后端拒了抛错，原因是一句中文。
+   */
+  readonly setPermissionTier: (sessionId: string, tier: string) => Promise<void>;
+  /** G2：换这个会话绑的文件夹（整份替换，空数组是不绑）；sessionId 空串同上。 */
+  readonly setWorkspaces: (sessionId: string, workspaces: readonly string[]) => Promise<void>;
+  /** G8：切模式；目标模式可带目标和最大轮数（0 用设置里的默认）。sessionId 空串同上。 */
+  readonly setMode: (
+    sessionId: string,
+    mode: string,
+    goal?: { readonly objective?: string; readonly maxRounds?: number },
+  ) => Promise<void>;
 }
 
 export const WORKSPACE = serviceRef<WorkspaceService>('groups.workspace');
