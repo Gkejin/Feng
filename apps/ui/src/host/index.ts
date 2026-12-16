@@ -85,6 +85,7 @@ export {
   type ChatComposerData,
   type ChatComposerDraft,
   type ChatComposerService,
+  type ComposerQuote,
 } from './contracts/chat-composer';
 export {
   EMPTY_TEMPLATES,

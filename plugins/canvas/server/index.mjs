@@ -292,7 +292,7 @@ export default function apply(ctx, resources) {
           return { ok: false, error: canvasErrorText(error) };
         }
       }
-      // 「加到会话」：选中的图片、矢量、视频块换成本机完整路径，挂进输入框草稿当附件，成员能直接看。
+      // 「添加到会话」：选中的图片、矢量、视频块换成本机完整路径，挂进输入框草稿当附件，成员能直接看。
       case 'canvas.paths': {
         if (typeof record['name'] !== 'string' || !Array.isArray(record['srcs'])) {
           return { ok: false, error: '参数不对' };
