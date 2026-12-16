@@ -55,7 +55,7 @@ function withFakeDom(run: () => void): void {
 
 describe('放图结果的提示文字', () => {
   it('全成只报放入几张', () => {
-    expect(placedNote(3, [])).toEqual({ text: '已放入 3 张图片', tone: 'ok' });
+    expect(placedNote(3, [])).toEqual({ text: '已放入 3 块', tone: 'ok' });
   });
 
   it('部分没放进来时按原因归拢：2 个超过 50 MB、1 个不是图片', () => {
@@ -66,7 +66,7 @@ describe('放图结果的提示文字', () => {
         { name: 'c.txt', reason: '不是图片' },
       ]),
     ).toEqual({
-      text: '已放入 5 张图片；没放进来的：2 个超过 50 MB，1 个不是图片',
+      text: '已放入 5 块；没放进来的：2 个超过 50 MB，1 个不是图片',
       tone: 'warn',
     });
   });
@@ -89,7 +89,7 @@ describe('放图结果的提示文字', () => {
         { name: 'd.txt', reason: '不是图片' },
       ]),
     ).toEqual({
-      text: '已放入 1 张图片；没放进来的：3 个格式不支持，1 个不是图片',
+      text: '已放入 1 块；没放进来的：3 个格式不支持，1 个不是图片',
       tone: 'warn',
     });
   });

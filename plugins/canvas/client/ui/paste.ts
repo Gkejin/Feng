@@ -24,25 +24,26 @@ export function skippedOf(value: unknown): SkippedFile[] {
 
 /**
  * 放图结果的一行提示：全成是 ok；有没放进来的是 warn，按原因归拢直说，不让人猜
- * （「2 张超过 50 MB、1 个不是图片」）。
+ * （「2 个超过 50 MB、1 个不是图片或视频」）。
  */
 export function placedNote(placed: number, skipped: readonly SkippedFile[]): ExportOutcome | null {
   if (skipped.length > 0) {
     const counts = new Map<string, number>();
     for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
     const reasons = [...counts].map(([reason, count]) => `${count} 个${reason}`).join('，');
-    const head = placed > 0 ? `已放入 ${placed} 张图片；` : '';
+    const head = placed > 0 ? `已放入 ${placed} 块；` : '';
     return { text: `${head}没放进来的：${reasons}`, tone: 'warn' };
   }
-  return placed > 0 ? { text: `已放入 ${placed} 张图片`, tone: 'ok' } : null;
+  return placed > 0 ? { text: `已放入 ${placed} 块`, tone: 'ok' } : null;
 }
 
-/** 拖进来的东西里有没有图片：拖动途中只看得到类型，看不到文件名。 */
+/** 拖进来的东西里有没有图片或视频：拖动途中只看得到类型，看不到文件名。 */
 export type DragKind = 'image' | 'file' | 'web' | null;
 
 export function dragKindOf(transfer: DataTransfer): DragKind {
   const items = Array.from(transfer.items);
-  if (items.some((item) => item.kind === 'file' && item.type.startsWith('image/'))) return 'image';
+  if (items.some((item) => item.kind === 'file' && /^(image|video)\//u.test(item.type)))
+    return 'image';
   if (transfer.types.includes('Files')) return 'file';
   // 从网页拖图只带网址不带文件
   if (transfer.types.includes('text/uri-list') || transfer.types.includes('text/html')) {
