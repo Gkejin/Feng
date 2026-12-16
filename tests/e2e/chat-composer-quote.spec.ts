@@ -8,7 +8,7 @@ import { launchApp, prepareShot } from './helpers/appWindow';
  * 全程只用 M5 假成员（它把收到的原话回成「收到第 N 轮：…」）。
  */
 
-const FAKE = { id: 'fake-member', label: '假成员（M5）' };
+const FAKE = { label: '假成员（M5）' };
 
 async function ready(page: Page, electronApp: ElectronApplication): Promise<void> {
   await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -65,9 +65,10 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await ready(page, electronApp);
     await newGroup(page, '引用');
     // 没 @ 谁时按分工规则发给风；要引用假成员的回答就点名它（第二句同样）。
-    // 自己那条把「@编号」画成成员名，按原文找不到，所以不用 say：发出去、框清空就行，下面等回话。
+    // 点名照点名菜单插进框的写法用名字：名单按名字去重，建群框里勾到的这位编号不一定是 fake-member。
+    // 自己那条把点名画成成员名，按原文找不到，所以不用 say：发出去、框清空就行，下面等回话。
     const composer = page.getByRole('textbox', { name: '消息输入框' });
-    await composer.fill(`@${FAKE.id} 登录页要加记住我`);
+    await composer.fill(`@${FAKE.label} 登录页要加记住我`);
     await composer.press('Enter');
     await expect(composer).toHaveValue('');
     const log = page.getByRole('log', { name: '对话消息' });
@@ -95,7 +96,7 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await expect(quotes).toHaveCount(1);
 
     // 发出去：成员收到的原话带「回复 成员：」和引用的那一行，框上的引用块清掉
-    await composer.fill(`@${FAKE.id} 记住几天？`);
+    await composer.fill(`@${FAKE.label} 记住几天？`);
     await composer.press('Enter');
     await expect(quotes).toHaveCount(0);
     await expect(log.getByText('收到第 2 轮', { exact: false })).toContainText(
