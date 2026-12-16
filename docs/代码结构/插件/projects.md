@@ -13,6 +13,8 @@
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
 | 项目工作台：登记电脑上已有的项目（选文件夹，只读不搬源码），看项目概况 | 左栏插件组「项目」 | 无 | M-项目页打开 |
+| 在这台电脑上找项目：列出常放代码的几处里的版本库，勾上要的、改好开源或私人，一次登记；也能另选一个文件夹从那里找 | 项目页页头「在这台电脑上找项目」，清单为空时空状态里也有 | `projects-discover.spec.ts` | 无 |
+| 给右栏「文件」「审阅」看会话工作区：只读地列一层目录、读文件预览、列未提交或相对某分支的改动、看一个文件的差异 | 主窗口右栏「文件」「审阅」分组（命令 projects.files.list、read、changes、diff） | `side-panel-files.spec.ts` | 无 |
 
 ## 要点
 
@@ -31,11 +33,12 @@
 - 命令回执：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执；选文件夹等人慢慢选，体检最多等 5 分钟，其余 15 秒不回当超时；清单有变化时后端推一条变更事件，页面自动重读。
 - 可选的设置服务：`settings:service` 在清单的 optional 里、基座不 inject，读设置时先直接取、抛了就借 `ctx.reflect` 现取，不再一直读成空设置。
 - 整页外框：页名「项目」只在统一页头写一次，「登记项目」在页头右侧；内容同页面统一宽度（--page-content-max），整页一层滚动。
+- 找项目弹窗（`client/ui/DiscoverDialog.tsx`、`discover-model.ts`）：打开就发 `projects.discover`（最多等 2 分钟），正在找、出错带重试、一个没找到、找到的全登记过、文件夹太多只找了一部分都有一句话交代；每行一个勾选框（名字是它的标签）、路径和风猜分类的依据，分类下拉按猜的预选、能改；已登记的那行变淡标「已登记」、不能勾；一个都不默认勾。「登记勾选的 N 个」逐个调 `projects.add`，失败的那行写原因、别的照登，成功的在页上提示一句并刷新清单。「另选文件夹找」走 `pick: true`，点了取消就留着上一批结果。项目卡拆到 `client/ui/ProjectCard.tsx`
+- 右栏看工作区（`server/workspace-files.mjs`、`server/workspace-git.mjs`，契约 `packages/contracts/src/workspace-files.ts`）：会话绑了哪些工作区只认群插件广播的 `groups/state`（没收到过就请群插件重发一次），界面给的是第几个工作区和相对路径；相对路径拒 `..`、绝对路径、盘符，`.git` 不给看，每个目标再比真实路径，链接跳出工作区的拒；读盘只用 `ctx.fs({ readonlyAllow: [工作区] })`。一层最多回 500 项（再多回「还有 N 项」），被版本库忽略的标出来、依赖这类大目录标重；文本截在 256 KB 的整行上并说明截断，二进制只回类型和大小，图片 5 MB 以内回数据地址。git 只跑只读命令，经基座的 `resources.exec`（不弹黑框），不是 git 仓库时「未提交」「相对分支」回 git:false；回执走 `projects/files`，不进 MCP 回包攒的 /state。
 
 ## 计划开发
 
 - 工作副本接线：`plugins/worktrees` 并回前调 `runGate(projectId, files)` 还没改；派活首句已经按 `rulesForPath` 附上项目规矩。
-- 项目页上的「找电脑上的项目」入口：后端 `projects.discover` 已就绪，界面留给接上后端的界面那一批。
 - 项目卡上的「打开对话」「看任务」和待办数：要等任务中心按项目筛选、帮手小组绑定项目落地。
 - 「看资料」直达资料目录的 `入口.md`：现在只打开记忆管理并提示资料目录名，记忆插件还没有按路径跳转的深链。
 - 公开体检里的「未跟踪文件」和「许可证清单」两项：要跑版本库命令，插件后端不能起子进程，留给外壳代办。
@@ -59,12 +62,15 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:46`）
-- `projects/state`（`server/index.mjs:414`）
+- `plugin/log`（`server/index.mjs:48`）
+- `projects/state`（`server/index.mjs:416`）
+- `groups/command`（`server/workspace-files.mjs:166`）
+- `projects/files`（`server/workspace-files.mjs:557`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:594`）
+- `projects/command`（`server/index.mjs:603`）
+- `groups/state`（`server/workspace-files.mjs:139`）
 
 ## 文件
 
@@ -79,24 +85,57 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `STATE_EVENT` | 常量 | 7 |  |
-| `Reply` | 类型 | 15 |  |
-| `replyTimeoutOf(op, fields)` | 函数 | 24 | 一条命令最多等多久：要弹选文件夹的按人选的工夫算，体检按扫文件算，别的按读写清单算。 |
-| `TIMEOUT_TEXT` | 常量 | 30 |  |
-| `UNKNOWN_TEXT` | 常量 | 31 |  |
-| `replyOf(event, requestId)` | 函数 | 34 | 从 projects/state 事件里认出某个 requestId 的回执；不是这一条回 null。 |
-| `isChangeEvent(event)` | 函数 | 45 | 后端说清单变了（别的窗口登记、移出、体检完）：界面据此重读一次。 |
-| `ask(host, op, fields)` | 函数 | 54 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
+| `Reply` | 类型 | 17 |  |
+| `replyTimeoutOf(op, fields)` | 函数 | 26 | 一条命令最多等多久：要弹选文件夹的按人选的工夫算，体检和找项目按翻文件夹算，别的按读写清单算。 |
+| `TIMEOUT_TEXT` | 常量 | 33 |  |
+| `UNKNOWN_TEXT` | 常量 | 34 |  |
+| `replyOf(event, requestId)` | 函数 | 37 | 从 projects/state 事件里认出某个 requestId 的回执；不是这一条回 null。 |
+| `isChangeEvent(event)` | 函数 | 48 | 后端说清单变了（别的窗口登记、移出、体检完）：界面据此重读一次。 |
+| `ask(host, op, fields)` | 函数 | 57 | 发一条命令，等它的回执；超时、发不出去都回 ok:false，不抛。 |
 
 ### `client/ui/Dialogs.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
+| `DialogShell({…})` | 函数 | 27 |  |
 | `RegisterInput` | 接口 | 81 |  |
 | `RegisterDialog({…})` | 函数 | 90 | 登记弹窗：文件夹已经选好，名字按文件夹名填好，只差点选开源或私人。 |
 | `EditInput` | 接口 | 177 |  |
 | `EditDialog({…})` | 函数 | 187 | 编辑弹窗：改名字、分类、说明、资料目录和两个开关；换文件夹走「重新定位」。 |
 | `RemoveDialog({…})` | 函数 | 295 | 移出确认：明说只从清单移出，不删电脑上的文件夹。 |
 | `GateDialog({…})` | 函数 | 332 | 公开体检：跑的时候显示正在查，跑完逐条列出文件和行号，不显示命中的原文。 |
+
+### `client/ui/discover-model.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DiscoveredRepo` | 接口 | 7 |  |
+| `DiscoverReply` | 类型 | 19 |  |
+| `DiscoverState` | 类型 | 28 |  |
+| `DiscoverView` | 类型 | 39 | 弹窗正文画哪一种：在找、出错、一个没找到、找到的全登记过、有能勾的。 |
+| `discoveredRepoOf(value)` | 函数 | 61 |  |
+| `discoverReplyOf(fields)` | 函数 | 78 | 读回执：用户在选文件夹时点了取消回 canceled；格式不对回 null，由界面当出错处理。 |
+| `discoverViewOf(state)` | 函数 | 97 |  |
+| `RowChoice` | 接口 | 104 | 一行的选择：勾没勾、分类定成哪种。 |
+| `Choices` | 类型 | 109 |  |
+| `initialChoices(repos)` | 函数 | 112 | 刚找完：一个都不勾，分类按后端猜的预选。 |
+| `checkedRepos(repos, choices)` | 函数 | 121 |  |
+| `allChecked(repos, choices)` | 函数 | 129 | 「全选」：能勾的都勾上了就是 true。 |
+| `withAllChecked(repos, choices, checked)` | 函数 | 134 |  |
+| `addFieldsOf(repo, choice)` | 函数 | 151 | 登记一条要发的参数：名字、分类、资料目录都照这一行的；说明留空，登记后能在编辑里补。 |
+| `markRegistered(repos, done)` | 函数 | 162 | 登记完把成功的标成已登记，弹窗里不必重找一遍。 |
+| `summaryText(state)` | 函数 | 170 | 找完的一句总述：看了多少文件夹、找到几个、几个已登记。 |
+| `TRUNCATED_TEXT` | 常量 | 176 |  |
+| `NONE_TEXT` | 常量 | 178 |  |
+| `ALL_REGISTERED_TEXT` | 常量 | 180 |  |
+| `submitLabel(picked, busy)` | 函数 | 182 |  |
+| `batchNotice(added, failed)` | 函数 | 188 | 批量登记的结果说成一句：全成功、部分失败。 |
+
+### `client/ui/DiscoverDialog.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DiscoverDialog({…})` | 函数 | 33 |  |
 
 ### `client/ui/index.ts`
 
@@ -134,11 +173,17 @@
 | `gateHeadline(result)` | 函数 | 245 | 体检结果的标题句。 |
 | `folderFacts(info)` | 函数 | 257 | 登记前文件夹的情况，拼成几句短话。 |
 
+### `client/ui/ProjectCard.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ProjectCard({…})` | 函数 | 8 |  |
+
 ### `client/ui/ProjectsPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ProjectsPage()` | 函数 | 54 |  |
+| `ProjectsPage()` | 函数 | 56 |  |
 
 ### `server/discover.mjs`
 
@@ -165,27 +210,29 @@
 | --- | --- | --- | --- |
 | `SKIP_DIRS` | 常量 | 13 | 全仓体检跳过的目录：依赖、构建产物、版本库自身和缓存。 |
 | `MAX_TEXT_BYTES` | 常量 | 17 | 单个文本文件超过这个大小就不读内容（和本仓库密钥扫描一致）。 |
-| `LARGE_FILE_BYTES` | 常量 | 40 | 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 |
-| `MAX_FILES` | 常量 | 42 | 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 |
-| `MAX_DEPTH` | 常量 | 43 |  |
-| `MAX_ISSUES` | 常量 | 45 | 一次最多回多少条问题；再多也只说总数，界面不至于被撑爆。 |
-| `ISSUE_TEXT` | 常量 | 88 | 问题类别的中文说明；界面直接显示这一句，后面跟文件和行号。 |
-| `lineHasLocalUserDir(line)` | 函数 | 114 | 一行里有没有不是占位的本机用户目录。 |
-| `parsePrivateWords(text)` | 函数 | 128 | 读私人词表的文本：一行一个，`#` 开头是注释，少于两个字的不算，统一转小写。 |
-| `globToRegExp(glob)` | 函数 | 137 | 和本仓库 scan-secrets 一样的 glob：`*` 不跨目录，`**` 跨目录，`?` 一个字。 |
-| `parseAllowList(text)` | 函数 | 159 | 项目根目录 `.secrets-allow`：一行一个 glob，`#` 开头是注释；命中的文件不做密钥检查。 |
-| `parseGitignore(text)` | 函数 | 172 | 根目录 `.gitignore` 的简化读法：只为全仓体检少看 Git 本来就不收的文件。规则里有 `!` 反选就整份不用（宁可多查也不漏查）；只认根目录这一份。 |
-| `ignoredByGitignore(rules, relative)` | 函数 | 192 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
-| `isUserDataPath(relative)` | 函数 | 206 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
-| `scanText(text, {…})` | 函数 | 244 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
-| `runGateScan(fs, root, options)` | 函数 | 425 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。 - shouldStop：每查一个文件前问一次，回真就停（插件关掉了），结果带 aborted、不算通过。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
-| `gateSummaryOf(result, at)` | 函数 | 503 | 体检结果的摘要，存进清单给项目卡显示。 |
+| `binaryByName(relative)` | 函数 | 35 | 按扩展名认二进制（右栏文件预览也用这份）。 |
+| `LARGE_FILE_BYTES` | 常量 | 41 | 超过这个大小的文件在公开体检里单独报出来（和本仓库公开门禁一致）。 |
+| `MAX_FILES` | 常量 | 43 | 一次体检最多看多少个文件、钻多深，防止误登记了整块硬盘时卡住。 |
+| `MAX_DEPTH` | 常量 | 44 |  |
+| `MAX_ISSUES` | 常量 | 46 | 一次最多回多少条问题；再多也只说总数，界面不至于被撑爆。 |
+| `ISSUE_TEXT` | 常量 | 89 | 问题类别的中文说明；界面直接显示这一句，后面跟文件和行号。 |
+| `lineHasLocalUserDir(line)` | 函数 | 115 | 一行里有没有不是占位的本机用户目录。 |
+| `parsePrivateWords(text)` | 函数 | 129 | 读私人词表的文本：一行一个，`#` 开头是注释，少于两个字的不算，统一转小写。 |
+| `globToRegExp(glob)` | 函数 | 138 | 和本仓库 scan-secrets 一样的 glob：`*` 不跨目录，`**` 跨目录，`?` 一个字。 |
+| `parseAllowList(text)` | 函数 | 160 | 项目根目录 `.secrets-allow`：一行一个 glob，`#` 开头是注释；命中的文件不做密钥检查。 |
+| `parseGitignore(text)` | 函数 | 173 | 根目录 `.gitignore` 的简化读法：只为全仓体检少看 Git 本来就不收的文件。规则里有 `!` 反选就整份不用（宁可多查也不漏查）；只认根目录这一份。 |
+| `ignoredByGitignore(rules, relative)` | 函数 | 193 | 相对路径（用 / 分隔）被根 .gitignore 忽略了没有：自己或任一上层命中都算。 |
+| `isUserDataPath(relative)` | 函数 | 207 | 路径本身就是用户数据：任一层叫「运行数据」「数据」，或是数据库文件（含日志附件）。 |
+| `scanText(text, {…})` | 函数 | 245 | 查一段文本。mode 为 'full' 时查全部类别，'secrets' 时只查密钥。返回 [{kind, line, rule?}]，不带原文。 |
+| `looksBinary(bytes)` | 函数 | 323 | 内容里有 NUL 字节就当二进制，不按文本扫（右栏文件预览也用这份）。 |
+| `runGateScan(fs, root, options)` | 函数 | 426 | 跑一次门禁。 - fs：能只读到 root 的 ScopedFs。 - mode：'full' 查全部类别；'secrets' 只查密钥（私人项目默认）。 - files：给了就是并回前的增量检查，只看这些文件；不给就是全仓体检，另报超大文件。 - privateWords：已转小写的私人词。 - skipRoots：体检时不进去的目录（比如风自己的数据文件夹）。 - shouldStop：每查一个文件前问一次，回真就停（插件关掉了），结果带 aborted、不算通过。回 { ok, scanned, total, truncated, issues }；issues 最多 MAX_ISSUES 条。 |
+| `gateSummaryOf(result, at)` | 函数 | 504 | 体检结果的摘要，存进清单给项目卡显示。 |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources)` | 函数 | 73 |  |
+| `default(ctx, resources)` | 函数 | 75 |  |
 
 ### `server/paths.mjs`
 
@@ -228,3 +275,32 @@
 | `reviveProject(value)` | 函数 | 78 | 从磁盘读来的一条记录整理成规矩的样子；缺了要紧字段的回 null，丢掉不用。 |
 | `validateFields(input, {…})` | 函数 | 124 | 校验一份要写进清单的字段；partial 为 true 时只校验给了的字段（改）。回 { ok: true, fields } 或 { ok: false, error }。 |
 | `createProjectStore({…})` | 函数 | 176 | 建一个清单存储。 - fs：插件默认作用域的 ScopedFs（能写私有数据目录）。 - dataDir：插件私有数据目录。 - now / random：测试可注入。 - log：(level, message) 留痕，可省。 |
+
+### `server/workspace-files.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `WorkspaceFilesError` | 类 | 68 | 带编号的错：回执里只写编号和契约里那句话。 |
+| `fsErrorCode(error)` | 函数 | 80 | 读盘出的错换成编号：找不到、不是目录、越界、其余都算读不了。 |
+| `clipText(bytes, limit)` | 函数 | 110 | 文本只给前 limit 字节，截在最后一个整行上；去掉开头的 BOM。 |
+| `createWorkspaceFiles(ctx, resources)` | 函数 | 132 | 装上右栏文件后端：监听群状态记下每段对话的工作区，回一个 { execute, dispose }。 execute(op, record) 回给界面的结果（{ ok: true, ... } 或 { ok: false, code, error }）。 |
+
+### `server/workspace-git.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `GIT_PREFIX` | 常量 | 10 | 每条 git 都带的配置：长路径、不转换换行、中文文件名不转义、不起 fsmonitor、路径按字面。 |
+| `EMPTY_TREE` | 常量 | 28 | 没有提交过的仓库拿空树比（SHA-1 仓库的固定值）。 |
+| `runGit(exec, cwd, args, options)` | 函数 | 36 | 跑一条 git：回 { code, stdout, stderr, truncated }；exec 不在、超时都当失败（code 为 null）。 exec 是基座的 resources.exec（单测注入同形状的真实现）。 |
+| `gitRepoOf(exec, root)` | 函数 | 72 | 工作区在不在 git 仓库里：在的话回 { top, prefix }（prefix 是工作区相对仓库根的前缀，带结尾 /，根上是空串）。不在、git 没装、跑不动都回 null。 |
+| `listBranches(exec, root)` | 函数 | 82 | 本地分支名，按 git 的顺序。 |
+| `currentBranch(exec, root)` | 函数 | 96 | 当前分支；分离头指针、还没提交过也回分支名（symbolic-ref 认得），读不到回空串。 |
+| `hasHead(exec, root)` | 函数 | 102 | 有没有提交过：没提交过的仓库「未提交」拿空树比。 |
+| `defaultBase(branches, current)` | 函数 | 108 | 比分支时默认相对哪个：main、master 先，再挑第一个不是当前分支的。 |
+| `ignoredPaths(exec, root, paths)` | 函数 | 119 | 一批工作区相对路径里哪些被 .gitignore 忽略（git check-ignore，认全部 .gitignore 和反选规则）。回被忽略的那些组成的 Set；git 跑不动时当都没忽略。 |
+| `parseStatus(output, prefix)` | 函数 | 163 | 读 `git status --porcelain=v1 -z --no-renames` 的输出：回 [{ path, status }]，path 相对工作区。两栏里有 U、或 AA/DD 是冲突；?? 是没进版本库的新文件；其余取工作树那栏，空着就取暂存那栏。 |
+| `parseNumstat(output)` | 函数 | 186 | 读 `git diff --numstat -z --no-renames --relative` 的输出：回 Map(路径 → { added, removed, binary })。二进制文件那两栏是「-」。 |
+| `parseNameStatus(output)` | 函数 | 202 | 读 `git diff --name-status -z --no-renames --relative` 的输出：回 [{ path, status }]。 |
+| `hunksOf(output)` | 函数 | 215 | 差异原文只留第一个 |
+| `clipDiff(text, limitBytes)` | 函数 | 224 | 差异按字节上限截在整行上；回 { text, truncated }。 |
+| `addedFileDiff(text)` | 函数 | 236 | 新文件（还没进版本库）的差异：整份都是加上的行，照统一格式写一个块。 |

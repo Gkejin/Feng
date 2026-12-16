@@ -15,11 +15,11 @@
 | 全局「全部暂停」与「全部继续」：一键停下所有在跑成员、保留排队任务并在恢复后继续 | 底部状态栏「全部暂停/全部继续」、命令面板「全部暂停」「全部继续」 | `m9-global-pause.spec.ts`、`m9-global-pause-shots.spec.ts`、`m9-dispatch.spec.ts` | 无 |
 | 审计记录导出：导出文件删除等敏感操作的申请人、时间与批准人记录 | 派活审计导出接口与命令 | `m13-audit-export.spec.ts` | 无 |
 | 风改自己（源码模式自动出新版）：派风改源码并验收合并后自动排队跑检查并出新版，在「关于与更新」和任务中心看进度与失败重出 | 设置页「关于与更新」自更新行、任务中心 | 无 | M-出包目录出测试版 |
-| 主助手 MCP 派活、查任务与发群消息（dispatch_task、query_task、send_group_message） | feng MCP 工具（dispatch_task、query_task、send_group_message） | `m9-dispatch.spec.ts` | M-查已结束的件、M-任务中心调度常用工具 |
+| 主会话 MCP 派活、查任务与发群消息（dispatch_task、query_task、send_group_message） | feng MCP 工具（dispatch_task、query_task、send_group_message） | `m9-dispatch.spec.ts` | M-查已结束的件、M-任务中心调度常用工具 |
 
 ## 要点
 
-- 派给成员：只派点过名的活（主助手 dispatch_task、换人、发布时 dispatchNow，或用户在任务中心点「派出」），有空位的成员就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
+- 派给成员：只派点过名的活（主会话 dispatch_task、换人、发布时 dispatchNow，或用户在任务中心点「派出」），有空位的成员就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
 - 方案并行稿：命中方案规则的活，先由几家各出一份方案（只出方案不动手），稿齐了交给整合的那家合成一份，原稿跟着交付留着；没出成的那家写明原因照样整合，几家都没出成记失败换人（`center-dispatch.mjs` 出稿与整合话术、`concurrency.mjs` 双方案代价卡）
 - 按规矩挑成员：代码、脚本、测试类的活只派给风；本机没登记或只给测试用的假成员不进候选；点了名的照点名派；这件失败过的成员本轮不挑。只算内存里的表，不碰插件、不读盘（`center-wiring.mjs` 在岗表、`member-fit.mjs`）
 - 名额和停派原因：每个成员有并发上限，在休息的一个空位都不给，否则上限减去在跑的；名额满、在休息、没在岗都写清原因，界面里能顺着提示去改（`concurrency.mjs` 计数与提示、`center-wiring.mjs` 空位计算）

@@ -25,6 +25,7 @@
 - 提供 `dispatch-rules:service` 的 `get`、`set`、`plan`、`preflight`，规则整份存数据库；命令和状态走 `dispatch-rules/command`、`dispatch-rules/state`。
 - 宿主设置页已可编辑标签、成员强项、派活规则、模型路由、默认顺序和总上限，并用试派活预检显示理由。成员各自并发上限来自成员设置（派活配置.json，外壳交给派活插件，派活照它挡活并把它当 `capacities` 交来），规则中的值是备用值。
 - 默认规则把系统环境任务只派 Marvis，默认顺序为 Marvis、风；两者各 2 件，总并发 4 件。
+- 思考程度：规则和成员默认的思考程度在设置页是八档下拉（加「不指定」），中文名用契约 `THINKING_LEVEL_LABELS`，存英文原值；派活方案的理由里写「思考程度取「中」」这样的中文名，认不出的值照原样写
 
 ## 计划开发
 
@@ -63,14 +64,12 @@
 
 ### `plan.mjs`
 
-派活规则纯逻辑：校验默认值，并按标签、规则、在跑数算一个派活方案。只算内存，不接插件、不存盘。
-
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `mergeRoster(rules, roster)` | 函数 | 135 | 把外壳交来的成员名册并进规则名单：名册有、规则没配的按默认补一条；移出的从名单和默认先后里去掉。规则里已写了的成员原样保留，一个字段都不改。返回名单和默认先后两样，供归一化和派活共用。 |
-| `normalizeRules(data, roster)` | 函数 | 353 | 把设置里的六块数据校验、补默认值；不合法条目逐条跳过并记入 skipped。 |
-| `planDispatch(rules, request, running, roster)` | 函数 | 448 | 按四步算派活方案：打标签、挑成员、挑模型、交出理由。 |
-| `preflightDispatch(rules, request, running, roster)` | 函数 | 795 | 派活前把规则损坏、没有成员、并发已满、总并发超限和蜂群卡过重一次说清。 |
+| `mergeRoster(rules, roster)` | 函数 | 136 | 把外壳交来的成员名册并进规则名单：名册有、规则没配的按默认补一条；移出的从名单和默认先后里去掉。规则里已写了的成员原样保留，一个字段都不改。返回名单和默认先后两样，供归一化和派活共用。 |
+| `normalizeRules(data, roster)` | 函数 | 354 | 把设置里的六块数据校验、补默认值；不合法条目逐条跳过并记入 skipped。 |
+| `planDispatch(rules, request, running, roster)` | 函数 | 449 | 按四步算派活方案：打标签、挑成员、挑模型、交出理由。 |
+| `preflightDispatch(rules, request, running, roster)` | 函数 | 801 | 派活前把规则损坏、没有成员、并发已满、总并发超限和蜂群卡过重一次说清。 |
 
 ### `server/index.mjs`
 

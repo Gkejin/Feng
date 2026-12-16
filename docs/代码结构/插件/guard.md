@@ -13,7 +13,7 @@
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
 | 危险动作拦截开关与越权留痕：拦截危险操作，关闭后显示常驻警示横幅并可一键重开 | 设置页「安全」一节、页面顶部安全警示横幅 | `m7-approvals.spec.ts`、`reading.spec.ts`、`settings-restore.spec.ts` | 无 |
-| 全局「禁止改文件」与「允许改文件」：切换全局只读，强制所有群聊和任务中心写操作逐条送批 | 底部状态栏「禁止改文件/允许改文件」、命令面板「禁止改文件」「允许改文件」 | `m9-global-readonly.spec.ts`、`m9-global-readonly-shots.spec.ts`、`m9-dispatch.spec.ts` | 无 |
+| 全局「禁止改文件」与「允许改文件」：切换全局只读，强制所有群聊和任务中心写操作逐条送批 | 命令面板「禁止改文件」「允许改文件」；开着或排队时底部状态栏才出现，写明状态并给「允许改文件」（走查 79） | `m9-global-readonly.spec.ts`、`m9-global-readonly-shots.spec.ts`、`m9-dispatch.spec.ts` | 无 |
 
 ## 要点
 
