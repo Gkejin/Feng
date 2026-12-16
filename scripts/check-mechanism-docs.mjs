@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * 机制手册防过期检查。条目格式见 docs/机制/模板.md：开头 frontmatter 写「代码位置」和「最后核对 <日期> <提交号>」。
- * 默认：对每个条目跑 git log <提交号>..HEAD -- <代码位置>，有改动就报「可能过期」。
+ * 默认：对每个条目跑 git log <提交号>..HEAD -- <代码位置>，有改动就报「可能过期」；
+ * 提交号在本仓库历史里找不到（比如历史被重写过）也报，免得这种条目永远不报、悄悄过期；浅克隆里找不到不算数，照旧跳过。
  * --staged：只看暂存区，改到某条目的代码位置文件却没一起改该条目，就提醒。
  * 两种模式都只提醒不拦（条目刚开始写，拦了会挡住别人的提交）；提醒写 stderr，退出码恒 0。
  * 用法：node scripts/check-mechanism-docs.mjs [--staged]
@@ -79,9 +80,9 @@ export function collectEntries(root = ROOT) {
 
 /**
  * 默认模式：提交号之后代码位置被改过的条目报「可能过期」。
- * gitLogFn 返回 git log 输出（空串表示无改动），单测里可注入假的。
+ * gitLogFn 返回 git log 输出（空串表示无改动），返回 null 表示提交号在历史里找不到；单测里可注入假的。
  * @param {readonly ReturnType<typeof parseEntry>[]} entries
- * @param {(entry: ReturnType<typeof parseEntry>) => string} gitLogFn
+ * @param {(entry: ReturnType<typeof parseEntry>) => string | null} gitLogFn
  * @returns {string[]}
  */
 export function staleWarnings(entries, gitLogFn) {
@@ -92,6 +93,12 @@ export function staleWarnings(entries, gitLogFn) {
     try {
       output = gitLogFn(entry);
     } catch {
+      continue;
+    }
+    if (output === null) {
+      warnings.push(
+        `${entry.file}：没法判断是否过期——「最后核对」的提交号 ${entry.commit} 在本仓库历史里找不到。照模板逐条对到现在的代码，再把「最后核对」换成新提交号。`,
+      );
       continue;
     }
     if (!output.trim()) continue;
@@ -138,10 +145,22 @@ function git(args) {
   });
 }
 
+/** 浅克隆只拉了最近一段历史，找不到旧提交号说明不了什么。 */
+function isShallow() {
+  const result = git(['rev-parse', '--is-shallow-repository']);
+  return result.status === 0 && result.stdout.trim() === 'true';
+}
+
+let shallow;
+
 function gitLogSince(entry) {
   const result = git(['log', '--format=%h %s', `${entry.commit}..HEAD`, '--', ...entry.codePaths]);
-  // 提交号找不到等：跳过，不拦（只提醒）。
-  return result.status === 0 ? result.stdout : '';
+  if (result.status === 0) return result.stdout;
+  // 提交号找不到：完整历史里报出来，浅克隆里跳过；别的 git 错照旧跳过（只提醒，不拦）。
+  const exists = git(['cat-file', '-e', `${entry.commit}^{commit}`]).status === 0;
+  if (exists) return '';
+  shallow ??= isShallow();
+  return shallow ? '' : null;
 }
 
 function stagedFileList() {

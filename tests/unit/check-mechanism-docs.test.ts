@@ -75,6 +75,13 @@ describe('防过期提醒', () => {
     expect(staleWarnings([entry], () => '')).toEqual([]);
   });
 
+  it('提交号在历史里找不到就报没法判断，不悄悄跳过', () => {
+    const warnings = staleWarnings([entry], () => null);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0] ?? '').toContain('找不到');
+    expect(warnings[0] ?? '').toContain('abc1234');
+  });
+
   it('缺最后核对或代码位置的条目跳过', () => {
     expect(staleWarnings([parseEntry('---\n标题: x\n---\n')], () => 'anything')).toEqual([]);
   });
@@ -161,5 +168,23 @@ describe('脚本端到端（隔离的临时仓库）', () => {
     expect(stale.status).toBe(0);
     expect(stale.stdout + stale.stderr).toContain('可能过期');
     expect(stale.stdout + stale.stderr).toContain('docs/机制/测试/条目.md');
+
+    // 提交号在历史里找不到（历史被重写过）：报出来，不悄悄当成没过期。
+    writeFileSync(
+      join(repo, 'docs', '机制', '测试', '旧条目.md'),
+      `---
+标题: 旧条目
+代码位置:
+  - src/foo.ts
+最后核对: 2026-12-01 deadbee
+---
+
+# 旧条目
+`,
+    );
+    const missing = run([]);
+    expect(missing.status).toBe(0);
+    expect(missing.stdout + missing.stderr).toContain('docs/机制/测试/旧条目.md');
+    expect(missing.stdout + missing.stderr).toContain('找不到');
   });
 });
