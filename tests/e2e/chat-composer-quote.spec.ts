@@ -1,7 +1,6 @@
 // 覆盖：plugins/chat
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';
-import { say } from './helpers/chat';
 
 /**
  * 走查第 87–90、96 条：回答里划选一段浮出「添加到会话」「回复」，挂成引用块随下一句话发出去；
@@ -66,11 +65,14 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await ready(page, electronApp);
     await newGroup(page, '引用');
     // 没 @ 谁时按分工规则发给风；要引用假成员的回答就点名它（第二句同样）。
-    await say(page, `@${FAKE.id} 登录页要加记住我`);
+    // 自己那条把「@编号」画成成员名，按原文找不到，所以不用 say：发出去、框清空就行，下面等回话。
+    const composer = page.getByRole('textbox', { name: '消息输入框' });
+    await composer.fill(`@${FAKE.id} 登录页要加记住我`);
+    await composer.press('Enter');
+    await expect(composer).toHaveValue('');
     const log = page.getByRole('log', { name: '对话消息' });
     await expect(log.getByText(/收到第 1 轮：.*登录页要加记住我/u)).toBeVisible();
 
-    const composer = page.getByRole('textbox', { name: '消息输入框' });
     const quotes = page.locator('[data-kind="composer-quotes"] .composer-quote');
 
     // 添加到会话：引用块挂在框上，写明摘自谁
