@@ -99,10 +99,11 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await composer.fill(`@${FAKE.label} 记住几天？`);
     await composer.press('Enter');
     await expect(quotes).toHaveCount(0);
-    await expect(log.getByText('收到第 2 轮', { exact: false })).toContainText(
-      `回复 ${FAKE.label}：`,
-    );
-    await expect(log.getByText('收到第 2 轮', { exact: false })).toContainText('> 记住我');
+    // 假成员把原话回成 Markdown：「> 」那行画成引用块，整条回答里找。
+    const second = log.locator('[data-quote-source]').filter({ hasText: '收到第 2 轮' }).last();
+    await expect(second).toContainText(`收到第 2 轮：回复 ${FAKE.label}：`);
+    await expect(second.locator('blockquote')).toHaveText('记住我');
+    await expect(second).toContainText('记住几天？');
 
     // 截图粘贴：剪贴板里只有一张没存盘的图，挂成标红芯片、画图片图标、写明要先存成文件
     await composer.focus();
