@@ -1,5 +1,10 @@
 import { Dialog, messageOf } from '@host';
-import { parseDispatchRulesStateEvent } from '@feng/contracts';
+import {
+  normalizeEffort,
+  parseDispatchRulesStateEvent,
+  THINKING_LEVEL_LABELS,
+  THINKING_LEVELS,
+} from '@feng/contracts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
@@ -602,10 +607,9 @@ export function DispatchRules() {
                               />
                             </label>
                             <label>
-                              默认思考深度
-                              <input
-                                value={member.defaultEffort}
-                                placeholder="不指定"
+                              默认思考程度
+                              <select
+                                value={normalizeEffort(member.defaultEffort)}
                                 onChange={(event) =>
                                   setDraft((current) => ({
                                     ...current,
@@ -616,7 +620,14 @@ export function DispatchRules() {
                                     ),
                                   }))
                                 }
-                              />
+                              >
+                                <option value="">不指定</option>
+                                {THINKING_LEVELS.map((level) => (
+                                  <option key={level} value={level}>
+                                    {THINKING_LEVEL_LABELS[level]}
+                                  </option>
+                                ))}
+                              </select>
                             </label>
                           </div>
                           <div>
@@ -1010,10 +1021,11 @@ export function DispatchRules() {
                           }
                         />
                       </label>
+                      {/* 思考程度和设置页「模型服务」那一项同一套八档名字；空着跟设置里定的走，后端照旧按成员认的档换。 */}
                       <label>
-                        思考深度
-                        <input
-                          value={route.effort}
+                        思考程度
+                        <select
+                          value={normalizeEffort(route.effort)}
                           onChange={(event) =>
                             setDraft((current) => ({
                               ...current,
@@ -1022,7 +1034,14 @@ export function DispatchRules() {
                               ),
                             }))
                           }
-                        />
+                        >
+                          <option value="">不指定</option>
+                          {THINKING_LEVELS.map((level) => (
+                            <option key={level} value={level}>
+                              {THINKING_LEVEL_LABELS[level]}
+                            </option>
+                          ))}
+                        </select>
                       </label>
                     </div>
                     <fieldset>

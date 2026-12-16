@@ -17,6 +17,21 @@ export const THINKING_LEVELS = [
 ] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
+/**
+ * 八档在界面上的名字，一处定义：设置页「思考程度」、分工规则里按任务定的思考程度都用它。
+ * 成员不支持某一档时怎么换（memberThinkingValue）是后端的事，界面只写所选这一档的名字。
+ */
+export const THINKING_LEVEL_LABELS: Readonly<Record<ThinkingLevel, string>> = Object.freeze({
+  auto: '自动',
+  none: '不思考',
+  minimal: '最少',
+  low: '少',
+  medium: '中',
+  high: '多',
+  xhigh: '很多',
+  max: '最多',
+});
+
 /** 真正发给模型的思考档（不含 auto；none 单独发关思考 off）。 */
 export const MODEL_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ModelThinkingLevel = (typeof MODEL_THINKING_LEVELS)[number];

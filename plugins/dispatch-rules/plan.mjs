@@ -1,4 +1,5 @@
 /** 派活规则纯逻辑：校验默认值，并按标签、规则、在跑数算一个派活方案。只算内存，不接插件、不存盘。 */
+import { normalizeEffort, THINKING_LEVEL_LABELS } from '@feng/contracts';
 
 const VERSION = 1;
 const MAIN_SESSION_FALLBACK = 'butler';
@@ -756,7 +757,12 @@ export function planDispatch(rules, request, running, roster = null) {
     } else if (modelSource === 'member' && member !== undefined) {
       effort = member.defaultEffort;
     }
-    if (effort !== null) reasons.push(`强度取 ${effort}`);
+    // 试算结果给人看：八档写成设置里同一套名字，认不出的旧写法原样说。
+    if (effort !== null) {
+      const level = normalizeEffort(effort);
+      const named = level !== '' && level === effort.trim().toLowerCase();
+      reasons.push(`思考程度取「${named ? THINKING_LEVEL_LABELS[level] : effort}」`);
+    }
   }
 
   return {
