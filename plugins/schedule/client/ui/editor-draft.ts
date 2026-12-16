@@ -99,3 +99,30 @@ export function patchOf(item: ScheduleItem, draft: Draft): SchedulePatch {
     ...(draft.catchUp === item.catchUp ? {} : { catchUp: draft.catchUp }),
   };
 }
+
+/**
+ * 单选组里按方向键换选：右、下选下一项，左、上选上一项，到头绕回；Home、End 选头尾。
+ * 别的键回 null，交给浏览器照常处理（Tab 照样离开这一组）。
+ */
+export function stepChoice<T extends string>(
+  options: readonly T[],
+  current: T,
+  key: string,
+): T | null {
+  if (options.length === 0) return null;
+  const at = Math.max(0, options.indexOf(current));
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      return options[(at + 1) % options.length] ?? null;
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      return options[(at - 1 + options.length) % options.length] ?? null;
+    case 'Home':
+      return options[0] ?? null;
+    case 'End':
+      return options[options.length - 1] ?? null;
+    default:
+      return null;
+  }
+}

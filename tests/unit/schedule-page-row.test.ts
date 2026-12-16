@@ -1,7 +1,12 @@
 // 走查 80：定时任务列表一行只放最要紧的——做什么、几点、派给谁、状态点；不写时区名。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SCHEDULE_LOCAL_TIMEZONE } from '../../packages/contracts/src/index';
-import { patchOf, addPayloadOf, draftOf } from '../../plugins/schedule/client/ui/editor-draft';
+import {
+  patchOf,
+  addPayloadOf,
+  draftOf,
+  stepChoice,
+} from '../../plugins/schedule/client/ui/editor-draft';
 import { readSchedules, type ScheduleItem } from '../../plugins/schedule/client/ui/schedule-data';
 import {
   NO_TEXT_TITLE,
@@ -188,5 +193,16 @@ describe('新建、改发什么', () => {
       name: '早报',
       cron: '30 8 * * *',
     });
+  });
+
+  it('补做选项单选组按方向键换选，到头绕回，Home、End 选头尾，别的键不管', () => {
+    const options = ['latest', 'skip'] as const;
+    expect(stepChoice(options, 'latest', 'ArrowRight')).toBe('skip');
+    expect(stepChoice(options, 'skip', 'ArrowDown')).toBe('latest');
+    expect(stepChoice(options, 'latest', 'ArrowUp')).toBe('skip');
+    expect(stepChoice(options, 'skip', 'Home')).toBe('latest');
+    expect(stepChoice(options, 'latest', 'End')).toBe('skip');
+    expect(stepChoice(options, 'latest', 'Tab')).toBeNull();
+    expect(stepChoice([], 'latest', 'ArrowRight')).toBeNull();
   });
 });

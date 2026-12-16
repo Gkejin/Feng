@@ -6,7 +6,7 @@
 import { useId, useState, type FormEvent } from 'react';
 import { SCHEDULE_CATCH_UP_LABELS, SCHEDULE_CATCH_UP_POLICIES } from '@feng/contracts';
 import { Dialog, REGISTRY_MEMBERS, useMissingMembers, withoutMissing } from '@host';
-import { draftReady, type Draft } from './editor-draft';
+import { draftReady, stepChoice, type Draft } from './editor-draft';
 import { WhenField } from './WhenField';
 
 export function ScheduleEditor({
@@ -100,13 +100,28 @@ export function ScheduleEditor({
             />
             <fieldset className="field">
               <legend className="field-label">电脑关着或睡着，到点没跑成</legend>
-              <div className="schedule-presets" role="radiogroup" aria-label="错过了怎么办">
+              <div
+                className="schedule-presets"
+                role="radiogroup"
+                aria-label="错过了怎么办"
+                onKeyDown={(event) => {
+                  const next = stepChoice(SCHEDULE_CATCH_UP_POLICIES, draft.catchUp, event.key);
+                  if (next === null) return;
+                  event.preventDefault();
+                  setDraft({ ...draft, catchUp: next });
+                  event.currentTarget
+                    .querySelector<HTMLButtonElement>(`[data-value="${next}"]`)
+                    ?.focus();
+                }}
+              >
                 {SCHEDULE_CATCH_UP_POLICIES.map((value) => (
                   <button
                     key={value}
                     type="button"
                     role="radio"
+                    data-value={value}
                     aria-checked={draft.catchUp === value}
+                    tabIndex={draft.catchUp === value ? 0 : -1}
                     className={'schedule-segment' + (draft.catchUp === value ? ' is-selected' : '')}
                     onClick={() => setDraft({ ...draft, catchUp: value })}
                   >
