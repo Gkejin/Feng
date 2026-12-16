@@ -104,7 +104,7 @@ function sessionModel(record: Record<string, unknown>): Partial<SessionView> {
   }
   const planCard = asDict(record['planCard']);
   if (text(planCard['id']) !== '') out['planCardId'] = text(planCard['id']);
-  return out as Partial<SessionView>;
+  return out;
 }
 
 export function parseItem(value: unknown): TimelineItem | null {
