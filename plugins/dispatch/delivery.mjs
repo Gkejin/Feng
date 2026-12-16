@@ -48,9 +48,37 @@ function fenceFlags(lines) {
   return flags;
 }
 
-/** 一行里最后一处句中状态的位置，没有给 -1。 */
-function inlineStatusAt(line) {
-  const matches = [...String(line ?? '').matchAll(STATUS_INLINE)];
+/**
+ * 每行里「」引号盖住的区间（左闭右开，引号可以跨行）。引号里的「状态：没做完：原因」是在引别人的话
+ * 或派活要求里的写法示例，不是成员这一轮的状态；和 apps/风 的 extractStatusLine 同一个口径。
+ */
+function quoteSpans(lines) {
+  const spans = [];
+  let open = false;
+  for (const line of lines) {
+    const own = [];
+    let start = open ? 0 : -1;
+    const text = String(line ?? '');
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index];
+      if (char === '「' && start < 0) start = index + 1;
+      else if (char === '」' && start >= 0) {
+        own.push([start, index]);
+        start = -1;
+      }
+    }
+    if (start >= 0) own.push([start, text.length]);
+    open = start >= 0;
+    spans.push(own);
+  }
+  return spans;
+}
+
+/** 一行里最后一处没落在「」引号里的句中状态的位置，没有给 -1。 */
+function inlineStatusAt(line, quoted = []) {
+  const matches = [...String(line ?? '').matchAll(STATUS_INLINE)].filter(
+    (match) => !quoted.some(([start, end]) => match.index >= start && match.index < end),
+  );
   return matches.length === 0 ? -1 : matches[matches.length - 1].index;
 }
 
@@ -81,6 +109,7 @@ function lastParagraph(text) {
  * 成员最后一条回复里的交回摘要，和派满风一致：从后往前取最后一段带行首「状态：」的文字（全角半角冒号、
  * 列表／引用／加粗记号都认，代码块里的不算），段内句中又写了状态就从最后那处起截；没有行首状态行时认句中
  * 「状态：做完」「状态：没做完：原因」，从「状态」两字起截；都认不出才取最后一段正文前 500 字。
+ * 写在「」引号里的状态是引文（转述派活要求、引别人的交回），不当这一轮的状态。
  * 超长裁中间并注明省了多少字。
  * @param {string} [text] 成员最后一条助手回复
  * @returns {string} 交回摘要，没有回复时为空串
@@ -90,10 +119,13 @@ export function statusSummaryOf(text) {
     .replace(/\r\n?/gu, '\n')
     .split('\n');
   const fenced = fenceFlags(lines);
+  const quoted = quoteSpans(lines);
 
   let at = -1;
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     if (fenced[index]) continue;
+    // 上一行开了「没关，这一行整行还在引号里：行首的「状态：」也是引文。
+    if (quoted[index][0]?.[0] === 0) continue;
     if (/^状态\s*[:：]/u.test(withoutMarkers(lines[index]))) {
       at = index;
       break;
@@ -108,7 +140,7 @@ export function statusSummaryOf(text) {
     let cutCol = -1;
     for (let index = segment.length - 1; index >= 0; index -= 1) {
       if (segmentFenced[index]) continue;
-      const col = inlineStatusAt(segment[index]);
+      const col = inlineStatusAt(segment[index], quoted[at + index]);
       if (col < 0 || (index === 0 && col <= lead)) continue;
       cutLine = index;
       cutCol = col;
@@ -129,7 +161,7 @@ export function statusSummaryOf(text) {
 
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     if (fenced[index]) continue;
-    const col = inlineStatusAt(lines[index]);
+    const col = inlineStatusAt(lines[index], quoted[index]);
     if (col < 0) continue;
     const body = [lines[index].slice(col), ...lines.slice(index + 1).map((line) => line.trimEnd())];
     return clipMiddle(body.join('\n').trim());
@@ -150,14 +182,16 @@ const NOT_DONE_STATUS = /^状态\s*[:：]\s*(?:没做完|未完成|没完成|卡
  */
 export function notDoneLineOf(text) {
   // 认最后一条行首状态行本身：摘要会从段里句中最后一处「状态：」起截，正文里引用别人的「状态：没做完」
-  // 会被当成这一轮的状态。没有行首状态行才退回摘要（句中写的「状态：没做完：原因」）。
+  // 会被当成这一轮的状态。没有行首状态行才退回摘要（句中写的「状态：没做完：原因」；「」引号里的不算，
+  // 成员把派活要求「交回第一行写「状态：做完」或「状态：没做完：原因」」原样复述时不能记成卡住）。
   const lines = String(text ?? '')
     .replace(/\r\n?/gu, '\n')
     .split('\n');
   const fenced = fenceFlags(lines);
+  const quoted = quoteSpans(lines);
   let line = '';
   for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (fenced[index]) continue;
+    if (fenced[index] || quoted[index][0]?.[0] === 0) continue;
     const bare = withoutMarkers(lines[index]);
     if (/^状态\s*[:：]/u.test(bare)) {
       line = bare.replace(/\s*(?:\*\*|__)$/u, '').trim();
