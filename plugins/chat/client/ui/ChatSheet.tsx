@@ -12,7 +12,9 @@ import {
   useService,
   useStore,
 } from '@host';
+import { BUTLER_GROUP_ID } from '@feng/contracts';
 import { Composer } from './Composer';
+import { MAIN_CHAT_GROUP_NAME } from './FirstChat';
 import { SelectionMenu } from './SelectionMenu';
 import { AsideButton, ExportButton, ForkSource, SessionNotice } from './SessionTools';
 import { sheetMetaTier, shortMembersLabel, type SheetMetaTier } from './sheet-meta';
@@ -35,7 +37,10 @@ export function ChatSheet() {
     const id = shownSessionId(store);
     return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新对话');
   });
-  const headTitle = title === '' ? '新对话' : title;
+  // 还没会话时写这页落在哪：首启那个群在库里叫「主助手」，界面上一律叫「主对话」；别的群写它的名字。
+  const placeTitle =
+    group === null ? '新对话' : group.id === BUTLER_GROUP_ID ? MAIN_CHAT_GROUP_NAME : group.name;
+  const headTitle = title === '' ? placeTitle : title;
   const archived = useWorkspace((store) => {
     const id = shownSessionId(store);
     return id === '' ? false : (store.sessions.find((item) => item.id === id)?.archived ?? false);
@@ -122,7 +127,7 @@ export function ChatSheet() {
     <>
       <header className="sheet-head">
         <div className="sheet-heading">
-          {/* 没有小组这一层：页头写正看着的会话，不写库里存放用的群名（老数据里那是「主助手」或旧小组名）。 */}
+          {/* 没有小组这一层：有会话时页头写正看着的会话；没会话时写落在哪，首启那个群不露库里的「主助手」。 */}
           <h2 className="sheet-title" title={headTitle}>
             {headTitle}
           </h2>

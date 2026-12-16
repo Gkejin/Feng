@@ -81,8 +81,10 @@ for (const width of [1280, 1024]) {
       );
       const status = page.locator('.titlebar-status');
 
-      // 第一次打开就有「主对话」：直接能打字。
-      await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+      // 第一次打开就有一条会话（页头写它的名字「新对话」）：直接能打字。
+      await expect(
+        page.getByRole('heading', { name: '新对话', exact: true, level: 2 }),
+      ).toBeVisible();
       await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
       await shot(page, '主对话', width);
 

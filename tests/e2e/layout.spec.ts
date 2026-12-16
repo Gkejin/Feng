@@ -144,8 +144,10 @@ test('空状态只给一个动作，发不出去时同屏写原因', async () =>
   try {
     await setWindowWidth(electronApp, 1320);
     await expect(page.locator('.app')).toHaveAttribute('data-layout', 'wide');
-    // 第一次打开就有「主对话」：不用先建群，直接能打字。
-    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    // 第一次打开就有一条会话（页头写它的名字「新对话」）：不用先建群，直接能打字。
+    await expect(
+      page.getByRole('heading', { name: '新对话', exact: true, level: 2 }),
+    ).toBeVisible();
     await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
 
     // 建一个没有成员的群：能看到群，但发不出去，原因换成「没有成员」。

@@ -93,7 +93,7 @@ test('S24 界面：对话列表、自动标题、当前对话、搜索、归档�
     ).toBeVisible();
 
     // 新对话按钮与 Ctrl+N。
-    await expect(page.getByRole('button', { name: '新对话', exact: true })).toBeVisible();
+    await expect(page.getByLabel('新对话', { exact: true })).toBeVisible();
     await page.keyboard.press('Control+n');
     await expect(page.getByText('说一句要做什么，第一句话就是这个对话的名字')).toBeVisible();
     await reviewShots({
