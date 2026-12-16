@@ -52,6 +52,7 @@ export function DispatchedSection({
                     key={member.id}
                     type="button"
                     className="executor-chip"
+                    data-member-id={member.id}
                     aria-pressed={pressed}
                     aria-label={
                       pressed ? `不再只看 ${member.label}` : `只看 ${member.label} 执行的`

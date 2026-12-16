@@ -8,7 +8,14 @@ import {
   openTaskCenter,
   shotOutputDir,
 } from './helpers/appWindow';
-import { groups, say } from './helpers/chat';
+import {
+  currentSessionRow,
+  groups,
+  newSessionWith,
+  say,
+  sessionList,
+  sessionRow,
+} from './helpers/chat';
 
 /**
  * O2 主链路：在界面里建群、跟假成员说话、看执行条、批或拒危险动作，全程只用 M5 假成员，
@@ -79,14 +86,8 @@ for (const width of [1280, 1024]) {
       await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
       await shot(page, '主对话', width);
 
-      await page.getByRole('button', { name: '新建帮手小组' }).click();
-      const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-      await dialog.getByLabel('小组名称').fill('文档站重构');
-      await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-      await dialog.getByRole('button', { name: '新建小组' }).click();
-      await expect(dialog).toBeHidden();
-      await expect(page.getByRole('heading', { name: '文档站重构', level: 2 })).toBeVisible();
-      await expect(page.getByText('这个帮手小组还没有消息')).toBeVisible();
+      // 「新建」不再起名建小组：在「已接入的产品」里点假成员，开一个只有它接话的新会话。
+      await newSessionWith(page, FAKE.label);
       await shot(page, '空群', width);
 
       // 危险动作先停下：前半句已经在时间线上，成员还停着等批准——回复是边生成边显示的。
@@ -186,7 +187,7 @@ for (const width of [1280, 1024]) {
   });
 }
 
-test('O2 长对话：只画看得见的几行，往上翻按游标补，两个群按最近动静排、来回切', async () => {
+test('O2 长对话：只画看得见的几行，往上翻按游标补，两个会话按最近动静排、来回切', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -207,6 +208,14 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
       name: '长对话',
       members: [FAKE],
       createdAt: start + 1000,
+    });
+    // 左栏没有小组这一层，直接列会话：安静的群里也放一条（没有消息），才排得出先后。
+    await groups(page, {
+      op: 'createSession',
+      id: 's-quiet',
+      groupId: 'g-quiet',
+      appTitle: '安静的对话',
+      createdAt: start + 1500,
     });
     await groups(page, {
       op: 'createSession',
@@ -264,27 +273,27 @@ test('O2 长对话：只画看得见的几行，往上翻按游标补，两个�
     // 80 条都在时间线里，画出来的仍只是眼前几行。
     expect(await flow.locator('.flow-row').count()).toBeLessThan(40);
 
-    // 群按最近动静排：长对话最近有消息，排在安静的群上面；在安静的群说一句，它就到顶上。
-    // 左栏还有第一次打开自动建的「主对话」，这里只认这两个目标群的先后。
-    const list = page.getByRole('list', { name: '帮手小组列表' });
-    const twoGroups = async (): Promise<string[]> =>
-      (await list.locator('.group-name').allInnerTexts())
+    // 会话按最近动静排：长对话最近有消息，排在安静的那条上面；在安静的那条说一句，它就到顶上。
+    // 左栏还有第一次打开自动建的那条，这里只认这两条的先后。
+    const list = sessionList(page);
+    const twoSessions = async (): Promise<string[]> =>
+      (await list.locator('.session-title').allInnerTexts())
         .map((name) => name.trim())
-        .filter((name) => name === '长对话' || name === '安静的群');
-    await expect.poll(twoGroups).toEqual(['长对话', '安静的群']);
-    await list.getByRole('button', { name: /^安静的群/ }).click();
-    await expect(page.getByRole('heading', { name: '安静的群', level: 2 })).toBeVisible();
-    await expect(page.getByText('这个帮手小组还没有消息')).toBeVisible();
+        .filter((name) => name === '八十句的长对话' || name === '安静的对话');
+    await expect.poll(twoSessions).toEqual(['八十句的长对话', '安静的对话']);
+    await sessionRow(page, '安静的对话').click();
+    await expect(currentSessionRow(page)).toContainText('安静的对话');
+    await expect(page.getByText('这个会话还没有消息')).toBeVisible();
     await say(page, '你好');
     await expect(flow.getByText('收到第 1 轮：你好')).toBeVisible();
-    await expect.poll(twoGroups).toEqual(['安静的群', '长对话']);
+    await expect.poll(twoSessions).toEqual(['安静的对话', '八十句的长对话']);
     await shot(page, '两个群', 1280);
 
-    // 来回切：两个群的数据互不影响。
-    await list.getByRole('button', { name: /^长对话/ }).click();
+    // 来回切：两条会话的数据互不影响。
+    await sessionRow(page, '八十句的长对话').click();
     await expect(page.getByRole('heading', { name: '长对话', level: 2 })).toBeVisible();
     await expect(flow.getByText('第 79 句：成员回的')).toBeInViewport();
-    await list.getByRole('button', { name: /^安静的群/ }).click();
+    await sessionRow(page, '安静的对话').click();
     await expect(flow.getByText('收到第 1 轮：你好')).toBeVisible();
     await expect(flow.getByText('第 79 句：成员回的')).toHaveCount(0);
   } finally {
