@@ -476,9 +476,7 @@ export function KnowledgeAsk({
       announceButlerFilled();
       return;
     }
-    setMessage(
-      '还没有能交给风的对话：先新建一个有「风」的帮手小组，或在有「风」的小组里新建一条对话，再来点这里',
-    );
+    setMessage('还没有能交给风的对话：先在左栏新建一个和「风」的会话，再来点这里');
   };
 
   // 记忆管理接住了就关掉资料库，让出记忆页：这几段已经填进一条新便签，确认后点「保存」。
