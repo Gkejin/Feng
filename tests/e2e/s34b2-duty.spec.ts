@@ -159,7 +159,10 @@ async function seedChat(page: Page): Promise<void> {
     groupId: 'g-s34b2',
     appTitle: '在岗效果对话',
   });
-  await expect(page.getByRole('heading', { name: '在岗效果群' })).toBeVisible();
+  // 没有小组这一层：页头写正看着的会话标题，群名不再上页头。
+  await expect(
+    page.getByRole('heading', { name: '在岗效果对话', exact: true, level: 2 }),
+  ).toBeVisible();
 }
 
 async function expectOffDutyMention(page: Page): Promise<void> {

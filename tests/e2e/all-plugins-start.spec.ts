@@ -17,6 +17,12 @@ const PLUGIN_NOT_STARTED = ['启动失败', '缺少服务', '入口加载失败'
  */
 const GROUP_MEMBER_LABELS = ['风', 'Claude Code', 'Codex', 'Marvis'];
 
+/**
+ * 端到端专用的假成员：launchApp 打开 FENG_E2E_FAKE_MEMBERS，注册表只在这时报出标了 testOnly 的它，
+ * 别的用例靠在「已接入的产品」里点它开会话；正式用时名单里没有它（单测 o2-groups-members 管）。
+ */
+const E2E_FAKE_MEMBER_LABEL = '假成员（M5）';
+
 /** 主界面出来后再等这么久：插件装载在握手之后陆续完成，不等就漏掉晚失败的那个。 */
 const SETTLE_MS = 5000;
 
@@ -91,12 +97,18 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       'true',
     );
 
-    // 「已接入的产品」只列接好了的：风一定在，列出来的都在成员名单里，已停用的三家不出现。
+    // 「已接入的产品」只列接好了的：风一定在，端到端的假成员只出一个，列出来的别的都在成员名单里，
+    // 已停用的三家不出现。
     const products = page.getByRole('region', { name: '已接入的产品' });
     await products.locator('.side-fold').click();
     await expect(products.getByRole('button', { name: '和 风 开一个新会话' })).toBeVisible();
     const listed = await products.locator('.product-start .person-name').allTextContents();
-    expect(listed.filter((label) => !GROUP_MEMBER_LABELS.includes(label))).toEqual([]);
+    expect(listed.filter((label) => label === E2E_FAKE_MEMBER_LABEL)).toHaveLength(1);
+    expect(
+      listed.filter(
+        (label) => label !== E2E_FAKE_MEMBER_LABEL && !GROUP_MEMBER_LABELS.includes(label),
+      ),
+    ).toEqual([]);
     for (const label of ['Qoder', 'CodeBuddy', 'DeepSeek Harness']) {
       await expect(products.getByRole('button', { name: `和 ${label} 开一个新会话` })).toHaveCount(
         0,
