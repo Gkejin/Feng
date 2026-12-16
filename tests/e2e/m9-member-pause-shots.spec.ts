@@ -24,7 +24,7 @@ for (const scenario of [
   test(`截图：S29c 成员恢复提示（${scenario.name}）· 浅深两色 · 1280 与 1024`, async () => {
     test.setTimeout(300_000);
     const shotDir = await shotOutputDir('成员暂停');
-    const { electronApp, page } = await launchShotApp();
+    const { electronApp, page } = await launchShotApp({ holdReplies: scenario.busy });
     try {
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       const groupId = `g-pause-shot-${scenario.name}`;
@@ -62,7 +62,7 @@ for (const scenario of [
           await expect(sessionRow).toBeVisible();
           await sessionRow.click();
           if (scenario.busy) {
-            // 发一句真用的话后不等回复，暂停时这一轮还在回话。
+            // 发一句真用的话；假成员这一轮先不回完（launchShotApp 的 holdReplies），暂停时它一定还在回话。
             await sendShotMessage(page, sessionId, false);
             await expect(sessionRow).toContainText('在回话');
           } else {

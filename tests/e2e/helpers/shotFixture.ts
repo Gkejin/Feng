@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, prepareShot, shotFileName, type Theme } from './appWindow';
@@ -26,9 +27,19 @@ export const SHOT_SESSIONS = [
   { id: 's-shot-food', title: '餐厅怎么订' },
 ] as const;
 
-/** 假成员的回复由假代理的固定回复环境变量给出，不再用「收到第 N 轮」回声。 */
-export function launchShotApp() {
-  return launchApp({ env: { FAKE_AGENT_CITATION_REPLY: SHOT_MEMBER_REPLY } });
+/**
+ * 假成员的回复由假代理的固定回复环境变量给出，不再用「收到第 N 轮」回声。
+ * holdReplies：截图那句话的那一轮先不回完（假代理等一个不会出现的文件），好拍「正在回话时暂停」。
+ */
+export function launchShotApp(options: { readonly holdReplies?: boolean } = {}) {
+  const hold: Record<string, string> =
+    options.holdReplies === true
+      ? {
+          FAKE_AGENT_HOLD_TEXT: SHOT_MESSAGE,
+          FAKE_AGENT_HOLD_FILE: join(tmpdir(), `feng-shot-hold-${String(process.pid)}-never`),
+        }
+      : {};
+  return launchApp({ env: { FAKE_AGENT_CITATION_REPLY: SHOT_MEMBER_REPLY, ...hold } });
 }
 
 type ShotWindow = Window & {

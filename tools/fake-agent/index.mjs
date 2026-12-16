@@ -98,6 +98,15 @@ async function holdUntilReleased() {
   }
 }
 
+/**
+ * 截图用例要「暂停时这一轮还在回」又不能在画面里写暗号：FAKE_AGENT_HOLD_TEXT 给一段原话，
+ * 收到含这段话的一轮照 s19-hold 那样先不回完。进程被暂停杀掉时这一轮就停在半路。
+ */
+function holdsOn(text) {
+  const marker = process.env['FAKE_AGENT_HOLD_TEXT'];
+  return typeof marker === 'string' && marker !== '' && text.includes(marker);
+}
+
 function promptText(params) {
   const prompt = params?.prompt;
   if (!Array.isArray(prompt)) {
@@ -512,7 +521,7 @@ async function handlePrompt(id, params) {
   if (text.includes('o3-exit')) {
     await exitWhileWaiting(sessionId);
   }
-  if (text.includes('s19-hold')) {
+  if (text.includes('s19-hold') || holdsOn(text)) {
     await holdUntilReleased();
   }
   if (text.includes('approval')) {
