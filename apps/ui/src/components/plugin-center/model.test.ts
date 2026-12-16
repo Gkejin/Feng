@@ -223,14 +223,12 @@ describe('插件自己的图标（走查 82）', () => {
     }
   });
 
-  it('记忆和定时两条入口在 App.tsx 里写图标，表里照抄', () => {
+  it('记忆那条入口在 App.tsx 里写图标，表里照抄；定时任务改成整页后由上一条核对', () => {
     const app = readFileSync(join(root, 'apps/ui/src/App.tsx'), 'utf8');
     expect(app).toMatch(
       new RegExp(`label: '记忆管理',\\s*icon: '${PLUGIN_ICONS['memory'] ?? ''}'`, 'u'),
     );
-    expect(app).toMatch(
-      new RegExp(`label: '定时任务',\\s*icon: '${PLUGIN_ICONS['schedule'] ?? ''}'`, 'u'),
-    );
+    expect(app).not.toMatch(/label: '定时任务'/u);
   });
 
   it('没有自己图标的插件统一用占位符号，不编图标', () => {
