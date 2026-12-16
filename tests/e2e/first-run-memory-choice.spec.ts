@@ -1,4 +1,5 @@
 // 覆盖：plugins/memory plugins/memory/client/ui apps/知识库
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,15 @@ import { launchApp, setWindowWidth } from './helpers/appWindow';
 
 function same(value: unknown, folder: string): boolean {
   return typeof value === 'string' && realpathSync.native(value) === realpathSync.native(folder);
+}
+
+/** 在数据这一层问 git；还没建好仓库或正在写时当空串，交给 poll 再问。 */
+function gitOut(cwd: string, args: readonly string[]): string {
+  try {
+    return execFileSync('git', [...args], { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  } catch {
+    return '';
+  }
 }
 
 /** 选文件夹的系统窗口换成直接交回给定的结果：null 是用户点了取消。 */
@@ -53,9 +63,8 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
       await expect
         .poll(() => (existsSync(mine) ? readdirSync(mine) : []))
         .toEqual(
-          // 核心记忆在「记忆/通用记忆.md」（78938d3 起不再放最外层），空白模板还带 git 仓库。
+          // 核心记忆在「记忆/通用记忆.md」（78938d3 起不再放最外层）。
           expect.arrayContaining([
-            '.git',
             '.gitignore',
             '记忆',
             '经验',
@@ -65,6 +74,17 @@ test('「我的」空着：第一次打开先建好空白记忆、中栏顶上�
             'README.md',
           ]),
         );
+      // 历史记录建在「数据」这一层（走查 104，750f4c4）：一个仓库装「我的」和「设置」，「我的」里不再单建仓库。
+      expect(readdirSync(mine)).not.toContain('.git');
+      await expect
+        .poll(() => (existsSync(join(dataDir, '.git')) ? readdirSync(dataDir) : []))
+        .toEqual(expect.arrayContaining(['.git', '.gitignore', '我的']));
+      // 第一次提交「开始记」只收根上的 .gitignore 和「我的」，核心记忆在里面。
+      await expect.poll(() => gitOut(dataDir, ['log', '-1', '--format=%s'])).toBe('开始记');
+      const tracked = gitOut(dataDir, ['ls-files', '-z']).split('\0').filter(Boolean);
+      expect(tracked).toContain('.gitignore');
+      expect(tracked).toContain('我的/记忆/通用记忆.md');
+      expect(tracked.every((file) => file === '.gitignore' || file.startsWith('我的/'))).toBe(true);
       await expect
         .poll(async () =>
           same(
