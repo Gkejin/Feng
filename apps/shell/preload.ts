@@ -191,6 +191,7 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/state': 'novel',
   'novel/event': 'novel',
   'projects/state': 'projects',
+  'projects/files': 'projects',
   'quick-memo/state': 'quick-memo',
   'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',

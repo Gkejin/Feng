@@ -31,7 +31,8 @@ const BINARY_EXTENSIONS = new Set(
   ).split(' '),
 );
 
-function binaryByName(relative) {
+/** 按扩展名认二进制（右栏文件预览也用这份）。 */
+export function binaryByName(relative) {
   const dot = relative.lastIndexOf('.');
   if (dot < 0 || dot < relative.lastIndexOf('/')) return false;
   return BINARY_EXTENSIONS.has(relative.slice(dot + 1).toLowerCase());
@@ -318,8 +319,8 @@ async function isRealDirectory(fs, path, parentReal, name) {
   }
 }
 
-/** 内容里有 NUL 字节就当二进制，不按文本扫。 */
-function looksBinary(bytes) {
+/** 内容里有 NUL 字节就当二进制，不按文本扫（右栏文件预览也用这份）。 */
+export function looksBinary(bytes) {
   const limit = Math.min(bytes.length, 8000);
   for (let index = 0; index < limit; index += 1) {
     if (bytes[index] === 0) return true;

@@ -63,6 +63,7 @@ import {
   WORKTREES_COMMAND_EVENT,
   WORKTREES_PATH_EVENT,
   WORKTREES_STATE_EVENT,
+  WORKSPACE_FILES_OPS,
   MEMBER_ACTIVITY_EVENT,
   MEMBER_ATTENTION_EVENT,
   MEMORY_COMMAND_EVENT,
@@ -2379,6 +2380,8 @@ const PROJECTS_COMMAND_OPS = [
   'projects.check',
   'projects.gate',
   'projects.reveal',
+  // 右栏「文件」「审阅」：只读地列工作区目录、读文件、看改动（命令名在契约 workspace-files.ts）。
+  ...WORKSPACE_FILES_OPS,
 ] as const;
 
 function isProjectsCommandOp(value: unknown): value is string {

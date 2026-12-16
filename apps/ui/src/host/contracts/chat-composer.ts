@@ -1,5 +1,6 @@
 /** 聊天输入框的草稿服务：只写草稿并聚焦，不替用户发消息。 */
 import { serviceRef } from '../define';
+import type { Attachment } from '../kit/attachments';
 import type { ReadonlyStore } from '../kit/store';
 
 export interface ChatComposerDraft {
@@ -38,6 +39,8 @@ export interface ChatComposerService {
   addQuote: (sessionId: string, quote: ComposerQuote) => boolean;
   /** 引用块接在草稿正文前面的写法（和输入框存草稿的写法一样），输入框打开时照样拆成引用块。 */
   quoteIntoText: (text: string, quote: ComposerQuote) => string;
+  /** 往这个对话的输入框挂附件（文件、文件夹），和拖进来、点回形针选的一样；不发消息。对话号空、没有附件时回 false。 */
+  addAttachments: (sessionId: string, attachments: readonly Attachment[]) => boolean;
 }
 
 export const CHAT_COMPOSER = serviceRef<ChatComposerService>('chat.composer');

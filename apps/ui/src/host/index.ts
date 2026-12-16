@@ -163,6 +163,7 @@ export {
 export { Dialog, Popover } from '../components/preview/overlay';
 export { DialogCloseX } from '../components/DialogCloseX';
 export { PathLink } from './kit/path-link';
+export { foldUnchanged, lineDiff, type DiffBlock, type DiffLine } from './kit/line-diff';
 export { revealLocalPath } from '../components/preview/store';
 export {
   attachmentKind,

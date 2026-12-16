@@ -4,9 +4,10 @@
  * 界面经外壳发 projects/command，回执和清单变化走 projects/state。
  * 读用户的项目目录只用 ctx.fs({ readonlyAllow: [项目根] })，只读，不写不删不搬。
  * 自动发现（projects.discover）在几个常放代码的文件夹里只读地找版本库，交回候选，登记仍由用户点定分类。
+ * 右栏「文件」「审阅」看会话工作区的四条命令（projects.files.*）交 workspace-files.mjs，回执走 projects/files。
  */
 import { join } from 'node:path';
-import { askHost } from '@feng/contracts';
+import { askHost, isWorkspaceFilesOp } from '@feng/contracts';
 import {
   defaultPrivateWordsFile,
   fengDataRootOf,
@@ -29,6 +30,7 @@ import {
 import { gateSummaryOf, parsePrivateWords, runGateScan } from './gate.mjs';
 import { findProjectByPath, rulesOf } from './rules.mjs';
 import { createProjectStore } from './store.mjs';
+import { createWorkspaceFiles } from './workspace-files.mjs';
 
 const PLUGIN_ID = 'projects';
 const COMMAND_EVENT = 'projects/command';
@@ -566,9 +568,16 @@ export default function apply(ctx, resources) {
     return '这个文件夹读不了，可能没有权限';
   }
 
+  // 右栏看工作区：不依赖项目清单，回执单走 projects/files。
+  const workspaceFiles = createWorkspaceFiles(ctx, resources);
+
   const onCommand = (payload) => {
     const record = isRecord(payload) ? payload : {};
     const op = typeof record['op'] === 'string' ? record['op'] : '';
+    if (isWorkspaceFilesOp(op)) {
+      if (!disposed) workspaceFiles.handle(op, record);
+      return;
+    }
     const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
     Promise.resolve()
       .then(() => execute(op, record))
@@ -639,6 +648,7 @@ export default function apply(ctx, resources) {
 
   return () => {
     disposed = true;
+    workspaceFiles.dispose();
     runningAudits.clear();
     runningDiscovery = null;
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') stopProvide.dispose();

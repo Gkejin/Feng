@@ -24,6 +24,7 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/state': 'novel',
   'novel/event': 'novel',
   'projects/state': 'projects',
+  'projects/files': 'projects',
   'quick-memo/state': 'quick-memo',
   'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',
@@ -76,6 +77,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'novel/event': ['novel'],
   // 项目工作台命令由界面经外壳转给 projects 插件，回执和清单变化经基座广播给外壳认领。
   'projects/state': ['projects'],
+  // 右栏「文件」「审阅」看工作区：回执带文件内容，单走一个不以 /state 结尾的事件，不进 MCP 回包攒的状态。
+  'projects/files': ['projects'],
   // 随手记命令由界面和速记小窗经外壳转给 quick-memo 插件，回执经基座广播给外壳认领。
   'quick-memo/state': ['quick-memo'],
   // 我的资源命令由界面经外壳转给 my-resources 插件，回执和清单变化经基座广播给外壳认领。

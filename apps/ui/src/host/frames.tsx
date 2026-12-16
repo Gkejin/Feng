@@ -8,6 +8,8 @@ import { ChangesSection } from '../components/side-panel/ChangesSection';
 import { ContextSection } from '../components/side-panel/ContextSection';
 import { ContextButton } from '../components/side-panel/ContextButton';
 import { EnvSection } from '../components/side-panel/EnvSection';
+import { FilesSection } from '../components/side-panel/FilesSection';
+import { ReviewSection } from '../components/side-panel/ReviewSection';
 import { NoPluginPanel } from '../components/status/NoPluginPanel';
 import type { UiPluginDefinition } from './define';
 import { createStore, useStore } from './kit/store';
@@ -142,7 +144,8 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
     },
     contributes: [
       { slot: 'region.left', component: LeftPanels, order: 100 },
-      // 右栏按 order 排：工作环境 10、对话容量 20、生成文件 30、改动文件 40。
+      // 右栏按 order 排：工作环境 10、对话容量 20、生成文件 30、文件 34、审阅 36、改动文件 40。
+      // 文件、审阅只在对话绑了工作区时出现；那时改动文件合进审阅的「上一轮」，不单独画。
       // 定时任务不属于哪段对话，不放对话的右栏（走查第 83、93 条）；没内容的组整组不画。
       // 任务中心搬成整页后，右栏的名字由第一组给：「对话概览」。
       {
@@ -154,6 +157,8 @@ export function framePanels(bridge: HostBridge, getJson = fetchJson): UiPluginDe
       // 对话容量平时是对话头上的一个按钮（带用量比例），点开看明细；勾了常驻才摆进右栏。
       { slot: 'chat.header-actions', component: ContextButton, order: 50 },
       { slot: 'region.right', component: ContextSection, order: 20 },
+      { slot: 'region.right', component: FilesSection, order: 34 },
+      { slot: 'region.right', component: ReviewSection, order: 36 },
       { slot: 'region.right', component: ChangesSection, order: 40 },
       { slot: 'region.right', component: RightPanels, order: 100 },
       { slot: 'timeline.footer', component: FooterCards, order: 100 },

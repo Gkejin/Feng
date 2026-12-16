@@ -4,7 +4,14 @@ import { WORKSPACE, type GroupView, type PluginHost, type SessionView } from '@h
 import { composerValue } from './composer-draft';
 import { createChatComposerService } from './composer-service';
 import { splitQuotes } from './quote';
-import { pendingQuotes, quoteBus, resetQuoteBus } from './quote-bus';
+import {
+  pendingAttachments,
+  pendingQuotes,
+  quoteBus,
+  resetQuoteBus,
+  takeAttachments,
+  takeQuotes,
+} from './quote-bus';
 
 function fakeHost(send: () => Promise<boolean>) {
   const groups = [
@@ -129,5 +136,28 @@ describe('聊天草稿服务', () => {
     const twice = service.quoteIntoText(once, second);
     expect(splitQuotes(twice)).toEqual({ quotes: [first, second], body: '我的话' });
     expect(service.quoteIntoText('原样', { ...second, text: '' })).toBe('原样');
+  });
+
+  it('右栏送来的引用和附件进这个对话的输入框队列，不发消息', () => {
+    resetQuoteBus();
+    const send = vi.fn(() => Promise.resolve(true));
+    const service = createChatComposerService(fakeHost(send).host);
+    const quote = {
+      kind: 'reply' as const,
+      from: 'src/a.ts 第 3–4 行',
+      text: 'const a = 1;\nconst b = 2;',
+    };
+    expect(service.addQuote('s-1', quote)).toBe(true);
+    expect(service.addQuote('', quote)).toBe(false);
+    expect(service.addQuote('s-1', { ...quote, text: '  ' })).toBe(false);
+    expect(takeQuotes('s-1')).toEqual([quote]);
+    const file = { name: 'a.ts', path: '/w/src/a.ts' };
+    expect(service.addAttachments('s-1', [file])).toBe(true);
+    expect(service.addAttachments('s-1', [])).toBe(false);
+    expect(pendingAttachments(quoteBus.getState(), 's-1')).toEqual([file]);
+    expect(takeAttachments('s-1')).toEqual([file]);
+    expect(takeAttachments('s-1')).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+    resetQuoteBus();
   });
 });

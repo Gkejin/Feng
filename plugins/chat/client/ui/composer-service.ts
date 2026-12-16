@@ -2,13 +2,14 @@ import {
   createStore,
   EMPTY_CHAT_COMPOSER,
   WORKSPACE,
+  type Attachment,
   type ChatComposerData,
   type ChatComposerService,
   type ComposerQuote,
   type PluginHost,
 } from '@host';
 import { splitQuotes, withQuotes } from './quote';
-import { requestQuote } from './quote-bus';
+import { requestAttachments, requestQuote } from './quote-bus';
 
 /** 输入框草稿服务：草稿按对话存，切对话与写入都不经过发送路径。 */
 export function createChatComposerService(host: PluginHost): ChatComposerService {
@@ -68,5 +69,12 @@ export function createChatComposerService(host: PluginHost): ChatComposerService
     return withQuotes(body, [...quotes, quote]);
   }
 
-  return { store, setDraft, clearDraft, askButler, addQuote, quoteIntoText };
+  /** 右栏文件树、审阅挂附件：和拖进来的一样，由那个对话的输入框收走。 */
+  function addAttachments(sessionId: string, attachments: readonly Attachment[]): boolean {
+    if (sessionId === '' || attachments.length === 0) return false;
+    requestAttachments(sessionId, attachments);
+    return true;
+  }
+
+  return { store, setDraft, clearDraft, askButler, addQuote, quoteIntoText, addAttachments };
 }
