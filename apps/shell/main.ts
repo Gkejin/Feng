@@ -3594,7 +3594,7 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
       state: revealed.state,
       message:
         revealed.state === 'unconfigured'
-          ? '主会话的模型密钥没配，不能调用模型。'
+          ? '主会话的模型密钥未配置，不能调用模型。'
           : '主会话的模型密钥解不开，不能调用模型。',
     };
   } else {

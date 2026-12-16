@@ -612,7 +612,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     kind: 'string',
     defaultValue: DEFAULT_SESSION_MEMBER,
     aliases: ['新会话默认成员', '默认接话成员', '新会话接谁'],
-    description: '点「新对话」后先由它接话；只列这台电脑上装好的成员',
+    description: '新对话先由它接话，只列已装好的成员',
   },
   {
     key: GOAL_MAX_ROUNDS_SETTING_KEY,
@@ -622,8 +622,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     min: 1,
     max: GOAL_MAX_ROUNDS_LIMIT,
     aliases: ['目标最多几轮', '目标模式轮数', '自动推进轮数'],
-    description:
-      '目标还没达成时成员自己接着做，做满这么多轮就停下等你；单个会话切目标模式时还能另定',
+    description: '目标没达成时最多自动接着做几轮',
   },
   {
     key: QUESTION_SKIP_SECONDS_SETTING_KEY,
@@ -633,7 +632,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     min: 0,
     max: QUESTION_SKIP_SECONDS_MAX,
     aliases: ['问答卡没人答几秒后跳过', '问答卡超时', '问答卡静默跳过', '没人答多久跳过'],
-    description: '填 0 一直等；到点没人答，成员按没人回答接着做',
+    description: '到点没人答就跳过；填 0 一直等',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,

@@ -259,7 +259,7 @@ export function createButlerRuntime(ctx, resources = {}) {
 
   const secretFailureMessage = (state) => {
     if (state === 'unconfigured') {
-      return '主会话的模型密钥没配，不能调用模型。';
+      return '主会话的模型密钥未配置，不能调用模型。';
     }
     if (state === 'undecryptable') {
       return '主会话的模型密钥解不开，不能调用模型。';

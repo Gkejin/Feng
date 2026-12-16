@@ -258,7 +258,7 @@ describe('右栏文件后端：列目录', () => {
     expect(gone).toMatchObject({ ok: false, code: 'missing' });
     expect(JSON.stringify(gone)).not.toContain(root);
     env.close();
-  }, 15_000);
+  });
 
   it('群状态后到也认：请重发后等到了就照常回', async () => {
     const root = tempDir('ws');
@@ -281,7 +281,7 @@ describe('右栏文件后端：列目录', () => {
     expect(reply['total']).toBe(520);
     expect(reply['more']).toBe(20);
     env.close();
-  }, 20_000);
+  });
 });
 
 describe('右栏文件后端：读文件', () => {
