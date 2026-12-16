@@ -19,6 +19,7 @@ import {
   pathKey,
 } from './paths.mjs';
 import {
+  DISCOVER_BUDGET_MS,
   VISIBILITY_REASON_TEXT,
   discoveryRoots,
   guessVisibility,
@@ -242,6 +243,15 @@ export default function apply(ctx, resources) {
 
   /** 同一时刻只跑一趟自动发现；再点一次等同一份结果。 */
   let runningDiscovery = null;
+  /** 自动发现的时钟和时限：单测经 resources.now、resources.discoverBudgetMs 换成假的。 */
+  const clock =
+    isRecord(resources) && typeof resources['now'] === 'function' ? resources['now'] : Date.now;
+  const discoverBudgetMs =
+    isRecord(resources) &&
+    typeof resources['discoverBudgetMs'] === 'number' &&
+    resources['discoverBudgetMs'] >= 0
+      ? resources['discoverBudgetMs']
+      : DISCOVER_BUDGET_MS;
 
   /**
    * 自动发现电脑上的项目仓库：在已登记项目旁边、风的文件夹旁边、家目录和几个常放代码的位置往下找两层，
@@ -263,14 +273,23 @@ export default function apply(ctx, resources) {
         extra,
         ...(injectedHome === undefined ? {} : { home: injectedHome }),
       });
+      // 翻和看都算在同一份时限里：到点交回已经看过的那些，标「没找完」，界面照常出结果和那句提示。
+      const deadline = clock() + discoverBudgetMs;
+      const outOfTime = () => clock() >= deadline;
       const scan = await scanForRepos(gitFsFor, roots, {
         skipRoots: dataRoot === null ? [] : [dataRoot],
         shouldStop: () => disposed,
+        outOfTime,
       });
       if (disposed) return { ok: false, error: '项目插件已关掉，这次查找停下了' };
       const found = [];
+      let truncated = scan.truncated;
       for (const repo of scan.repos) {
         if (disposed) break;
+        if (outOfTime()) {
+          truncated = true;
+          break;
+        }
         const checked = checkRoot(repo.path);
         if (!checked.ok) continue;
         const info = await inspectFolder(checked.root);
@@ -289,12 +308,16 @@ export default function apply(ctx, resources) {
           registeredId: registered?.id ?? null,
         });
       }
-      log(ctx, 'info', `自动发现：看了 ${scan.scanned} 个文件夹，找到 ${found.length} 个仓库`);
+      log(
+        ctx,
+        'info',
+        `自动发现：看了 ${scan.scanned} 个文件夹，找到 ${found.length} 个仓库${truncated ? '（没找完）' : ''}`,
+      );
       return {
         ok: true,
         discovered: shapeDiscovered(found),
         scanned: scan.scanned,
-        truncated: scan.truncated,
+        truncated,
       };
     })();
     runningDiscovery = task.finally(() => {

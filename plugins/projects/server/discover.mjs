@@ -13,6 +13,11 @@ export const MAX_DISCOVERED = 200;
 export const MAX_SCANNED_DIRS = 4000;
 /** 从每个起点往下看几层：起点下面一层、再下面一层。 */
 export const DEFAULT_DEPTH = 2;
+/**
+ * 一次发现最多翻多久：到点就交回已经找到的、标「没找完」。界面等回执最多 2 分钟，
+ * 这里留足余量，文件夹再多、盘再慢也一定在界面放弃之前回话，不让人干等到「没有响应」。
+ */
+export const DISCOVER_BUDGET_MS = 45_000;
 
 /** 不往里找的文件夹：依赖、构建产物、系统和程序目录、回收站。 */
 const SKIP_NAMES = new Set(
@@ -263,12 +268,13 @@ export function discoveryRoots({
  * - roots：[{ path, depth }]。
  * - skipRoots：不进去的目录（风自己的数据文件夹）。
  * - shouldStop：插件关了就停。
+ * - outOfTime：翻的时间到了就停，和看满上限一样标 truncated。
  * 回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。
  */
 export async function scanForRepos(
   fsFor,
   roots,
-  { skipRoots = [], shouldStop = () => false } = {},
+  { skipRoots = [], shouldStop = () => false, outOfTime = () => false } = {},
 ) {
   const repos = [];
   // 记每个文件夹看过时还能往下几层：后一个起点能往下更深时要再看一遍（家目录先按两层看过 code，
@@ -290,7 +296,7 @@ export async function scanForRepos(
       if (before !== undefined && before >= remaining) continue;
       seen.set(key, remaining);
       if (skipRoots.some((skip) => isInsideRoot(skip, current.dir))) continue;
-      if (scanned >= MAX_SCANNED_DIRS || repos.length >= MAX_DISCOVERED) {
+      if (scanned >= MAX_SCANNED_DIRS || repos.length >= MAX_DISCOVERED || outOfTime()) {
         truncated = true;
         return { repos, scanned, truncated };
       }
@@ -313,6 +319,8 @@ export async function scanForRepos(
       }
       names.sort();
       for (const name of names) {
+        // 一个文件夹里东西特别多时，挨个看是不是文件夹也要时间：到点就不再往队里加。
+        if (outOfTime()) break;
         if (skippedName(name)) continue;
         const child = join(current.dir, name);
         // 文件和链接不进；能列出内容、真实路径就在这里的才算文件夹。
