@@ -110,7 +110,7 @@ async function queueLength(electronApp: ElectronApplication): Promise<number> {
   );
 }
 
-test('S29b2 禁止改文件：状态栏切换后写操作逐条进审批', async () => {
+test('S29b2 禁止改文件：命令面板打开后写操作逐条进审批，状态栏写明状态', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
