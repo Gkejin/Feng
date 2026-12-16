@@ -167,8 +167,7 @@ test('右栏工作环境、改动文件、生成文件：按当前对话列、�
     await groups(page, { op: 'createSession', id: SESSION, groupId: GROUP, appTitle: '有回话' });
     await groups(page, { op: 'createSession', id: BLANK, groupId: GROUP, appTitle: '空白对话' });
 
-    // 新建的小组折着：先点开它，里面的两段对话才列出来。
-    await page.getByRole('button', { name: /^右栏核对/ }).click();
+    // 左栏没有小组这一层：两段对话直接列在会话列表里。
     // 工作环境：空白对话里整组不画（走查第 93 条：没内容的块不显示，不写「为什么空」）；
     // 有回话的对话里成员一块，文件夹缩写、悬停是完整路径，权限不露英文原值。
     await page.getByRole('button', { name: /^空白对话/ }).click();

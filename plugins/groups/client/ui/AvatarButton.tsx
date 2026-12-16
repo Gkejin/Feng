@@ -1,4 +1,4 @@
-/** 小组设置里的「换头像」：选一张图交后端，换上后这次打开期间在设置里画出来。 */
+/** 会话成员对话框里的「换头像」：选一张图交后端，换上后这次打开期间在对话框里画出来。 */
 import { useRef, useState, type ReactNode } from 'react';
 import { useStore } from '@host';
 import {

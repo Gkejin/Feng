@@ -400,13 +400,13 @@ test('S29b2 auto 成员切不成只读：先停成员，允许改文件才恢复
       text: `u18-write:${file} auto 成员写文件`,
     });
 
-    const member = page.locator('[data-member-id="fake-member"]');
-    await expect(member).toContainText('暂停中');
-    expect(existsSync(file)).toBe(false);
+    // 停下的是谁写在「允许改文件」的悬停说明里（左栏「已接入的产品」默认收着，按名字去重后不一定是这一位的那行）：
+    // 先等它写出已停，再看文件没写成。
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toHaveAttribute(
       'title',
       /没法禁止，已停：假成员（M5）/,
     );
+    expect(existsSync(file)).toBe(false);
     await expect(page.locator('.dispatch-state')).toContainText('已禁止改文件 · 已停 1 个');
     await expect(
       page.getByText('已禁止改文件；这几个成员没法禁止，已停：假成员（M5）', { exact: true }),
@@ -414,7 +414,6 @@ test('S29b2 auto 成员切不成只读：先停成员，允许改文件才恢复
 
     await page.getByRole('button', { name: '允许改文件', exact: true }).click();
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeHidden();
-    await expect(member).not.toContainText('已暂停');
     await expect.poll(() => existsSync(file)).toBe(true);
   } finally {
     await electronApp.close();

@@ -72,7 +72,7 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
   }
 });
 
-test('一个小组里几百个对话：左栏照常列出，全部删除报对总数', async () => {
+test('一个群里几百个对话：左栏照常列出，多的收进「其余会话」，全选报对总数', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -82,11 +82,19 @@ test('一个小组里几百个对话：左栏照常列出，全部删除报对�
     for (let index = 1; index <= 300; index += 1) {
       await groups(page, 'createSession', { id: `many-${index}`, appTitle: `对话${index}` });
     }
-    const list = page.getByRole('list', { name: '「很多对话」的对话' });
+    // 左栏没有小组这一层，直接列会话：先列最近的 15 条，其余收进折叠行，条数写全。
+    const list = page.getByRole('list', { name: '会话列表' });
     await expect(list.locator('li[data-session-id]').first()).toBeVisible();
-    await expect(
-      page.getByRole('button', { name: '删除「很多对话」的全部 300 个对话' }),
-    ).toBeVisible();
+    await expect(list.locator('li[data-session-id]')).toHaveCount(15);
+    const more = list.getByRole('button', { name: /^其余会话 · \d+ 个$/u });
+    await expect(more).toBeVisible();
+    const rest = Number(/(\d+)/u.exec((await more.textContent()) ?? '')?.[1] ?? '0');
+    expect(rest).toBeGreaterThanOrEqual(300 - 15);
+    // 勾选模式下全列出来，「全选」报的数和左栏一共几条对得上。
+    await page.getByRole('button', { name: '选择', exact: true }).click();
+    await page.getByRole('button', { name: '全选', exact: true }).click();
+    await expect(page.locator('.side-tools-count')).toHaveText(`已选 ${rest + 15} 个`);
+    await expect(page.getByRole('button', { name: '归档选中的' })).toBeEnabled();
   } finally {
     await electronApp.close();
   }

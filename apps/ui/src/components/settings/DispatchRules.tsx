@@ -346,7 +346,7 @@ function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof use
           没点名时发给
         </label>
         <p className="settings-field-description" id="dispatch-chat-default-desc">
-          在帮手小组里说话没 @ 谁，就交给它；@ 了谁就只发给谁
+          在会话里说话没 @ 谁，就交给它；@ 了谁就只发给谁
         </p>
         {off ? (
           <p className="settings-field-error" role="status">

@@ -62,9 +62,9 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   },
   {
     id: 'groups.openSettings',
-    label: '小组设置',
-    hint: '改名、成员、头像',
-    keywords: ['settings', '设置', '成员', '头像'],
+    label: '会话成员',
+    hint: '看成员、换头像',
+    keywords: ['settings', '设置', '成员', '头像', '小组设置'],
   },
 ];
 

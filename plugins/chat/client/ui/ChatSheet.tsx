@@ -77,21 +77,19 @@ export function ChatSheet() {
         <div className="sheet-empty">
           {ready ? (
             <>
-              <h2 className="sheet-empty-title">还没有帮手小组</h2>
-              <p className="flow-hint">
-                新建一个帮手小组，把要一起干活的成员拉进来，就能在这里跟他们说话。
-              </p>
+              <h2 className="sheet-empty-title">还没有会话</h2>
+              <p className="flow-hint">新建一个会话，说一句要做什么，成员会在这里回话。</p>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => host.commands.run('groups.newGroup')}
+                onClick={() => host.commands.run('groups.newSession')}
               >
                 <Icon name="plus" small />
-                新建帮手小组
+                新对话
               </button>
             </>
           ) : (
-            <p className="flow-hint">正在读取帮手小组…</p>
+            <p className="flow-hint">正在读取会话…</p>
           )}
         </div>
       </>
@@ -151,8 +149,8 @@ export function ChatSheet() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="小组设置"
-            title="小组设置"
+            aria-label="会话成员"
+            title="会话成员"
             onClick={() => host.commands.run('groups.openSettings')}
           >
             <Icon name="users" />
@@ -161,18 +159,18 @@ export function ChatSheet() {
       </header>
       <ForkSource sessionId={sessionId} />
       <SessionNotice />
-      {/* 群里没成员时，新对话也先说缺成员：不然发不出去却看不到原因 */}
-      {group.members.length === 0 && (sessionId === '' || newSessionPending) ? (
+      {/* 群里没成员、也没开新对话时说缺成员；开了新对话就不拦：发第一句时按默认成员建会话、拉人进来 */}
+      {group.members.length === 0 && sessionId === '' && !newSessionPending ? (
         <div className="sheet-empty">
-          <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
-          <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+          <h2 className="sheet-empty-title">这个会话还没有能接话的成员</h2>
+          <p className="flow-hint">开一个新对话，按设置里定的默认成员接话。</p>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => host.commands.run('groups.openSettings')}
+            onClick={() => host.commands.run('groups.newSession')}
           >
-            <Icon name="users" small />
-            去加成员
+            <Icon name="plus" small />
+            新对话
           </button>
         </div>
       ) : newSessionPending ? (
@@ -185,7 +183,7 @@ export function ChatSheet() {
       ) : sessionId === '' ? (
         <div className="flow">
           <div className="flow-empty">
-            <p className="flow-empty-title">这个帮手小组还没有消息</p>
+            <p className="flow-empty-title">这个会话还没有消息</p>
             <p className="flow-hint">在下面的输入框说一句要做什么，成员会在这里回话</p>
           </div>
         </div>

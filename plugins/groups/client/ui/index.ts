@@ -1,25 +1,25 @@
 import { definePlugin } from '@host';
 import { GroupDialogs } from './GroupDialogs';
-import { GroupList } from './GroupList';
+import { SessionSidebar } from './SessionSidebar';
 import { startGroups } from './session';
 import { StaleBar } from './StaleBar';
 import { LiveStatus } from './status';
 import './groups.css';
 
 /**
- * 群：左栏的群列表和成员、新建群和群设置两个对话框、消息流末尾的停滞提醒；
- * 把群工作区作为服务给对话和审批插件用。
+ * 会话：左栏的会话列表（主会话、派出会话、已归档、已接入的产品）、会话成员对话框、消息流末尾的停滞提醒；
+ * 把群工作区作为服务给对话和审批插件用（后端和数据还按群存，界面上没有小组这一层）。
  */
 export default definePlugin({
   id: 'groups',
-  title: '帮手小组',
+  title: '会话',
   backend: 'groups',
   activate: startGroups,
   contributes: [
     {
       slot: 'region.left',
-      component: GroupList,
-      region: { name: '帮手小组与对话', tab: '小组列表' },
+      component: SessionSidebar,
+      region: { name: '会话', tab: '会话列表' },
     },
     { slot: 'app.overlay', component: GroupDialogs },
     { slot: 'app.status', component: LiveStatus, order: 20 },

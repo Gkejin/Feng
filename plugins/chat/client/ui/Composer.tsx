@@ -97,7 +97,9 @@ export function Composer({
   const sendError = useWorkspace((store) => store.sendError);
   const allPaused = useWorkspace((store) => store.allPaused);
   const memberPauses = useWorkspace((store) => store.memberPauses);
-  const noMembers = group !== null && group.members.length === 0;
+  // 新对话发第一句时按设置「新会话默认接谁」建会话、拉进那位成员：临时新对话不算没成员。
+  const pendingNew = useWorkspace((store) => store.newSessionPending);
+  const noMembers = group !== null && group.members.length === 0 && !pendingNew;
   const hasMessages = useWorkspace(
     (store) => sessionId !== '' && (store.timelines[sessionId]?.items.length ?? 0) > 0,
   );
@@ -362,7 +364,7 @@ export function Composer({
   const blocked = storageBlocked
     ? '移动硬盘断开了，暂时发不出去'
     : noMembers
-      ? '这个帮手小组还没有成员，发了也没人接'
+      ? '这个会话还没有能接话的成员，发了也没人接'
       : '';
   // 位置拿不到的附件发出去成员也读不到：先移除它再发
   const unreadable = chips.filter((chip) => chip.path === '');
@@ -469,7 +471,7 @@ export function Composer({
                   : '';
   const hintAction =
     !allPaused && !storageBlocked && noMembers && !emptyNoMembers
-      ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
+      ? { label: '开新对话', run: () => host.commands.run('groups.newSession') }
       : nobodyComes
         ? {
             label: '去分工规则',

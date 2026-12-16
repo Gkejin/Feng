@@ -266,7 +266,7 @@ function UsageBoard({
   const grouped = useMemo(
     () =>
       aggregate(rows.filter((row) => inRange(row.day, range, now)))
-        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名小组' }))
+        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名' }))
         .sort((left, right) => usageMetric(right).value - usageMetric(left).value),
     [groups, rows, range, now],
   );
@@ -352,7 +352,7 @@ function UsageBoard({
         </div>
       )}
       <p className="usage-footnote">
-        按成员每轮上报的占用累加，只用来比各帮手小组轻重，不等于订阅额度用了多少
+        按成员每轮上报的占用累加，只用来比轻重，不等于订阅额度用了多少
         {byCost ? '；只有花费时按花费比' : ''}；估算的数标「估算」
       </p>
     </>

@@ -23,7 +23,6 @@ import {
   type ComposerDraft,
   type Disposer,
   type MemberLook,
-  type MemberOption,
   type PendingSessionScope,
   type PluginHost,
   type StoreApi,
@@ -41,7 +40,8 @@ import {
   type StaleAlerts,
 } from './stale-alert';
 
-export type GroupDialog = 'new' | 'settings' | null;
+/** 叫得出来的对话框：会话成员（看成员、换头像）。 */
+export type GroupDialog = 'members' | null;
 
 /** 群管理命令被后端拒了：原因原样留着；编号每来一次加一，同一句话连着被拒也认得出是新的一次。 */
 export interface GroupError {
@@ -61,7 +61,7 @@ export interface UiState {
   readonly clearStaleAlert: (sessionId: string) => void;
 }
 
-interface Session {
+export interface LiveSession {
   readonly store: StoreApi<WorkspaceData>;
   readonly ui: StoreApi<UiState>;
   readonly service: WorkspaceService;
@@ -72,11 +72,12 @@ interface Session {
   readonly lastOpened: Map<string, string>;
 }
 
-let current: Session | null = null;
+let current: LiveSession | null = null;
 
-function live(): Session {
+/** 装着时的那一份；没装上抛错。别的文件（session-actions.ts）经它发命令。 */
+export function live(): LiveSession {
   if (current === null) {
-    throw new Error('帮手小组插件还没装上');
+    throw new Error('会话插件还没装上');
   }
   return current;
 }
@@ -168,44 +169,6 @@ export async function switchGroup(groupId: string): Promise<void> {
   await command({ op: 'switchGroup', groupId });
 }
 
-export async function createGroup(name: string, members: readonly MemberOption[]): Promise<void> {
-  const { command } = live();
-  const id = newId('g');
-  await command({
-    op: 'createGroup',
-    id,
-    name: name.trim(),
-    members: members.map((member) => ({ id: member.id, label: member.label })),
-  });
-  await switchGroup(id);
-}
-
-/**
- * 改小组名、移出成员、删小组：后端不回结果，办成看紧跟着推来的状态，被拒看 ui 里的 groupError。
- */
-export async function manageGroup(
-  payload:
-    | { readonly op: 'updateGroup'; readonly groupId: string; readonly name: string }
-    | { readonly op: 'removeMember'; readonly groupId: string; readonly memberId: string }
-    | { readonly op: 'deleteGroup'; readonly groupId: string },
-): Promise<void> {
-  await live().command({ ...payload });
-}
-
-/** 最近一次被后端拒的群管理命令原因，没有就是 null。 */
-export function lastGroupError(): GroupError | null {
-  return live().ui.getState().groupError;
-}
-
-/** 删掉当前小组后调：中栏停着的对话已经跟着小组没了，放下它，回到后端挪好的当前小组最近的那条。 */
-export function leaveDeletedGroup(): void {
-  live().store.setState({ activeSessionId: '', newSessionPending: false });
-}
-
-export async function setRoles(groupId: string, roles: readonly string[]): Promise<void> {
-  await live().command({ op: 'setRoles', groupId, roles: [...roles] });
-}
-
 /** 装上：建仓库、登记工作区服务和两个对话框命令、接群事件，再向后端要一次全量状态。 */
 export function startGroups(host: PluginHost): Disposer {
   const store = createStore<WorkspaceData>(() => EMPTY_WORKSPACE);
@@ -265,9 +228,16 @@ export function startGroups(host: PluginHost): Disposer {
   };
 
   /** 临时新对话上先选好的档位、模式、工作区：建好会话后按序交给后端，空的不发。 */
-  const applyPendingScope = async (sessionId: string, scope: PendingSessionScope): Promise<void> => {
+  const applyPendingScope = async (
+    sessionId: string,
+    scope: PendingSessionScope,
+  ): Promise<void> => {
     if (scope.permissionTier !== '') {
-      await command({ op: 'setSessionPermission', sessionId, permissionTier: scope.permissionTier });
+      await command({
+        op: 'setSessionPermission',
+        sessionId,
+        permissionTier: scope.permissionTier,
+      });
     }
     if (scope.workspaces.length > 0) {
       await command({ op: 'setSessionWorkspaces', sessionId, workspaces: [...scope.workspaces] });
@@ -320,7 +290,8 @@ export function startGroups(host: PluginHost): Disposer {
     send: async (body) => {
       const data = store.getState();
       const groupId = data.activeGroupId;
-      if (groupId === '' || body.trim() === '') {
+      // 不再要求先有小组：新会话由后端 newSession 落到首页那个群（没有就建一个），已有的会话按它自己的群发。
+      if (body.trim() === '') {
         return false;
       }
       // 发进中栏正在看的那个对话；临时新对话、群里还没有对话时新开一个，发出去就停在它上面。
@@ -497,20 +468,17 @@ export function startGroups(host: PluginHost): Disposer {
     }
   });
   // 命令都带上界面上的名字：命令面板照它列，名字与菜单、按钮同名。
-  host.commands.register('groups.newGroup', {
-    label: '新建帮手小组',
-    keywords: ['新建小组', '创建小组', '起个小组', '建群', '新建群'],
-    run: () => ui.getState().openDialog('new'),
-  });
+  // 界面架构重整：没有「小组」这一层了。新建直接开会话；原来的小组设置只剩成员和头像还有用，改叫「会话成员」。
+  // 命令编号不改：对话插件的按钮、斜杠菜单按编号调。keywords 里留旧叫法当别名，搜旧名也找得到。
   host.commands.register('groups.openSettings', {
-    label: '小组设置',
-    keywords: ['成员', '角色'],
-    run: () => ui.getState().openDialog('settings'),
+    label: '会话成员',
+    keywords: ['成员', '头像', '换头像', '小组设置'],
+    run: () => ui.getState().openDialog('members'),
   });
   host.commands.register('groups.newSession', {
     label: '新对话',
     shortcut: 'Ctrl+N',
-    keywords: ['新对话', '开一个对话'],
+    keywords: ['新对话', '开一个对话', '新会话', '新建', '新建小组', '新建帮手小组'],
     run: () => startNewSession(),
   });
   // 「恢复正在看的已归档对话」只在正看着的对话确实已归档时登记，命令面板里才有这一项；恢复了就收回。
@@ -611,118 +579,6 @@ export async function renameSession(sessionId: string, title: string): Promise<v
 
 export async function restoreSession(sessionId: string): Promise<void> {
   await live().command({ op: 'restoreSession', sessionId });
-}
-
-/** 当前对话要被拿走时挑下一条：本群最近更新、没归档、不是它自己；一个不剩就进新对话。 */
-function leaveSession(sessionId: string): () => void {
-  return leaveSessions(new Set([sessionId]));
-}
-
-/** 这几条里有没有中栏正看着的那条：有回它的编号，没有回空串（撤销删除时据此跳回去）。 */
-function shownAmong(sessionIds: ReadonlySet<string>): string {
-  const shown = shownSessionId(live().store.getState());
-  return sessionIds.has(shown) ? shown : '';
-}
-
-/**
- * 要删的几条里有当前对话：先挑同群里最近更新、没归档、没删、也不在这批里的那条换过去，
- * 一条不剩就进新对话。当前对话不在这批里就什么都不做。
- */
-function leaveSessions(sessionIds: ReadonlySet<string>): () => void {
-  const data = live().store.getState();
-  const shown = shownSessionId(data);
-  if (!sessionIds.has(shown)) return () => undefined;
-  const session = data.sessions.find((item) => item.id === shown);
-  const groupId = session?.groupId ?? data.activeGroupId;
-  const next =
-    data.sessions
-      .filter(
-        (item) =>
-          item.groupId === groupId &&
-          !item.archived &&
-          item.deletedAt === undefined &&
-          !sessionIds.has(item.id),
-      )
-      .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? '';
-  return () => (next !== '' ? openSession(next) : startNewSession());
-}
-
-/**
- * 一次删勾选的几条：一起进「最近删除」，7 天内能恢复；当前对话在里面就先换走。
- * 回删之前中栏正看着、被换走的那条（没有回空串），撤销时跳回它。
- */
-export async function trashSessionsAndSwitch(sessionIds: readonly string[]): Promise<string> {
-  if (sessionIds.length === 0) return '';
-  const batch = new Set(sessionIds);
-  const shown = shownAmong(batch);
-  leaveSessions(batch)();
-  await live().command({ op: 'trashSessions', sessionIds: [...sessionIds] });
-  return shown;
-}
-
-/** 删对话：先进「最近删除」，7 天内能恢复。删的是当前对话就先换到下一条。 */
-export async function trashSessionAndSwitch(sessionId: string): Promise<void> {
-  const switchAway = leaveSession(sessionId);
-  switchAway();
-  await live().command({ op: 'trashSession', sessionId });
-}
-
-/** 从「最近删除」拿回来。 */
-export async function untrashSession(sessionId: string): Promise<void> {
-  await live().command({ op: 'untrashSession', sessionId });
-}
-
-/** 撤销删除：拿回来后中栏跳到这条，不停在删时换过去的那条或「新对话」。 */
-export async function untrashSessionAndOpen(sessionId: string): Promise<void> {
-  await untrashSession(sessionId);
-  // 先切到它所在的小组再打开（复审 R18）：删完切去别的组再点撤销，中栏和左栏要对得上。
-  await jumpToSession(sessionId);
-}
-
-/** 一次删的那批整批从「最近删除」拿回来；给了 reopenId（删时正看着的那条）就跳回它。 */
-export async function untrashSessions(sessionIds: readonly string[], reopenId = ''): Promise<void> {
-  if (sessionIds.length === 0) return;
-  await live().command({ op: 'untrashSessions', sessionIds: [...sessionIds] });
-  if (reopenId !== '') await jumpToSession(reopenId);
-}
-
-/** 在「最近删除」里彻底删掉一个，连消息一起删，找不回。 */
-export async function purgeSession(sessionId: string): Promise<void> {
-  await live().command({ op: 'purgeSession', sessionId });
-}
-
-/** 清空「最近删除」：给了群只清这个群的（界面按群列、按群数），不给清全部群的。 */
-export async function emptyTrash(groupId?: string): Promise<void> {
-  // 空串在后端当「不带小组」，清全部小组的。
-  await live().command({ op: 'emptyTrash', groupId: groupId ?? '' });
-}
-
-/**
- * 归档一个对话。归档的是当前对话时，先按「本群最近更新、未归档」挑下一条；
- * 一个不剩就进新对话。挑下一条这件事只能在前端按 currentSessionId 的口径算，
- * 后端的 activeGroupId 是另一个口径（见调研卡 S24 第 9 条）。
- */
-export async function archiveSessionAndSwitch(sessionId: string): Promise<void> {
-  const { store, command } = live();
-  const data = store.getState();
-  const session = data.sessions.find((item) => item.id === sessionId);
-  const groupId = session?.groupId ?? data.activeGroupId;
-  const wasCurrent = shownSessionId(data) === sessionId;
-  let next = '';
-  if (wasCurrent) {
-    const rest = data.sessions
-      .filter((item) => item.groupId === groupId && !item.archived && item.id !== sessionId)
-      .sort((left, right) => right.updatedAt - left.updatedAt);
-    next = rest[0]?.id ?? '';
-  }
-  await command({ op: 'archiveSession', sessionId });
-  if (wasCurrent) {
-    if (next !== '') {
-      openSession(next);
-    } else {
-      startNewSession();
-    }
-  }
 }
 
 export async function searchSessions(keyword: string): Promise<void> {

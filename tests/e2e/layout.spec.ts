@@ -163,7 +163,7 @@ test('空状态只给一个动作，发不出去时同屏写原因', async () =>
       ).groupsCommand({ op: 'switchGroup', groupId: 'g-empty' });
     });
     await expect(page.getByRole('heading', { name: '空群', level: 2 })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '这个会话还没有能接话的成员' })).toBeVisible();
     const send = page.getByRole('button', { name: '发送' });
     await expect(send).toHaveAttribute('aria-disabled', 'true');
   } finally {

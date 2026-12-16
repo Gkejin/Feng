@@ -35,7 +35,7 @@ export function parseGroup(value: unknown): GroupView | null {
     .filter((member): member is MemberOption => member !== null);
   return {
     id,
-    name: text(record['name'], '未命名小组'),
+    name: text(record['name'], '未命名'),
     members,
     roles: list(record['roles']).filter((role): role is string => typeof role === 'string'),
     createdAt: count(record['createdAt']),
@@ -104,7 +104,7 @@ function sessionModel(record: Record<string, unknown>): Partial<SessionView> {
   }
   const planCard = asDict(record['planCard']);
   if (text(planCard['id']) !== '') out['planCardId'] = text(planCard['id']);
-  return out as Partial<SessionView>;
+  return out;
 }
 
 export function parseItem(value: unknown): TimelineItem | null {

@@ -10,6 +10,7 @@ import {
   shotOutputDir,
   capturing,
 } from './helpers/appWindow';
+import { expectFirstOpen } from './helpers/chat';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
@@ -25,11 +26,8 @@ test('S19d 头部尾点与输入提示', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    // 第一次打开就自动建好「主对话」：左栏有它，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
-    const list = page.getByRole('list', { name: '帮手小组列表' });
-    await expect(list.locator('.group-item').filter({ hasText: '主对话' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
-    await expect(page.locator('.first-chat-example')).toHaveCount(6);
+    // 第一次打开就自动建好一条会话：左栏只有它，中栏是它的空态（6 条示例），不出「还没有会话」。
+    await expectFirstOpen(page);
 
     await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
     // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
@@ -38,11 +36,14 @@ test('S19d 头部尾点与输入提示', async () => {
     const meta = (await page.locator('.sheet-meta').first().innerText()).trim();
     expect(meta.endsWith('·')).toBe(false);
     expect(meta).not.toContain('·');
-    await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
-    await expect(page.getByText('把要一起干活的成员拉进来，就能在这里跟他们说话。')).toBeVisible();
-    await expect(page.getByRole('button', { name: '去加成员' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '这个会话还没有能接话的成员' })).toBeVisible();
+    await expect(page.getByText('开一个新对话，按设置里定的默认成员接话。')).toBeVisible();
+    // 缺成员时给的下一步是开新对话（按设置「新会话默认接谁」接话），不再是去加成员。
+    await expect(
+      page.locator('.sheet-empty').getByRole('button', { name: '新对话' }),
+    ).toBeVisible();
     await expect(page.locator('.composer-hint.is-notice')).toHaveCount(0);
-    await expect(page.getByText('这个帮手小组还没有成员，发了也没人接')).toHaveCount(0);
+    await expect(page.getByText('这个会话还没有能接话的成员，发了也没人接')).toHaveCount(0);
 
     // 群里已有消息、成员都被移走：这时才在输入框下挂提示条。
     await groups(page, {
@@ -63,8 +64,8 @@ test('S19d 头部尾点与输入提示', async () => {
       seq: 1,
     });
     const noMembersHint = page.locator('.composer-hint.is-notice').first();
-    await expect(noMembersHint).toContainText('这个帮手小组还没有成员，发了也没人接');
-    await expect(noMembersHint.getByRole('button', { name: '去加成员' })).toBeVisible();
+    await expect(noMembersHint).toContainText('这个会话还没有能接话的成员，发了也没人接');
+    await expect(noMembersHint.getByRole('button', { name: '开新对话' })).toBeVisible();
   } finally {
     await electronApp.close();
   }
@@ -84,7 +85,9 @@ test.describe('S19e 空状态截图', () => {
           await groups(page, { op: 'createGroup', id: 'g-empty', name: '接口联调', members: [] });
           // 当前群已经是自动建的「主对话」，新建的群要切过去才看得到。
           await groups(page, { op: 'switchGroup', groupId: 'g-empty' });
-          await expect(page.getByRole('heading', { name: '这个帮手小组还没有成员' })).toBeVisible();
+          await expect(
+            page.getByRole('heading', { name: '这个会话还没有能接话的成员' }),
+          ).toBeVisible();
         }
         const dir = shotOutputDir();
         for (const theme of THEMES) {

@@ -481,7 +481,7 @@ export function Timeline({
         )}
         {forced === 'empty-primary' && (
           <div className="flow-empty">
-            <p className="flow-empty-title">这个帮手小组还没有消息</p>
+            <p className="flow-empty-title">这个会话还没有消息</p>
             <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
             <button
               type="button"
@@ -504,22 +504,22 @@ export function Timeline({
             </div>
           ) : entries.length === 0 && noMembers ? (
             <div className="sheet-empty">
-              <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
-              <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+              <h2 className="sheet-empty-title">这个会话还没有能接话的成员</h2>
+              <p className="flow-hint">开一个新对话，按设置里定的默认成员接话。</p>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => host.commands.run('groups.openSettings')}
+                onClick={() => host.commands.run('groups.newSession')}
               >
-                <Icon name="users" small />
-                去加成员
+                <Icon name="plus" small />
+                新对话
               </button>
             </div>
           ) : entries.length === 0 && mainChat ? (
             <FirstChat sessionId={sessionId} />
           ) : entries.length === 0 ? (
             <div className="flow-empty">
-              <p className="flow-empty-title">这个帮手小组还没有消息</p>
+              <p className="flow-empty-title">这个会话还没有消息</p>
               <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
               <button
                 type="button"
