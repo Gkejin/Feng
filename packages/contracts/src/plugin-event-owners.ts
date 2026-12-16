@@ -27,6 +27,8 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'quick-memo/state': 'quick-memo',
   'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',
+  // 定时任务页要收插件的命令回执（没办成时带 ok:false 和原因）；清单照旧经派活状态并进来。
+  'schedule/state': 'schedule',
 };
 
 /**
