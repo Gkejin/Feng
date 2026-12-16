@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { launchApp, prepareShot, shotFileName, SHOT_WIDTHS, THEMES } from './helpers/appWindow';
+import { turnOnReadOnly } from './helpers/readOnly';
 
 test('截图：S29b2 禁止改文件中 · 浅深两色 · 1280 与 1024', async () => {
   test.setTimeout(180_000);
@@ -14,7 +15,7 @@ test('截图：S29b2 禁止改文件中 · 浅深两色 · 1280 与 1024', async
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
         await prepareShot({ electronApp, page, theme, width });
-        await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+        await turnOnReadOnly(page);
         await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
         const notice = page.locator('.dispatch-pause-notice');
         if (await notice.isVisible()) {
@@ -25,7 +26,7 @@ test('截图：S29b2 禁止改文件中 · 浅深两色 · 1280 与 1024', async
           animations: 'disabled',
         });
         await page.getByRole('button', { name: '允许改文件', exact: true }).click();
-        await expect(page.getByRole('button', { name: '禁止改文件', exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeHidden();
         const exitNotice = page.locator('.dispatch-pause-notice');
         if (await exitNotice.isVisible()) {
           await exitNotice.getByRole('button', { name: '关上' }).click();

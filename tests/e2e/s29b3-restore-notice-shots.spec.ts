@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { prepareShot, shotFileName, SHOT_WIDTHS, THEMES } from './helpers/appWindow';
+import { turnOnReadOnly } from './helpers/readOnly';
 import { launchShotApp, SHOT_MEMBERS } from './helpers/shotFixture';
 
 type TestWindow = Window & {
@@ -148,7 +149,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
         });
         await pauseNotice.getByRole('button', { name: '关上' }).click();
 
-        await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+        await turnOnReadOnly(page);
         await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
         const groupId = `g-readonly-resume-${theme}-${width}`;
         await command(page, 'groupsCommand', {

@@ -24,6 +24,7 @@ import {
   type MemberLook,
   type TimelineItem,
 } from '@host';
+import { AUTO_SENT_ICONS, AUTO_SENT_LABELS, autoSentBy } from './auto-sent';
 import type { AppEntry, AskEntry, Block, ThoughtBlock, TurnEntry, UserEntry } from './grouping';
 import { contextHint } from './context-hint';
 import { noticeAction } from './notice';
@@ -587,10 +588,22 @@ export function UserRow({
     const session = data.sessions.find((item) => item.id === entry.item.sessionId);
     return data.groups.find((group) => group.id === session?.groupId)?.members.length ?? 0;
   });
+  // 模式替你发的（目标自动接着发、计划替你回）：标出是哪个模式，不当成你亲手说的，也不给改这句、重发。
+  const auto = autoSentBy(detail);
   return (
-    <article className="entry is-user" data-entry="user" aria-label="你说的话">
+    <article
+      className={auto === null ? 'entry is-user' : 'entry is-user is-auto'}
+      data-entry={auto === null ? 'user' : 'auto'}
+      aria-label={auto === null ? '你说的话' : AUTO_SENT_LABELS[auto]}
+    >
       {/* 自己的话靠右已经看得出是自己说的，不再标「你」（走查第 9 条）；时刻和操作在气泡下面那行。 */}
       <div className="entry-body">
+        {auto !== null && (
+          <p className="entry-auto" data-kind={`auto-${auto}`}>
+            <Icon name={AUTO_SENT_ICONS[auto]} small />
+            {AUTO_SENT_LABELS[auto]}
+          </p>
+        )}
         {replyTo !== '' && <p className="entry-meta">没批准「{replyTo}」的理由</p>}
         {editing ? (
           <div className="user-edit" data-kind="user-edit">
@@ -646,7 +659,7 @@ export function UserRow({
         {edited !== null && <p className="entry-meta">改自 {edited[1]} 那句</p>}
         {to.length > 0 && memberCount !== 1 && <p className="entry-meta">发给 {to.join('、')}</p>}
         <EntryActions at={entry.at}>
-          {!rewound && (
+          {!rewound && auto === null && (
             <Slot
               name="timeline.user-actions"
               props={{

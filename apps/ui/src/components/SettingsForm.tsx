@@ -52,7 +52,7 @@ export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, stri
     '3h': '每 3 小时',
     '1d': '每天一次',
   },
-  // 八档和三档的名字在契约里一处定义，这里直接引，不另写一份。
+  // 八档和三档的名字在契约里一处定义，这里直接引，不另写一份；输入框底栏的权限档也用这份。
   'feng.thinkingLevel': THINKING_LEVEL_LABELS,
   'security.defaultPermissionTier': PERMISSION_TIER_LABELS,
 };

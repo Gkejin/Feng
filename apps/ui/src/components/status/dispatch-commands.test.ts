@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DispatchPauseActions } from './DispatchPause';
-import { dispatchPaletteItems } from './dispatch-commands';
+import { dispatchPaletteItems, readOnlyControlShown } from './dispatch-commands';
 
 function actions(paused: boolean, readOnly: boolean, pending = false): DispatchPauseActions {
   return {
@@ -55,5 +55,21 @@ describe('暂停只读命令表', () => {
     expect(dispatch.resume).toHaveBeenCalledTimes(1);
     expect(dispatch.setReadOnly).toHaveBeenNthCalledWith(1, true);
     expect(dispatch.setReadOnly).toHaveBeenNthCalledWith(2, false);
+  });
+});
+
+describe('状态栏的「禁止改文件」（走查 79）', () => {
+  it('关着时不常驻；开着或排着队才出现，写明状态并给「允许改文件」', () => {
+    expect(readOnlyControlShown({ readOnly: false, readOnlyPending: false })).toBe(false);
+    expect(readOnlyControlShown({ readOnly: true, readOnlyPending: false })).toBe(true);
+    expect(readOnlyControlShown({ readOnly: false, readOnlyPending: true })).toBe(true);
+  });
+
+  it('总开关的功能留在命令面板：关着时「禁止改文件」那条点得动', () => {
+    const item = dispatchPaletteItems(actions(false, false)).find(
+      (entry) => entry.id === 'dispatch.readOnly',
+    );
+    expect(item?.label).toBe('禁止改文件');
+    expect(item?.disabled).toBe(false);
   });
 });

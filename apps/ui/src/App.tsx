@@ -22,7 +22,6 @@ import {
 import { readPluginOrder, sortPluginEntries } from './components/sidebar-order';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { settingTitleOf } from './components/SettingsForm';
-import { modifiedSettingKeys } from './components/settings/settings-changes';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
@@ -742,8 +741,6 @@ export function App() {
     };
   }, [goToSetting, openPluginCenter, setSettingsOpen]);
 
-  // 状态栏与设置页共用同一把尺：和出厂值不同才算「已改」，不是「本地存过」。
-  const changedCount = modifiedSettingKeys(settings?.values ?? {}).size;
   const startupProblems = settings?.problems ?? [];
   const locateStartupProblem = goToSetting;
   const recoveryViews = useRecoveryViews(host);
@@ -879,7 +876,6 @@ export function App() {
         connection={host?.connected === true ? '已连接' : '未连接'}
         version={host?.version ?? '加载中'}
         status={host === null ? '加载中' : STATUS_TEXT[host.status]}
-        changedCount={changedCount}
 
         compact={textScale > 1.25}
         dispatchPause={dispatchPause}

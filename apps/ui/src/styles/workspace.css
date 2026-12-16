@@ -1031,7 +1031,6 @@
 /* S14：放不下时只收按钮，暂停/只读状态字仍留在状态栏外层。 */
 @container (max-width: 760px) {
   /* 用量也收：「更多」弹层里放着一份，状态栏上再留一个就成了两个「用量」 */
-  .statusbar-secondary,
   .statusbar-actions .dispatch-pause-btn,
   .statusbar-actions .usage-trigger {
     display: none;
