@@ -8,6 +8,7 @@ import {
   copySpacingProblems,
   pluginTitleIssues,
   retiredNameIssues,
+  uiCopyIssues,
 } from '../../scripts/check-copy.mjs';
 
 /** 在一个临时仓库里放一份插件清单，扫完就删。 */
@@ -189,5 +190,29 @@ describe('文案检查：数字两边留半角空格（规格 05 第 375 行）'
   it('仓库里会显示给人的源码现在一处都没有', () => {
     const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
     expect(copySpacingProblems(repoRoot)).toEqual([]);
+  });
+});
+
+describe('界面文案：口头说法、复述字、快捷键原文', () => {
+  it('口头说法和退掉的叫法要报，改成实际的模型或主会话', () => {
+    const issues = uiCopyIssues(
+      "const label = '和风一样';\nconst who = '主助手';\nconst t = '在想';\n",
+    );
+    expect(issues.join('\n')).toContain('和风一样');
+    expect(issues.join('\n')).toContain('主会话');
+    expect(issues.join('\n')).toContain('思考');
+  });
+
+  it('控件旁复述的字要报，数据键、词里带的字和放行行不报', () => {
+    expect(uiCopyIssues("return on ? '开' : '关';\n")).not.toHaveLength(0);
+    expect(uiCopyIssues('<b>你</b>\n')).not.toHaveLength(0);
+    expect(uiCopyIssues("label: '成功',\n")).not.toHaveLength(0);
+    expect(uiCopyIssues("const n = counts['在岗'];\n")).toHaveLength(0);
+    expect(uiCopyIssues("const word = '开关';\n")).toHaveLength(0);
+    expect(uiCopyIssues("return on ? '开' : '关'; // 文案检查：放行\n")).toHaveLength(0);
+  });
+
+  it('快捷键原文不进界面', () => {
+    expect(uiCopyIssues('<span>CommandOrControl+Shift+K</span>\n')).not.toHaveLength(0);
   });
 });

@@ -310,8 +310,9 @@
   line-height: var(--leading-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--c-fg);
-  /* 规格 03 第 44 行：最多两行，第二行放不下在末尾省略；中文字间换行，英文词不在中间断
-     （词各成一块，见 .entry-name-word）；全名在 title 里。名字和时刻之间 4。 */
+  /* 并排卡片里名字最多两行，第二行放不下在末尾省略；中文字间换行，英文词不在中间断
+     （词各成一块，见 .entry-name-word）；全名在 title 里。名字和时刻之间 4。
+     时间线里的成员回复另有一条：名字和时刻在头像右边一行，名字只占一行（见 .entry-head b）。 */
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -363,24 +364,23 @@
   grid-column: 2;
   grid-row: 1;
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: center;
   min-width: 0;
+  min-height: 24px;
   margin-bottom: var(--space-1);
   text-align: left;
-  font-size: var(--text-caption);
-  line-height: var(--leading-base);
-  color: var(--c-fg-subtle);
-  font-variant-numeric: tabular-nums;
 }
 
-.entry[data-entry='turn']:not(.entry-ask > .entry) .entry-head b {
-  display: block;
+/* 成员名字：头像旁边的普通文字，不加框、不加底、不上成员色，看着不像第二个头像（走查第 1 条）。 */
+.entry-name {
   min-width: 0;
-  margin-bottom: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-medium);
+  color: var(--c-fg-muted);
 }
 
 .entry[data-entry='turn']:not(.entry-ask > .entry) > .entry-body {
@@ -421,25 +421,13 @@
 }
 
 /*
- * 你说的话靠右（界面设计规范「对话左右」）：「你 · 时刻」一行在上，正文成一块浅底气泡贴右边，
- * 最宽是阅读宽度的八成；改这句、附件、重发这些也都靠右。成员的回复照旧靠左、带头像和名字。
+ * 你说的话靠右（界面设计规范「对话左右」）：正文成一块浅底气泡贴右边，最宽是阅读宽度的八成；
+ * 改这句、附件、重发、时刻和操作这些也都靠右。成员的回复照旧靠左、带头像和名字。
  */
 .entry.is-user {
   grid-template-columns: minmax(0, 1fr);
   row-gap: var(--space-1);
   justify-items: end;
-}
-
-.entry.is-user > .entry-side {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  text-align: right;
-}
-
-.entry.is-user > .entry-side b {
-  display: inline;
-  margin-bottom: 0;
 }
 
 .entry.is-user > .entry-body {
@@ -458,6 +446,54 @@
 
 .entry.is-user .user-edit {
   align-self: stretch;
+}
+
+/*
+ * 消息下面那一行：操作图标和时刻平时透明，鼠标移到这条消息上或键盘移进来才出现（走查第 10 条）。
+ * 位置一直占着，出现时下面的内容不跳；退文件的结果那行（entry-notice）不藏，独占一行。
+ */
+.entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: 24px;
+}
+
+.entry.is-user .entry-actions {
+  justify-content: flex-end;
+}
+
+.entry-actions > .entry-notice {
+  flex-basis: 100%;
+}
+
+.entry-actions > .entry-action,
+.entry-actions > .entry-time {
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.entry:hover > .entry-body > .entry-actions > .entry-action,
+.entry:hover > .entry-body > .entry-actions > .entry-time,
+.entry-actions:focus-within > .entry-action,
+.entry-actions:focus-within > .entry-time {
+  opacity: 1;
+}
+
+.entry-time {
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry-actions > .entry-action,
+  .entry-actions > .entry-time {
+    transition: none;
+  }
 }
 
 .entry-meta,
@@ -820,112 +856,98 @@ button.attachment-chip:hover {
   color: var(--c-warning-fg);
 }
 
-.mention-item {
-  width: 100%;
+/*
+ * 斜杠菜单和 @ 菜单同一套浮层（PickerPanel）：顶上分类页签，每行图标、名称、一句说明，底下键位。
+ * 挑中的那行底色加深（不用蓝色，蓝色只给键盘焦点框）；说明字和正文同一档字号，只是颜色淡一些。
+ */
+.picker {
+  /* 窗口拉窄时跟着 Radix 算出的可用宽度收，插件样式里不用 vw。 */
+  width: min(420px, var(--radix-popover-content-available-width, 420px));
+}
+
+.picker-tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.picker-tab {
+  padding: 0 var(--space-2);
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.picker-tab:hover {
+  background: var(--c-surface-hover);
+}
+
+.picker-tab.is-active {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.picker-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker-row {
   min-height: 32px;
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  text-align: left;
   font-size: var(--text-label);
   line-height: var(--leading-label);
-}
-
-.mention-item:hover {
-  background: var(--c-surface-hover);
-}
-
-.mention-item.is-off-duty {
-  color: var(--c-fg-disabled);
-  cursor: not-allowed;
-}
-
-.mention-item.is-off-duty:hover {
-  background: transparent;
-}
-
-.mention-item.is-off-duty .seal {
-  filter: grayscale(1);
-}
-
-.mention-duty {
-  margin-left: auto;
-  color: var(--c-fg-disabled);
-  font-size: var(--text-caption);
-  line-height: var(--leading-label);
-}
-
-/* 打「@」弹出的点名名单：和 @ 按钮同样的行，从输入区上方弹出，挑中的那行底色加深。 */
-.mention-picker {
-  width: min(280px, var(--radix-popover-content-available-width, 280px));
-}
-
-.mention-options {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mention-options .mention-item:not(.is-off-duty) {
   cursor: pointer;
 }
 
-.mention-item.is-active {
+.picker-row.is-active {
   background: var(--c-surface-hover);
 }
 
-/* 打「/」挑提示词模板：从输入区上方弹出，一条两行（名字、正文第一行），挑中的那条底色加深。 */
-.slash-picker {
-  /* 窗口拉窄时跟着 Radix 算出的可用宽度收，插件样式里不用 vw。 */
-  width: min(420px, var(--radix-popover-content-available-width, 420px));
+.picker-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--c-fg-muted);
 }
 
-.slash-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.slash-item {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.slash-item.is-active {
-  background: var(--c-surface-hover);
-}
-
-.slash-name {
-  font-size: var(--text-label);
-  line-height: var(--leading-label);
-  font-weight: var(--font-weight-semibold);
-}
-
-.slash-preview,
-.slash-empty,
-.mention-empty {
+.picker-name {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 60%;
   overflow: hidden;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.picker-hint,
+.picker-empty {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
   color: var(--c-fg-subtle);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.slash-empty,
-.mention-empty {
+.picker-empty {
   margin: 0;
   padding: var(--space-1) var(--space-2);
 }
 
-.slash-foot,
-.mention-foot {
+.picker-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -933,9 +955,82 @@ button.attachment-chip:hover {
   margin-top: var(--space-1);
   padding: var(--space-1) var(--space-2) 0;
   border-top: 1px solid var(--c-line-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
   color: var(--c-fg-subtle);
+}
+
+/* 键位写成按键帽：细边框、圆角，和正文同一档字号。 */
+.picker-keys kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-right: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-xs);
+  font-family: inherit;
+  text-align: center;
+  color: var(--c-fg-muted);
+}
+
+/* 成员行：不在岗的灰着、挑不中，印章也褪成灰。 */
+.mention-item.is-off-duty {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.mention-item.is-off-duty .seal {
+  filter: grayscale(1);
+}
+
+.mention-duty {
+  margin-left: var(--space-2);
+  color: var(--c-fg-disabled);
+}
+
+/* 回答里划选一段字浮出的两个按钮。 */
+.selection-menu {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+/* 输入框上的引用块：引的谁、露一行原文，悬停看全文；挂多段时一段一行。 */
+.composer-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex-basis: 100%;
+}
+
+.composer-quote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--c-line);
+  border-radius: var(--radius-xs);
+  background: var(--c-surface-sunken);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.composer-quote-from {
+  flex: none;
+  font-weight: var(--font-weight-semibold);
+}
+
+.composer-quote-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--c-fg-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 首次启动：应用以自己的名义说话，左列不用成员色。 */

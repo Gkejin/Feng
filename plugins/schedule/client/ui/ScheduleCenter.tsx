@@ -8,7 +8,9 @@ import {
   REGISTRY_MEMBERS,
   serviceRef,
   useHost,
+  useMissingMembers,
   useService,
+  withoutMissing,
 } from '@host';
 import {
   COMMAND_REPLY_TIMEOUT_MS,
@@ -140,6 +142,7 @@ export function ScheduleCenter() {
   const [busy, setBusy] = useState('');
   const [confirmRemove, setConfirmRemove] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  const missing = useMissingMembers();
   // 「几点」没填完整（清空了、只敲了一半）时先记在这里，不改 cron：以前一清空就按 9:00 拼回，改不了时间（复审第四节）。
   // null 表示跟着 cron 显示；输入框是必填，空着点保存表单会挡下。
   const [timeDraft, setTimeDraft] = useState<string | null>(null);
@@ -333,7 +336,10 @@ export function ScheduleCenter() {
   return (
     <div className="schedule-center" data-testid="schedule-center">
       <div className="schedule-toolbar">
-        <p>到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。</p>
+        {/* 页面说明不挂灰色小字（走查第 81 条）：读屏照念，补做的选法在表单里看得到。 */}
+        <p className="sr-only">
+          到点自动安排成员干活。当时电脑关着或睡着，下次开机按你的设置补做。
+        </p>
         {draft === null ? (
           <button type="button" className="btn btn-primary" onClick={() => openDraft(EMPTY_DRAFT)}>
             新建定时任务
@@ -367,7 +373,11 @@ export function ScheduleCenter() {
               value={draft.memberId}
               onChange={(event) => setDraft({ ...draft, memberId: event.target.value })}
             >
-              {REGISTRY_MEMBERS.map((member) => (
+              {/* 没装的成员不列（走查 27）；已经派给它的那条照旧显示，不把旧数据改掉。 */}
+              {REGISTRY_MEMBERS.filter(
+                (member) =>
+                  member.id === draft.memberId || withoutMissing([member], missing).length > 0,
+              ).map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
                 </option>

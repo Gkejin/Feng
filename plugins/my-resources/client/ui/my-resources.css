@@ -1,48 +1,28 @@
-/* 我的资源整页：顶栏标题和「新增资源」，下面一列资源卡；颜色、间距、字号全用令牌，深浅主题跟着走。 */
+/* 我的资源整页：页名和「新增资源」在统一页头里；这里整页一层滚动，内容跟别的页面同宽（--page-content-max）。
+   颜色、间距、字号全用令牌，深浅主题跟着走。 */
 .mr-page {
   position: absolute;
   inset: 0;
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  overflow: hidden auto;
+}
+
+.mr-inner {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-6) var(--space-6) 0;
-  background: var(--c-canvas);
-  color: var(--c-fg);
-  overflow: hidden;
-}
-
-.mr-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.mr-head-title {
-  min-width: 0;
-}
-
-.mr-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  line-height: var(--leading-xl);
-  font-weight: var(--font-weight-semibold);
 }
 
 .mr-subtitle,
 .mr-summary {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   color: var(--c-fg-muted);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
 
-.mr-summary {
-  margin: 0;
-}
-
-.mr-head .btn {
-  flex-shrink: 0;
+.mr-add {
   gap: var(--space-1);
 }
 
@@ -81,10 +61,7 @@
 }
 
 .mr-body {
-  flex: 1;
-  min-height: 0;
-  padding-bottom: var(--space-6);
-  overflow: hidden auto;
+  min-width: 0;
 }
 
 .mr-state {
@@ -263,7 +240,7 @@
 }
 
 .mr-promo {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   overflow-wrap: anywhere;
@@ -275,6 +252,30 @@
   gap: var(--space-2);
   margin-top: auto;
   padding-top: var(--space-1);
+}
+
+/* 编辑、删除不常驻：指到卡片上或键盘 Tab 进卡片时才出现（走查第 54 条）；
+   用透明度藏，按钮一直在 Tab 顺序里；没有悬停的触屏一直显示。 */
+.mr-card .mr-card-actions {
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.mr-card:hover .mr-card-actions,
+.mr-card:focus-within .mr-card-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .mr-card .mr-card-actions {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mr-card .mr-card-actions {
+    transition: none;
+  }
 }
 
 /* 弹窗表单：内容多时由宿主的弹窗整体滚动。 */
@@ -355,13 +356,4 @@
   .mr-notice {
     animation: none;
   }
-}
-
-/* 宽屏留白（界面设计规范「留白有分寸」）：整页内容最宽 1280、居中，标题行、提示条和卡片同一条左右边；
-   不让「新增资源」和提示条拉到窗口最右、卡片挤在左边。 */
-.mr-page > :is(.mr-head, .mr-summary, .mr-notice, .mr-body) {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 1280px;
-  margin-inline: auto;
 }

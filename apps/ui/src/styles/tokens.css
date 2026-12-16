@@ -72,6 +72,10 @@
   );
 
   --measure-text: 480px;
+  /* 中栏整页（任务中心、资料库、设置…）的内容列最宽：所有整页同一条，宽屏两边留白有上限（kit/page-frame.css）。 */
+  --page-content-max: 1200px;
+  /* 整页的左边界：默认从窗口左边起（窄档）；宽、中档由 layout.css 按左栏宽度改写。 */
+  --page-left: 0px;
   /* 「回到这句之前」收起的一行：左边让出名字槽（64）加一条间距，和正文列对齐。 */
   --entry-fold-indent: calc(64px + var(--space-4));
 
@@ -125,22 +129,55 @@
   --ring: var(--c-focus-ring);
   --radius: var(--radius-md);
 
-  /* 设置页主题卡片的固定预览色：不跟随当前主题，三张卡才能同时显示各自风格。 */
-  --theme-preview-eye-canvas: #f4f2ec;
-  --theme-preview-eye-surface: #fbfaf6;
-  --theme-preview-eye-ink: #1e1d1a;
-  --theme-preview-eye-accent: #b4432c;
-  --theme-preview-paper-canvas: #f3ecdf;
-  --theme-preview-paper-surface: #fffaf0;
-  --theme-preview-paper-ink: #2b241c;
-  --theme-preview-paper-accent: #8f3f2d;
-  --theme-preview-ink-canvas: #0a0a0a;
-  --theme-preview-ink-surface: #121212;
-  --theme-preview-ink-ink: #f2f2ef;
-  --theme-preview-ink-accent: #e6e6e1;
+  /*
+   * 设置页主题卡片的迷你窗口预览色（走查 39）：不跟随当前主题，三张卡才能同时显示各自风格；
+   * 每套浅色、深色各一组，取值和 themes/*.css 里同名主题的底色、面色、凹底、线、字、强调色一致。
+   */
+  --theme-preview-eye-light-canvas: #f4f2ec;
+  --theme-preview-eye-light-surface: #fbfaf6;
+  --theme-preview-eye-light-sunken: #efece4;
+  --theme-preview-eye-light-line: #d2cdbf;
+  --theme-preview-eye-light-ink: #1e1d1a;
+  --theme-preview-eye-light-accent: #b4432c;
+  --theme-preview-eye-dark-canvas: #1c1a17;
+  --theme-preview-eye-dark-surface: #24211d;
+  --theme-preview-eye-dark-sunken: #1a1815;
+  --theme-preview-eye-dark-line: #575047;
+  --theme-preview-eye-dark-ink: #ece6da;
+  --theme-preview-eye-dark-accent: #d97056;
+  --theme-preview-paper-light-canvas: #f3ecdf;
+  --theme-preview-paper-light-surface: #fffaf0;
+  --theme-preview-paper-light-sunken: #e5dac8;
+  --theme-preview-paper-light-line: #c4b7a3;
+  --theme-preview-paper-light-ink: #2b241c;
+  --theme-preview-paper-light-accent: #8f3f2d;
+  --theme-preview-paper-dark-canvas: #181510;
+  --theme-preview-paper-dark-surface: #221e18;
+  --theme-preview-paper-dark-sunken: #12100d;
+  --theme-preview-paper-dark-line: #5a4e3e;
+  --theme-preview-paper-dark-ink: #f2e9da;
+  --theme-preview-paper-dark-accent: #e0a17f;
+  --theme-preview-ink-light-canvas: #ededeb;
+  --theme-preview-ink-light-surface: #f8f8f6;
+  --theme-preview-ink-light-sunken: #dededb;
+  --theme-preview-ink-light-line: #b5b5b0;
+  --theme-preview-ink-light-ink: #161616;
+  --theme-preview-ink-light-accent: #262626;
+  --theme-preview-ink-dark-canvas: #0a0a0a;
+  --theme-preview-ink-dark-surface: #121212;
+  --theme-preview-ink-dark-sunken: #070707;
+  --theme-preview-ink-dark-line: #474747;
+  --theme-preview-ink-dark-ink: #f2f2ef;
+  --theme-preview-ink-dark-accent: #e6e6e1;
+  /* 一扇迷你窗口用的那组颜色，各卡按自己的主题和浅深覆盖；缝隙 3 像素。 */
+  --theme-mini-canvas: var(--theme-preview-eye-light-canvas);
+  --theme-mini-surface: var(--theme-preview-eye-light-surface);
+  --theme-mini-sunken: var(--theme-preview-eye-light-sunken);
+  --theme-mini-line: var(--theme-preview-eye-light-line);
+  --theme-mini-ink: var(--theme-preview-eye-light-ink);
+  --theme-mini-accent: var(--theme-preview-eye-light-accent);
+  --theme-mini-gap: 3px;
 
-  --theme-card-canvas: var(--theme-preview-eye-canvas);
-  --theme-card-surface: var(--theme-preview-eye-surface);
-  --theme-card-ink: var(--theme-preview-eye-ink);
-  --theme-card-accent: var(--theme-preview-eye-accent);
+  /* 设置页左侧目录侧栏的宽（走查 25）。 */
+  --settings-nav-width: 192px;
 }

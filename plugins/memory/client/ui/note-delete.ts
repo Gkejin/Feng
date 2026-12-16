@@ -3,9 +3,12 @@
  * 删了不弹确认框，删后提示条带「撤回」；撤回走撤回中心「记忆」段同一条路（memory 的 undo 命令）。
  */
 
-/** 有没保存的改动时把后果写在按钮上，点之前就看得到。 */
-export function deleteButtonText(dirty: boolean): string {
-  return dirty ? '删除便签（没保存的改动一起丢掉）' : '删除便签';
+/**
+ * 按钮就写「删除便签」（走查 84：原来有改动时拖一长串后果）。删了能在提示条和撤回中心找回，
+ * 找回的是存过的那版，没保存的改动本来就还没存进去。
+ */
+export function deleteButtonText(): string {
+  return '删除便签';
 }
 
 /** 删掉以后提示条那句。 */

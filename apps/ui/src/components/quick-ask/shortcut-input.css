@@ -1,0 +1,23 @@
+/* 设置里的快捷键：按键帽显示，点一下进入录键，录键时边框加深（不用蓝色，蓝色只给焦点框）。 */
+.settings-shortcut-input {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings-shortcut-button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 160px;
+  cursor: pointer;
+}
+
+.settings-shortcut-button.is-recording {
+  border-color: var(--c-fg);
+  background: var(--c-surface-selected);
+}
+
+.settings-shortcut-placeholder,
+.settings-shortcut-hint {
+  color: var(--c-fg-muted);
+}

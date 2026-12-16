@@ -1,3 +1,4 @@
+import { whenText } from '@host';
 import {
   cleanAll,
   cleanCli,
@@ -21,24 +22,11 @@ function cliLabel(row: CleanupSession): string {
   return labelOf(row.cli);
 }
 
-function pad2(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-/** 最后活动时间只说本地时间：今天「今天 23:33」，更早「11-23 23:33」，绝不露 ISO 原样。 */
+/** 最后活动时间用全软件同一种写法（@host 的 whenText），绝不露 ISO 原样。 */
 function formatWhen(row: CleanupSession): string {
   const raw = row.lastModified !== '' ? row.lastModified : row.registeredAt;
-  const at = new Date(raw);
-  if (raw === '' || Number.isNaN(at.getTime())) return '—';
-  const now = new Date();
-  const clock = pad2(at.getHours()) + ':' + pad2(at.getMinutes());
-  const sameDay =
-    at.getFullYear() === now.getFullYear() &&
-    at.getMonth() === now.getMonth() &&
-    at.getDate() === now.getDate();
-  return sameDay
-    ? '今天 ' + clock
-    : pad2(at.getMonth() + 1) + '-' + pad2(at.getDate()) + ' ' + clock;
+  const at = raw === '' ? Number.NaN : new Date(raw).getTime();
+  return Number.isNaN(at) ? '—' : whenText(at) || '—';
 }
 
 /** 大小只写 KB / MB；0 字节写「0 KB」，单写「空」挨着时间像没读到。 */
@@ -49,7 +37,8 @@ function formatSize(bytes: number): string {
 }
 
 /**
- * 设置页里的「清理帮手对话」（参考包第 2 节）：先按程序各一行汇总，每行一个「全部删除」只删这一家的，
+ * 插件中心「清理帮手对话」详情里的设置（走查 60 搬出设置页；标题由详情页给）：
+ * 先按程序各一行汇总，有能删的才给那一行一个「全部删除」只删这一家的（没得删不摆一个灰按钮），
  * 下面一个「全部删除（N 条）」删全部成员的，点一次就清干净；
  * 清完按程序说能不能还原，留下的按原因数条数。原来一条一行的表收进默认收起的「按条挑」。
  * Claude 和你自己跟风聊的对话根本不进这里。
@@ -64,11 +53,6 @@ export function SessionCleanupPanel() {
   const kept = keptText(groupKept(state.lastKept));
   return (
     <section className="settings-group" data-group="辅助蜂群对话" data-testid="s04-session-cleanup">
-      {/* 这一节是插件带来的：标题右边说清在插件中心可以关掉（目录只取第一段名字）。 */}
-      <h2 className="settings-group-title">
-        <span>清理帮手对话</span>
-        <span className="settings-plugin-note">插件 · 在插件中心可以关掉</span>
-      </h2>
       <p className="s04-note">
         只列派活时风、Antigravity、Marvis 开的对话；你自己跟风聊的、Claude 的对话不列也不碰。
       </p>
@@ -84,16 +68,18 @@ export function SessionCleanupPanel() {
               <span className="s04-row-name">{row.label}</span>
               <span className="s04-summary-end">
                 <span className="s04-row-size">{summaryText(row)}</span>
-                <button
-                  type="button"
-                  className="s04-btn is-danger"
-                  data-testid="s04-clean-cli"
-                  aria-label={`删除${row.label}的全部帮手对话`}
-                  disabled={row.cleanable === 0 || state.cleaning}
-                  onClick={() => void cleanCli(row.cli)}
-                >
-                  全部删除
-                </button>
+                {row.cleanable === 0 ? null : (
+                  <button
+                    type="button"
+                    className="s04-btn is-danger"
+                    data-testid="s04-clean-cli"
+                    aria-label={`删除${row.label}的全部帮手对话`}
+                    disabled={state.cleaning}
+                    onClick={() => void cleanCli(row.cli)}
+                  >
+                    全部删除
+                  </button>
+                )}
               </span>
             </div>
           ))}

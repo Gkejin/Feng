@@ -85,8 +85,9 @@ export function shortName(label: string): string {
 }
 
 /**
- * 时间线左栏名字切段（规格 03 第 44 行）：英文按空格和小写接大写处切成词，词内不断；
- * 其余字符一个一段，中文在字间换行。AlexandriaMontgomery → Alexandria、Montgomery。
+ * 成员名字切段：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。
+ * 时间线里名字在头像右边、只占一行；一问多答的并排卡片里名字最多两行，靠这几段决定在哪换行。
+ * AlexandriaMontgomery → Alexandria、Montgomery。
  */
 export function senderNameParts(name: string): { readonly text: string; readonly word: boolean }[] {
   const parts: { text: string; word: boolean }[] = [];
@@ -114,6 +115,24 @@ export function memberDisplayName(candidate: string, memberId = ''): string {
 export function clock(at: number): string {
   const date = new Date(at);
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * 一件事发生在什么时候，全软件同一种写法：今天「今天 09:05」、昨天「昨天 23:59」、
+ * 今年更早「3 月 1 日 08:00」、往年「2025 年 1 月 2 日」。汉字和数字之间留半角空格。
+ * 通知、随手记、记忆、对话清理、做新版这些「什么时候」都走这一个，不再各写一套。
+ */
+export function whenText(at: number, now: number = Date.now()): string {
+  if (!Number.isFinite(at) || at <= 0) return '';
+  const date = new Date(at);
+  const today = new Date(now);
+  const time = clock(at);
+  if (date.toDateString() === today.toDateString()) return `今天 ${time}`;
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${time}`;
+  const monthDay = `${String(date.getMonth() + 1)} 月 ${String(date.getDate())} 日`;
+  if (date.getFullYear() === today.getFullYear()) return `${monthDay} ${time}`;
+  return `${String(date.getFullYear())} 年 ${monthDay}`;
 }
 
 /** 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 */

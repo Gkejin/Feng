@@ -125,7 +125,7 @@ const BUTLER = 'butler';
 /** 没点名时默认交给风（成员编号 feng），和派活规则插件 plan.mjs 的默认一致。 */
 const FENG = 'feng';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
-  ['main', '主力成员', '三家主力按职责接活，也能当主助手'],
+  ['main', '主力成员', '三家主力按职责接活，也能主持主会话'],
   ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
 ];
 
@@ -514,16 +514,16 @@ export function DispatchRules() {
             <Dialog.Content className="dialog dispatch-rules-dialog" aria-describedby={undefined}>
               <Dialog.Title className="dialog-title">分工规则</Dialog.Title>
               <details open>
-                <summary>谁当主助手</summary>
+                <summary>谁主持主会话</summary>
                 <label>
-                  当前主助手
+                  主持主会话的成员
                   <select
                     value={draft.mainSession}
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, mainSession: event.target.value }))
                     }
                   >
-                    <option value={BUTLER}>风的管家</option>
+                    <option value={BUTLER}>风</option>
                     {mainMembers.map((member) => (
                       <option key={member} value={member}>
                         {memberName(member)}
@@ -532,7 +532,7 @@ export function DispatchRules() {
                   </select>
                 </label>
                 <p className="settings-field-description">
-                  主助手负责定方向、派活和检查，也能直接处理；哪家主力的命令行没装，它那摊活归主助手。
+                  主持主会话的成员负责定方向、派活和检查，也能直接处理；哪家主力的命令行没装，它那摊活归它。
                 </p>
               </details>
               <details open>

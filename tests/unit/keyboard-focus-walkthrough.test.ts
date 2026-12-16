@@ -119,15 +119,15 @@ describe('命令面板底下那行键位提示读屏念得到', () => {
 });
 
 describe('审批签条的快捷键看得见、读屏念得到', () => {
-  it('允许和不允许按钮带 aria-keyshortcuts，键位写在按钮上，按钮名不变', () => {
+  it('允许和不允许按钮带 aria-keyshortcuts，键位用键帽写在按钮上，按钮名不变', () => {
     const html = renderToStaticMarkup(
       createElement(ApprovalSlip, { card: card(), title: '出一版' }),
     );
     expect(html).toMatch(
-      /<button[^>]*data-approve="true"[^>]*aria-keyshortcuts="Alt\+A"[^>]*>允许执行<kbd aria-hidden="true">Alt\+A<\/kbd><\/button>/u,
+      /<button[^>]*data-approve="true"[^>]*aria-keyshortcuts="Alt\+A"[^>]*>允许执行<span class="keycaps" aria-hidden="true"><kbd class="keycap" aria-hidden="true">Alt<\/kbd><kbd class="keycap" aria-hidden="true">A<\/kbd><\/span><\/button>/u,
     );
     expect(html).toMatch(
-      /<button[^>]*data-safe-action="true"[^>]*aria-keyshortcuts="Alt\+R"[^>]*>不允许<kbd aria-hidden="true">Alt\+R<\/kbd><\/button>/u,
+      /<button[^>]*data-safe-action="true"[^>]*aria-keyshortcuts="Alt\+R"[^>]*>不允许<span class="keycaps" aria-hidden="true"><kbd class="keycap" aria-hidden="true">Alt<\/kbd><kbd class="keycap" aria-hidden="true">R<\/kbd><\/span><\/button>/u,
     );
     // 悬停提示里不再重复键位。
     expect(html).not.toMatch(/title="Alt\+/u);
@@ -137,8 +137,12 @@ describe('审批签条的快捷键看得见、读屏念得到', () => {
     const html = renderToStaticMarkup(
       createElement(ApprovalSlip, { card: card({ category: 'question' }), title: '要不要出一版' }),
     );
-    expect(html).toContain('同意<kbd aria-hidden="true">Alt+A</kbd>');
-    expect(html).toContain('不同意<kbd aria-hidden="true">Alt+R</kbd>');
+    expect(html).toContain(
+      '同意<span class="keycaps" aria-hidden="true"><kbd class="keycap" aria-hidden="true">Alt</kbd><kbd class="keycap" aria-hidden="true">A</kbd></span>',
+    );
+    expect(html).toContain(
+      '不同意<span class="keycaps" aria-hidden="true"><kbd class="keycap" aria-hidden="true">Alt</kbd><kbd class="keycap" aria-hidden="true">R</kbd></span>',
+    );
   });
 });
 

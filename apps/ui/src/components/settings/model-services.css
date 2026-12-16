@@ -75,17 +75,18 @@
   align-self: flex-start;
 }
 
-/* 地址一行：当前地址用说明字号，后面跟「改地址」。 */
-.model-service-url {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
+/* 示例一行：风拿这个地址去请求的接口，等宽字、可选中复制。 */
+.model-service-example {
+  display: block;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
   color: var(--c-fg-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .model-service-result {

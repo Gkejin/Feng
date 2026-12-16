@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { FoldToggle } from '@host';
 import type { CenterTaskItem } from './session';
 import { displayTitle, PREVIEW_COUNT, type MetaLine, type SectionKey } from './center-view';
 
@@ -117,9 +118,14 @@ export function Preview({
     <>
       <ul className="tc-list">{rows.slice(0, shown)}</ul>
       {rows.length > PREVIEW_COUNT && (shown < rows.length || all) && (
-        <button type="button" className="tc-more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? '收起' : `还有 ${String(rows.length - shown)} 件`}
-        </button>
+        <FoldToggle
+          className="tc-more"
+          open={all}
+          onToggle={() => setAll(!all)}
+          label={all ? '收起' : '其余'}
+          count={all ? undefined : rows.length - shown}
+          unit="件"
+        />
       )}
     </>
   );

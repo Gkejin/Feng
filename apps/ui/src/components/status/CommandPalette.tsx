@@ -2,7 +2,7 @@
  * S29 命令面板：Ctrl+K 打开，输入即筛、上下键选、回车执行、Esc 关闭并把焦点还回原处。
  * 面板只负责更快到达——每条命令在界面上另有可见的家（菜单项或按钮）。
  */
-import { Dialog } from '@host';
+import { Dialog, Keycaps } from '@host';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { paletteKey } from './palette-keys';
 import './command-palette.css';
@@ -288,7 +288,7 @@ export function CommandPalette({
                 >
                   <span className="command-palette-label">{item.label}</span>
                   {(item.shortcut ?? '') !== '' && (
-                    <span className="command-palette-shortcut">{item.shortcut}</span>
+                    <Keycaps shortcut={item.shortcut ?? ''} className="command-palette-shortcut" />
                   )}
                 </li>
               ))}

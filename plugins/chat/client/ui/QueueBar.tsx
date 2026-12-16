@@ -1,5 +1,12 @@
 import { useId, useRef, useState } from 'react';
-import { Icon, splitAttachments, withAttachments, type QueuedMessage, messageOf } from '@host';
+import {
+  FoldToggle,
+  Icon,
+  splitAttachments,
+  withAttachments,
+  type QueuedMessage,
+  messageOf,
+} from '@host';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_QUEUE: readonly QueuedMessage[] = [];
@@ -171,14 +178,14 @@ export function QueueBar({ sessionId }: { sessionId: string }) {
         ))}
       </ul>
       {queue.length > SHOWN && (
-        <button
-          type="button"
-          className="link-btn queue-more"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? '收起' : `还有 ${String(queue.length - SHOWN)} 条`}
-        </button>
+        <FoldToggle
+          className="queue-more"
+          open={open}
+          onToggle={() => setOpen(!open)}
+          label={open ? '收起' : '其余'}
+          count={open ? undefined : queue.length - SHOWN}
+          unit="条"
+        />
       )}
       {failure !== null && (
         <p className="queue-error" role="alert">

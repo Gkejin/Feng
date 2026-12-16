@@ -207,6 +207,8 @@ export function translateFengEvent(event, turn) {
     const input = paths.length > 0 ? { path: paths[0] } : {};
     const failed = record['ok'] !== true;
     const reason = text(record['error']).trim();
+    // 子调用跑完才报：首尾是同一刻，执行条只能靠它自己量的耗时标时间（走查第 3 条）。
+    const durationMs = count(record['durationMs']);
     return {
       updates: [
         {
@@ -218,6 +220,7 @@ export function translateFengEvent(event, turn) {
           rawInput: input,
           locations: toolLocations(input),
           ...(failed && reason !== '' ? { content: textContent(reason) } : {}),
+          ...(durationMs > 0 ? { _meta: { durationMs } } : {}),
         },
       ],
     };

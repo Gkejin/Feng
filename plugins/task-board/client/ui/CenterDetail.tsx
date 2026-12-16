@@ -11,7 +11,7 @@ import {
   type CenterActionResult,
   withNextStep,
 } from './center-actions';
-import { changedCountText, doerOf, type SectionKey } from './center-view';
+import { changedCountText, doerOf, plainGoal, type SectionKey } from './center-view';
 import {
   DISCARD_CONFIRM_NO,
   DISCARD_CONFIRM_TEXT,
@@ -34,7 +34,10 @@ function eventKindText(kind: string): string {
   return '';
 }
 
-/** 展开后第一句：这件现在怎样了，用人话说。行里那句（排队原因、卡在哪）由上层传进来。 */
+/**
+ * 展开后第一句：这件现在怎样了，用人话说。行里那句（排队原因、卡在哪）由上层传进来；
+ * 跟行里那句一样就不再写一遍（走查第 45 条：「等主会话或你派」标题下和正文里各出现一次）。
+ */
 function leadOf(
   task: CenterTaskItem,
   section: SectionKey,
@@ -42,7 +45,7 @@ function leadOf(
   now: number,
   nameOf: (memberId: string) => string,
 ): string {
-  if (section === 'user') return task.goal === '' ? '照下面的步骤做' : task.goal;
+  if (section === 'user') return task.goal === '' ? '照下面的步骤做' : plainGoal(task.goal);
   if (section === 'running') {
     if (task.progressText !== '') return `${task.progressText}（${clock(task.progressAt)}）`;
     return task.claimDoing === '' ? '刚开始，还没报进展' : task.claimDoing;
@@ -50,7 +53,7 @@ function leadOf(
   if (section === 'review') {
     if (task.status === 'accepted') return '验收通过了，正在把改动合进去';
     const at = task.submittedAt > 0 ? `${dayLabel(task.submittedAt, now)} ` : '';
-    return `${nameOf(doerOf(task))} ${at}交回，等主助手验收 · ${changedCountText(task)}`;
+    return `${nameOf(doerOf(task))} ${at}交回，等主会话验收 · ${changedCountText(task)}`;
   }
   if (section === 'finished') {
     if (task.status === 'cancelled') {
@@ -62,7 +65,7 @@ function leadOf(
       .join(' · ');
   }
   // 合不进去的原始报错多是 git 原文，收在「详细要求和改动」里；这里只说谁在管。
-  if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主助手在处理';
+  if (section === 'stuck' && task.mergeStatus === 'blocked') return '改动没合进去，主会话在处理';
   return rowText;
 }
 
@@ -202,9 +205,11 @@ export function CenterDetail({
     if (decision === 'retry_request') setWatchDone('已让它把卡住的那次请求重发一遍');
   }
 
+  const lead = leadOf(task, section, rowText, now, nameOf);
+  const goal = plainGoal(task.goal);
   return (
     <div className="tc-detail">
-      <p className="tc-lead">{leadOf(task, section, rowText, now, nameOf)}</p>
+      {lead !== '' && lead !== rowText && <p className="tc-lead">{lead}</p>}
       {alert !== null && (
         <WatchAlertBar
           alert={alert}
@@ -275,12 +280,18 @@ export function CenterDetail({
       {section !== 'user' && task.goal !== '' && (
         <p className="tc-goal">
           <span>目标</span>
-          {task.goal}
+          {goal}
         </p>
       )}
       <details className="tc-extra">
         <summary>详细要求和改动</summary>
         <dl className="tc-facts">
+          {goal !== task.goal.trim() && (
+            <>
+              <dt>目标原文</dt>
+              <dd>{task.goal}</dd>
+            </>
+          )}
           <dt>允许改的文件</dt>
           <dd>{task.readOnly ? '只看不改' : task.writeScope.join('、') || '没限定范围'}</dd>
           {task.mergeStatus === 'blocked' && task.mergeError !== '' && (

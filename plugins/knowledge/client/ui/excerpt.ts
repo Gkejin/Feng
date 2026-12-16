@@ -65,3 +65,50 @@ export function plainExcerpt(text: string, title: string): string {
   }
   return out.join('\n').trim();
 }
+
+/** 卡片上最多露几个字：多的用省略号收住，点标题看全文，卡片上不再挂「展开全文」。 */
+export const CARD_EXCERPT_CHARS = 120;
+
+/** 一行是不是表格行（去竖线前的原文）。 */
+function isTableLine(line: string): boolean {
+  const trimmed = line.trim();
+  return trimmed.startsWith('|') || (trimmed.includes('|') && trimmed.endsWith('|'));
+}
+
+/**
+ * 资料卡片上的摘要：只留正文句子，表格整块不上卡片（表头「编号 · 规则 · 判据」这类是内部格式，2026-12-14 走查第 50 条）；
+ * 整篇只有表格时才退回用表格里的数据行（不含表头）。超过 CARD_EXCERPT_CHARS 个字用省略号收住。
+ */
+export function cardExcerpt(text: string, title: string): string {
+  const body = text.replace(FRONT_MATTER, '');
+  const lines = body.split(/\r?\n/u);
+  const prose = lines.filter((line) => !isTableLine(line)).join('\n');
+  let plain = plainExcerpt(prose, title);
+  if (plain === '') {
+    // 只有表格：去掉表头（分隔行上面那一行）和分隔行，留数据行。
+    const rows = lines.filter(
+      (line, at) =>
+        isTableLine(line) && !TABLE_RULE.test(line) && !TABLE_RULE.test(lines[at + 1] ?? ''),
+    );
+    plain = plainExcerpt(rows.join('\n'), title);
+  }
+  const flat = plain.replace(/\s*\n+\s*/gu, ' ').trim();
+  const chars = [...flat];
+  return chars.length <= CARD_EXCERPT_CHARS
+    ? flat
+    : `${chars.slice(0, CARD_EXCERPT_CHARS).join('')}…`;
+}
+
+/**
+ * 「全部资料」页签顶上那行：读完了才报篇数，还没读完不写「已读进 0 份」（走查第 49 条）；
+ * 正在读由下面列表的位置说（「正在读这个文件夹里的资料…」），这行不重复。
+ */
+export function notesSummary(input: {
+  readonly directory: string;
+  readonly scanned: boolean;
+  readonly notes: number;
+  readonly links: number;
+}): string {
+  if (input.directory === '' || !input.scanned) return '';
+  return `已读进 ${String(input.notes)} 份资料、${String(input.links)} 处链接；目前只读 Markdown 笔记（.md 文件），不会改你的原文件。`;
+}

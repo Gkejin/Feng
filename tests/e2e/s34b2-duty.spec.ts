@@ -164,18 +164,21 @@ async function seedChat(page: Page): Promise<void> {
 
 async function expectOffDutyMention(page: Page): Promise<void> {
   await expectComposerButtonsReachable(page);
-  await page.getByRole('button', { name: '点名一个成员' }).click();
-  const offDuty = page.locator('.mention-item.is-off-duty');
+  // @ 按钮在光标处打一个「@」，弹出和打字同一份菜单。
+  await page.getByRole('button', { name: '@ 成员、会话、文件' }).click();
+  const offDuty = page.locator('.mention-options .mention-item.is-off-duty');
   await expect(offDuty).toHaveCount(1);
   await expect(offDuty).toBeVisible();
   await expect(offDuty).toBeDisabled();
   await expect(offDuty).toContainText('不在岗');
   await expect(offDuty.locator('.seal')).toHaveCSS('filter', 'grayscale(1)');
-  const snapshot = await page.locator('.mention-list').ariaSnapshot();
+  const snapshot = await page.locator('.mention-options').ariaSnapshot();
   expect(snapshot).toContain('不在岗');
   expect(snapshot).toContain('[disabled]');
   expect(snapshot).not.toContain(OFF_DUTY.id);
-  await page.getByRole('button', { name: '点名一个成员' }).click();
+  const composer = page.getByRole('textbox', { name: '消息输入框' });
+  await composer.press('Escape');
+  await composer.fill('');
 }
 
 test('S34b2：不在岗不接新活，在跑对话照常跑完且重启保持', async () => {
@@ -277,8 +280,8 @@ test('S34b2 截图：@ 浮层有一个不在岗的成员，浅深两色与两种
     const { page } = launched;
     await seedChat(page);
     await expectComposerButtonsReachable(page);
-    await page.getByRole('button', { name: '点名一个成员' }).click();
-    const offDuty = page.locator('.mention-item.is-off-duty');
+    await page.getByRole('button', { name: '@ 成员、会话、文件' }).click();
+    const offDuty = page.locator('.mention-options .mention-item.is-off-duty');
     await expect(offDuty).toHaveCount(1);
     const shots = new Map<string, Buffer>();
     for (const theme of THEMES) {
@@ -290,7 +293,7 @@ test('S34b2 截图：@ 浮层有一个不在岗的成员，浅深两色与两种
         await expect(offDuty.locator('.seal')).toHaveCSS('filter', 'grayscale(1)');
         const colors = await mentionColors(page);
         expect(contrastRatio(colors.fg, colors.bg)).toBeGreaterThanOrEqual(2.5);
-        const snapshot = await page.locator('.mention-list').ariaSnapshot();
+        const snapshot = await page.locator('.mention-options').ariaSnapshot();
         expect(snapshot).toContain('不在岗');
         expect(snapshot).toContain('[disabled]');
         expect(snapshot).not.toContain(OFF_DUTY.id);

@@ -156,7 +156,12 @@ test('任务中心工作统计按成员、三份报告导出、单件资料包�
       }
       // 有报错就把原文带进失败信息；用软断言，报告导不出时后面的资料包和日记照样往下验。
       expect.soft(await reports.getByRole('alert').allTextContents()).toEqual([]);
-      expect.soft(readdirSync(reportDir).filter((name) => name.endsWith('.md'))).toHaveLength(3);
+      // 按钮恢复可点只说明界面把下载交出去了；文件落盘要等主进程把这次下载写完，所以等文件本身。
+      await expect.soft
+        .poll(() => readdirSync(reportDir).filter((name) => name.endsWith('.md')), {
+          timeout: 30_000,
+        })
+        .toHaveLength(3);
       for (const name of readdirSync(reportDir)) {
         expect.soft(readFileSync(join(reportDir, name), 'utf8').trim()).not.toBe('');
       }
@@ -170,7 +175,7 @@ test('任务中心工作统计按成员、三份报告导出、单件资料包�
         dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [value] });
       }, packDir);
       // 已通过的件收在「已结束」里，先展开。
-      await page.getByRole('button', { name: /已结束 2/ }).click();
+      await page.getByRole('button', { name: /已结束 · 2 件/ }).click();
       await page
         .getByRole('button', { name: /整理导航文档/ })
         .first()

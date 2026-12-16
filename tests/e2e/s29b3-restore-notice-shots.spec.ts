@@ -137,7 +137,7 @@ test('截图：S29b3 恢复提示 · 浅深两色 · 1280 与 1024', async () =>
           path: join(pauseShotDir, shotFileName('全部暂停恢复提示', theme, width)),
           animations: 'disabled',
         });
-        await pauseNotice.getByText('查看详情（').click();
+        await pauseNotice.locator('.app-notice-details summary').click();
         await expectPanelAboveStatusbar(page, pauseNotice);
         await expect(pauseNotice.locator('.app-notice-details ul')).not.toContainText(
           /m9-t-pause-resume|t-pause-resume/,

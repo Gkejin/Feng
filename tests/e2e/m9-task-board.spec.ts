@@ -108,7 +108,7 @@ test('S27 任务中心六组接真实状态', async () => {
             progress: { text: '改到第二处', at: now - 60_000 },
             steps: ['改第一处', '改第二处', '改第三处'],
           }),
-          // 任务中心不自动派（12-14 起）：点名派过的那件写「等空位」，没派过的写「等主助手或你派」。
+          // 任务中心不自动派（12-14 起）：点名派过的那件写「等空位」，没派过的写「等主会话或你派」。
           centerTask('queue-1', '补文档', { dispatchRequested: true }),
           centerTask('queue-2', '修侧栏'),
           centerTask('stuck-1', '选改法', {
@@ -196,7 +196,7 @@ test('S27 任务中心六组接真实状态', async () => {
     ).toContainText('等空位');
     await expect(
       queued.locator('.tc-row', { hasText: '修侧栏' }).locator('.tc-row-meta'),
-    ).toContainText('等主助手或你派');
+    ).toContainText('等主会话或你派');
     await expect(queued).not.toContainText('选改法');
 
     // 拍审查截图前把状态再灌一次：整页被关过再开是重新挂上的，组和展开状态都会丢
@@ -213,7 +213,7 @@ test('S27 任务中心六组接真实状态', async () => {
       subject: 'S27-六组',
       arrange: showBoard,
     });
-    // 出错：存档读不出来、主助手不在，提示行用警告色写原因
+    // 出错：存档读不出来、主会话不在，提示行用警告色写原因
     await reviewShots({
       electronApp,
       page,
@@ -237,8 +237,8 @@ test('S27 任务中心六组接真实状态', async () => {
 
     // 待验收、已结束默认收着，点组头才露出来
     const review = group('待验收');
-    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
-    await expect(review.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(review.locator('.fold-label')).toHaveText('待验收');
+    await expect(review.locator('.tc-head .fold-count')).toHaveText('· 1 件');
     await expect(review.locator('.tc-item')).toHaveCount(0);
     await review.locator('button.tc-fold').click();
     await expect(review.locator('button.tc-fold')).toHaveAttribute('aria-expanded', 'true');
@@ -247,7 +247,7 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(review.locator('.tc-row-meta')).toContainText('交回');
 
     const finished = group('已结束');
-    await expect(finished.locator('.tc-head .tc-count')).toHaveText('4');
+    await expect(finished.locator('.tc-head .fold-count')).toHaveText('· 4 件');
     await expect(finished.locator('.tc-item')).toHaveCount(0);
     await finished.locator('button.tc-fold').click();
     await expect(finished.locator('.tc-item')).toHaveCount(4);

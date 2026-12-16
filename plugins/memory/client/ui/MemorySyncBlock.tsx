@@ -5,7 +5,7 @@ import {
   type MemoryClientStatus,
   type MemorySyncResult,
 } from '@feng/contracts';
-import { messageOf, useHost } from '@host';
+import { messageOf, patchSettings, useHost } from '@host';
 import { MemorySyncClients } from './MemorySyncClients';
 
 /**
@@ -17,6 +17,8 @@ export function MemorySyncBlock() {
   const [clients, setClients] = useState<readonly MemoryClientStatus[]>([]);
   const [sync, setSync] = useState<MemorySyncResult | null>(null);
   const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState('');
+  const [toggleError, setToggleError] = useState('');
   useEffect(() => {
     let active = true;
     const off = host.events.on(MEMORY_STATE_EVENT, (event) => {
@@ -35,5 +37,27 @@ export function MemorySyncBlock() {
       off();
     };
   }, [host]);
-  return <MemorySyncClients clients={clients} sync={sync} error={error} />;
+  // 勾选写的是设置 memory.syncClients，和记忆页「同步」里那排勾选同一个键；写完问一次后端拿新状态。
+  const toggle = (id: MemoryClientStatus['id']): void => {
+    const selected = clients.filter((client) => client.selected).map((client) => client.id);
+    const next = selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id];
+    setBusyId(id);
+    setToggleError('');
+    void patchSettings({ 'memory.syncClients': next })
+      .then(() => host.backend.command({ op: 'clients' }))
+      .catch((cause: unknown) => {
+        setToggleError(`没能改要同步的 AI 应用：${messageOf(cause)}。再勾一次试试`);
+      })
+      .finally(() => setBusyId(''));
+  };
+  return (
+    <MemorySyncClients
+      clients={clients}
+      sync={sync}
+      error={error}
+      onToggle={toggle}
+      busyId={busyId}
+      toggleError={toggleError}
+    />
+  );
 }

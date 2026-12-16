@@ -231,7 +231,7 @@ describe('M13 体检插件', () => {
     expect(installed.fix).toContain('https://qoder.com/install');
     expect(row.status).toBe(STATUS_PROBLEM);
     // 规格「句子写法」：一行只写后果，不写路径、命令、网址
-    expect(row.line).toBe('这台电脑上还没装 Qoder CLI，装完就能一起干活');
+    expect(row.line).toBe('这台电脑上没装 Qoder CLI，装好后才能干活');
     expect(row.fix).toContain('https://qoder.com/install');
     // 没装就不跑版本命令
     expect(harness.calls.some((call) => call.argv[0] === 'qoder')).toBe(false);
@@ -612,9 +612,7 @@ describe('S36 后端补齐', () => {
     expect(itemOf(row, 'installed').status).toBe(STATUS_PROBLEM);
     expect(row.fix).toContain('https://antigravity.google/docs/cli/acp');
     expect(row.label).toBe('Antigravity 命令行（agy）');
-    expect(row.line).toBe(
-      '这台电脑上还没装 Antigravity 命令行（agy），装好命令行就能一起干活；桌面版另算',
-    );
+    expect(row.line).toBe('这台电脑上没装 Antigravity 命令行（agy），装好后才能干活；桌面版另算');
     expect(harness.calls.some((call) => call.argv[0] === 'agy')).toBe(false);
   });
 

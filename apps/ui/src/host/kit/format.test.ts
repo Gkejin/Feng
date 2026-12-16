@@ -11,6 +11,7 @@ import {
   senderNameParts,
   shortName,
   shortPath,
+  whenText,
 } from './format';
 
 describe('成员色和印章', () => {
@@ -116,5 +117,21 @@ describe('额度重置时刻', () => {
     expect(resetText(NOW - MINUTE, NOW)).toBe('应已重置，等确认');
     expect(resetText(undefined, NOW)).toBe('重置时刻未知');
     expect(resetText(0, NOW)).toBe('重置时刻未知');
+  });
+});
+
+describe('whenText：全软件「什么时候」同一种写法', () => {
+  const now = new Date(2026, 11, 13, 12, 0).getTime();
+  it('今天、昨天、今年、往年各一种，汉字和数字之间留空格', () => {
+    expect(whenText(new Date(2026, 11, 13, 9, 5).getTime(), now)).toBe('今天 09:05');
+    expect(whenText(new Date(2026, 11, 12, 23, 59).getTime(), now)).toBe('昨天 23:59');
+    expect(whenText(new Date(2026, 2, 1, 8, 0).getTime(), now)).toBe('3 月 1 日 08:00');
+    expect(whenText(new Date(2025, 0, 2, 8, 0).getTime(), now)).toBe('2025 年 1 月 2 日');
+  });
+  it('跨月的昨天也认得出来；读不出时刻回空串', () => {
+    const first = new Date(2026, 11, 1, 10, 0).getTime();
+    expect(whenText(new Date(2026, 10, 30, 22, 0).getTime(), first)).toBe('昨天 22:00');
+    expect(whenText(0, now)).toBe('');
+    expect(whenText(Number.NaN, now)).toBe('');
   });
 });

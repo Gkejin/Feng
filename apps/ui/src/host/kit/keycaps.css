@@ -1,0 +1,22 @@
+/* 按键帽：字号跟着所在那行走，不另设小字；浅底细框，按下去的那一面用底边加深一点。 */
+.keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.keycap {
+  display: inline-block;
+  min-width: 1.75em;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--c-line);
+  border-bottom-color: var(--c-border);
+  border-radius: var(--radius-xs);
+  background: var(--c-surface-sunken);
+  color: var(--c-fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

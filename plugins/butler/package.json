@@ -10,8 +10,8 @@
   },
   "fengApp": {
     "id": "butler",
-    "title": "管家",
-    "summary": "在群里帮你查日志、跑体检、改设置、开关插件，改前先问你。",
+    "title": "主会话工具",
+    "summary": "在主会话里帮你查日志、跑体检、改设置、开关插件，改前先问你。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [

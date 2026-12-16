@@ -66,3 +66,21 @@ body {
   color: var(--c-fg-disabled);
   opacity: 0.5;
 }
+
+/* 阅读三项的滑杆（走查 57）：滑杆右边跟着带单位的数，数字等宽，拖动时不左右跳。 */
+.settings-range-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.settings-range-row .settings-range {
+  width: 200px;
+}
+
+.settings-range-value {
+  min-width: 5.5em;
+  color: var(--c-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

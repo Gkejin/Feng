@@ -47,7 +47,7 @@ async function openPluginCenter(page: Page): Promise<void> {
   await expect(page.locator('.plugin-center-row').first()).toBeVisible();
 }
 
-test('插件中心：说明句、关了入口收起、开了点「去看看」焦点落到页标题', async () => {
+test('插件中心：没有说明句、关了入口收起、开了点「去看看」焦点落到页标题', async () => {
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
@@ -56,9 +56,9 @@ test('插件中心：说明句、关了入口收起、开了点「去看看」�
       .getByRole('button', { name: '画布', exact: true });
     await expect(canvasEntry).toBeVisible();
     await openPluginCenter(page);
-    await expect(page.locator('.plugin-center-lead')).toHaveText(
-      '按需打开要用的功能。开了以后页顶会告诉你去哪儿找，关了就收起；关掉不会删你的资料。',
-    );
+    // 页顶不再挂一句说明（走查 82）；每行只有图标、名字和开关，说明在详情里。
+    await expect(page.locator('.plugin-center-lead')).toHaveCount(0);
+    await expect(page.getByTestId('plugin-center-row-canvas').locator('p')).toHaveCount(0);
 
     const toggle = page.getByTestId('plugin-center-switch-canvas');
     await toggle.click();
@@ -120,6 +120,31 @@ test('插件中心：关掉手上还有活的成员先就地问，先不关就�
       0,
     );
     await expect(codex).toHaveAttribute('aria-checked', 'false');
+  } finally {
+    await electronApp.close();
+  }
+});
+
+test('插件中心：点名字进详情，详情里有介绍、开关和它自己的设置，返回焦点回到名字（走查 60、82）', async () => {
+  const { electronApp, page } = await launchApp();
+  try {
+    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
+    await openPluginCenter(page);
+    const name = page.getByTestId('plugin-center-open-session-cleanup');
+    await name.click();
+    const detail = page.getByTestId('plugin-center-detail-session-cleanup');
+    await expect(detail).toBeVisible();
+    await expect(detail.getByRole('heading', { name: '清理帮手对话' })).toBeFocused();
+    await expect(detail.getByTestId('plugin-center-switch-session-cleanup')).toBeVisible();
+    await expect(detail.getByTestId('s04-session-cleanup')).toBeVisible();
+    await page.getByTestId('plugin-center-detail-back').click();
+    await expect(name).toBeFocused();
+
+    // 设置页里不再有插件自己的那几节。
+    await page.keyboard.press('Control+Comma');
+    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    await expect(page.getByTestId('s04-session-cleanup')).toHaveCount(0);
+    await expect(page.locator('[data-settings-key="dispatch.feng.magpie"]')).toHaveCount(0);
   } finally {
     await electronApp.close();
   }

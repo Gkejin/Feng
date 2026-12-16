@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { dayLabel, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
+import { dayLabel, FoldToggle, Slot, useHost, type ApprovalCard, type PlanCardData } from '@host';
 import { cardTarget } from './approval-target';
 import {
   exportReport,
@@ -140,7 +140,7 @@ function oldFailureText(task: TaskItem): string {
   return task.sessionIds.length === 0 ? `没能派出去：${reason}` : `没能做完：${reason}`;
 }
 
-/** 卡住：主助手处理，不进等你处理；先露 5 件。 */
+/** 卡住：主会话处理，不进等你处理；先露 5 件。 */
 export function StuckSection({
   tasks,
   oldTasks,
@@ -178,7 +178,7 @@ export function StuckSection({
   ];
   return (
     <section className="tc-section" aria-label="卡住">
-      <SectionHead title="卡住" count={total} tone="warn" note="主助手会处理" />
+      <SectionHead title="卡住" count={total} tone="warn" note="主会话会处理" />
       <Preview rows={rows} keep={tasks.findIndex((task) => task.id === kit.openId)} />
     </section>
   );
@@ -231,7 +231,7 @@ export function QueueSection({
   );
 }
 
-/** 待验收：默认收起，主助手会验收。 */
+/** 待验收：默认收起，主会话会验收。 */
 export function ReviewSection({
   tasks,
   kit,
@@ -253,16 +253,15 @@ export function ReviewSection({
   return (
     <section className="tc-section" aria-label="待验收">
       <h3 className="tc-head">
-        <button
-          type="button"
+        <FoldToggle
           className="tc-fold"
-          aria-expanded={shown}
-          onClick={() => setOpen(!shown)}
-        >
-          <span className="tc-head-name">待验收</span>
-          <span className="tc-head-note">主助手会验收，不用你动手</span>
-          <span className="tc-count">{tasks.length}</span>
-        </button>
+          open={shown}
+          onToggle={() => setOpen(!shown)}
+          title="主会话会验收，不用你动手"
+          label="待验收"
+          count={tasks.length}
+          unit="件"
+        />
       </h3>
       {shown && (
         <ul className="tc-list">

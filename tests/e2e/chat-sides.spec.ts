@@ -7,7 +7,7 @@ import { say } from './helpers/chat';
 /**
  * 界面设计规范两条（docs/方案/界面设计规范摘要.md）：
  * 对话左右——你发的话靠右（气泡），成员的回复靠左、带头像和名字；
- * 留白有分寸——成员正文一行约 35–45 字，宽屏多出的地方给两边栏和整行，不在中栏两边留大片空框，窄窗不横滚。
+ * 留白有分寸——成员正文铺满整行减名字槽、一行最多约 60 字，宽屏多出的地方给两边栏和整行，不在中栏两边留大片空框，窄窗不横滚。
  * 全程只用 M5 假成员。
  */
 
@@ -42,7 +42,8 @@ interface Geometry {
   turnChars: number;
   hasAvatar: boolean;
   hasName: boolean;
-  /** 名字在头像右边同一行（不是竖排在头像下面），时刻跟名字一行。 */
+  avatarCount: number;
+  /** 名字在头像右边同一行（不是竖排在头像下面），在正文上面。 */
   nameBesideAvatar: boolean;
   noHorizontalScroll: boolean;
 }
@@ -79,17 +80,15 @@ async function geometry(page: Page): Promise<Geometry> {
       turnRight: turnBox.right,
       turnChars: turnBox.width / fontSize,
       hasAvatar: turn.querySelector('.entry-avatar') !== null,
-      hasName: (turn.querySelector('.entry-side b')?.textContent ?? '').trim() !== '',
+      hasName: (turn.querySelector('.entry-name')?.textContent ?? '').trim() !== '',
+      // 只有一个头像：名字是旁边的普通文字（走查第 1 条），时刻挪到消息下面那行
+      avatarCount: turn.querySelectorAll('.entry-avatar').length,
       nameBesideAvatar: (() => {
         const avatar = turn.querySelector('.entry-avatar')?.getBoundingClientRect();
-        const name = turn.querySelector('.entry-side b')?.getBoundingClientRect();
-        const time = turn.querySelector('.entry-head > span')?.getBoundingClientRect();
-        if (avatar === undefined || name === undefined || time === undefined) return false;
+        const name = turn.querySelector('.entry-name')?.getBoundingClientRect();
+        if (avatar === undefined || name === undefined) return false;
         return (
-          name.left >= avatar.right &&
-          name.top < avatar.bottom &&
-          Math.abs(time.top - name.top) <= 4 &&
-          name.bottom <= turnBox.top + 1
+          name.left >= avatar.right && name.top < avatar.bottom && name.bottom <= turnBox.top + 1
         );
       })(),
       noHorizontalScroll:
@@ -125,19 +124,20 @@ test('对话左右与留白：你的话靠右，成员靠左带头像名字；�
       // 成员靠左、带头像和名字
       expect(g.hasAvatar, `${width} 成员有头像`).toBe(true);
       expect(g.hasName, `${width} 成员有名字`).toBe(true);
-      // 真机复测：名字、时刻和头像别竖着挤一列；名字在头像右边、正文上面，时刻同一行
+      // 真机复测：名字和头像别竖着挤一列；名字在头像右边、正文上面；只有一个头像（走查第 1 条）
       expect(g.nameBesideAvatar, `${width} 名字在头像旁一行`).toBe(true);
-      // 你的气泡贴整行右边，成员正文从左边名字槽后面开始，气泡右边比成员正文更靠右
+      expect(g.avatarCount, `${width} 只有一个头像`).toBe(1);
+      // 你的气泡贴整行右边，成员正文从左边名字槽后面开始
       expect(Math.abs(g.userRight - g.rowRight), `${width} 你的话贴右`).toBeLessThanOrEqual(2);
       expect(g.turnLeft - g.rowLeft, `${width} 成员正文在名字槽后`).toBeLessThanOrEqual(100);
-      // 窄窗整行撑满、成员正文也伸到右边（先压留白、不挤正文）；够宽时你的气泡明显更靠右
+      // 成员正文铺满整行减名字槽，和执行条、输入框同一条右边（走查第 70、73 条），不再比整行窄一截
+      expect(Math.abs(g.turnRight - g.rowRight), `${width} 成员正文贴整行右边`).toBeLessThanOrEqual(
+        2,
+      );
       expect(g.userRight, `${width} 你的话不比成员靠左`).toBeGreaterThanOrEqual(g.turnRight - 1);
-      if (width >= 1440) {
-        expect(g.userRight, `${width} 你的话比成员更靠右`).toBeGreaterThan(g.turnRight + 20);
-      }
       expect(g.userLeft, `${width} 你的话不顶到左边`).toBeGreaterThan(g.turnLeft + 20);
-      // 成员正文一行不超过约 45 字；窗口够宽时不少于 35 字
-      expect(g.turnChars, `${width} 每行字数上限`).toBeLessThanOrEqual(46);
+      // 成员正文一行最多约 60 字（阅读宽度 40 字的 1.5 倍，整行最宽在这里收住）；窗口够宽时不少于 35 字
+      expect(g.turnChars, `${width} 每行字数上限`).toBeLessThanOrEqual(61);
       if (width >= 1440) expect(g.turnChars, `${width} 每行字数下限`).toBeGreaterThanOrEqual(35);
       if (width === 2048) {
         expect(g.layout).toBe('wide');

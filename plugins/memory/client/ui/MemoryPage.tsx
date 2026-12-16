@@ -1,4 +1,13 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import {
   MEMORY_EXPERIENCE_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
@@ -14,13 +23,16 @@ import {
 import {
   EMPTY_WORKSPACE_STORE,
   FengPromptPane,
+  FoldLabel,
   Icon,
   Markdown,
   memberDisplayName,
   messageOf,
+  PageHead,
   useMemberLook,
   useService,
   useStore,
+  whenText,
   WORKSPACE,
   PluginSettings,
   usePluginSettingPending,
@@ -56,6 +68,7 @@ import {
   carrySummary,
   defaultCarryPick,
   FENG_PROMPT_ASIDE,
+  folderListView,
   noticeLifetimeMs,
   savedNotice,
   toggledNotice,
@@ -64,6 +77,7 @@ import {
 } from './model';
 import { SEARCH_SCOPE_TEXT, searchSummaryOf } from './search-empty';
 import { searchAllowed, searchesOnKey } from './search-keys';
+import { isSaveShortcut } from './save-keys';
 import {
   refreshAutoRecord,
   refreshClients,
@@ -157,10 +171,9 @@ function isRecord(value: unknown): value is Dict {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** 「什么时候」用全软件同一种写法（@host 的 whenText）；读不出时刻写「—」。 */
 function clock(value: number): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '—';
-  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return whenText(value) || '—';
 }
 
 type NameOf = (id: string) => string;
@@ -484,6 +497,8 @@ export function MemoryPage({
   const [deletedNote, setDeletedNote] = useState<DeletedNote | null>(null);
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  // 记忆文件夹里的几组（规则、技能、外部工具）读回来没有：没回来之前按加载中画，不说「还没有文件」。
+  const [rulesListed, setRulesListed] = useState(false);
   const pending = useRef(new Map<string, (state: MemoryState) => void>());
   const sequence = useRef(0);
   const appliedTarget = useRef('');
@@ -578,13 +593,15 @@ export function MemoryPage({
     // 「MCP」文件夹里每份服务器：派活起风时打开着的一起接给它，写错的在这里说清。
     const servers = await run({ op: 'listMcp' });
     setMcp(servers.mcp ?? []);
+    setRulesListed(true);
   }, [rulesPath, run]);
 
   useEffect(() => {
     void refreshBlocks().catch((cause) => setError(`没能读到便签：${messageOf(cause)}`));
   }, [refreshBlocks]);
   useEffect(() => {
-    void refreshRules().catch(() => undefined);
+    // 读失败也算回来了：按空的画，不一直转。
+    void refreshRules().catch(() => setRulesListed(true));
   }, [refreshRules]);
 
   // 「新对话带上通用记忆」就是设置里的 memory.loadRules，两处同名：在这里开关和在设置页开关是同一项；便签不归它管，始终带上。
@@ -1176,6 +1193,16 @@ export function MemoryPage({
   const readable = document !== null && isMarkdownPath(document.path);
   const reading = readable && editingPath !== document.path;
   const submitBlocked = !dirty || busy !== '';
+  /**
+   * Ctrl+S（Mac 上 ⌘S）保存正在看的便签或文件（走查 84）：和点「保存」同一条路，没改动、正在忙时不做；
+   * 按键总是拦下，不让浏览器弹「另存网页」。
+   */
+  const saveOnKey = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (!isSaveShortcut(event)) return;
+    event.preventDefault();
+    if (submitBlocked || fengSection !== null) return;
+    void (document === null ? saveBlock() : saveDocument());
+  };
   const searchSummary = searchSummaryOf(searchedQuery, hits.length);
 
   // 外面改了规则文件，切回风的窗口（窗口拿回焦点、页面重新看得见）就重读一遍：
@@ -1237,6 +1264,9 @@ export function MemoryPage({
       </p>
     </div>
   );
+  /** 一组文件夹列表此刻画什么：加载中画骨架，读完是空的才写「还没有」。 */
+  const listViewOf = (count: number) =>
+    folderListView({ listed: !loading, rulesPath, rulesListed, count });
   const sideGroups: Record<MemorySideGroup, ReactNode> = {
     便签: (
       <div className="memory-side-section">
@@ -1287,7 +1317,8 @@ export function MemoryPage({
           />
           新对话带上通用记忆
         </label>
-        {rulesPath === '' ? (
+        {listViewOf(1) === 'loading' ? <div className="memory-skeleton" /> : null}
+        {listViewOf(1) === 'no-folder' ? (
           <p className="memory-empty-line">
             还没接上记忆文件夹，
             <button
@@ -1342,7 +1373,7 @@ export function MemoryPage({
       return (
         <div className="memory-side-section" data-testid={`memory-dir-${MEMORY_RULES_DIR_NAME}`}>
           <div className="memory-side-title">{MEMORY_RULES_DIR_NAME}</div>
-          {rulesPath !== '' && items.length === 0 ? (
+          {listViewOf(items.length) === 'empty' ? (
             <p className="memory-empty-line">「记忆」文件夹里还没有文件</p>
           ) : null}
           {ruleList(items, `${MEMORY_RULES_DIR_NAME}/`)}
@@ -1357,7 +1388,7 @@ export function MemoryPage({
           data-testid={`memory-dir-${MEMORY_EXPERIENCE_DIR_NAME}`}
         >
           <div className="memory-side-title">{MEMORY_EXPERIENCE_DIR_NAME}</div>
-          {rulesPath !== '' && items.length === 0 ? (
+          {listViewOf(items.length) === 'empty' ? (
             <p className="memory-empty-line">「经验」文件夹里还没有文件</p>
           ) : null}
           {ruleList(items, `${MEMORY_EXPERIENCE_DIR_NAME}/`)}
@@ -1367,7 +1398,7 @@ export function MemoryPage({
     技能: (
       <div className="memory-side-section">
         <div className="memory-side-title">技能</div>
-        {rulesPath !== '' && skills.length === 0 ? (
+        {listViewOf(skills.length) === 'empty' ? (
           <p className="memory-empty-line">「技能」文件夹里还没有技能</p>
         ) : null}
         {skills.map((skill) => (
@@ -1392,7 +1423,7 @@ export function MemoryPage({
     '外部工具（MCP）': (
       <div className="memory-side-section" data-testid="memory-mcp">
         <div className="memory-side-title">外部工具（MCP）</div>
-        {rulesPath !== '' && mcp.length === 0 ? (
+        {listViewOf(mcp.length) === 'empty' ? (
           <p className="memory-empty-line">「MCP」文件夹里还没有外部工具</p>
         ) : null}
         {mcp.map((entry) => (
@@ -1435,8 +1466,7 @@ export function MemoryPage({
           ) : (
             <details className="memory-project-group" key={group.project}>
               <summary>
-                <span>{group.project}</span>
-                <small>{group.items.length} 份</small>
+                <FoldLabel label={group.project} count={group.items.length} unit="份" />
               </summary>
               {buttons}
             </details>
@@ -1451,75 +1481,66 @@ export function MemoryPage({
 
   return (
     <section className="memory-page" data-testid="memory-page" aria-label="记忆管理">
-      <header className="memory-page-head">
-        {/* 和别的整页页头同一个叫法（PluginPage 的「← 回到对话」）。 */}
-        <button className="btn" type="button" onClick={onBack} data-testid="memory-back">
-          ← 回到对话
+      {/* 和别的整页同一套页头（宿主 PageHead）：页名只写这一次，页动作在右，最右关闭。 */}
+      <PageHead title="记忆管理" onClose={onBack} closeTestId="memory-back">
+        <button
+          className="btn"
+          type="button"
+          aria-expanded={panel === 'sync'}
+          data-testid="memory-sync"
+          onClick={() => togglePanel('sync')}
+        >
+          同步到其他 AI 应用
         </button>
-        <strong>记忆管理</strong>
-        <div className="memory-page-actions">
+        <button
+          className="btn"
+          type="button"
+          aria-expanded={panel === 'check'}
+          data-testid="memory-check"
+          onClick={() => togglePanel('check')}
+        >
+          检查与建议
+        </button>
+        <button
+          className="btn"
+          type="button"
+          aria-expanded={panel === 'settings'}
+          data-testid="memory-settings"
+          onClick={() => togglePanel('settings')}
+        >
+          设置
+        </button>
+        {/* 风系统提示词的一段有自己的「存好」，页头这个保存只管便签和文件，开着那段时不出 */}
+        {fengSection !== null ? null : (
+          <button
+            className={submitBlocked ? 'btn' : 'btn btn-primary'}
+            type="button"
+            aria-disabled={submitBlocked}
+            title={dirty ? undefined : '没有要保存的改动'}
+            onClick={() => {
+              if (submitBlocked) return;
+              void (document === null ? saveBlock() : saveDocument());
+            }}
+            data-testid="memory-submit"
+          >
+            保存
+          </button>
+        )}
+        {document === null && fengSection === null && currentBlock !== undefined && !isNewBlock ? (
           <button
             className="btn"
             type="button"
-            aria-expanded={panel === 'sync'}
-            data-testid="memory-sync"
-            onClick={() => togglePanel('sync')}
+            aria-disabled={busy !== ''}
+            onClick={() => {
+              if (busy !== '') return;
+              void deleteBlock();
+            }}
+            data-testid="memory-delete-note"
           >
-            同步到其他 AI 应用
+            {deleteButtonText()}
           </button>
-          <button
-            className="btn"
-            type="button"
-            aria-expanded={panel === 'check'}
-            data-testid="memory-check"
-            onClick={() => togglePanel('check')}
-          >
-            检查与建议
-          </button>
-          <button
-            className="btn"
-            type="button"
-            aria-expanded={panel === 'settings'}
-            data-testid="memory-settings"
-            onClick={() => togglePanel('settings')}
-          >
-            设置
-          </button>
-          {/* 风系统提示词的一段有自己的「存好」，页头这个保存只管便签和文件，开着那段时不出 */}
-          {fengSection !== null ? null : (
-            <button
-              className={submitBlocked ? 'btn' : 'btn btn-primary'}
-              type="button"
-              aria-disabled={submitBlocked}
-              title={dirty ? undefined : '没有要保存的改动'}
-              onClick={() => {
-                if (submitBlocked) return;
-                void (document === null ? saveBlock() : saveDocument());
-              }}
-              data-testid="memory-submit"
-            >
-              保存
-            </button>
-          )}
-          {document === null &&
-          fengSection === null &&
-          currentBlock !== undefined &&
-          !isNewBlock ? (
-            <button
-              className="btn"
-              type="button"
-              aria-disabled={busy !== ''}
-              onClick={() => {
-                if (busy !== '') return;
-                void deleteBlock();
-              }}
-              data-testid="memory-delete-note"
-            >
-              {deleteButtonText(dirty)}
-            </button>
-          ) : null}
-        </div>
-      </header>
+        ) : null}
+      </PageHead>
       {carryParts === null ? null : (
         <div className="memory-tools" data-testid="memory-carry">
           <div className="memory-health">
@@ -1743,7 +1764,7 @@ export function MemoryPage({
           ))}
         </aside>
 
-        <main className="memory-sheet" aria-label="当前内容">
+        <main className="memory-sheet" aria-label="当前内容" onKeyDown={saveOnKey}>
           {nothingOpen ? null : (
             <div className="memory-sheet-head">
               <div className="memory-sheet-title">
@@ -1867,6 +1888,8 @@ export function MemoryPage({
                   className="memory-editor-input"
                   aria-label="正文内容"
                   data-testid="memory-doc-content"
+                  // 便签正文空着时也看得出这里能直接打字（走查 84）
+                  placeholder={document === null ? '在这里写便签正文' : undefined}
                   value={currentContent}
                   onChange={(event) => setCurrentContent(event.target.value)}
                 />
@@ -1938,15 +1961,16 @@ export function MemoryPage({
           data-open={sideOpen ? 'true' : 'false'}
           aria-label="篇幅与搜索"
         >
-          <div className="memory-side-title">篇幅</div>
-          {draft === null ? (
-            <p className="memory-empty-line">打开一条便签才显示篇幅</p>
-          ) : (
-            <CapacityRow
-              label={draft.label || '未命名'}
-              content={draft.content}
-              capacity={capacity}
-            />
+          {/* 篇幅只对便签有：开着别的文件时整块不出，不写「打开一条便签才显示」（走查 84）。 */}
+          {draft === null ? null : (
+            <>
+              <div className="memory-side-title">篇幅</div>
+              <CapacityRow
+                label={draft.label || '未命名'}
+                content={draft.content}
+                capacity={capacity}
+              />
+            </>
           )}
           <div className="memory-side-title">全文搜索</div>
           <div className="memory-fullsearch">

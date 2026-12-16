@@ -137,7 +137,7 @@
   min-height: 24px;
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
@@ -416,6 +416,12 @@
   color: var(--c-fg);
 }
 
+/* 中栏正开着的那一页：暖灰底加深字，不用蓝色（蓝色只给键盘焦点）。 */
+.side-foot-item[aria-current='page'] {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+}
+
 /* 插件报了有问题（比如 Gemini 连不上）：入口右边一个警示色小点。 */
 .side-foot-alert {
   width: 8px;
@@ -536,7 +542,7 @@
 }
 
 .md a {
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

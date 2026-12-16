@@ -1,10 +1,12 @@
 /**
- * 小组设置对话框：改小组名、移出成员、删除小组（参考包「群设置」）。
+ * 小组设置对话框：改小组名、换头像、移出成员、删除小组（参考包「群设置」）。
  * 后端三条命令不回结果：办成看推来的状态（名字变了、人没了、小组没了），被拒看 ui 里的 groupError，原因原样显示。
  */
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BUTLER_GROUP_ID } from '@feng/contracts';
-import { Dialog, sealText } from '@host';
+import { Dialog, MemberAvatar, sealText } from '@host';
+import { AvatarButton, AvatarFace } from './AvatarButton';
+import { avatarKindOf } from './avatar-upload';
 import { leaveDeletedGroup, manageGroup, useLookOf, useUi, useWorkspace } from './session';
 import { failureReason } from './send-failure';
 
@@ -182,6 +184,23 @@ export function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose:
             )}
             {failed('rename')}
           </form>
+          {group !== null && (
+            <div className="field group-settings-avatar">
+              <span className="field-label">小组头像</span>
+              <div className="person">
+                <AvatarFace
+                  kind="group"
+                  id={group.id}
+                  fallback={
+                    <span className="seal is-all" aria-hidden="true">
+                      {sealText(group.name)}
+                    </span>
+                  }
+                />
+                <AvatarButton kind="group" id={group.id} name={group.name} />
+              </div>
+            </div>
+          )}
           <div className="field">
             <span className="field-label">小组成员</span>
             {group !== null && group.members.length === 0 ? (
@@ -191,15 +210,24 @@ export function GroupSettingsDialog({ open, onClose }: { open: boolean; onClose:
                 {group?.members.map((member) => (
                   <li key={member.id} className="group-settings-member">
                     <div className="person">
-                      <span
-                        className="seal"
-                        style={{ background: lookOf(member.id).color }}
-                        aria-hidden="true"
-                      >
-                        {sealText(member.label)}
-                      </span>
+                      <AvatarFace
+                        kind={avatarKindOf(member.id)}
+                        id={member.id}
+                        fallback={
+                          <MemberAvatar
+                            memberId={member.id}
+                            label={member.label}
+                            color={lookOf(member.id).color}
+                          />
+                        }
+                      />
                       <span className="person-name">{member.label}</span>
                       <em title="在输入框里打 @ 点它，消息里会写成这样">@{member.label}</em>
+                      <AvatarButton
+                        kind={avatarKindOf(member.id)}
+                        id={member.id}
+                        name={member.label}
+                      />
                       <button
                         type="button"
                         className="link-btn"

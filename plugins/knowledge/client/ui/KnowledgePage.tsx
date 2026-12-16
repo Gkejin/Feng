@@ -41,14 +41,14 @@ export function ButlerFilledHint() {
 }
 
 /**
- * 资料库整页：和任务中心、画布一样占满主区域，页头「← 回到对话」由宿主外框给。
+ * 资料库整页：落在中栏，页头（页名、关闭）由宿主外框给，内容列和别的整页同一条宽度（.page-content）。
  * 跳去对话、设置、记忆前先收起整页（layout.show 会先收整页），不然整页盖着看不见跳去的地方。
  */
 export function KnowledgePage() {
   const host = useHost();
   return (
     <div className="knowledge-page">
-      <div className="knowledge-page-inner">
+      <div className="page-content knowledge-page-inner">
         <KnowledgeCenter onNavigate={() => host.layout.show('center')} />
       </div>
     </div>

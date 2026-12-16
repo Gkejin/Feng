@@ -92,7 +92,7 @@ function problemReport() {
         return {
           ...entry,
           status: '有问题',
-          line: '这台电脑上还没装 Codex，装完就能一起干活',
+          line: '这台电脑上没装 Codex，装好后才能干活',
           fix: 'npm install -g @openai/codex，或按官方安装脚本装好后重开风：https://chatgpt.com/codex/install.sh',
           checks: [item('installed', '有问题', '没找到')],
         };

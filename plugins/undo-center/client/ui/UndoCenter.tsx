@@ -11,6 +11,7 @@ import {
 import {
   createStore,
   EMPTY_WORKSPACE_STORE,
+  FoldToggle,
   groupsCommand,
   memberDisplayName,
   memoryCommand,
@@ -21,6 +22,7 @@ import {
   useMemberLook,
   useService,
   useStore,
+  whenText,
   WORKSPACE,
   worktreesCommand,
   type StoreApi,
@@ -130,8 +132,9 @@ const OP_FAILED: Readonly<Partial<Record<string, string>>> = {
   checkpointHistoryPage: '没能读到更早的恢复点',
 };
 
+/** 「什么时候」用全软件同一种写法（@host 的 whenText）。 */
 function time(value: number): string {
-  return new Date(value).toLocaleString('zh-CN');
+  return whenText(value);
 }
 
 function unique(values: readonly string[]): string[] {
@@ -218,13 +221,13 @@ function UndoDiff({
           block.kind === 'fold' && !unfolded.has(block.start)
             ? [
                 <li key={`fold-${block.start}`} className="undo-diff-fold">
-                  <button
-                    className="link-btn"
-                    type="button"
-                    onClick={() => setUnfolded((open) => new Set(open).add(block.start))}
-                  >
-                    没变的 {block.lines.length} 行
-                  </button>
+                  <FoldToggle
+                    open={false}
+                    onToggle={() => setUnfolded((open) => new Set(open).add(block.start))}
+                    label="没变的行"
+                    count={block.lines.length}
+                    unit="行"
+                  />
                 </li>,
               ]
             : block.lines.map((line, index) => (
@@ -710,7 +713,8 @@ export function UndoCenter() {
   return (
     <section className="undo-center" data-testid="undo-center">
       <div className="undo-toolbar">
-        <p>
+        {/* 页面说明不挂灰色小字（走查第 81 条），读屏照念。 */}
+        <p className="sr-only">
           工作副本改动、恢复点、记忆和归档的对话都在这里撤回；过了期限或和后来的改动撞上的，不会硬撤。
         </p>
         <button className="ctl" type="button" disabled={refreshing} onClick={() => void refresh()}>

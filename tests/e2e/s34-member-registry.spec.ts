@@ -264,7 +264,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     await expect(page.locator('[data-group="成员"]')).not.toContainText('Haiku');
     // 主助手默认是风的管家，标在风身上；职责按新分工写。
     await expect(page.locator('[data-member="feng"] .settings-member-name')).toContainText(
-      '管家 · 主助手',
+      '主会话',
     );
     await expect(page.locator('[data-member="claude"] .settings-member-role')).toHaveCount(0);
     await expect(page.locator('[data-member="codex"]')).toContainText(
@@ -314,7 +314,7 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
       .poll(async () => page.evaluate(() => window.fengApp.getDispatchConfig()))
       .toMatchObject({ health: expect.anything() });
     await expect(page.locator('[data-member="claude"] .settings-member-description')).toContainText(
-      '现在能干活',
+      '能干活',
     );
     await expect(page.locator('[data-group="成员"]')).toContainText('体检于');
     await expect(page.locator('[data-member="feng"]')).toContainText('正在干 0 件');
@@ -355,12 +355,12 @@ test('S34：两层顺序固定，在岗开关重启保持，没装成员不可�
     );
 
     // Antigravity 接进来以后和别的主力一样：装了就写能干活
-    await expect(restarted.page.locator('[data-member="antigravity"]')).toContainText('现在能干活');
+    await expect(restarted.page.locator('[data-member="antigravity"]')).toContainText('能干活');
     // 没装的成员不放在岗开关，说明写没装，「看怎么装」给装法
     await injectHealth(app, ['Codex']);
     await expect(restarted.page.getByRole('switch', { name: 'Codex在岗' })).toHaveCount(0);
     await expect(restarted.page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装 Codex 命令行（codex），装完就能一起干活',
+      '这台电脑上没装 Codex 命令行（codex），装好后才能干活',
     );
     await restarted.page
       .locator('[data-member="codex"]')
@@ -388,7 +388,7 @@ test('S34：写失败时开关回到原值并就地显示原因', async () => {
     await openSettings(page);
     await injectHealth(app);
     await expect(page.locator('[data-member="claude"] .settings-member-description')).toContainText(
-      '现在能干活',
+      '能干活',
     );
     rmSync(file);
     const codex = page.getByRole('switch', { name: 'Codex在岗' });
@@ -563,7 +563,7 @@ test('S34 截图：正常、体检还没出结果、有成员没装，浅深两�
 
     await injectHealth(app);
     await expect(page.locator('[data-member="claude"] .settings-member-description')).toContainText(
-      '现在能干活',
+      '能干活',
     );
     const restLine = await page
       .locator('[data-member="feng"] .settings-dispatch-rest-row')
@@ -583,7 +583,7 @@ test('S34 截图：正常、体检还没出结果、有成员没装，浅深两�
 
     await injectHealth(app, ['Codex']);
     await expect(page.locator('[data-member="codex"]')).toContainText(
-      '这台电脑上还没装 Codex 命令行（codex），装完就能一起干活',
+      '这台电脑上没装 Codex 命令行（codex），装好后才能干活',
     );
     for (const theme of THEMES) {
       for (const width of SHOT_WIDTHS) {
@@ -645,7 +645,7 @@ test('S34d：加一个假成员进辅助蜂群，重启后还在且 Haiku 不在
     await page.getByRole('button', { name: '+ 加一个帮手' }).click();
     const candidates = page.getByRole('dialog', { name: '选一个成员加进帮手' });
     await expect(candidates).toContainText('假成员');
-    await expect(candidates).toContainText('现在能干活');
+    await expect(candidates).toContainText('能干活');
     await expect(candidates).not.toContainText('小海');
     await expect(candidates).not.toContainText('Haiku');
     await candidates.getByRole('button', { name: /假成员/ }).click();

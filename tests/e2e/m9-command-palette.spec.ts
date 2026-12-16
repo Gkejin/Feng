@@ -31,9 +31,13 @@ test('S29 命令面板：只用键盘走通一条命令', async () => {
     // 打开时焦点就在输入框，不用再点。
     await expect(page.getByRole('combobox', { name: '搜你想做的事' })).toBeFocused();
 
-    // 已有的动作都在，名字与菜单同名，键位写在右边。
-    await expect(page.getByRole('option', { name: /^新对话/ })).toContainText('Ctrl+N');
-    await expect(page.getByRole('option', { name: /打开设置/ })).toContainText('Ctrl+,');
+    // 已有的动作都在，名字与菜单同名，键位画成按键帽写在右边（读屏念「Ctrl 加 N」）。
+    await expect(
+      page.getByRole('option', { name: /^新对话/ }).getByRole('img', { name: 'Ctrl 加 N' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('option', { name: /打开设置/ }).getByRole('img', { name: 'Ctrl 加 ,' }),
+    ).toBeVisible();
     await expect(page.getByRole('option', { name: /打开任务中心/ })).toBeVisible();
     await expect(page.getByRole('option', { name: /通知/ })).toBeVisible();
 
@@ -204,7 +208,7 @@ test('S29 命令面板：鼠标点也能执行，通知从面板打开', async (
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-kind="inbox-popover"]')).toBeHidden();
 
-    // 任务中心是一张整页：命令面板「打开任务中心」打开它，页头「回到对话」收起。
+    // 任务中心是一张整页：命令面板「打开任务中心」打开它，页头最右的关闭收起。
     await openPalette(page);
     await page.getByRole('option', { name: /打开任务中心/ }).click();
     await expect(page.getByTestId('command-palette')).toBeHidden();

@@ -90,9 +90,22 @@ test('S12：阅读四组值真生效，200% 不出横向滚动，文本不丢', 
         getComputedStyle(document.documentElement).getPropertyValue('--reading-focus').trim(),
       ),
     ).toBe('3');
-    expect(await page.locator('[data-settings-key="reading.fontSize"]').textContent()).toContain(
-      (before ?? '').replace(/^字号/, '').replace(/恢复$/, '') || '正文缩放',
-    );
+    // 字号做成「界面缩放」滑块，旁边写着带单位的值（走查 34、57）。
+    expect(before).toContain('界面缩放');
+    // 设置表单只在打开那一刻取值（坏值要留在框里报错），上面是从外面直接写的设置，关掉重开再看滑块。
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '设置' })).toHaveCount(0);
+    await open(page);
+    await expect(
+      page.locator('[data-settings-key="reading.fontSize"] .settings-range-value'),
+    ).toHaveText('150 %');
+    await expect(
+      page.locator('[data-settings-key="reading.lineHeight"] .settings-range-value'),
+    ).toHaveText('1.9 倍');
+    // 行宽 640 像素：对话正文是阅读宽度的 1.5 倍，约 64 字。
+    await expect(
+      page.locator('[data-settings-key="reading.maxWidth"] .settings-range-value'),
+    ).toHaveText('对话每行约 64 字');
     await expect(page.getByTestId('settings-reading-preview')).toBeVisible();
     await expect(page.locator('.settings-reading-preview-line.is-dim')).toHaveCount(2);
     await patch(page, { 'reading.fontSize': 200 });
@@ -147,17 +160,19 @@ test('截图：S12 三处修法与阅读四档 × 浅深 × 两种宽度', async
     electronApp = launched.electronApp;
     await open(launched.page);
     const page = launched.page;
-    await page.locator('[data-settings-key="reading.fontSize"] input').fill('999');
-    await page.locator('[data-settings-key="reading.fontSize"] input').blur();
+    // 阅读三项改成滑块，拖不出界；坏值摘要换一个还是数字框的设置（每天几点复查）填越界值摆出来。
+    const hour = page.locator('[data-settings-key="memory.reviewHour"] input');
+    await hour.fill('99');
+    await hour.blur();
     await expect(page.getByTestId('settings-error-summary')).toBeVisible();
     const decoration = await page
-      .getByTestId('settings-error-link-reading.fontSize')
+      .getByTestId('settings-error-link-memory.reviewHour')
       .evaluate((el) => getComputedStyle(el).textDecorationLine);
     expect(decoration).toContain('underline');
     await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
     await page.screenshot({ path: join(directory, '三处修法-错误摘要链接.png') });
-    await page.locator('[data-settings-key="reading.fontSize"] input').fill('100');
-    await page.locator('[data-settings-key="reading.fontSize"] input').blur();
+    await hour.fill('3');
+    await hour.blur();
     const quiet = page.locator('[data-settings-key="notify.quietHours"]');
     await quiet.locator('[role="switch"]').click();
     await expect(page.getByTestId('settings-quiet-start')).toBeVisible();

@@ -4,16 +4,25 @@
  */
 import {
   activityState,
+  discardUndo,
   markRead,
+  markSeen,
   undoRead,
   useActivityItems,
   useActivityOpenRequest,
   useActivityUndo,
   type ActivityItem,
 } from '../../host/kit/activity-store';
-import { memberDisplayName, Popover, useMemberLook, useService, WORKSPACE } from '@host';
+import {
+  MemberAvatar,
+  memberDisplayName,
+  Popover,
+  useMemberLook,
+  useService,
+  whenText,
+  WORKSPACE,
+} from '@host';
 import { useEffect, useMemo, useState } from 'react';
-import { memberSeal } from '../status/member-seal';
 import { firstTab, jumpsOnKey } from './inbox-view';
 
 const TABS = [
@@ -21,19 +30,6 @@ const TABS = [
   { kind: 'new_reply' as const, label: '新回复' },
   { kind: 'progress' as const, label: '进展' },
 ];
-
-/** 一小时内写几分钟前；同一天写几点几分，跨天再带上日期。 */
-function ago(at: number, now: number): string {
-  const seconds = Math.max(0, Math.floor((now - at) / 1000));
-  if (seconds < 60) return '刚才';
-  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
-  const date = new Date(at);
-  const time =
-    String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
-  return date.toDateString() === new Date(now).toDateString()
-    ? time
-    : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
-}
 
 /** 每栏空着时说清什么时候会有内容。 */
 const EMPTY: Record<(typeof TABS)[number]['kind'], string> = {
@@ -87,11 +83,16 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
     if (next) {
       // 规格：打开时落在第一个有条目的页签，别停在上次看的空栏；命令面板打开也一样。
       setTab(firstTab(items));
+    } else {
+      // 「撤回」只在浮层里给；关上就撤不回了，这一批交给后端存成看过，重开风不再冒出来。
+      discardUndo();
     }
   }
 
   function jump(item: ActivityItem): void {
-    markRead([item.id]);
+    // 点过去就是看过了：直接存，不留撤回。
+    markSeen([item.id]);
+    discardUndo();
     setOpen(false);
     onJump(item);
   }
@@ -177,11 +178,6 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
               <p className="inbox-empty">{EMPTY[tab]}</p>
             ) : (
               current.map((item) => {
-                const seal = memberSeal(
-                  look,
-                  item.memberId,
-                  memberDisplayName(item.memberName, item.memberId),
-                );
                 return (
                   <div
                     key={item.id}
@@ -199,14 +195,19 @@ export function ActivityInbox({ onJump }: { readonly onJump: (item: ActivityItem
                     }}
                   >
                     <div className="inbox-item-top">
-                      <span className="inbox-seal" style={{ background: seal.background }}>
-                        {seal.text}
-                      </span>
+                      <MemberAvatar
+                        className="inbox-seal"
+                        memberId={item.memberId}
+                        label={memberDisplayName(item.memberName, item.memberId)}
+                        color={look(item.memberId).color}
+                      />
                       <b>
                         {memberDisplayName(item.memberName, item.memberId)} ·{' '}
                         {item.groupName || '小组'}
                       </b>
-                      <time>{ago(item.at, now)}</time>
+                      <time dateTime={new Date(item.at).toISOString()}>
+                        {whenText(item.at, now)}
+                      </time>
                     </div>
                     <p className="inbox-item-sub">{subtitle(item)}</p>
                     <button
