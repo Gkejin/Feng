@@ -1,4 +1,4 @@
-// 覆盖：plugins/chat、plugins/groups
+// 覆盖：plugins/chat plugins/groups
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -45,7 +45,7 @@ test('输入框底栏：权限档、模式和工作区都能只用键盘挑，�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await newGroup(page, '档位和模式');
 
     // 权限档：按钮写着现在用的档，回车开浮层，↓ 挑一档，回车定下，焦点回到按钮。
