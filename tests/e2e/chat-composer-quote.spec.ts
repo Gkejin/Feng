@@ -30,27 +30,33 @@ async function newGroup(page: Page, name: string): Promise<void> {
   await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
 }
 
-/** 在成员回答正文里选中一段字，再松开鼠标：选区浮条照真人划选那样弹出来。 */
+/** 在假成员的回答正文里选中一段字，再松开鼠标：选区浮条照真人划选那样弹出来。 */
 async function selectInReply(page: Page, words: string): Promise<void> {
-  await page.evaluate((target) => {
-    const blocks = [...document.querySelectorAll('[data-quote-source]')];
-    const block = blocks.reverse().find((node) => (node.textContent ?? '').includes(target));
-    if (block === undefined) throw new Error('回答里找不到要选的字');
-    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const at = (node.textContent ?? '').indexOf(target);
-      if (at < 0) continue;
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + target.length);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      return;
-    }
-    throw new Error('要选的字不在同一段文字里');
-  }, words);
+  await page.evaluate(
+    ({ target, author }) => {
+      // 只在假成员自己的回答里找：时间线上别人的回复里也可能带着同一句话。
+      const blocks = [...document.querySelectorAll<HTMLElement>('[data-quote-source]')].filter(
+        (node) => node.dataset['quoteSource'] === author,
+      );
+      const block = blocks.reverse().find((node) => (node.textContent ?? '').includes(target));
+      if (block === undefined) throw new Error('回答里找不到要选的字');
+      const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const at = (node.textContent ?? '').indexOf(target);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + target.length);
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        return;
+      }
+      throw new Error('要选的字不在同一段文字里');
+    },
+    { target: words, author: FAKE.label },
+  );
 }
 
 test('划选回答「添加到会话」「回复」挂成引用块一起发；截图粘贴标红；斜杠菜单分两类', async () => {

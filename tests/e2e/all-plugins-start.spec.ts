@@ -15,6 +15,13 @@ const PLUGIN_NOT_STARTED = ['启动失败', '缺少服务', '入口加载失败'
  * 派活和驱动都要成员注册表的服务、目录顺序却排在它前面，勾得到才说明它们按依赖排过顺序起来了。
  */
 const GROUP_MEMBER_LABELS = ['风', 'Claude Code', 'Codex', 'Marvis'];
+/** 上面几家的成员编号：体检按编号报没装。 */
+const GROUP_MEMBER_IDS: Readonly<Record<string, string>> = {
+  风: 'feng',
+  'Claude Code': 'claude',
+  Codex: 'codex',
+  Marvis: 'marvis',
+};
 
 /** 主界面出来后再等这么久：插件装载在握手之后陆续完成，不等就漏掉晚失败的那个。 */
 const SETTLE_MS = 5000;
@@ -92,8 +99,22 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       .getByRole('button', { name: '新建' })
       .click();
     const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
+    // 走查 27：体检查出这台电脑上没装的成员不进可选项；没体检、查不了的照旧列出来。
+    // 风是自带的，一直勾得到；其余几家按这台电脑的体检结论分：装了的勾得到，没装的不出现。
+    const missing = await page.evaluate(async () => {
+      const view = await window.fengApp.getDispatchConfig();
+      return (view.health?.rows ?? [])
+        .filter((row) => {
+          const installed = row.checks.find((check) => check.name === 'installed');
+          return installed !== undefined && installed.status !== '正常';
+        })
+        .map((row) => row.id);
+    });
+    expect(missing, '风是自带的，不会查出没装').not.toContain('feng');
     for (const label of GROUP_MEMBER_LABELS) {
-      await expect(dialog.getByRole('checkbox', { name: label, exact: true })).toBeVisible();
+      const box = dialog.getByRole('checkbox', { name: label, exact: true });
+      if (missing.includes(GROUP_MEMBER_IDS[label] ?? label)) await expect(box).toHaveCount(0);
+      else await expect(box).toBeVisible();
     }
     // 已停用的三家不再出现在名单里。
     for (const label of ['Qoder', 'CodeBuddy', 'DeepSeek Harness']) {

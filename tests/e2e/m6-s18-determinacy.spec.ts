@@ -36,6 +36,9 @@ test('S18 执行条三档确定性标记', async () => {
     await say(page, '@fake-member m6-kinds compact');
     const work = page.getByRole('region', { name: FAKE.label + '的执行过程' });
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
+    // 确定性说的是交回来的结果：还在做、等批准时不出标记。先等这一轮停下，
+    // 下面「确定不标字」那条才是真看过，不是因为还在跑才没有。
+    await expect(work).not.toHaveClass(/\bis-(?:running|waiting)\b/u, { timeout: 30000 });
 
     const state = await electronApp.evaluate(
       () =>

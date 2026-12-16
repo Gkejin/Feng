@@ -346,8 +346,10 @@ test('S04：清理脚本跑不起来时，组底红字写原因，不只是没�
     },
   });
   try {
-    await page.keyboard.press('Control+Comma');
-    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    // 清理帮手对话已搬到插件中心的插件详情里（走查 60），从那里打开。
+    await page.getByTestId('open-plugin-center').click();
+    await page.getByTestId('plugin-center-open-session-cleanup').click();
+    await expect(page.getByTestId('s04-session-cleanup')).toBeVisible();
     const error = page.getByTestId('s04-error');
     await expect(error).toContainText(/^没能读到帮手对话列表：自动清理没能完成（原因：/);
     // 只写一行，不把整段堆栈放到设置页上

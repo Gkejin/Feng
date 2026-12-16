@@ -111,6 +111,8 @@ export function useSlashPicker({
   const keyword = match?.[1] ?? '';
   // Esc 关掉时记下那一刻框里的字：接着打字又会打开，不用再按别的键。
   const [dismissed, setDismissed] = useState<string | null>(null);
+  // 框里的字一变就忘掉上次关的那一刻：清空后再打同样的字、或点按钮放进同样的字，照样弹出来。
+  if (dismissed !== null && dismissed !== value) setDismissed(null);
   const open = typing && dismissed !== value;
 
   useEffect(() => {

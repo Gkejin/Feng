@@ -121,7 +121,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default` | 默认导出 | 49 |  |
+| `default` | 默认导出 | 53 |  |
 
 ### `client/ui/memory-auto-record-text.ts`
 

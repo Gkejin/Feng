@@ -101,6 +101,11 @@ export function rowDomId(prefix: string, tab: PanelTab, index: number): string {
   return `${prefix}-${tab.id}-${String(index)}`;
 }
 
+/** 事件落在挂这个浮层的输入区里（框、框下的按钮）。 */
+function insideComposer(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.composer-box') !== null;
+}
+
 export function PickerPanel({
   idPrefix,
   className,
@@ -130,6 +135,11 @@ export function PickerPanel({
         aria-label={label}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
+        // 浮层挂在输入框上：在输入框里点一下挪光标、切回窗口时输入框重新拿到焦点，都不算点到外面。
+        // 菜单开不开只看框里的字和光标（SlashPicker、MentionList），Esc 和点别处照常关。
+        onInteractOutside={(event) => {
+          if (insideComposer(event.target)) event.preventDefault();
+        }}
       >
         {tabs.length > 1 && (
           <div className="picker-tabs" role="tablist" aria-label={label}>

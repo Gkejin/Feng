@@ -213,6 +213,7 @@ test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、
 /**
  * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
  * 左目录是贴在设置页左边的固定侧栏（走查 25）：从顶栏下沿一直到底，和吸顶页头并排、不压在页头上。
+ * 设置页开在中栏，左栏照旧在（界面架构重整），所以左目录贴的是设置页自己的左边，不是窗口左边。
  */
 test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成侧栏、不压页头', async () => {
   const { electronApp, page } = await launchApp();
@@ -238,6 +239,7 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成
           stickyLeft: Math.round(stickyBox.left),
           navTop: Math.round(nav.getBoundingClientRect().top),
           navLeft: Math.round(nav.getBoundingClientRect().left),
+          pageLeft: Math.round(root.getBoundingClientRect().left),
           navRight: Math.round(nav.getBoundingClientRect().right),
         };
       });
@@ -246,7 +248,7 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成
     expect(atOpen, '量得到吸顶页头和左目录').not.toBeNull();
     expect(atOpen!.stickyTop, '打开时吸顶页头在顶栏下沿').toBe(TITLEBAR_HEIGHT);
     expect(atOpen!.navTop, '左目录从顶栏下沿开始').toBe(TITLEBAR_HEIGHT);
-    expect(atOpen!.navLeft, '左目录贴在窗口左边').toBe(0);
+    expect(atOpen!.navLeft, '左目录贴在设置页左边').toBe(atOpen!.pageLeft);
     expect(atOpen!.navRight, '左目录和页头并排、不压页头').toBeLessThanOrEqual(atOpen!.stickyLeft);
 
     // 滚到底：内容全滚过去，吸顶页头还钉在顶栏下沿，左目录还在页头下面。

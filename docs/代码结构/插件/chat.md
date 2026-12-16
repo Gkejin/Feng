@@ -196,7 +196,7 @@
 | `PickerState` | 接口 | 32 |  |
 | `usePickerState({…})` | 函数 | 45 | 挑到哪、在哪一类：关键字或开关一变就回到头一类头一行。 pick 收挑中的是哪类哪行；close 是 Esc。 |
 | `rowDomId(prefix, tab, index)` | 函数 | 100 | 一行的编号：交给输入框的 aria-activedescendant。 |
-| `PickerPanel({…})` | 函数 | 104 |  |
+| `PickerPanel({…})` | 函数 | 109 |  |
 
 ### `client/ui/QueueBar.tsx`
 

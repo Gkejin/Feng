@@ -367,18 +367,23 @@ export function ModelServices() {
           void run({ op: 'choose', target: 'butler', choice }, '没能换模型', '再选一次试试')
         }
       />
-      {/* 资料库找原文先查字面和标题索引，命中少时请这个模型补词、重排；任何启用的服务的模型都能选。 */}
+      {/*
+        资料库找原文先查字面和标题索引，命中少时请这个模型补词、重排；任何启用的服务的模型都能选。
+        跟主会话一样：没单选时用风现在用的那个，风选了服务里的模型就直接显示并选中它，同一个模型只出现一次；
+        用户在下拉里点了哪个就存哪个。风没选（走配置文件）时才留「风配置文件里的模型」那一项。
+      */}
       <ModelPicker
         settingKey="knowledge.chatModel"
         label="资料库主力模型"
         description="资料库找原文时命中少，就请它补几个说法、重新排出最相关的几段；问题和找到的段落会发给它的服务，按用量收费的服务会产生费用"
         missingText="选的模型已经停用或删掉了，现在只查字面和标题索引"
         defaultLabel="不用，只查字面和标题索引"
-        value={view.knowledgeChatModel}
-        choices={[
-          { value: CHAT_REUSE_FENG, label: fengLabel },
-          ...choices.filter((choice) => choice.value !== view.fengModel),
-        ]}
+        value={
+          view.knowledgeChatModel === CHAT_REUSE_FENG && fengChosen
+            ? view.fengModel
+            : view.knowledgeChatModel
+        }
+        choices={fengChosen ? choices : [{ value: CHAT_REUSE_FENG, label: fengLabel }, ...choices]}
         onChange={(choice) =>
           void run({ op: 'choose', target: 'knowledgeChat', choice }, '没能换模型', '再选一次试试')
         }

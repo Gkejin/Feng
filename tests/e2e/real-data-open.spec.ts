@@ -39,7 +39,8 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
   for (let index = 1; index <= 30; index += 1) {
     notes[`笔记${index}.md`] = `# 笔记 ${index}\n\n第 ${index} 篇。\n`;
   }
-  // 带表格和小标题的一篇：卡片摘要要是纯文字，竖线、分隔行、井号都不露（2026-12-14 真机走查）。
+  // 带表格和小标题的一篇：卡片摘要要是纯文字，竖线、分隔行、井号都不露（2026-12-14 真机走查）；
+  // 有正文句子时表格整块不上卡片，表头这种内部格式不露（走查第 50 条），看全文点标题。
   notes['笔记1.md'] =
     '# 笔记 1\n\n## 派活规矩\n\n| 编号 | 规则 |\n|---|---|\n| 1 | **删东西**进回收站 |\n';
   const directory = fixedFixture('real-data-open-notes', notes);
@@ -62,8 +63,9 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
     const again = await openKnowledge(page);
     await expect(again.locator('.knowledge-node')).toHaveCount(30);
     const card = again.getByRole('article', { name: '笔记 1', exact: true });
-    await expect(card).toContainText('编号 · 规则');
-    await expect(card).toContainText('1 · 删东西进回收站');
+    await expect(card).toContainText('派活规矩');
+    await expect(card).not.toContainText('编号');
+    await expect(card).not.toContainText('删东西');
     await expect(card).not.toContainText('|');
     await expect(card).not.toContainText('##');
     await expect(again).not.toContainText('已读进 0 份资料');

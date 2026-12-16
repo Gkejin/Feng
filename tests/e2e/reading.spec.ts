@@ -92,6 +92,10 @@ test('S12：阅读四组值真生效，200% 不出横向滚动，文本不丢', 
     ).toBe('3');
     // 字号做成「界面缩放」滑块，旁边写着带单位的值（走查 34、57）。
     expect(before).toContain('界面缩放');
+    // 设置表单只在打开那一刻取值（坏值要留在框里报错），上面是从外面直接写的设置，关掉重开再看滑块。
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: '设置' })).toHaveCount(0);
+    await open(page);
     await expect(
       page.locator('[data-settings-key="reading.fontSize"] .settings-range-value'),
     ).toHaveText('150 %');

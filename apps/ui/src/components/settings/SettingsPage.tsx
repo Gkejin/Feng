@@ -42,7 +42,7 @@ function middleEllipsis(path: string): string {
 }
 
 /** 建议词只从现有设置项里挑；挑不出就不显示。 */
-const PREFERRED_SUGGESTIONS = ['字号', '主题', '免打扰'] as const;
+const PREFERRED_SUGGESTIONS = ['界面缩放', '主题', '免打扰'] as const;
 const THEME_KEYS = new Set(['theme', 'theme.package', 'theme.custom']);
 const FLASH_MS = 1500;
 

@@ -546,7 +546,7 @@ test('任务中心：内容列跟别的页同宽；「已结束」只列最近 2
     expect(inner?.width ?? 0).toBeLessThanOrEqual(max + 1);
     // 走查第 45 条：只列近期已结束的，组头不写历来总数。
     const finished = region.locator('section[aria-label="已结束"]');
-    await expect(finished.locator('.tc-count')).toHaveText('20');
+    await expect(finished.locator('.fold-count')).toHaveText('· 20 件');
     await finished.getByRole('button', { name: /已结束/ }).click();
     const rows = finished.locator('.tc-list').first().locator('.tc-item');
     await expect(rows).toHaveCount(20);
