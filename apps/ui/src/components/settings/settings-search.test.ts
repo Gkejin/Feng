@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { SETTING_DEFINITIONS } from '@feng/contracts';
 import {
   DISPATCH_INDEX,
+  PREFERRED_SUGGESTIONS,
   searchHits,
   searchShownKeys,
   settingsIndex,
@@ -141,5 +143,28 @@ describe('搜「自定义主题」主题那块照样画出来（复审 R17）', 
     const base = { hasAppearance: true, shownKeys: null, onlyModified: true } as const;
     expect(themeSectionShown({ ...base, modified: new Set(['reading.fontSize']) })).toBe(false);
     expect(themeSectionShown({ ...base, modified: new Set(['theme.package']) })).toBe(true);
+  });
+});
+
+describe('搜不到时给的建议词', () => {
+  const index = settingsIndex([
+    {
+      id: 'all',
+      group: '全部',
+      schema: {
+        properties: Object.fromEntries(SETTING_DEFINITIONS.map((item) => [item.key, {}])),
+      },
+    },
+  ]);
+
+  it('三个词都是设置页上某一项的名字，改了名这里会红（字号那项改叫界面缩放）', () => {
+    for (const term of PREFERRED_SUGGESTIONS) {
+      expect(index.some((item) => item.name === term)).toBe(true);
+    }
+    expect(PREFERRED_SUGGESTIONS).toHaveLength(3);
+  });
+
+  it('点「界面缩放」搜到的就是阅读里那一项', () => {
+    expect(searchHits(index, '界面缩放').map((item) => item.key)).toEqual(['reading.fontSize']);
   });
 });

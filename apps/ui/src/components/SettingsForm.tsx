@@ -31,6 +31,12 @@ import {
 import { FoldLabel, messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
 import { DefaultMemberPicker } from './settings/DefaultMemberPicker';
+import {
+  externalChanges,
+  recordEmitted,
+  withExternalValues,
+  type PendingEchoes,
+} from './settings/form-sync';
 import { ShortcutInput } from './quick-ask/ShortcutInput';
 import '../styles/settings-form.css';
 
@@ -972,11 +978,13 @@ export function SettingsForm({
   const schema = useMemo(() => schemaFromDeclarations(declarations), [declarations]);
   const initialFormData = useMemo(
     () => toFormData(declarations, values),
-    // 只在首次挂载取当前值；后续坏值留在表单里显示错误，好值由 onChange 逐项生效。
+    // 挂载时取当前值；之后坏值留在表单里显示错误，好值由 onChange 生效，别处改的值由下面按项写进来。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [currentFormData, setCurrentFormData] = useState(initialFormData);
+  const formRef = useRef(currentFormData);
+  formRef.current = currentFormData;
   const groupKeys = useMemo(
     () =>
       new Map(
@@ -1033,12 +1041,23 @@ export function SettingsForm({
       onToggleShortcut,
     ],
   );
-  // 恢复改的是外部状态；只在恢复后同步，普通改动由 RJSF 自己持有，避免打字被打断。
+  // 恢复后整份重取；普通改动表单自己持有，后端推回来的回声不写回，避免打字被打断。
   const latestRef = useRef({ declarations, values });
   latestRef.current = { declarations, values };
   useEffect(() => {
     setCurrentFormData(toFormData(latestRef.current.declarations, latestRef.current.values));
   }, [resetToken]);
+  // 别处改的值（外观面板、另一个窗口、快捷键）推回来时写进表单；表单自己改的回声不写，打字不被打断。
+  const pendingRef = useRef<PendingEchoes>(new Map());
+  const seenValuesRef = useRef(values);
+  useEffect(() => {
+    const previous = seenValuesRef.current;
+    seenValuesRef.current = values;
+    if (previous === values) return;
+    const changes = externalChanges(previous, values, pendingRef.current);
+    if (Object.keys(changes).length === 0) return;
+    setCurrentFormData((form) => withExternalValues(form, changes));
+  }, [values]);
   // 依赖设置：加载记忆规则关着时规则文本路径禁用；取自表单当前值，切换即生效。
   const rulesEnabled =
     (currentFormData['memory']?.['memory.loadRules'] ?? values['memory.loadRules']) === true;
@@ -1053,9 +1072,12 @@ export function SettingsForm({
       typeof raw === 'object' && raw !== null && !Array.isArray(raw)
         ? (raw as Readonly<Record<string, unknown>>)
         : {};
-    setCurrentFormData(formData as Record<string, Record<string, unknown>>);
+    const before = fromFormData(declarations, formRef.current);
+    formRef.current = formData as Record<string, Record<string, unknown>>;
+    setCurrentFormData(formRef.current);
     const flat = fromFormData(declarations, formData);
     const { accepted, rejected } = acceptValidSettings(flat);
+    recordEmitted(pendingRef.current, before, accepted);
     onChange?.(accepted);
     onRejected?.(rejected);
   };
@@ -1067,7 +1089,7 @@ export function SettingsForm({
         schema={schema}
         validator={validator}
         uiSchema={uiSchema}
-        initialFormData={initialFormData}
+        formData={currentFormData}
         templates={{
           FieldTemplate: SettingsFieldTemplate,
           ObjectFieldTemplate: SettingsObjectFieldTemplate,

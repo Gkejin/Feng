@@ -42,8 +42,11 @@ function middleEllipsis(path: string): string {
   return path.slice(0, 22) + '…' + path.slice(-15);
 }
 
-/** 建议词只从现有设置项里挑；挑不出就不显示。 */
-const PREFERRED_SUGGESTIONS = ['字号', '主题', '免打扰'] as const;
+/**
+ * 搜不到时给的建议词：写设置页上看得到的那几项的名字（字号那项现在叫「界面缩放」）。
+ * 只从现有设置项里挑，挑不出就不显示；单测查每个词都还是某一项的名字，改名时跟着改。
+ */
+export const PREFERRED_SUGGESTIONS = ['界面缩放', '主题', '免打扰'] as const;
 const THEME_KEYS = new Set(['theme', 'theme.package', 'theme.custom']);
 const FLASH_MS = 1500;
 
