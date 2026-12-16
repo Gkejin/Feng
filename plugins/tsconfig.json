@@ -12,5 +12,11 @@
     "types": ["node"],
     "typeRoots": ["../node_modules/@types"]
   },
-  "include": ["*/client/**/*.ts", "*/client/**/*.tsx", "../apps/ui/src/vite-env.d.ts"]
+  // 定时任务插件后端的单测放在插件根下（云端待办 G5 指定的位置），一起做类型检查。
+  "include": [
+    "*/client/**/*.ts",
+    "*/client/**/*.tsx",
+    "schedule/*.test.ts",
+    "../apps/ui/src/vite-env.d.ts"
+  ]
 }

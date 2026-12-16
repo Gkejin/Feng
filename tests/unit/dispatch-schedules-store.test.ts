@@ -30,12 +30,14 @@ function makeStore(): { store: Store; schedules: ReturnType<typeof createSchedul
 function record(overrides: Partial<ScheduleRecord> = {}): ScheduleRecord {
   return {
     id: 's1',
+    name: null,
     cron: '*/1 * * * *',
     timezone: 'Asia/Shanghai',
     text: '检查队列',
     memberId: 'member-1',
     sessionMode: 'new',
     sessionId: null,
+    resultSessionId: null,
     worktree: null,
     catchUp: 'latest',
     paused: false,

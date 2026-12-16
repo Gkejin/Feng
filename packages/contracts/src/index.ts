@@ -121,6 +121,7 @@ export {
   isSubmittableDecision,
   parseDecisionOption,
   parseDispatchEvent,
+  SCHEDULE_COMMAND_OPS,
 } from './m9.js';
 export type {
   DispatchNoticeKind,
@@ -133,6 +134,7 @@ export type {
   DispatchOperationView,
   DispatchStateEvent,
   DispatchStateView,
+  ScheduleCommandOp,
   ScheduleView,
   SelfReleaseView,
   TaskBoardEvent,

@@ -130,7 +130,7 @@ describe('迁移脚本复制', () => {
     }
   });
 
-  it('010 迁移建调度表，时间列存 ISO 字符串', () => {
+  it('010 迁移建调度表、022 加名字和结果会话两列，时间列存 ISO 字符串', () => {
     const store = openStore(join(tempDir(), 'schedules.db'), sourceDir);
     try {
       expect(store.db.prepare('PRAGMA user_version').get()).toEqual({
@@ -155,6 +155,8 @@ describe('迁移脚本复制', () => {
         'last_run',
         'resumed_at',
         'anchor_at',
+        'name',
+        'result_session_id',
       ]);
       store.db.exec(
         `INSERT INTO schedules (id, cron, timezone, "text", member_id, session_mode, session_id, worktree, catch_up, paused, created_at, last_run, resumed_at, anchor_at) VALUES ('sch-1', '*/1 * * * *', 'Asia/Shanghai', '检查', 'member-1', 'new', NULL, NULL, 'latest', 0, '2026-11-19T00:00:00.000Z', NULL, NULL, '2026-11-19T00:08:00.000Z')`,

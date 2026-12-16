@@ -36,6 +36,7 @@ export {
   createSchedulesStore,
   SCHEDULES_STORE_SERVICE,
   type ScheduleRecord,
+  type ScheduleRunRecord,
   type SchedulesStore,
 } from './schedules';
 export {
