@@ -58,6 +58,14 @@ test('对话里的图放进画布：正文路径能点，右键「放进画布�
     });
     await control(page, 'groupsCommand', 'switchGroup', { groupId: 'g-canvas-place' });
     await expect(page.getByRole('heading', { name: '放图进画布' })).toBeVisible();
+    // 没有小组这一层：群里没会话时发第一句会按默认成员新开会话，不落到这个群。
+    // 先在群里开一条（成员照群名单，有假成员），发的话才交给假成员；页头跟着写这条的标题。
+    await control(page, 'groupsCommand', 'createSession', {
+      id: 's-canvas-place',
+      groupId: 'g-canvas-place',
+      appTitle: '放图对话',
+    });
+    await expect(page.getByRole('heading', { name: '放图对话', level: 2 })).toBeVisible();
     await control(page, 'acpCommand', 'start', {
       sessionId: 'canvas-place-session',
       logFile: join(dataDir ?? '', 'm6-fake-agent.log'),
@@ -119,6 +127,14 @@ test('画布插件关着时，图片路径的菜单里不出「放进画布」�
     });
     await control(page, 'groupsCommand', 'switchGroup', { groupId: 'g-canvas-off' });
     await expect(page.getByRole('heading', { name: '画布关着' })).toBeVisible();
+    // 没有小组这一层：群里没会话时发第一句会按默认成员新开会话，不落到这个群。
+    // 先在群里开一条（成员照群名单，有假成员），发的话才交给假成员；页头跟着写这条的标题。
+    await control(page, 'groupsCommand', 'createSession', {
+      id: 's-canvas-off',
+      groupId: 'g-canvas-off',
+      appTitle: '画布关着的对话',
+    });
+    await expect(page.getByRole('heading', { name: '画布关着的对话', level: 2 })).toBeVisible();
     await control(page, 'acpCommand', 'start', {
       sessionId: 'canvas-off-session',
       logFile: join(dataDir ?? '', 'm6-fake-agent.log'),
