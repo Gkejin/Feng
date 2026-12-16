@@ -64,7 +64,7 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
     await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
     await expect(page.locator('.cv-list-item').filter({ hasText: '验收空画布' })).toBeVisible();
     await expect(page.locator('.cv-empty-note')).toHaveText(
-      '点下面加文字或图片，也可以把图片拖进来或按 Ctrl+V 粘贴',
+      '点左上角加文字、图片或视频，也可以把文件拖进来，或按 Ctrl+V 粘贴',
     );
     await shot(page, join(shotDir, '验收-空画布-1440.png'));
 
@@ -110,7 +110,7 @@ test('画布验收截图：空画布说明与裁剪弹窗', async () => {
   }
 });
 
-test('空画布正中的「文字」「图片」按钮点得到：点「文字」就出现文字块', async () => {
+test('空画布正中只留一句说明，不和工具条重复；点工具条「文字」新建的文字块直接能打字', async () => {
   test.setTimeout(180_000);
   let electronApp: ElectronApplication | undefined;
   try {
@@ -127,10 +127,19 @@ test('空画布正中的「文字」「图片」按钮点得到：点「文字�
     await page.locator('.cv-new-form').getByRole('button', { name: '新建' }).click();
     const card = page.locator('.cv-empty-card');
     await expect(card).toBeVisible();
+    // 走查 #51：空状态中间不再放一排和工具条一样的「文字」「图片」。
+    await expect(card.getByRole('button')).toHaveCount(0);
     // 照真人点：不加 force，被画布底层盖住时 Playwright 会报「别的元素截了点击」。
-    await card.getByRole('button', { name: '文字' }).click({ timeout: 5_000 });
+    await page
+      .getByRole('toolbar', { name: '添加到画布' })
+      .getByRole('button', { name: '文字' })
+      .click({ timeout: 5_000 });
     await expect(page.locator('.cv-node')).toHaveCount(1);
-    await expect(page.getByRole('textbox', { name: '文字内容' })).toBeVisible();
+    // 走查 #77：新建的文字块光标直接落进去，接着打字就进块里。
+    const field = page.getByRole('textbox', { name: '文字内容' });
+    await expect(field).toBeFocused();
+    await page.keyboard.type('直接打字');
+    await expect(field).toHaveValue('直接打字');
     await expect(card).toHaveCount(0);
   } finally {
     await electronApp?.close();

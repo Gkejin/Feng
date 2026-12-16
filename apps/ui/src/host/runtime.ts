@@ -5,6 +5,7 @@
 import type {
   AnyContribution,
   CanvasAssetPayload,
+  CanvasExportPayload,
   CommandDefinition,
   Disposer,
   PluginHost,
@@ -35,6 +36,8 @@ export interface HostBridge {
   myResourcesCommand(payload: Record<string, unknown>): Promise<unknown>;
   /** 粘贴、拖入的图片直交外壳落盘；旧外壳没有这条时画布只认按钮选图。 */
   canvasPutAsset?(payload: CanvasAssetPayload): Promise<unknown>;
+  /** 画布导出直交外壳写盘；旧外壳没有这条时画布照旧走命令通道。 */
+  canvasExportFiles?(payload: CanvasExportPayload): Promise<unknown>;
   knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
   memoryCommand(payload: Record<string, unknown>): Promise<unknown>;
   scheduleCommand(payload: Record<string, unknown>): Promise<unknown>;
@@ -344,6 +347,15 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
             return Promise.reject(new Error(`界面插件 ${pluginId} 已经卸下`));
           }
           return bridge.canvasPutAsset(payload);
+        },
+        exportCanvasFiles: (payload) => {
+          if (plugin.backend !== 'canvas' || bridge.canvasExportFiles === undefined) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 不能导出画布文件`));
+          }
+          if (!alive()) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 已经卸下`));
+          }
+          return bridge.canvasExportFiles(payload);
         },
       },
       dispatch: {

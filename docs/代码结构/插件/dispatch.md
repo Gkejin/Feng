@@ -33,7 +33,7 @@
 - 等交回：派完活调它等交回，按间隔查任务中心，交回、失败、久无动静、超时都回来；风没开、管道断了只当还没交回，下一拍重连再查；task_wait 一次最多等 25 分钟（赶在调用方客户端的空闲超时前回来），连续 3 分钟拿不到风的回话就带原因先回来，调用方给了进度号就每分钟推一条进度（`mcp/wait.mjs`、`mcp/core.mjs`）
 - 派活送不到就当场报：管道写出去等不到回话就作废这条连接、换新连接带同一个请求号补发一次（派活按请求号认同一笔，不会起两条会话）；同一条连接上连带被拒的命令只重发带请求号的和查资料库的，群消息这类不带请求号的照实报「可能已经生效」、不重发（`shouldResend`），还不通 dispatch_task 当场报失败带原因；送到了却 20 秒内没留下记录（没进任务中心、没排队、没起会话、没报失败）也报失败，先发布再带编号派的件本来就在任务中心，要在发出后动过（派出、被领）才算送到；派活在进任务中心前挡下的（风正在关、标题是占位词）照样按任务号记失败、写日志（`mcp/server.mjs`、`mcp/core.mjs`、`server/run-commands.mjs`）
 - 离线待写补写：风没开时，派活和改动作记进待写文件，风打开后按先后补写；查看走只读库；库不在、被占、读不出都退回记待写，不静默写坏（`mcp/offline.mjs`、`mcp/replay-journal-direct.mjs`、`mcp/direct.mjs`）
-- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）
+- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）；画布插件开着时，非执行者的成员会话另挂一个「画布」MCP 服务（`server/plan-start.mjs` 的 `canvasMcpServer`，启动参数由画布插件的 `canvas:service` 给），能列出、读、改画布
 - 项目规则提醒：不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`）
 - 出新版：改 Feng 源码的活并回去后，排队出一次本机测试版（只跑受影响的检查、出差量包），跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`）
 - 口吻检查：任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`）
@@ -65,31 +65,31 @@
 发出的事件（`ctx.emit`）：
 
 - `acp/state`（`center-wiring.mjs:999`）
-- `task-board/command`（`server/index.mjs:599`）
-- `acp/command`（`server/index.mjs:603`）
-- `plugin/log`（`server/index.mjs:654`）
-- `groups/command`（`server/index.mjs:1138`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `task-board/command`（`server/index.mjs:602`）
+- `acp/command`（`server/index.mjs:606`）
+- `plugin/log`（`server/index.mjs:657`）
+- `groups/command`（`server/index.mjs:1141`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`center-wiring.mjs:286`）
 - `health/report`（`center-wiring.mjs:304`）
 - `worktrees/state`（`center-wiring.mjs:807`）
-- `shutdown/prepare`（`server/index.mjs:744`）
-- `dispatch/command`（`server/index.mjs:749`）
-- `groups/session-deleted`（`server/index.mjs:762`）
-- `session/env`（`server/index.mjs:766`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:769`）
-- `approvals/state`（`server/index.mjs:788`）
-- `acp/read-only`（`server/index.mjs:804`）
-- `acp/pause`（`server/index.mjs:845`）
-- `acp/state`（`server/index.mjs:876`）
-- `groups/state`（`server/index.mjs:921`）
-- `task-board/state`（`server/index.mjs:950`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1126`）
-- `member/attention`（`server/index.mjs:1163`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1167`）
-- `member/quota`（`server/index.mjs:1171`）
+- `shutdown/prepare`（`server/index.mjs:747`）
+- `dispatch/command`（`server/index.mjs:752`）
+- `groups/session-deleted`（`server/index.mjs:765`）
+- `session/env`（`server/index.mjs:769`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:772`）
+- `approvals/state`（`server/index.mjs:791`）
+- `acp/read-only`（`server/index.mjs:807`）
+- `acp/pause`（`server/index.mjs:848`）
+- `acp/state`（`server/index.mjs:879`）
+- `groups/state`（`server/index.mjs:924`）
+- `task-board/state`（`server/index.mjs:953`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1129`）
+- `member/attention`（`server/index.mjs:1166`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1170`）
+- `member/quota`（`server/index.mjs:1174`）
 
 ## 文件
 
@@ -365,8 +365,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 62 | 从 ./rules-card.mjs |
-| `taskMcpRoleOf(payload)` | 函数 | 125 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
-| `default(ctx, resources)` | 函数 | 133 |  |
+| `taskMcpRoleOf(payload)` | 函数 | 127 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
+| `default(ctx, resources)` | 函数 | 135 |  |
 
 ### `server/member-quota.mjs`
 
@@ -398,7 +398,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createPlanStart(shared)` | 函数 | 57 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createPlanStart(shared)` | 函数 | 59 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/rules-card.mjs`
 

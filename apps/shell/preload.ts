@@ -530,6 +530,15 @@ contextBridge.exposeInMainWorld('fengApp', {
     }
     return ipcRenderer.invoke('host:my-resources-command', payload);
   },
+  /** 画布导出：文件字节直接交外壳弹选文件夹写盘，不经过基座 ws。 */
+  canvasExportFiles: (payload: {
+    readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+  }): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('画布导出格式不合法');
+    }
+    return ipcRenderer.invoke('canvas:exportFiles', payload);
+  },
   /** 粘贴、拖入的图片字节直接交外壳落盘，不经过基座 ws。 */
   canvasPutAsset: (payload: {
     readonly canvas: string;

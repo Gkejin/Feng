@@ -15,6 +15,11 @@ export interface CanvasAssetPayload {
   readonly files: readonly { readonly fileName: string; readonly base64: string }[];
 }
 
+/** 画布导出：每个文件的文件名和 base64 字节；外壳弹选文件夹写进去。 */
+export interface CanvasExportPayload {
+  readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+}
+
 /** 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 */
 export interface ServiceRef<T> {
   readonly id: string;
@@ -96,6 +101,8 @@ export interface PluginHost {
     readonly command: (payload: Record<string, unknown>) => Promise<unknown>;
     /** 只给画布：图片字节经外壳直接落进画布素材文件夹，不走 64 KB 上限的命令通道。 */
     readonly putCanvasAsset?: (payload: CanvasAssetPayload) => Promise<unknown>;
+    /** 只给画布：导出的图、矢量图、视频经外壳直接写进选的文件夹，大图不再卡在命令通道。 */
+    readonly exportCanvasFiles?: (payload: CanvasExportPayload) => Promise<unknown>;
   };
   /** 派活命令能力：只有插件清单声明过的 op 才能发。 */
   readonly dispatch: {

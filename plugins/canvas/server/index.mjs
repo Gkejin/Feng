@@ -3,27 +3,32 @@
  * 文件动作全走 ctx.fs(scope)，不直接碰 node:fs；画布根目录取基座下发的数据文件夹下的「画布」。
  */
 import { Buffer } from 'node:buffer';
+import process from 'node:process';
 import { extname, join } from 'node:path';
 import { askHost } from '@feng/contracts';
 import {
   canvasNameValid,
   canvasPaths,
   createCanvas,
+  deleteCanvas,
   gcAssets,
   ASSET_GC_OLDER_THAN_MS,
   listCanvases,
   loadCanvas,
+  renameCanvas,
   saveCanvas,
   toAssetAbsolute,
 } from './store.mjs';
+import { applyActions, describeCanvas } from './agent.mjs';
 
 const COMMAND_EVENT = 'canvas/command';
 const STATE_EVENT = 'canvas/state';
 const PLUGIN_LOG_EVENT = 'plugin/log';
 const PLUGIN_ID = 'canvas';
-/** 单张素材最大 30 MB；再大不读进内存。 */
+/** 单张图最大 30 MB、单段视频最大 50 MB（和外壳导入的上限一样）；再大不读进内存。 */
 const MAX_ASSET_BYTES = 30 * 1024 * 1024;
-/** 只认这几种图片扩展名。 */
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+/** 只认这几种素材扩展名。 */
 const ASSET_MIME = Object.freeze({
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -31,7 +36,11 @@ const ASSET_MIME = Object.freeze({
   webp: 'image/webp',
   gif: 'image/gif',
   svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
 });
+/** 成员的画布工具（mcp/server.mjs）经基座连回来时要的地址和口令，派活插件起会话时补进环境。 */
+const MCP_ENTRY = ['mcp', 'server.mjs'];
 
 /** 插件不写 console：留痕经 plugin/log 交基座写日志。 */
 function log(ctx, level, message) {
@@ -81,6 +90,12 @@ function timestamp(value) {
 
 export default function apply(ctx, resources) {
   let disposed = false;
+  /** 画布在别处变了（成员改了一张、清单改名或删了）：不带 requestId，界面按 changed 认。 */
+  const emitChanged = (changed) => {
+    if (!disposed) emitState(ctx, { changed });
+  };
+  const pluginDir =
+    isRecord(resources) && typeof resources['pluginDir'] === 'string' ? resources['pluginDir'] : '';
   // 和资料库插件一致：根来自 resources.dataDir（基座下发的数据文件夹），默认作用域可写。
   const dataDir =
     isRecord(resources) && typeof resources['dataDir'] === 'string' && resources['dataDir'] !== ''
@@ -114,6 +129,15 @@ export default function apply(ctx, resources) {
         conflict: true,
         canvas: { nodes: existing.canvas.nodes, edges: existing.canvas.edges },
       };
+    }
+    // 带着读时版本却找不到这张了：它刚被改名或删除，别在旧名字下悄悄再建一张。
+    if (
+      canvas.baseUpdatedAt !== undefined &&
+      !existing.ok &&
+      typeof scopedFs.exists === 'function' &&
+      !(await scopedFs.exists(canvasPaths(root, name).dir))
+    ) {
+      return { ok: false, error: '这张画布刚改了名或删掉了，刚才这几步没存上' };
     }
     const merged = {
       nodes: canvas.nodes,
@@ -252,19 +276,89 @@ export default function apply(ctx, resources) {
         const abs = toAssetAbsolute(canvasPaths(root, name).dir, relPath);
         if (abs === null) return { ok: false, error: '素材路径无效' };
         const mime = ASSET_MIME[extname(abs).slice(1).toLowerCase()];
-        if (mime === undefined) return { ok: false, error: '不支持的图片格式' };
+        if (mime === undefined) return { ok: false, error: '不支持的素材格式' };
+        const video = mime.startsWith('video/');
+        const cap = video ? MAX_VIDEO_BYTES : MAX_ASSET_BYTES;
         try {
           const size = await scopedFs.size(abs);
-          if (size > MAX_ASSET_BYTES) return { ok: false, error: '图片超过 30 MB' };
+          if (size > cap) return { ok: false, error: video ? '视频超过 50 MB' : '图片超过 30 MB' };
           if (typeof scopedFs.readBytes !== 'function') {
             return { ok: false, error: '文件读取能力不支持读字节' };
           }
-          const bytes = await scopedFs.readBytes(abs, { maxBytes: MAX_ASSET_BYTES });
+          const bytes = await scopedFs.readBytes(abs, { maxBytes: cap });
           const base64 = Buffer.from(bytes).toString('base64');
           return { ok: true, dataUrl: `data:${mime};base64,${base64}` };
         } catch (error) {
           return { ok: false, error: canvasErrorText(error) };
         }
+      }
+      // 「加到会话」：选中的图片、矢量、视频块换成本机完整路径，挂进输入框草稿当附件，成员能直接看。
+      case 'canvas.paths': {
+        if (typeof record['name'] !== 'string' || !Array.isArray(record['srcs'])) {
+          return { ok: false, error: '参数不对' };
+        }
+        const { dir } = canvasPaths(root, record['name']);
+        const paths = record['srcs'].slice(0, 50).flatMap((src) => {
+          if (typeof src !== 'string') return [];
+          const abs = toAssetAbsolute(dir, src);
+          return abs === null ? [] : [{ src, path: abs }];
+        });
+        return { ok: true, paths };
+      }
+      case 'canvas.rename': {
+        if (typeof record['name'] !== 'string' || typeof record['to'] !== 'string') {
+          return { ok: false, error: '参数不对' };
+        }
+        const to = record['to'].trim();
+        // 改名前把这张排着的保存先存完，免得旧名字下又写出一份。
+        await (saveQueues.get(record['name']) ?? Promise.resolve());
+        const renamed = await renameCanvas(scopedFs, root, record['name'], to);
+        if (renamed.ok) emitChanged({ list: true, renamed: { from: record['name'], to } });
+        return renamed;
+      }
+      case 'canvas.delete': {
+        if (typeof record['name'] !== 'string') return { ok: false, error: '参数不对' };
+        await (saveQueues.get(record['name']) ?? Promise.resolve());
+        const deleted = await deleteCanvas(scopedFs, root, record['name']);
+        if (deleted.ok) emitChanged({ list: true, deleted: record['name'] });
+        return deleted;
+      }
+      // 成员经画布工具读画布：讲成成员看得懂的样子，不带素材内容。
+      case 'canvas.agentRead': {
+        if (typeof record['name'] !== 'string') {
+          const listed = await listCanvases(scopedFs, root);
+          if (isRecord(listed) && listed.ok === false) return listed;
+          return { ok: true, canvases: listed.map((item) => item.name) };
+        }
+        const loaded = await loadCanvas(scopedFs, root, record['name']);
+        if (!loaded.ok) return loaded;
+        return { ok: true, view: describeCanvas(record['name'], loaded.canvas) };
+      }
+      // 成员经画布工具改画布：和界面的自动保存排同一条队，改完告诉界面换成最新的。
+      case 'canvas.agentEdit': {
+        const name = record['name'];
+        if (typeof name !== 'string') return { ok: false, error: '参数不对' };
+        if (record['create'] === true) {
+          const created = await createCanvas(scopedFs, root, name);
+          if (!created.ok && created.error !== '画布已存在') return created;
+          if (created.ok) emitChanged({ list: true });
+        }
+        let outcome = null;
+        const task = (saveQueues.get(name) ?? Promise.resolve()).then(async () => {
+          const loaded = await loadCanvas(scopedFs, root, name);
+          if (!loaded.ok) return loaded;
+          const applied = applyActions(loaded.canvas, record['actions']);
+          outcome = applied;
+          if (!applied.changed) return { ok: true };
+          return saveCanvas(scopedFs, root, name, applied.canvas);
+        });
+        saveQueues.set(name, task);
+        const saved = await task.finally(() => {
+          if (saveQueues.get(name) === task) saveQueues.delete(name);
+        });
+        if (!saved.ok) return saved;
+        if (outcome?.changed === true) emitChanged({ name, by: 'member' });
+        return { ok: true, results: outcome?.results ?? [] };
       }
       default:
         return {
@@ -303,8 +397,20 @@ export default function apply(ctx, resources) {
     };
   }, 'canvas:events');
 
-  // 保留空服务占位，供外壳识别插件提供的能力（本轮命令走事件，不依赖 service 调用）。
-  const service = {};
+  /**
+   * 派活插件取 mcpLaunch 给成员会话挂「画布」工具：成员能列、读、改画布。工具进程经基座连回本插件，
+   * 改动和界面的自动保存排同一条队；插件关掉后回 null，新起的会话就不挂。
+   */
+  const service = Object.freeze({
+    get mcpLaunch() {
+      if (disposed || pluginDir === '' || root === '') return null;
+      return {
+        command: process.execPath,
+        args: [join(pluginDir, ...MCP_ENTRY)],
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      };
+    },
+  });
   const stopProvide =
     isRecord(resources) && typeof resources['provide'] === 'function'
       ? resources['provide']('service', service)
