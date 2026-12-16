@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, prepareShot, shotFileName, SHOT_WIDTHS, THEMES } from './helpers/appWindow';
+import { turnOnReadOnly } from './helpers/readOnly';
 
 type TestWindow = Window & {
   fengApp: Window['fengApp'] & {
@@ -34,7 +35,7 @@ async function setState(page: Page, paused: boolean, readOnly: boolean): Promise
   if ((await page.getByRole('button', { name: '允许改文件', exact: true }).count()) > 0) {
     if (!readOnly) await clickAction(page, '允许改文件');
   } else if (readOnly) {
-    await clickAction(page, '禁止改文件');
+    await turnOnReadOnly(page);
   }
   if ((await page.getByRole('button', { name: '全部继续', exact: true }).count()) > 0) {
     if (!paused) await clickAction(page, '全部继续');

@@ -457,14 +457,12 @@ export function Regions({ shortcuts = NO_SHORTCUTS }: { readonly shortcuts?: Sid
   );
 }
 
-/** 状态栏放不下的按钮收进「更多」：点开从「更多」上方弹出，再点一次或按 Esc 收起。 */
-function StatusMore({
-  changedCount,
-  dispatchPause,
-}: {
-  changedCount: number;
-  dispatchPause: DispatchPauseActions;
-}) {
+/**
+ * 状态栏放不下的按钮收进「更多」：点开从「更多」上方弹出，再点一次或按 Esc 收起。
+ * 走查 79：设置改过几项在设置页每项「已改」和「只看我改过的」里看，状态栏不再常驻一个「已改 N 项」；
+ * 「禁止改文件」只在总开关开着时出现（DispatchReadOnlyButton 自己判）。
+ */
+function StatusMore({ dispatchPause }: { dispatchPause: DispatchPauseActions }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   // 设置里点「订阅额度」要开用量浮层：「用量」收在「更多」里（「更多」看得见）时先展开，里面那个按钮再接走请求。
@@ -497,7 +495,6 @@ function StatusMore({
       </button>
       {open ? (
         <span className="statusbar-more" role="group">
-          {changedCount > 0 ? <span>已改 {changedCount} 项</span> : null}
           <UsageStatus />
           <DispatchReadOnlyButton actions={dispatchPause} compact />
           <DispatchPauseButton actions={dispatchPause} compact />
@@ -519,14 +516,12 @@ function ConnectionAlert({ connection }: { readonly connection: string }) {
 
 export function StatusBar({
   connection,
-  changedCount,
   compact,
   dispatchPause,
 }: {
   connection: string;
   version: string;
   status: string;
-  changedCount: number;
   compact: boolean;
   dispatchPause: DispatchPauseActions;
 }) {
@@ -539,7 +534,7 @@ export function StatusBar({
         <UpdateNotice />
         <DispatchReadOnlyState actions={dispatchPause} />
         <DispatchPauseState actions={dispatchPause} />
-        <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+        <StatusMore dispatchPause={dispatchPause} />
         {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
       </footer>
     );
@@ -548,16 +543,13 @@ export function StatusBar({
     <footer className="statusbar" data-connection={connection}>
       <ConnectionAlert connection={connection} />
       <Slot name="app.statusbar" />
-      {changedCount > 0 ? (
-        <span className="statusbar-secondary">已改 {changedCount} 项</span>
-      ) : null}
       <span className="statusbar-actions">
         <UpdateNotice />
         <UsageStatus />
         <DispatchReadOnlyButton actions={dispatchPause} />
         <DispatchPauseButton actions={dispatchPause} />
       </span>
-      <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+      <StatusMore dispatchPause={dispatchPause} />
       {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
     </footer>
   );

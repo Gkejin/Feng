@@ -1,6 +1,8 @@
 /**
  * S29b 全部暂停 / S29b2 禁止改文件：派活后端是唯一真源，状态栏与命令面板共用这一份动作。
  * 不弹二次确认；恢复提示不自动消失，带「关上」。
+ * 禁止改文件是所有成员一律不准改文件的总开关，平时在命令面板里开关；状态栏只在它开着（或排着队）时
+ * 出现，写明状态、给「允许改文件」（走查 79）。只管一个会话的用输入框旁的权限档「仅可查看」。
  */
 import type { DispatchStateView } from '@feng/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -11,6 +13,7 @@ import {
   shownFailure,
   type DispatchFailureOperation,
 } from './dispatch-copy';
+import { readOnlyControlShown } from './dispatch-commands';
 import { NoticeBar } from './NoticeBar';
 import './dispatch-pause.css';
 
@@ -199,6 +202,7 @@ export function DispatchReadOnlyButton({
   readonly actions: DispatchPauseActions;
   readonly compact?: boolean;
 }) {
+  if (!readOnlyControlShown(actions)) return null;
   const button = actions.readOnly ? (
     <button
       type="button"
@@ -218,22 +222,16 @@ export function DispatchReadOnlyButton({
       {actions.readOnlyPending ? '已排队' : '允许改文件'}
     </button>
   ) : (
+    // 关着、但在暂停时从命令面板开了：排着队，全部继续后才生效。
     <button
       type="button"
       className="dispatch-pause-btn dispatch-readonly-btn"
-      aria-label={actions.readOnlyPending ? '禁止改文件已排队，全部继续后生效' : '禁止改文件'}
+      aria-label="禁止改文件已排队，全部继续后生效"
       aria-pressed="false"
-      title={
-        actions.readOnlyPending
-          ? '已排队，全部继续后生效'
-          : actions.readOnlyStoppedMembers.length === 0
-            ? '不让成员直接改文件，每次改动都先问你'
-            : `不让成员直接改文件，每次改动都先问你；这几个成员没法禁止，已停：${actions.readOnlyStoppedMembers.join('、')}`
-      }
-      disabled={actions.pending || actions.readOnlyPending}
-      onClick={() => void actions.setReadOnly(true)}
+      title="已排队，全部继续后生效"
+      disabled
     >
-      {actions.readOnlyPending ? '已排队' : '禁止改文件'}
+      已排队
     </button>
   );
   if (compact) return button;

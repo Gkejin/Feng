@@ -1,6 +1,7 @@
 // 覆盖：plugins/dispatch
 import { expect, test } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
+import { turnOnReadOnly } from './helpers/readOnly';
 
 test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起', async () => {
   const { electronApp, page } = await launchApp();
@@ -13,7 +14,7 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
       const actions = document.querySelector('.statusbar-actions')!;
       const buttons = [...actions.querySelectorAll<HTMLElement>('.dispatch-pause-btn')];
       const usage = actions.querySelector<HTMLElement>('[data-kind="usage-trigger"]');
-      const readonly = buttons[0] ?? null;
+      const pause = buttons[0] ?? null;
       const css = getComputedStyle(actions);
       const statusbox = statusbar.getBoundingClientRect();
       const actionsbox = actions.getBoundingClientRect();
@@ -21,9 +22,9 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
         labels: buttons.map((button) => button.getAttribute('aria-label')),
         usageCount: document.querySelectorAll('[data-kind="usage-trigger"]').length,
         usageInStatusbar: usage?.closest('.statusbar') !== null,
-        usageBeforeReadonly:
-          usage !== null && readonly !== null
-            ? Boolean(usage.compareDocumentPosition(readonly) & Node.DOCUMENT_POSITION_FOLLOWING)
+        usageBeforePause:
+          usage !== null && pause !== null
+            ? Boolean(usage.compareDocumentPosition(pause) & Node.DOCUMENT_POSITION_FOLLOWING)
             : false,
         gap: css.columnGap,
         rightGap: statusbox.right - actionsbox.right,
@@ -33,18 +34,18 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
         titles: buttons.map((button) => button.getAttribute('title')),
       };
     });
-    expect(layout.labels).toEqual(['禁止改文件', '全部暂停']);
+    // 走查 79：「禁止改文件」平时只在命令面板，状态栏开着时才出现。
+    expect(layout.labels).toEqual(['全部暂停']);
     expect(layout.usageCount).toBe(1);
     expect(layout.usageInStatusbar).toBe(true);
-    expect(layout.usageBeforeReadonly).toBe(true);
+    expect(layout.usageBeforePause).toBe(true);
     expect(layout.gap).toBe('8px');
     expect(layout.rightGap).toBeGreaterThanOrEqual(20);
     expect(layout.rightGap).toBeLessThanOrEqual(28);
-    expect(layout.heights).toEqual([22, 22]);
-    expect(layout.paddings).toEqual(['8px', '8px']);
-    expect(layout.radii).toEqual(['8px', '8px']);
-    expect(layout.titles).toContain('不让成员直接改文件，每次改动都先问你');
-    expect(layout.titles).toContain('停下所有在干活的成员，排队的不动');
+    expect(layout.heights).toEqual([22]);
+    expect(layout.paddings).toEqual(['8px']);
+    expect(layout.radii).toEqual(['8px']);
+    expect(layout.titles).toEqual(['停下所有在干活的成员，排队的不动']);
     expect(layout.titles.join(' ')).not.toContain('Ctrl+K');
 
     await page.locator('[data-kind="usage-trigger"]').click();
@@ -65,8 +66,14 @@ test('U17a 状态栏右端操作组：顺序、尺寸、状态字与窄屏收起
     expect(popover.rightAligned).toBe(true);
     await page.locator('[data-kind="usage-trigger"]').click();
 
-    await page.getByRole('button', { name: '禁止改文件', exact: true }).click();
+    await turnOnReadOnly(page);
     await expect(page.getByRole('button', { name: '允许改文件', exact: true })).toBeVisible();
+    const onHeights = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.statusbar-actions .dispatch-pause-btn')].map(
+        (button) => button.getBoundingClientRect().height,
+      ),
+    );
+    expect(onHeights).toEqual([22, 22]);
     await page.getByRole('button', { name: '全部暂停', exact: true }).click();
     await expect(page.locator('.dispatch-state')).toHaveCount(2);
     expect(
