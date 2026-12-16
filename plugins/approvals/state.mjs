@@ -126,6 +126,10 @@ const MEMBER_REQUEST_FIELDS = Object.freeze([
   'title',
   'toolKind',
   'readOnly',
+  // 按会话权限档要问的理由（G2）：理由编号、当时的档位、给人看的一句。
+  'scopeReason',
+  'permissionTier',
+  'scopeNote',
 ]);
 
 function memberRequestFields(record) {

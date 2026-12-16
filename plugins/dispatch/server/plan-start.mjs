@@ -609,6 +609,11 @@ export function createPlanStart(shared) {
       sessionId,
       taskTitle,
       ...(str(config?.groupId) === '' ? {} : { groupId: str(config.groupId) }),
+      // G3：派出会话记下执行成员和所属主会话（派活方会话号），群服务据此标成派出会话。
+      ...(str(config?.memberId) === '' ? {} : { memberId: str(config.memberId) }),
+      ...(str(config?.requesterConversationId) === ''
+        ? {}
+        : { mainSessionId: str(config.requesterConversationId) }),
       at: Date.now(),
     });
   }

@@ -70,6 +70,8 @@ describe('purge 后迟到的成员事件', () => {
     });
     finishTurn(ctx, prompt, conversationId);
 
+    // 永久删除只在归档里做（G3）：先归档再删。
+    ctx.emit('groups/command', { op: 'archiveSession', sessionId: conversationId });
     ctx.emit('groups/command', { op: 'purgeSession', sessionId: conversationId });
 
     // 迟到的成员事件，仍指着刚彻底删掉的会话。

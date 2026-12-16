@@ -25,6 +25,9 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 - 声明守卫：装载时用 `parseSettingsDeclarations`、`parseSettingsIndex` 校验，不合法就报错不启动，避免坏声明变成空白设置页
 - 服务提供：`provides: ["declarations"]`，宿主拿到 `{ groups, index }`；成员组与实时改设计分别由设置页的专门界面读写 `派活配置.json` 和 `theme.overrides`，不进通用 schema
 - 客户端入口：`client/index.mjs` 只占插件入口的位置，导出空的描述表；分组、说明和深链索引都以服务端声明为准，不写第二份
+- 「安全」组加了 `security.defaultPermissionTier`（新会话默认权限档，三档，默认工作区内修改），下拉中文名在 SettingsForm 的 OPTION_LABELS。
+- 新会话默认接谁（G3）：`sessions.defaultMember`（通用组，默认 `feng`），设置页暂不显示，由「接上后端的界面」那个 PR 做成下拉（风或已接入的成员）。`butler.model` 的叫法和说明改成「主助手」，不再用旧名字。
+- 会话模式和问答卡（G8）：`chat.goalMaxRounds`（目标模式默认最多几轮，1–100，默认 20）、`questions.silentSkipSeconds`（问答卡多少秒没人答就静默跳过，0–86400，默认 0 一直等），都在通用组的「高级」里。
 
 ## 计划开发
 
@@ -67,7 +70,7 @@ settings 只把设置项的分组、schema 和深链声明给宿主。它不存�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `SETTING_GROUPS` | 常量 | 8 | 分组按使用频率排；组名用名词，不带「设置」后缀。 |
-| `SETTINGS_DECLARATIONS` | 常量 | 122 |  |
-| `SETTINGS_INDEX` | 常量 | 131 | 深链只指向设置项 id；界面拿到 `#/settings/<id>` 后自行滚动定位。 |
-| `SETTINGS_DECLARATIONS_VIEW` | 常量 | 142 |  |
-| `default(_ctx, resources)` | 函数 | 147 |  |
+| `SETTINGS_DECLARATIONS` | 常量 | 124 |  |
+| `SETTINGS_INDEX` | 常量 | 133 | 深链只指向设置项 id；界面拿到 `#/settings/<id>` 后自行滚动定位。 |
+| `SETTINGS_DECLARATIONS_VIEW` | 常量 | 144 |  |
+| `default(_ctx, resources)` | 函数 | 149 |  |

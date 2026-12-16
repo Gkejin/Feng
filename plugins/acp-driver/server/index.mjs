@@ -1,8 +1,11 @@
 /** ACP 驱动插件：命令与结果都走事件，不向独立进程宿主暴露函数服务。 */
+import { QUESTION_SKIP_SECONDS_SETTING_KEY } from '@feng/contracts';
 import { createAcpDriver, defaultAgentArgs, defaultSessionCwd } from '../driver.mjs';
 
 /** 成员注册表经服务取，不直接 import 别的插件的文件；清单 requires 写了它，装载器先装注册表。 */
 const MEMBER_REGISTRY_SERVICE = 'member-registry:registry';
+/** 设置服务：清单 optional 里写了它，没装（安全模式、单测）就按默认。 */
+const SETTINGS_SERVICE = 'settings:service';
 const ACP_COMMAND_EVENT = 'acp/command';
 const ACP_TRAFFIC_EVENT = 'acp/traffic';
 const ACP_DRIVER_TRAFFIC_EVENT = 'acp-driver/traffic';
@@ -58,6 +61,15 @@ export default async function apply(ctx, resources, options = {}) {
       return registry()?.resolveLaunchWithOverrides(memberId, overrides) ?? null;
     },
     resolveMember: (memberId) => registry()?.get(memberId),
+    // 问答卡静默跳过秒数每张卡现读：设置改了下一张卡就按新的算；设置服务没装就一直等。
+    questionSkipSeconds: () => {
+      try {
+        const values = ctx[SETTINGS_SERVICE]?.all?.()?.values;
+        return isRecord(values) ? values[QUESTION_SKIP_SECONDS_SETTING_KEY] : 0;
+      } catch {
+        return 0;
+      }
+    },
     onTrafficFrame: (frame) => {
       ctx.emit(ACP_TRAFFIC_EVENT, {
         type: ACP_TRAFFIC_EVENT,

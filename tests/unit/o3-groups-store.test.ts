@@ -33,7 +33,7 @@ function tempDb(): string {
 const GROUP = {
   id: 'g-1',
   name: '文档站重构',
-  roles: ['管家', '执行成员'],
+  roles: ['主助手', '执行成员'],
   roster: [{ id: 'fake-member', name: '假成员（M5）', status: 'idle', worktreeId: '' }],
   createdAt: 1000,
   updatedAt: 1000,
@@ -139,14 +139,14 @@ describe('群与消息落盘', () => {
     }
   });
 
-  it('设角色传旧叫法「主脑」：换成「主助手」存进群', () => {
+  it('设角色传旧叫法「主脑」「管家」：都换成「主助手」存进群，不重复', () => {
     const state = createGroupState();
     createGroup(state, { id: 'g-1', name: '文档站重构' });
-    const group = setGroupRoles(state, 'g-1', ['管家', '主脑']);
-    expect(group?.roles).toEqual(['管家', '主助手']);
+    const group = setGroupRoles(state, 'g-1', ['管家', '主脑', '审阅成员']);
+    expect(group?.roles).toEqual(['主助手', '审阅成员']);
   });
 
-  it('库里存着旧叫法「主脑」的群：走 restore() 载入内存换成「主助手」', () => {
+  it('库里存着旧叫法「主脑」「管家」的群：走 restore() 载入内存换成「主助手」，库里也改写', () => {
     const path = tempDb();
     const first = openStore(path, migrationsDir);
     const store = createGroupsStore(first);
@@ -158,7 +158,9 @@ describe('群与消息落盘', () => {
       const persistence = createGroupsPersistence(createGroupsStore(second));
       const state = createGroupState();
       persistence.restore(state);
-      expect(state.groups[0]?.roles).toEqual(['管家', '主助手']);
+      expect(state.groups[0]?.roles).toEqual(['主助手']);
+      // 读回时换了名就当场写回库里：库里不再留旧叫法。
+      expect(createGroupsStore(second).load().groups[0]?.roles).toEqual(['主助手']);
     } finally {
       second.close();
     }

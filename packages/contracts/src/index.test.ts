@@ -239,7 +239,7 @@ describe('isServiceDefinition', () => {
 });
 
 describe('parsePluginEvent', () => {
-  it('管家状态、模板库结果、总体状态原样放过：以前守卫不认，基座广播时整条丢掉', () => {
+  it('主助手状态、模板库结果、总体状态原样放过：以前守卫不认，基座广播时整条丢掉', () => {
     for (const event of [
       { type: 'butler/state', pluginId: 'butler', state: { toolResults: [] } },
       { type: 'ui-frame/templates', pluginId: 'ui-frame', op: 'listTemplates', templates: [] },

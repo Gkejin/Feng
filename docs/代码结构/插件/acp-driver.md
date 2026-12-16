@@ -27,6 +27,8 @@
 - 每会话保留最近 500 条脱敏流量，支持查询和清空；关闭或暂停会话时会清空对应流量。
 - 起会话失败（initialize、session/new 失败或超时）后同一会话号不再被当成起来过：重派重新起进程，绝不把没起来的会话交回成完成。
 - 一轮完成只认成员真有回应：收到 stopReason，或期间有消息、工具调用、思考、计划等更新；一个字没回且没有任何活动的轮次按「成员没回话」处理。
+- 按会话权限档判权限请求（G2，`plugins/acp-driver/scope.mjs`）：`prompt` 带了 `permissionTier`、`workspaces` 就记在会话上，成员请求权限时按 `judgeScope` 判，能放行的直接回「这一次允许」（不替人点总是允许），要问的照旧出审批卡并带 `scopeReason`、`permissionTier`、`scopeNote`。仅可查看、或绑了工作区时把成员切到它上报的「每次都问」（ask）模式，解绑后切回原来的模式；成员没有 ask 模式只能管它报上来的那几步，记一条日志。不管哪一档碰 .git/.ssh/.env 和删文件都出卡。「禁止改文件」总开关开着时仍以总开关为准。没带档位的调用方（派活等）不判，和升级前一样。
+- 问答卡（G8）：表单字段可带 `x-feng-recommended`（一个选项值或一组）标推荐项，签条字段的选项带 `recommended: true`；一张卡可含多题、可多选、可写「其他」（`x-feng-other`）。设置 `questions.silentSkipSeconds` 大于 0 时，问答卡到点没人答就回成员 `cancel`，向审批发 `expire`（理由 `QUESTION_SKIPPED_REASON`），执行条那一步标已失效；秒数每张卡现读，默认 0 一直等。驱动卸载时清掉全部跳过计时。
 
 ## 计划开发
 
@@ -52,19 +54,19 @@
 
 发出的事件（`ctx.emit`）：
 
-- `event`（`driver.mjs:538`）
-- `acp/read-only`（`driver.mjs:1414`）
-- `acp/pause`（`driver.mjs:1545`）
-- `plugin/log`（`server/index.mjs:13`）
-- `acp/traffic`（`server/index.mjs:62`）
-- `acp-driver/traffic`（`server/index.mjs:75`）
+- `event`（`driver.mjs:546`）
+- `acp/read-only`（`driver.mjs:1471`）
+- `acp/pause`（`driver.mjs:1644`）
+- `plugin/log`（`server/index.mjs:16`）
+- `acp/traffic`（`server/index.mjs:74`）
+- `acp-driver/traffic`（`server/index.mjs:87`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2544`）
-- `groups/session-deleted`（`driver.mjs:2546`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2549`）
-- `member/attention`（`server/index.mjs:110`）
+- `approvals/decision`（`driver.mjs:2644`）
+- `groups/session-deleted`（`driver.mjs:2646`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2649`）
+- `member/attention`（`server/index.mjs:122`）
 
 ## 文件
 
@@ -78,16 +80,25 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `defaultAgentArgs()` | 函数 | 88 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 96 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `isDispatchNewSessionId(sessionId)` | 函数 | 128 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 | 477 |  |
+| `defaultAgentArgs()` | 函数 | 91 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 99 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
+| `isDispatchNewSessionId(sessionId)` | 函数 | 131 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
+| `createAcpDriver(ctx, resources, options)` | 函数 | 480 |  |
+
+### `scope.mjs`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `scopeFromPayload(payload)` | 函数 | 12 | 从命令里取档位和工作区；没带档位回 null（不判）。 |
+| `scopeNeedsAskMode(scope)` | 函数 | 25 | 要不要把成员切到「每次都问」：仅可查看、或绑了工作区，才需要成员把每一步都报上来由这里判；不然成员按自己的模式直接动手，工作区边界就拦不住。没绑工作区的另外两档不动成员的模式。 |
+| `scopeVerdictFor(scope, kind, paths, cwd)` | 函数 | 30 | 判一步：回 { decision, reason?, outside? }；没档位回 null。 |
+| `scopeCardFields(scope, verdict)` | 函数 | 36 | 要问时卡上多写的几项：理由编号、档位，和给人看的一句。 |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `default(ctx, resources, options)` | 函数 | 30 |  |
+| `default(ctx, resources, options)` | 函数 | 33 |  |
 
 ### `traffic.mjs`
 

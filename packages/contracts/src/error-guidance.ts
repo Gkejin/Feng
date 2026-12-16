@@ -7,7 +7,7 @@
 /**
  * 下一步按钮的种类。界面按种类接动作，接不上的种类不出按钮：
  * retry 重试；settings 打开设置；switchModel 打开派活规则换个模型；
- * butler 把脱敏后的错误摘要填进管家对话；dismiss 关掉提示。
+ * butler 把脱敏后的错误摘要填进主助手的对话；dismiss 关掉提示。
  * 不设「查文档」：项目里还没有对应的说明页，不编网址。
  */
 export type ErrorActionKind = 'retry' | 'settings' | 'switchModel' | 'butler' | 'dismiss';
