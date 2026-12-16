@@ -91,6 +91,8 @@ export function misplacedRunData(dataRoot) {
   if (!existsSync(dataRoot)) return [];
   return readdirSync(dataRoot).filter((name) => {
     if (['我的', '设置', '缓存', '运行', '私人词.txt'].includes(name)) return false;
+    // 用户数据仓库的根在这一层（走查 104）：Git 自己的文件夹和根上的 .gitignore 属于它。
+    if (name === '.git' || name === '.gitignore') return false;
     if (name === '临时') return readdirSync(join(dataRoot, name)).length > 0;
     return true;
   });
@@ -98,7 +100,7 @@ export function misplacedRunData(dataRoot) {
 
 export function misplacedRunDataMessage(names) {
   return (
-    '运行数据/ 第一层只能有 我的、缓存、设置、运行 四个文件夹，多了：' +
+    '运行数据/ 第一层只能有 我的、缓存、设置、运行 四个文件夹（加上数据仓库的 .git、.gitignore），多了：' +
     names.join('、') +
     '。一次性文件挪到 运行数据/缓存/临时/<编号>/ 再跑（data-layout 端到端查的就是这条）'
   );

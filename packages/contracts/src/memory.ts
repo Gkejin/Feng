@@ -269,23 +269,26 @@ export interface MemoryLocalSyncStep {
   readonly hint?: string;
 }
 
-/** 远程 Git 同步按顺序走的六步；界面照这份顺序显示哪一步失败、怎么修。 */
+/**
+ * 用户数据仓库远程同步按顺序走的六步（走查 104：仓库根在「数据」这一层，先提交再核对远程）；
+ * 界面照这份顺序显示哪一步失败、怎么修。
+ */
 export const MEMORY_GIT_STEP_IDS = [
   'url',
   'workspace',
-  'fetch',
   'write',
   'commit',
+  'fetch',
   'push',
 ] as const;
 export type MemoryGitStepId = (typeof MEMORY_GIT_STEP_IDS)[number];
 
 export const MEMORY_GIT_STEP_LABELS: Readonly<Record<MemoryGitStepId, string>> = Object.freeze({
   url: '仓库地址',
-  workspace: '本地工作副本',
-  fetch: '拉取远程',
-  write: '写记忆文件',
+  workspace: '本地数据仓库',
+  write: '收拢改动',
   commit: '提交',
+  fetch: '核对远程',
   push: '推送',
 });
 

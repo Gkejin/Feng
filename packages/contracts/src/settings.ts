@@ -400,7 +400,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     // 地址里带 user:token@ 的一律拒收：风不经手任何凭据，登录交给系统 Git 凭据管理器。
     pattern: '^(?![A-Za-z][A-Za-z0-9+.-]*://[^/]*@)\\S*$',
     aliases: ['记忆仓库地址', 'Git 仓库地址', '远程记忆仓库'],
-    description: '留空只在本机同步',
+    description: '我的和设置一起推到这个私有仓库',
   },
   {
     key: 'memory.gitAutoPush',

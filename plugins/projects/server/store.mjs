@@ -1,9 +1,11 @@
 /**
  * 项目清单的存取：整份 JSON 放在插件私有数据目录的「项目清单.json」里，经 ScopedFs 原子写。
  * 写入排队一条一条来；文件坏了先改名留底，再从空清单开始，不悄悄盖掉。
- * 清单里只放登记信息（名称、路径、分类、开关、最近体检摘要），不放任何源码。
+ * 清单里只放登记信息（名称、路径、远程地址、分类、开关、最近体检摘要），不放任何源码。
+ * 远程地址是登记时从项目的版本库配置读来的（去掉凭据），旧清单没有这一项的读成 null，下次列清单时补上。
  */
 import { join } from 'node:path';
+import { sanitizeRemoteUrl } from './discover.mjs';
 import { normalizeRoot, pathKey, memoryProjectNameOf } from './paths.mjs';
 
 export const STORE_FILE = '项目清单.json';
@@ -98,6 +100,7 @@ export function reviveProject(value) {
         ? value['gateEnabled']
         : defaultGateEnabled(visibility),
     readonlyGuard: value['readonlyGuard'] === true,
+    remoteUrl: sanitizeRemoteUrl(value['remoteUrl']),
     note: note.ok ? note.value : null,
     lastGate: cleanGate(value['lastGate']),
     createdAt,
@@ -150,6 +153,10 @@ export function validateFields(input, { partial = false } = {}) {
     const group = cleanGroupId(input['groupId']);
     if (!group.ok) return { ok: false, error: '小组编号不对' };
     fields.groupId = group.value;
+  }
+  if (input['remoteUrl'] !== undefined) {
+    // 远程地址只由后端从版本库配置读来再写，不收界面填的；这里只按同一规矩去掉凭据。
+    fields.remoteUrl = input['remoteUrl'] === null ? null : sanitizeRemoteUrl(input['remoteUrl']);
   }
   for (const key of ['gateEnabled', 'readonlyGuard']) {
     if (input[key] === undefined) continue;
@@ -290,6 +297,7 @@ export function createProjectStore({ fs, dataDir, now = Date.now, random = Math.
           groupId: checked.fields.groupId ?? null,
           gateEnabled: checked.fields.gateEnabled ?? defaultGateEnabled(visibility),
           readonlyGuard: checked.fields.readonlyGuard ?? false,
+          remoteUrl: checked.fields.remoteUrl ?? null,
           note: checked.fields.note ?? null,
           lastGate: null,
           createdAt: at,
@@ -337,6 +345,19 @@ export function createProjectStore({ fs, dataDir, now = Date.now, random = Math.
         if (index < 0) return { ok: false, error: '清单里没有这个项目', code: 'not-found' };
         const [removed] = projects.splice(index, 1);
         return { ok: true, project: removed === undefined ? null : { ...removed }, projects };
+      });
+    },
+    /** 远程地址变了（用户在项目里改了 origin）就记新的；和体检一样不算改登记信息，不动 updatedAt。 */
+    async setRemote(id, remoteUrl) {
+      const next = remoteUrl === null ? null : sanitizeRemoteUrl(remoteUrl);
+      return mutate((projects) => {
+        const index = projects.findIndex((item) => item.id === id);
+        const current = projects[index];
+        if (index < 0 || current === undefined)
+          return { ok: false, error: '清单里没有这个项目', code: 'not-found' };
+        if ((current.remoteUrl ?? null) === next) return { ok: false, code: 'unchanged' };
+        projects[index] = { ...current, remoteUrl: next };
+        return { ok: true, project: { ...projects[index] }, projects };
       });
     },
     async setLastGate(id, summary) {

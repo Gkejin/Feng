@@ -20,7 +20,8 @@
     ],
     "optional": [
       "gemini-bridge:service",
-      "my-resources:service"
+      "my-resources:service",
+      "projects:registry"
     ],
     "slots": [],
     "permissions": []

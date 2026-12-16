@@ -50,7 +50,38 @@ export function seedFengHome(home: string, defaultsDir: string): string[] {
     added.push(relative);
   };
   mkdirSync(home, { recursive: true });
+  upgradePrompts(home, defaultsDir, added);
   for (const entry of DEFAULT_ENTRIES) copyMissing(entry);
   for (const entry of BUILTIN_SKILLS) refresh(entry);
   return added;
+}
+
+/** 系统提示词的出厂那份放在这里，「恢复默认」从这里取。 */
+const PROMPT_DIR = '系统提示词';
+const PROMPT_DEFAULT_DIR = join(PROMPT_DIR, '默认');
+
+/**
+ * 新版改了出厂的系统提示词：风的家里那份「默认」换成新的（恢复默认才拿得到新版）；
+ * 正文和旧「默认」一字不差的（用户没改过）跟着换成新版，用户改过的正文留着不动。
+ */
+function upgradePrompts(home: string, defaultsDir: string, added: string[]): void {
+  const fromDir = join(defaultsDir, PROMPT_DEFAULT_DIR);
+  if (!existsSync(fromDir) || !statSync(fromDir).isDirectory()) return;
+  for (const name of readdirSync(fromDir)) {
+    const from = join(fromDir, name);
+    if (!statSync(from).isFile()) continue;
+    const oldDefault = join(home, PROMPT_DEFAULT_DIR, name);
+    if (!existsSync(oldDefault)) continue;
+    const next = readFileSync(from);
+    const previous = readFileSync(oldDefault);
+    if (previous.equals(next)) continue;
+    const live = join(home, PROMPT_DIR, name);
+    if (existsSync(live) && readFileSync(live).equals(previous)) {
+      const shipped = join(defaultsDir, PROMPT_DIR, name);
+      writeFileSync(live, existsSync(shipped) ? readFileSync(shipped) : next);
+      added.push(join(PROMPT_DIR, name));
+    }
+    writeFileSync(oldDefault, next);
+    added.push(join(PROMPT_DEFAULT_DIR, name));
+  }
 }
