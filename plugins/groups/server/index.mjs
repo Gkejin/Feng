@@ -824,7 +824,7 @@ export default async function apply(ctx, resources) {
   /** 群管理命令没办成时说给人听的话：错误码在 state.mjs，文案在这里。 */
   function groupErrorText(code) {
     if (code === 'group-busy' || code === 'member-running') return '群里还有在跑的会话';
-    if (code === 'butler-group') return '管家群不能删';
+    if (code === 'butler-group') return '主会话所在的小组不能删';
     if (code === 'empty-name') return '群名不能为空';
     if (code === 'member-not-in-group') return '这个成员不在群里';
     return '群不存在或已删除';

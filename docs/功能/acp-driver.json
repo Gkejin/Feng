@@ -4,7 +4,7 @@
   "是什么": "通过 stdio 上的 JSON-RPC 管理 ACP 成员进程、会话和轮次。启动配置从 `member-registry:registry` 取，本插件不直接读取成员登录目录。",
   "功能": [
     {
-      "功能": "与命令行成员收发：经 ACP 连接 Claude Code、Codex 等成员，流水可在右栏和管家里查",
+      "功能": "与命令行成员收发：经 ACP 连接 Claude Code、Codex 等成员，流水可在右栏和主会话里查",
       "入口": "群聊和派活（自动生效）",
       "端到端": ["m19-traffic.spec.ts"],
       "手测": []
