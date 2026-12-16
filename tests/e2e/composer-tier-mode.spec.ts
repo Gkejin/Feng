@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp } from './helpers/appWindow';
-import { say } from './helpers/chat';
+import { currentSessionRow, newSessionWith, say, sessionList } from './helpers/chat';
 
 /**
  * 走查第 19、20、96、97 条：输入框底栏的权限档、模式（目标模式填目标和最多几轮）、下方一行选工作区，
@@ -14,18 +14,22 @@ import { say } from './helpers/chat';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
-async function newGroup(page: Page, name: string): Promise<void> {
-  await page
-    .locator('.side-sec')
-    .filter({ hasText: '帮手小组' })
-    .getByRole('button', { name: '新建' })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-  await dialog.getByLabel('小组名称').fill(name);
-  await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '新建小组' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
+/**
+ * 开一个临时新对话（左栏「新对话」）：还没建会话，底栏挑的档位、模式、工作区先记着，发第一句时一起带上。
+ * 新对话默认接谁由设置「新会话默认成员」定：先改成假成员，第一句才有人接、目标模式才跑得起来。
+ */
+async function openNewConversation(page: Page): Promise<void> {
+  await page.evaluate(
+    (memberId) => window.fengApp.patchSettings({ 'sessions.defaultMember': memberId }),
+    FAKE.id,
+  );
+  const rows = sessionList(page).locator('li[data-session-id]');
+  const before = await rows.count();
+  await page.getByLabel('新对话', { exact: true }).click();
+  // 左栏临时出一行「新对话」，标着正看着；真的会话一条没多。
+  await expect(currentSessionRow(page)).toHaveClass(/is-new/);
+  await expect(rows).toHaveCount(before);
+  await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeEditable();
 }
 
 async function stubFolderPicker(app: ElectronApplication, folder: string | null): Promise<void> {
@@ -46,7 +50,7 @@ test('输入框底栏：权限档、模式和工作区都能只用键盘挑，�
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await newGroup(page, '档位和模式');
+    await openNewConversation(page);
 
     // 权限档：按钮写着现在用的档，回车开浮层，↓ 挑一档，回车定下，焦点回到按钮。
     const tier = page.locator('[data-kind="permission-tier"]');
@@ -124,7 +128,7 @@ test('斜杠菜单：模板、模式、技能、命令四类，从「模式」�
   const { electronApp, page } = await launchApp();
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await newGroup(page, '斜杠模式');
+    await newSessionWith(page, FAKE.label);
     const composer = page.getByRole('textbox', { name: '消息输入框' });
 
     await composer.fill('/');
