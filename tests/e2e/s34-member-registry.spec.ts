@@ -930,7 +930,10 @@ test('S34f：并发上限 2 时第三个被挡，去改上限落到那一项', a
         appTitle: '上限提示对话',
       });
     });
-    await expect(page.getByRole('heading', { name: '上限提示群' })).toBeVisible();
+    // 没有小组这一层：页头写正看着的会话标题，群名不再上页头。
+    await expect(
+      page.getByRole('heading', { name: '上限提示对话', exact: true, level: 2 }),
+    ).toBeVisible();
     await expect
       .poll(async () =>
         launched.electronApp.evaluate(() => {

@@ -214,6 +214,7 @@ test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、
 
 /**
  * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
+ * 设置是中栏页面，左栏常驻不盖（界面架构重整「一个骨架」）：设置页从左栏右沿开始。
  * 左目录是贴在设置页左边的固定侧栏（走查 25）：从顶栏下沿一直到底，和吸顶页头并排、不压在页头上。
  */
 test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成侧栏、不压页头', async () => {
@@ -231,9 +232,14 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成
         const root = document.querySelector('.settings-page');
         const sticky = document.querySelector('.settings-sticky');
         const nav = document.querySelector('.settings-nav');
-        if (root === null || sticky === null || nav === null) return null;
+        const left = document.querySelector('.col-left');
+        if (root === null || sticky === null || nav === null || left === null) return null;
         const stickyBox = sticky.getBoundingClientRect();
+        const leftBox = left.getBoundingClientRect();
         return {
+          leftColumnRight: Math.round(leftBox.right),
+          leftColumnShown: leftBox.width > 0 && getComputedStyle(left).visibility !== 'hidden',
+          pageLeft: Math.round(root.getBoundingClientRect().left),
           scrollTop: Math.round(root.scrollTop),
           stickyTop: Math.round(stickyBox.top),
           stickyBottom: Math.round(stickyBox.bottom),
@@ -248,7 +254,9 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成
     expect(atOpen, '量得到吸顶页头和左目录').not.toBeNull();
     expect(atOpen!.stickyTop, '打开时吸顶页头在顶栏下沿').toBe(TITLEBAR_HEIGHT);
     expect(atOpen!.navTop, '左目录从顶栏下沿开始').toBe(TITLEBAR_HEIGHT);
-    expect(atOpen!.navLeft, '左目录贴在窗口左边').toBe(0);
+    expect(atOpen!.leftColumnShown, '设置页开着左栏照样在').toBe(true);
+    expect(atOpen!.pageLeft, '设置页从左栏右沿开始，不盖左栏').toBe(atOpen!.leftColumnRight);
+    expect(atOpen!.navLeft, '左目录贴在设置页左边').toBe(atOpen!.pageLeft);
     expect(atOpen!.navRight, '左目录和页头并排、不压页头').toBeLessThanOrEqual(atOpen!.stickyLeft);
 
     // 滚到底：内容全滚过去，吸顶页头还钉在顶栏下沿，左目录还在页头下面。
@@ -260,6 +268,7 @@ test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成
     const atBottom = await geometry();
     expect(atBottom!.stickyTop, '滚到底吸顶页头仍在顶栏下沿').toBe(TITLEBAR_HEIGHT);
     expect(atBottom!.navTop, '滚到底左目录还钉在顶栏下沿').toBe(TITLEBAR_HEIGHT);
+    expect(atBottom!.navLeft, '滚到底左目录还贴在设置页左边').toBe(atBottom!.pageLeft);
     expect(atBottom!.navRight, '滚到底左目录仍不压页头').toBeLessThanOrEqual(atBottom!.stickyLeft);
   } finally {
     await electronApp.close();

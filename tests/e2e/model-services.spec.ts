@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { KNOWLEDGE_CHAT_REUSE_FENG } from '../../packages/contracts/src/model-services';
 import { launchApp, reviewShots } from './helpers/appWindow';
 
 test('模型服务：搜得到，添加时存密钥只露末尾四位，删除前确认并连密钥一起删', async () => {
@@ -105,13 +106,17 @@ async function openModelServices(page: Page) {
   return section;
 }
 
-/** 四个角色的下拉：label 是界面上的名字，值存「服务编号/模型名」。 */
-const ROLES = [
-  { label: '风用的模型', model: 'mock-chat-1' },
-  { label: '主会话用的模型', model: 'mock-chat-1' },
-  { label: '资料库主力模型', model: 'mock-chat-1' },
-  { label: '资料库按意思找用的模型', model: 'mock-embed-1' },
-] as const;
+/**
+ * 四个角色的下拉：label 是界面上的名字，值存「服务编号/模型名」。
+ * 资料库主力模型例外：风已经用着 mock-chat-1，下拉里写着「测试服务 · mock-chat-1」的那项就是
+ * 「跟着风用的那个」（不重复列同一个模型、不写「和风一样」，界面设计约束第 4 条，C1），存的是 feng。
+ */
+const ROLES: readonly { label: string; model: string; stored: RegExp | string }[] = [
+  { label: '风用的模型', model: 'mock-chat-1', stored: /\/mock-chat-1$/ },
+  { label: '主会话用的模型', model: 'mock-chat-1', stored: /\/mock-chat-1$/ },
+  { label: '资料库主力模型', model: 'mock-chat-1', stored: KNOWLEDGE_CHAT_REUSE_FENG },
+  { label: '资料库按意思找用的模型', model: 'mock-embed-1', stored: /\/mock-embed-1$/ },
+];
 
 test('模型服务：本机假服务测连通取到模型，四个角色各选一个，401 时报错不清勾选，重开应用还在', async () => {
   test.setTimeout(240_000);
@@ -184,7 +189,9 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
       for (const role of ROLES) {
         const select = section.getByLabel(role.label, { exact: true });
         await select.selectOption({ label: `测试服务 · ${role.model}` });
-        await expect(select).toHaveValue(new RegExp(`/${role.model}$`));
+        await expect(select).toHaveValue(role.stored);
+        // 下拉上显示的就是选中的那个模型。
+        await expect(select.locator('option:checked')).toHaveText(`测试服务 · ${role.model}`);
       }
       await expect(section.getByRole('alert')).toHaveCount(0);
 
@@ -221,9 +228,9 @@ test('模型服务：本机假服务测连通取到模型，四个角色各选�
         'OpenAI 兼容 · 密钥已存 ····4321 · 2 个模型',
       );
       for (const role of ROLES) {
-        await expect(section.getByLabel(role.label, { exact: true })).toHaveValue(
-          new RegExp(`/${role.model}$`),
-        );
+        const select = section.getByLabel(role.label, { exact: true });
+        await expect(select).toHaveValue(role.stored);
+        await expect(select.locator('option:checked')).toHaveText(`测试服务 · ${role.model}`);
       }
     } finally {
       await electronApp.close();
