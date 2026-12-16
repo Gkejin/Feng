@@ -65,9 +65,10 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
   try {
     await ready(page, electronApp);
     await newGroup(page, '引用');
-    await say(page, '登录页要加记住我');
+    // 没 @ 谁时按分工规则发给风；要引用假成员的回答就点名它（第二句同样）。
+    await say(page, `@${FAKE.id} 登录页要加记住我`);
     const log = page.getByRole('log', { name: '对话消息' });
-    await expect(log.getByText('收到第 1 轮：登录页要加记住我')).toBeVisible();
+    await expect(log.getByText(/收到第 1 轮：.*登录页要加记住我/u)).toBeVisible();
 
     const composer = page.getByRole('textbox', { name: '消息输入框' });
     const quotes = page.locator('[data-kind="composer-quotes"] .composer-quote');
@@ -92,7 +93,7 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await expect(quotes).toHaveCount(1);
 
     // 发出去：成员收到的原话带「回复 成员：」和引用的那一行，框上的引用块清掉
-    await composer.fill('记住几天？');
+    await composer.fill(`@${FAKE.id} 记住几天？`);
     await composer.press('Enter');
     await expect(quotes).toHaveCount(0);
     await expect(log.getByText('收到第 2 轮', { exact: false })).toContainText(

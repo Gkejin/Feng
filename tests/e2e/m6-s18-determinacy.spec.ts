@@ -40,17 +40,28 @@ test('S18 执行条三档确定性标记', async () => {
     // 下面「确定不标字」那条才是真看过，不是因为还在跑才没有。
     await expect(work).not.toHaveClass(/\bis-(?:running|waiting)\b/u, { timeout: 30000 });
 
-    const state = await electronApp.evaluate(
+    // 界面也会为别的会话（左栏、@ 菜单的会话页签）取状态，最后一份不一定是这个对话的：
+    // 按正文里有刚才那句话认出这个对话。
+    const groupSessionId = await electronApp.evaluate(
       () =>
         (
           globalThis as typeof globalThis & {
             __fengAppDebug?: {
-              readonly groupStates?: readonly { readonly sessionId?: string }[];
+              readonly groupStates?: readonly {
+                readonly sessionId?: string;
+                readonly page?: { readonly messages?: readonly { readonly text?: string }[] };
+              }[];
             };
           }
-        ).__fengAppDebug?.groupStates?.slice(-1)[0],
+        ).__fengAppDebug?.groupStates
+          ?.slice()
+          .reverse()
+          .find((item) =>
+            (item.page?.messages ?? []).some((message) =>
+              (message.text ?? '').includes('m6-kinds compact'),
+            ),
+          )?.sessionId ?? '',
     );
-    const groupSessionId = typeof state?.sessionId === 'string' ? state.sessionId : '';
     expect(groupSessionId).not.toBe('');
     const sessionId = groupSessionId + '~' + FAKE.id;
 
