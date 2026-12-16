@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { capturing, launchApp, prepareShot, shotOutputDir } from './helpers/appWindow';
-import { say } from './helpers/chat';
+import { say, newSessionWith } from './helpers/chat';
 
 /**
  * 界面设计规范两条（docs/方案/界面设计规范摘要.md）：
@@ -14,20 +14,6 @@ import { say } from './helpers/chat';
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 const LONG =
   '这一句故意写得很长，用来量成员回复每行能放多少个字：正文应该按阅读宽度收住，宽屏时不该一路铺满整个中栏，窄窗时也不该挤到看不清，左右两边的留白要有分寸，所以这里再多写几句凑够三四行的长度。';
-
-async function newGroup(page: Page, name: string): Promise<void> {
-  await page
-    .locator('.side-sec')
-    .filter({ hasText: '帮手小组' })
-    .getByRole('button', { name: '新建' })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-  await dialog.getByLabel('小组名称').fill(name);
-  await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '新建小组' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
-}
 
 interface Geometry {
   layout: string | null;
@@ -112,7 +98,7 @@ test('对话左右与留白：你的话靠右，成员靠左带头像名字；�
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
-    await newGroup(page, '左右');
+    await newSessionWith(page, FAKE.label);
     await say(page, LONG);
     const flow = page.getByRole('log', { name: '对话消息' });
     await expect(flow.getByText(`收到第 1 轮：${LONG}`)).toBeVisible();

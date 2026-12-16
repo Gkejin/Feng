@@ -1,7 +1,7 @@
 // 覆盖：plugins/chat
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, prepareShot } from './helpers/appWindow';
-import { say } from './helpers/chat';
+import { say, newSessionWith } from './helpers/chat';
 
 /**
  * 走查第 87–90、96 条：回答里划选一段浮出「添加到会话」「回复」，挂成引用块随下一句话发出去；
@@ -14,20 +14,6 @@ const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 async function ready(page: Page, electronApp: ElectronApplication): Promise<void> {
   await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1440 });
-}
-
-async function newGroup(page: Page, name: string): Promise<void> {
-  await page
-    .locator('.side-sec')
-    .filter({ hasText: '帮手小组' })
-    .getByRole('button', { name: '新建' })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-  await dialog.getByLabel('小组名称').fill(name);
-  await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '新建小组' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
 }
 
 /** 在成员回答正文里选中一段字，再松开鼠标：选区浮条照真人划选那样弹出来。 */
@@ -58,7 +44,7 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
   const { electronApp, page } = await launchApp();
   try {
     await ready(page, electronApp);
-    await newGroup(page, '引用');
+    await newSessionWith(page, FAKE.label);
     await say(page, '登录页要加记住我');
     const log = page.getByRole('log', { name: '对话消息' });
     await expect(log.getByText('收到第 1 轮：登录页要加记住我')).toBeVisible();

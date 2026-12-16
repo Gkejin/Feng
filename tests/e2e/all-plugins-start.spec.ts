@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { launchApp } from './helpers/appWindow';
+import { expectFirstOpen, sessionList } from './helpers/chat';
 
 /**
  * 装载器没把插件起来时写进 stderr 的几句话里的固定片段（apps/base/src/kernel/loader.ts）；
@@ -75,29 +76,31 @@ test('真实启动时每个插件都起来：没有启动失败、缺服务被�
       [],
     );
 
-    // 第一次打开就自动建好「主对话」：左栏有它，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
-    await expect(
-      page
-        .getByRole('list', { name: '帮手小组列表' })
-        .locator('.group-item')
-        .filter({ hasText: '主对话' }),
-    ).toBeVisible();
-    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
-    await expect(page.locator('.first-chat-example')).toHaveCount(6);
+    // 第一次打开就自动建好一条会话：左栏只有它，中栏是它的空态（6 条示例），不出「还没有会话」。
+    await expectFirstOpen(page);
 
-    // 新建小组走左栏分区标题「帮手小组」右侧的「新建」。
+    // 「新建」直接开一个新对话，不再弹建小组的表单；新对话那行停在最上面、是正看着的。
     await page
       .locator('.side-sec')
-      .filter({ hasText: '帮手小组' })
-      .getByRole('button', { name: '新建' })
+      .filter({ hasText: '会话' })
+      .getByRole('button', { name: '新对话' })
       .click();
-    const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-    for (const label of GROUP_MEMBER_LABELS) {
-      await expect(dialog.getByRole('checkbox', { name: label, exact: true })).toBeVisible();
-    }
-    // 已停用的三家不再出现在名单里。
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(sessionList(page).locator('.session-item.is-new')).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+
+    // 「已接入的产品」只列接好了的：风一定在，列出来的都在成员名单里，已停用的三家不出现。
+    const products = page.getByRole('region', { name: '已接入的产品' });
+    await products.locator('.side-fold').click();
+    await expect(products.getByRole('button', { name: '和 风 开一个新会话' })).toBeVisible();
+    const listed = await products.locator('.product-start .person-name').allTextContents();
+    expect(listed.filter((label) => !GROUP_MEMBER_LABELS.includes(label))).toEqual([]);
     for (const label of ['Qoder', 'CodeBuddy', 'DeepSeek Harness']) {
-      await expect(dialog.getByRole('checkbox', { name: label, exact: true })).toHaveCount(0);
+      await expect(products.getByRole('button', { name: `和 ${label} 开一个新会话` })).toHaveCount(
+        0,
+      );
     }
   } finally {
     await electronApp.close();
