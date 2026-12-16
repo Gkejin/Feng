@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -16,6 +17,7 @@ import {
   fileSizeText,
   folderAttachment,
   Icon,
+  messageOf,
   onChatDefaultTarget,
   onRuleEnabled,
   pastedAttachments,
@@ -36,15 +38,21 @@ import {
   type SessionView,
 } from '@host';
 import { composerValue, DRAFT_SAVE_DELAY_MS, failedSendPlacement } from './composer-draft';
+import { CHAT_MODE_LABELS, chooseMode, scopeOf } from './composer-scope';
+import { GoalProgress } from './GoalProgress';
 import { useMentionPicker } from './MentionList';
 import { MENTION_ALL, mentionToken } from './mention-token';
+import { ModeSwitch } from './ModeSwitch';
+import { PermissionTierPicker } from './PermissionTierPicker';
 import { QueueBar } from './QueueBar';
 import { quoteExcerpt, splitQuotes, withQuotes, type Quote } from './quote';
 import { pendingQuotes, quoteBus, takeQuotes } from './quote-bus';
+import { useScopeSettings } from './scope-settings';
 import { fetchSessionMarkdown, sessionQuote } from './session-quote';
 import { useSlashPicker } from './SlashPicker';
 import { addresseeOf, useMentionList } from './useMentionList';
 import { useWorkspace, useWorkspaceService } from './workspace';
+import { WorkspaceRow } from './WorkspaceRow';
 
 const EMPTY_COMPOSER_STORE = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
 const NO_CHIPS: readonly Attachment[] = [];
@@ -108,6 +116,18 @@ export function Composer({
   const { quotes, body: value } = splitQuotes(raw);
   const chips = localChips ?? saved?.attachments ?? NO_CHIPS;
   const sessions = useWorkspace((store) => store.sessions ?? NO_SESSIONS);
+  // 底栏的权限档、模式和下方一行的工作区：会话自己的那份，还没发第一句时是临时新对话上先选的。
+  const session = useWorkspace((store) =>
+    sessionId === '' ? undefined : store.sessions.find((item) => item.id === sessionId),
+  );
+  const pendingScope = useWorkspace((store) => store.pendingScope);
+  const scope = useMemo(
+    () => scopeOf(sessionId, session, pendingScope),
+    [sessionId, session, pendingScope],
+  );
+  const { settings: scopeSettings, reload: reloadScopeSettings } = useScopeSettings();
+  // 斜杠菜单里切模式没切成：浮层已经关了，原因写在框下。
+  const [scopeError, setScopeError] = useState('');
   const host = useHost();
   const portable = usePortableState();
   const storageBlocked = portable?.storageFault !== null && portable?.storageFault !== undefined;
@@ -179,16 +199,6 @@ export function Composer({
       field.current?.setSelectionRange(caretAt, caretAt);
     });
   };
-  // 光标前打了「/…」时弹出斜杠菜单：模板换掉「/…」，命令去掉「/…」直接做。
-  const slash = useSlashPicker({
-    value,
-    caret,
-    enabled: focused && !archived,
-    put: (next, caretAt) => {
-      setText(next);
-      placeCaret(caretAt);
-    },
-  });
   // 光标前打了「@…」时弹出点名名单；和 @ 按钮列的是同一份，挑中的换掉「@…」。
   // 分工规则里各成员允不允许接活：没点名时那句说清默认接收人会不会接。
   const [ruleEnabled, setRuleEnabled] = useState<Readonly<Record<string, boolean>>>({});
@@ -212,6 +222,24 @@ export function Composer({
     },
     [setAttachments],
   );
+  // 光标前打了「/…」时弹出斜杠菜单：模板换掉「/…」，模式切过去，技能写上并挂上它的说明，命令去掉「/…」直接做。
+  const slash = useSlashPicker({
+    value,
+    caret,
+    enabled: focused && !archived,
+    put: (next, caretAt) => {
+      setText(next);
+      placeCaret(caretAt);
+    },
+    mode: scope.mode,
+    onMode: (mode) => {
+      setScopeError('');
+      chooseMode(ws, sessionId, mode).catch((error: unknown) => {
+        setScopeError(`没切到「${CHAT_MODE_LABELS[mode]}」模式：${messageOf(error)}。再选一次试试`);
+      });
+    },
+    onSkill: (file) => addAttachments([file]),
+  });
   // @ 一个会话：那段记录取回来挂成引用块；没取到写在框下。
   const [quoteError, setQuoteError] = useState('');
   const mentions = useMentionPicker({
@@ -267,6 +295,7 @@ export function Composer({
     setLocalChips(null);
     setCaret(0);
     setQuoteError('');
+    setScopeError('');
     return flushSave;
   }, [draftKey, flushSave]);
 
@@ -427,15 +456,17 @@ export function Composer({
       ? blocked
       : sendError !== ''
         ? sendError
-        : unreadable.length > 0
-          ? '有附件没附上，先移除它再发'
-          : quoteError !== ''
-            ? quoteError
-            : nobodyComes
-              ? `@${mentionedChoices.map((choice) => choice.label).join('、@')} 不在岗，发出去没人接`
-              : liveRunning > 0
-                ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
-                : '';
+        : scopeError !== ''
+          ? scopeError
+          : unreadable.length > 0
+            ? '有附件没附上，先移除它再发'
+            : quoteError !== ''
+              ? quoteError
+              : nobodyComes
+                ? `@${mentionedChoices.map((choice) => choice.label).join('、@')} 不在岗，发出去没人接`
+                : liveRunning > 0
+                  ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
+                  : '';
   const hintAction =
     !allPaused && !storageBlocked && noMembers && !emptyNoMembers
       ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
@@ -445,6 +476,7 @@ export function Composer({
             run: () => host.navigation.request('settings', { targetId: 'dispatch.rules' }),
           }
         : null;
+  const hintIsError = hint !== '' && (hint === sendError || hint === scopeError);
   const addressee =
     hint === '' && !archived && !mentions.open && value.trim() !== '' && !mentioned
       ? addresseeOf(choices, defaultTarget)
@@ -452,6 +484,7 @@ export function Composer({
   return (
     <div ref={root} className="composer">
       <QueueBar sessionId={sessionId} />
+      <GoalProgress sessionId={sessionId} scope={scope} lookOf={lookOf} />
       <Popover.Root
         open={slash.open || mentions.open}
         onOpenChange={(next) => {
@@ -539,6 +572,7 @@ export function Composer({
                 if (sendError !== '') {
                   ws.clearSendError();
                 }
+                if (scopeError !== '') setScopeError('');
               }}
               onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
               onFocus={() => setFocused(true)}
@@ -561,62 +595,82 @@ export function Composer({
                 field.current?.focus();
               }}
             />
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="添加附件"
-              title="添加附件"
-              disabled={archived}
-              onClick={() => file.current?.click()}
-            >
-              <Icon name="paperclip" small />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="@ 成员、会话、文件"
-              title="@ 成员、会话、文件"
-              disabled={archived}
-              onClick={() => openMenu('@')}
-            >
-              <Icon name="at" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="模板和命令"
-              title="模板和命令"
-              disabled={archived}
-              onClick={() => openMenu('/')}
-            >
-              <Icon name="slash" />
-            </button>
-            {running.length > 0 && (
+            {/* 底栏：左边附件、@、/、权限档、模式；右边停止、发送（界面架构重整「输入框体系」）。 */}
+            <div className="composer-bar">
               <button
                 type="button"
-                className="btn"
-                title="停下这个对话里所有成员这一轮，已改的文件不会撤回"
-                onClick={() => void ws.stop(sessionId)}
+                className="icon-btn"
+                aria-label="添加附件"
+                title="添加附件"
+                disabled={archived}
+                onClick={() => file.current?.click()}
               >
-                <Icon name="stop" small />
-                停止
+                <Icon name="paperclip" small />
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-primary"
-              aria-disabled={!canSend}
-              aria-describedby={hint === '' && addressee === null ? undefined : hintId}
-              onClick={() => void send(false)}
-            >
-              <Icon name="send" small />
-              发送
-            </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="@ 成员、会话、文件"
+                title="@ 成员、会话、文件"
+                disabled={archived}
+                onClick={() => openMenu('@')}
+              >
+                <Icon name="at" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="模板和命令"
+                title="模板和命令"
+                disabled={archived}
+                onClick={() => openMenu('/')}
+              >
+                <Icon name="slash" />
+              </button>
+              <PermissionTierPicker
+                sessionId={sessionId}
+                sessionTier={scope.tier}
+                settings={scopeSettings}
+                reloadSettings={reloadScopeSettings}
+                disabled={archived}
+              />
+              <ModeSwitch
+                sessionId={sessionId}
+                scope={scope}
+                settings={scopeSettings}
+                reloadSettings={reloadScopeSettings}
+                disabled={archived}
+              />
+              <span className="composer-bar-end">
+                {running.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn"
+                    title="停下这个对话里所有成员这一轮，已改的文件不会撤回"
+                    onClick={() => void ws.stop(sessionId)}
+                  >
+                    <Icon name="stop" small />
+                    停止
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  aria-disabled={!canSend}
+                  aria-describedby={hint === '' && addressee === null ? undefined : hintId}
+                  onClick={() => void send(false)}
+                >
+                  <Icon name="send" small />
+                  发送
+                </button>
+              </span>
+            </div>
           </div>
         </Popover.Anchor>
         {slash.content}
         {mentions.content}
       </Popover.Root>
+      <WorkspaceRow sessionId={sessionId} workspaces={scope.workspaces} disabled={archived} />
       {archived ? (
         <p id={hintId} className="composer-hint">
           这个对话已归档，恢复后才能接着说{' '}
@@ -646,13 +700,13 @@ export function Composer({
           <p
             id={hintId}
             className={
-              sendError !== ''
+              hintIsError
                 ? 'composer-hint is-error'
                 : notice || nobodyComes
                   ? 'composer-hint is-notice'
                   : 'composer-hint'
             }
-            role={sendError !== '' ? 'alert' : allPaused || nobodyComes ? 'status' : undefined}
+            role={hintIsError ? 'alert' : allPaused || nobodyComes ? 'status' : undefined}
           >
             {hint}
             {hintAction !== null && (

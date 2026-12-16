@@ -444,6 +444,23 @@
   background: var(--c-surface-selected);
 }
 
+/* 模式替你发的那句：上面一行写哪个模式发的，气泡换虚线框、不铺底，和你亲手发的分得开。 */
+.entry-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.entry.is-user.is-auto .entry-text,
+.entry.is-user.is-auto .entry-text.is-plain.is-plain {
+  border: 1px dashed var(--c-line);
+  background: transparent;
+}
+
 .entry.is-user .user-edit {
   align-self: stretch;
 }
@@ -854,6 +871,205 @@ button.attachment-chip:hover {
   border-radius: var(--radius-xs);
   background: var(--c-warning-soft);
   color: var(--c-warning-fg);
+}
+
+/* 输入框底栏：左边附件、@、/、权限档、模式，右边停止、发送；正文在上面单独一行。 */
+.composer-bar {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.composer-bar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+/*
+ * 底栏和下方一行的选择按钮（权限档、模式、工作区）：图标、当前选的名字、向下箭头。
+ * 平时不画框，悬停暖灰底；浮层开着时边框加深，不用蓝色。
+ */
+.composer-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.composer-pick:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.composer-pick[data-state='open'] {
+  border-color: var(--c-border);
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+}
+
+.composer-pick:disabled {
+  color: var(--c-fg-disabled);
+  cursor: not-allowed;
+}
+
+.composer-pick-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 输入框下方一行：工作区；没绑时只是一个安静的入口。 */
+.workspace-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  min-width: 0;
+}
+
+.composer-pick.is-quiet {
+  color: var(--c-fg-subtle);
+}
+
+/* 选择浮层（ChoiceMenu）：沿用 picker 的行；当前那项行尾打勾，挑到的那行暖灰底。 */
+.choice-menu {
+  width: min(320px, var(--radix-popover-content-available-width, 320px));
+}
+
+.choice-menu .picker-list:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.choice-name {
+  flex: 1;
+  max-width: none;
+}
+
+.choice-check {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  color: var(--c-fg);
+}
+
+.choice-row.is-checked {
+  font-weight: var(--font-weight-medium);
+}
+
+.choice-extra {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2) 0;
+  border-top: 1px solid var(--c-line-subtle);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.choice-error,
+.choice-note {
+  margin: var(--space-1) 0 0;
+  padding: 0 var(--space-2);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.choice-error {
+  color: var(--c-danger-fg);
+}
+
+.choice-note {
+  color: var(--c-fg-muted);
+}
+
+/* 目标模式那张小表：目标正文、最多几轮，底下「定下目标」「返回」。 */
+.goal-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-1);
+}
+
+.goal-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+}
+
+.goal-field textarea {
+  resize: vertical;
+}
+
+.goal-rounds input {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 工作区清单：一行一个文件夹，行尾移除。 */
+.workspace-item {
+  cursor: default;
+}
+
+.workspace-item .picker-name {
+  flex: 1;
+  max-width: none;
+}
+
+.workspace-remove {
+  margin-left: auto;
+}
+
+/* 输入框上方的模式进度：目标第几轮、计划等你批；要你动手时用提醒色。 */
+.composer-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-status.is-notice {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.composer-plan .plan-card {
+  margin-bottom: var(--space-2);
+}
+
+/* 斜杠菜单「模式」一类：现在用的那一种名字后面打勾。 */
+.slash-current {
+  display: inline-flex;
+  color: var(--c-fg);
 }
 
 /*

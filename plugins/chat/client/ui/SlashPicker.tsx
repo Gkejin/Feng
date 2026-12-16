@@ -1,9 +1,10 @@
 /**
- * 打「/」弹出的菜单，和 @ 菜单同一套浮层（PickerPanel）：分模板、命令两类，←→ 换类。
+ * 打「/」弹出的菜单，和 @ 菜单同一套浮层（PickerPanel）：分模板、模式、技能、命令四类，←→ 换类。
  * 模板：「/」后面的字按名字开头、名字包含、正文包含排，常用的在前；挑中的正文换掉框里的「/…」，还能接着改。
+ * 模式：普通、计划、目标，挑中就去掉「/…」切到那个模式（目标空着，拿发的第一句当目标）。
+ * 技能：「我的」里「技能」文件夹下的技能（记忆插件 listSkills），挑中写上用哪个技能、把它的说明挂成附件。
  * 命令：这个对话里能做的几件事，挑中就去掉「/…」直接做。
  * 「/」在框的开头或空白后面才弹，后面再打空格、换行或「/」就当是在说话（路径不弹）。
- * 模式、技能还没有给界面用的接口，等接上再加一类。
  */
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
@@ -16,7 +17,15 @@ import {
   useStore,
   type TemplatesData,
 } from '@host';
+import {
+  CHAT_MODE_DESCRIPTIONS,
+  CHAT_MODE_LABELS,
+  CHAT_MODES,
+  type ChatMode,
+} from './composer-scope';
+import { MODE_ICON } from './mode-icons';
 import { PickerPanel, rowDomId, usePickerState, type PanelRow, type PanelTab } from './PickerPanel';
+import { fetchSkills, filterSkills, skillInsert, type SkillItem } from './skills';
 
 const EMPTY_STORE = createStore<TemplatesData>(() => EMPTY_TEMPLATES);
 /** 一次最多列这么多条：再多就接着打字缩小范围。 */
@@ -75,6 +84,37 @@ export function filterSlashCommands(
   );
 }
 
+/** 模式一类按名字、说明和英文名筛，和命令同一个筛法。 */
+const MODE_KEYWORDS: Readonly<Record<ChatMode, readonly string[]>> = {
+  normal: ['normal', '模式'],
+  plan: ['plan', '模式', '计划'],
+  goal: ['goal', '模式', '目标'],
+};
+
+export function filterModes(keyword: string): readonly ChatMode[] {
+  const wanted = squash(keyword);
+  if (wanted === '') return CHAT_MODES;
+  return CHAT_MODES.filter((mode) =>
+    [CHAT_MODE_LABELS[mode], CHAT_MODE_DESCRIPTIONS[mode], ...MODE_KEYWORDS[mode]].some((word) =>
+      squash(word).includes(wanted),
+    ),
+  );
+}
+
+/** 技能清单读到哪了：读着时不说「没有」。 */
+export type SkillsRead =
+  | { readonly phase: 'loading' }
+  | { readonly phase: 'ready'; readonly skills: readonly SkillItem[] }
+  | { readonly phase: 'error'; readonly message: string };
+
+/** 技能一类一行都没有时那句话：读着、没读到、真没有、筛没了各一句。 */
+export function skillsEmptyText(read: SkillsRead, keyword: string): string {
+  if (read.phase === 'loading') return '正在读技能…';
+  if (read.phase === 'error') return `没读到技能：${read.message}`;
+  if (read.skills.length === 0) return '「我的」里的「技能」文件夹还没有技能';
+  return `没有带「${keyword}」的技能`;
+}
+
 function firstLine(body: string): string {
   return (body.split(/\r?\n/u).find((line) => line.trim() !== '') ?? '').trim();
 }
@@ -94,6 +134,9 @@ export function useSlashPicker({
   caret,
   enabled,
   put,
+  mode,
+  onMode,
+  onSkill,
 }: {
   readonly value: string;
   readonly caret: number;
@@ -101,6 +144,12 @@ export function useSlashPicker({
   readonly enabled: boolean;
   /** 换上新的整段字，光标落在 caretAt。 */
   readonly put: (next: string, caretAt: number) => void;
+  /** 这个对话现在的模式：模式一类里打勾。 */
+  readonly mode: ChatMode;
+  /** 挑了一个模式。 */
+  readonly onMode: (mode: ChatMode) => void;
+  /** 挑了一个技能：把它的说明挂成附件。 */
+  readonly onSkill: (file: { readonly name: string; readonly path: string }) => void;
 }): SlashPicker {
   const templates = useService(TEMPLATES);
   const host = useHost();
@@ -116,6 +165,31 @@ export function useSlashPicker({
   useEffect(() => {
     if (typing) templates?.search(keyword);
   }, [typing, keyword, templates]);
+
+  // 每次弹出都重读一次技能：在记忆页刚加的技能不用重开窗口。
+  const [skills, setSkills] = useState<SkillsRead>({ phase: 'loading' });
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    setSkills({ phase: 'loading' });
+    fetchSkills()
+      .then((list) => {
+        if (alive) setSkills({ phase: 'ready', skills: list });
+      })
+      .catch((error: unknown) => {
+        if (alive) {
+          setSkills({
+            phase: 'error',
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open]);
+  const shownSkills =
+    skills.phase === 'ready' ? filterSkills(skills.skills, keyword).slice(0, SHOWN) : [];
 
   const shownTemplates = found.keyword === keyword ? found.templates.slice(0, SHOWN) : [];
   const commands = filterSlashCommands(SLASH_COMMANDS, keyword);
@@ -150,6 +224,40 @@ export function useSlashPicker({
     });
   }
   tabs.push({
+    id: 'mode',
+    label: '模式',
+    listLabel: '模式',
+    rows: filterModes(keyword).map((item) => ({
+      key: item,
+      icon: <Icon name={MODE_ICON[item]} small />,
+      name: (
+        <>
+          {CHAT_MODE_LABELS[item]}
+          {item === mode && (
+            <span className="slash-current">
+              <Icon name="check" small />
+              <span className="visually-hidden">现在用的</span>
+            </span>
+          )}
+        </>
+      ),
+      hint: CHAT_MODE_DESCRIPTIONS[item],
+    })),
+    empty: `没有带「${keyword}」的模式`,
+  });
+  tabs.push({
+    id: 'skill',
+    label: '技能',
+    listLabel: '技能',
+    rows: shownSkills.map((skill) => ({
+      key: skill.path,
+      icon: <Icon name="puzzle" small />,
+      name: skill.name,
+      hint: skill.description,
+    })),
+    empty: skillsEmptyText(skills, keyword),
+  });
+  tabs.push({
     id: 'command',
     label: '命令',
     listLabel: '命令',
@@ -174,7 +282,19 @@ export function useSlashPicker({
       templates?.use(template.id);
       return;
     }
+    if (tab.id === 'skill') {
+      const skill = shownSkills.find((item) => item.path === row.key);
+      if (skill === undefined) return;
+      const insert = skillInsert(skill);
+      put(before + insert.text + after, before.length + insert.text.length);
+      onSkill(insert.file);
+      return;
+    }
     put(before + after, before.length);
+    if (tab.id === 'mode') {
+      onMode(row.key as ChatMode);
+      return;
+    }
     host.commands.run(row.key);
   }
 
