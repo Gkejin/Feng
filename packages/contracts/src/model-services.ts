@@ -53,6 +53,18 @@ export const FENG_MODEL_SETTING_KEY = 'feng.model';
 export const KNOWLEDGE_CHAT_SETTING_KEY = 'knowledge.chatModel';
 /** 知识库主力对话模型复用风当前模型时填这个值。 */
 export const KNOWLEDGE_CHAT_REUSE_FENG = 'feng';
+
+/**
+ * 读设置里存的资料库主力模型，几处读法统一（模型服务清单、资料库搜索、设置页）：
+ * - 没存过或不是文字：按出厂值，跟着风用的那个（feng）；
+ * - 前后空白去掉；「跟着风用的那个」不分大小写都认成 feng（老版本界面写的就是 feng，手改设置写成 Feng 也认）；
+ * - 空串是不用对话模型、只查索引；其余是「服务编号/模型名」，原样交回。
+ */
+export function knowledgeChatChoiceOf(value: unknown): string {
+  if (typeof value !== 'string') return KNOWLEDGE_CHAT_REUSE_FENG;
+  const trimmed = value.trim();
+  return trimmed.toLowerCase() === KNOWLEDGE_CHAT_REUSE_FENG ? KNOWLEDGE_CHAT_REUSE_FENG : trimmed;
+}
 /** 知识问答按意思找用哪个嵌入模型：只认 OpenAI 兼容服务，空串是只按词找。 */
 export const KNOWLEDGE_EMBEDDING_SETTING_KEY = 'knowledge.embeddingModel';
 

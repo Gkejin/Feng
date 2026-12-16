@@ -13,6 +13,7 @@ import {
   FENG_MODEL_SETTING_KEY,
   KNOWLEDGE_CHAT_REUSE_FENG,
   KNOWLEDGE_CHAT_SETTING_KEY,
+  knowledgeChatChoiceOf,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
   normalizeBaseUrl,
@@ -471,7 +472,7 @@ export default function apply(ctx, resources) {
    * 任何一步配不上都回 null，搜索照旧走字面与标题索引。
    */
   async function chatTargetOf(values) {
-    const raw = textOf(values, KNOWLEDGE_CHAT_SETTING_KEY);
+    const raw = knowledgeChatChoiceOf(values?.[KNOWLEDGE_CHAT_SETTING_KEY]);
     if (raw === '') return null;
     const { services } = parseModelServices(values[MODEL_SERVICES_SETTING_KEY]);
     const fengConfig = raw === KNOWLEDGE_CHAT_REUSE_FENG ? await fengChatConfig(values) : null;

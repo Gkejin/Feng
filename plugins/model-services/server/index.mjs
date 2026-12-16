@@ -10,6 +10,7 @@ import {
   FENG_MODEL_SETTING_KEY,
   KNOWLEDGE_CHAT_REUSE_FENG,
   KNOWLEDGE_CHAT_SETTING_KEY,
+  knowledgeChatChoiceOf,
   KNOWLEDGE_EMBEDDING_SETTING_KEY,
   MODEL_SERVICES_SETTING_KEY,
   modelListRequest,
@@ -138,7 +139,7 @@ async function buildView(deps) {
     keys,
     butlerModel: textOf(values, BUTLER_MODEL_SETTING_KEY),
     fengModel: textOf(values, FENG_MODEL_SETTING_KEY),
-    knowledgeChatModel: textOf(values, KNOWLEDGE_CHAT_SETTING_KEY),
+    knowledgeChatModel: knowledgeChatChoiceOf(values[KNOWLEDGE_CHAT_SETTING_KEY]),
     knowledgeModel: textOf(values, KNOWLEDGE_EMBEDDING_SETTING_KEY),
   };
 }
@@ -285,7 +286,7 @@ async function chooseModel(deps, payload) {
     target !== 'knowledge' &&
     target !== 'knowledgeChat'
   ) {
-    throw new Error('选用目标只能是管家、风、知识问答或知识库主力对话模型');
+    throw new Error('选用目标只能是主会话、风、资料库按意思找或资料库主力模型');
   }
   const choice = payload['choice'];
   if (typeof choice !== 'string') {
@@ -296,7 +297,7 @@ async function chooseModel(deps, payload) {
 
   if (target === 'knowledgeChat') {
     // feng 是复用风当前模型的暗号；空串回到默认，其余按服务编号/模型名认。
-    const value = choice.trim();
+    const value = knowledgeChatChoiceOf(choice);
     const resolved =
       value === '' || value === KNOWLEDGE_CHAT_REUSE_FENG
         ? null
