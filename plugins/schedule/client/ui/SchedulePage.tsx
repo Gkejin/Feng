@@ -172,6 +172,7 @@ export function SchedulePage() {
                   onEdit={() => open({ kind: 'edit', item })}
                   onDelete={() => open({ kind: 'delete', item })}
                   onOpenSession={openSession}
+                  onDismissNote={model.clearRowNote}
                 />
               );
             })}

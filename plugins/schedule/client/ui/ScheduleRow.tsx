@@ -31,6 +31,7 @@ export function ScheduleRow({
   onEdit,
   onDelete,
   onOpenSession,
+  onDismissNote,
 }: {
   readonly item: ScheduleItem;
   readonly now: number;
@@ -42,6 +43,8 @@ export function ScheduleRow({
   readonly onEdit: () => void;
   readonly onDelete: () => void;
   readonly onOpenSession: (sessionId: string) => boolean;
+  /** 收起写在这一条下面的那句（没跑成的原因、「已继续但这次没跑」）。 */
+  readonly onDismissNote: () => void;
 }) {
   const view = rowView(item, now);
   const [open, setOpen] = useState(false);
@@ -157,13 +160,26 @@ export function ScheduleRow({
         </Popover.Root>
       </div>
       {note === null ? null : (
-        <p
-          className={note.tone === 'error' ? 'field-error schedule-row-note' : 'schedule-row-note'}
-          role={note.tone === 'error' ? 'alert' : 'status'}
-          data-testid="schedule-row-problem"
-        >
-          {note.text}
-        </p>
+        <div className="schedule-row-note-line">
+          <p
+            className={
+              note.tone === 'error' ? 'field-error schedule-row-note' : 'schedule-row-note'
+            }
+            role={note.tone === 'error' ? 'alert' : 'status'}
+            data-testid="schedule-row-problem"
+          >
+            {note.text}
+          </p>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="收起这句"
+            title="收起这句"
+            onClick={onDismissNote}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
       )}
       {open ? (
         <div className="schedule-detail" id={detailId}>
