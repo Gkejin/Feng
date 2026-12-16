@@ -8,7 +8,8 @@ export const CANVAS_VERSION = 1;
 export const CANVAS_FILE = '画布.json';
 export const ASSETS_DIR = '素材';
 
-const NODE_TYPES = new Set(['text', 'image']);
+/** 认得的块：文字、图片、矢量、视频；别的读时丢掉，不让整张画布打不开。 */
+const NODE_TYPES = new Set(['text', 'image', 'vector', 'video']);
 const WINDOWS_RESERVED = new Set([
   'CON',
   'PRN',
@@ -358,4 +359,96 @@ export async function gcAssets(
   }
   await walk(paths.assets, '', 0);
   return trashed;
+}
+
+/** 列出一个目录下所有文件的相对路径（子目录一起，最多 8 层）；读不到的目录当空的。 */
+async function filesUnder(fs, dir, prefix = '', depth = 0) {
+  if (depth > 8) return [];
+  let names;
+  try {
+    names = await fs.list(dir);
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const name of names) {
+    if (typeof name !== 'string' || name === '' || name === '.' || name === '..') continue;
+    const abs = join(dir, name);
+    const rel = prefix === '' ? name : `${prefix}/${name}`;
+    let isFile;
+    try {
+      await fs.size(abs);
+      isFile = true;
+    } catch {
+      isFile = false;
+    }
+    if (isFile) found.push(rel);
+    else found.push(...(await filesUnder(fs, abs, rel, depth + 1)));
+  }
+  return found;
+}
+
+/**
+ * 改名：基座的文件能力没有「移动」，照「先建新的、拷齐、写好，再把旧的送回收站」做；
+ * 中途哪一步没成，新文件夹删掉、旧的原样留着，不会两头都残缺。素材相对路径不变，节点不用改。
+ */
+export async function renameCanvas(fs, root, from, to) {
+  if (!canvasNameValid(from)) return { ok: false, error: nameError(from) ?? '画布名无效' };
+  if (!canvasNameValid(to)) return { ok: false, error: nameError(to) ?? '画布名无效' };
+  if (from === to) return { ok: true, name: to };
+  const loaded = await loadCanvas(fs, root, from);
+  if (!loaded.ok) return loaded;
+  const source = canvasPaths(root, from);
+  const target = canvasPaths(root, to);
+  try {
+    if (typeof fs.exists === 'function' && (await fs.exists(target.dir))) {
+      return { ok: false, error: '已经有同名的画布了，换个名字' };
+    }
+  } catch (error) {
+    return { ok: false, error: message(error) };
+  }
+  try {
+    await fs.mkdir(target.assets, { recursive: true });
+    for (const rel of await filesUnder(fs, source.assets)) {
+      const parts = rel.split('/');
+      if (parts.length > 1) {
+        await fs.mkdir(join(target.assets, ...parts.slice(0, -1)), { recursive: true });
+      }
+      await fs.copyFile(join(source.assets, ...parts), join(target.assets, ...parts));
+    }
+    const saved = await saveCanvas(fs, root, to, { ...loaded.canvas, name: to });
+    if (!saved.ok) throw new Error(saved.error);
+  } catch (error) {
+    try {
+      await fs.remove(target.dir, { recursive: true, force: true });
+    } catch {
+      // 新文件夹删不掉只留一份多余的拷贝，旧画布还在，不算丢数据
+    }
+    return { ok: false, error: `没改成名，原来的画布还在：${message(error)}` };
+  }
+  try {
+    await fs.trash(source.dir);
+  } catch (error) {
+    return {
+      ok: true,
+      name: to,
+      warning: `新名字已经好了，旧文件夹没送进回收站：${message(error)}`,
+    };
+  }
+  return { ok: true, name: to };
+}
+
+/** 删除：整个画布文件夹送进系统回收站，能从回收站还原；回收站用不了就不删、照实说。 */
+export async function deleteCanvas(fs, root, name) {
+  if (!canvasNameValid(name)) return { ok: false, error: nameError(name) ?? '画布名无效' };
+  const paths = canvasPaths(root, name);
+  try {
+    if (typeof fs.exists === 'function' && !(await fs.exists(paths.dir))) {
+      return { ok: false, error: 'not-found' };
+    }
+    await fs.trash(paths.dir);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: `没删掉，画布原样留着：${message(error)}` };
+  }
 }

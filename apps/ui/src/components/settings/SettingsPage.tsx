@@ -1114,6 +1114,11 @@ export function SettingsPage({
                           </dd>
                         </div>
                       ))}
+                      {/* 画布去掉了 React Flow 画面角上的署名，按它的要求在这里致谢。 */}
+                      <div className="settings-about-row" data-testid="settings-about-credits">
+                        <dt>致谢</dt>
+                        <dd>画布用的是 React Flow（xyflow 团队，MIT 许可）</dd>
+                      </div>
                     </dl>
                   </section>
                   {/* 恢复全部默认放在整页最后、不用红框：要用时找得到，平时不抢眼（走查 61）。 */}

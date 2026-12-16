@@ -21,7 +21,8 @@
     "optional": [
       "gemini-bridge:service",
       "my-resources:service",
-      "projects:registry"
+      "projects:registry",
+      "canvas:service"
     ],
     "slots": [],
     "permissions": []

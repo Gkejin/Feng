@@ -10,6 +10,7 @@
 | ws | 8.23.0 | MIT | 本机 WebSocket 通信 |
 | Electron | 45.3.4 | MIT | 桌面窗口与系统集成；Electron 分发时另带 Chromium 第三方声明 |
 | React | 工作区锁定版本 | MIT | 界面渲染 |
+| React Flow（@xyflow/react） | 12.9.3 | MIT | 画布插件的无限画布；画面角上的署名关掉了，在设置的「关于与更新」里致谢 |
 | Vite | 工作区锁定版本 | MIT | 界面构建 |
 | TypeScript | 工作区锁定版本 | Apache-2.0 | 类型检查与构建 |
 | Vitest | 工作区锁定版本 | MIT | 单元测试 |

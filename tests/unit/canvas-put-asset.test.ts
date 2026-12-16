@@ -138,7 +138,7 @@ describe('canvasPutAsset 直接落盘', () => {
       ],
     });
     expect(result.files.map((f) => f.fileName)).toEqual(['a.png', 'b.webp']);
-    expect(result.skipped[0]?.reason).toContain('只能放图片（');
+    expect(result.skipped[0]?.reason).toContain('只能放图片或视频（');
   });
 
   it('非法画布名拒：.. 和路径分隔符都不落盘', async () => {

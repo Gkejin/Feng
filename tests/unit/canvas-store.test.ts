@@ -254,7 +254,7 @@ describe('parseCanvas 与 serializeCanvas', () => {
       updatedAt: 'b',
       nodes: [
         { id: 'ok', type: 'text', position: { x: 1, y: 2 }, data: {} },
-        { id: 'bad', type: 'video', position: { x: 0, y: 0 }, data: {} },
+        { id: 'bad', type: 'sticker', position: { x: 0, y: 0 }, data: {} },
       ],
       edges: [],
     });

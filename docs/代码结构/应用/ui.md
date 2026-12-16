@@ -1159,17 +1159,18 @@
 | --- | --- | --- | --- |
 | `Disposer` | 类型 | 10 |  |
 | `CanvasAssetPayload` | 接口 | 13 | 画布放图：画布名和每张图的文件名、base64 字节。 |
-| `ServiceRef` | 接口 | 19 | 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 |
-| `serviceRef(id)` | 函数 | 24 |  |
-| `RegionMeta` | 接口 | 29 | 一栏叫什么：读屏念的区域名、窄屏页签上的字、中宽时右缘抽屉条上的字。 |
-| `PageMeta` | 接口 | 36 | 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 |
-| `Badge` | 接口 | 45 | 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 |
-| `Contribution` | 接口 | 50 |  |
-| `AnyContribution` | 类型 | 63 |  |
-| `CommandDefinition` | 接口 | 69 | 一条命令：命令面板照 label 搜、把 shortcut 写在右边，run 干活。 label 与菜单/按钮同名；shortcut 只在真有键位时写，没有就不写（不写占位）。 |
-| `PluginHost` | 接口 | 88 | 宿主给插件的全部接口；插件拿不到 window.fengApp，也拿不到别的插件。 |
-| `UiPluginDefinition` | 接口 | 146 |  |
-| `definePlugin(definition)` | 函数 | 162 |  |
+| `CanvasExportPayload` | 接口 | 19 | 画布导出：每个文件的文件名和 base64 字节；外壳弹选文件夹写进去。 |
+| `ServiceRef` | 接口 | 24 | 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 |
+| `serviceRef(id)` | 函数 | 29 |  |
+| `RegionMeta` | 接口 | 34 | 一栏叫什么：读屏念的区域名、窄屏页签上的字、中宽时右缘抽屉条上的字。 |
+| `PageMeta` | 接口 | 41 | 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 |
+| `Badge` | 接口 | 50 | 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 |
+| `Contribution` | 接口 | 55 |  |
+| `AnyContribution` | 类型 | 68 |  |
+| `CommandDefinition` | 接口 | 74 | 一条命令：命令面板照 label 搜、把 shortcut 写在右边，run 干活。 label 与菜单/按钮同名；shortcut 只在真有键位时写，没有就不写（不写占位）。 |
+| `PluginHost` | 接口 | 93 | 宿主给插件的全部接口；插件拿不到 window.fengApp，也拿不到别的插件。 |
+| `UiPluginDefinition` | 接口 | 153 |  |
+| `definePlugin(definition)` | 函数 | 169 |  |
 
 ### `src/host/discover.ts`
 
@@ -1542,6 +1543,15 @@
 | `HostRuntime` | 接口 | 114 |  |
 | `RuntimeOptions` | 接口 | 139 |  |
 | `PAGE_OPENING_EVENT` | 常量 | 151 | 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 |
+| `HostBridge` | 接口 | 23 | 宿主用到的预加载接口；单测里换成假的。 |
+| `PluginStatus` | 类型 | 54 |  |
+| `SlotEntry` | 类型 | 56 |  |
+| `ActiveEntry` | 类型 | 73 |  |
+| `RegionView` | 接口 | 75 |  |
+| `CommandView` | 接口 | 82 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
+| `RuntimeState` | 接口 | 94 |  |
+| `HostRuntime` | 接口 | 117 |  |
+| `RuntimeOptions` | 接口 | 142 |  |
 | `fetchJson(url)` | 函数 | 224 | 取基座的一个只读地址，按 JSON 读回来。 |
 | `createHostRuntime(options)` | 函数 | 233 |  |
 

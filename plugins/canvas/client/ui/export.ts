@@ -1,5 +1,5 @@
 /**
- * 导出：把图片块按裁剪框、倍率、格式在界面里画成新图，交后端请外壳选文件夹写盘。
+ * 导出：把图片块按裁剪框、倍率、格式在界面里画成新图（图上的字一起画），交外壳选文件夹写盘。
  * 文件名、尺寸的算法是纯函数，单测直接引；真正画图用浏览器的 canvas。
  */
 import type { Crop } from './api';
@@ -67,12 +67,19 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   });
 }
 
-/** 画一张：取裁剪框那块，按倍率画到新画布，编码成 base64（不带 data: 前缀）。 */
+/**
+ * 画一张：取裁剪框那块，按倍率画到新画布，编码成 base64（不带 data: 前缀）。
+ * paint 在图画好后再往上画（图上的字），box 是整张新图的范围。
+ */
 export async function renderImage(
   url: string,
   crop: Crop | undefined,
   scale: number,
   format: ExportFormat,
+  paint?: (
+    context: CanvasRenderingContext2D,
+    box: { x: number; y: number; width: number; height: number },
+  ) => void,
 ): Promise<{ base64: string; clamped: boolean }> {
   const image = await loadImage(url);
   const box = crop ?? FULL;
@@ -99,6 +106,7 @@ export async function renderImage(
     size.width,
     size.height,
   );
+  paint?.(context, { x: 0, y: 0, width: size.width, height: size.height });
   const dataUrl = canvas.toDataURL(`image/${format}`, 0.92);
   const comma = dataUrl.indexOf(',');
   return { base64: comma < 0 ? '' : dataUrl.slice(comma + 1), clamped: size.clamped };

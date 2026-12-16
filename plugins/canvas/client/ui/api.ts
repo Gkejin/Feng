@@ -15,6 +15,13 @@ export function replyTimeoutOf(op: string): number {
   return op === 'canvas.import' || op === 'canvas.export' ? PICKER_TIMEOUT_MS : REPLY_TIMEOUT_MS;
 }
 
+/** 画布在别处变了（成员改了、清单改名删了）：后端不带 requestId 推 changed。认出来回 changed 那份，不是回 null。 */
+export function changedOf(event: unknown): Record<string, unknown> | null {
+  if (!isRecord(event)) return null;
+  const state = isRecord(event['state']) ? event['state'] : event;
+  return isRecord(state['changed']) ? state['changed'] : null;
+}
+
 export interface CanvasSummary {
   readonly name: string;
   readonly updatedAt: number;
@@ -33,21 +40,46 @@ export interface Crop {
   readonly height: number;
 }
 
+/** 图上的字：位置按图宽高的比例记（0~1，字的中心），字高是图高的比例；导出时画进图里。 */
+export interface Label {
+  readonly id: string;
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly size: number;
+  readonly color?: string;
+}
+
+/** 视频块只播、只导出这一段：开始、结束的秒数；没设就是整段。 */
+export interface Trim {
+  readonly start: number;
+  readonly end?: number;
+}
+
+/** 块种类：文字、图片、矢量（SVG 素材）、视频。 */
+export type NodeKind = 'text' | 'image' | 'vector' | 'video';
+
+/**
+ * 块上的数据：认得的字段在这里校验过；新版风或成员写进来的别的字段原样留着，存回去不丢。
+ * src 是画布文件夹里「素材/」下的相对路径。
+ */
+export interface NodeData extends Box {
+  readonly text?: string;
+  readonly src?: string;
+  readonly crop?: Crop;
+  readonly labels?: readonly Label[];
+  readonly trim?: Trim;
+  readonly starred?: boolean;
+  readonly [key: string]: unknown;
+}
+
 /** 画布里一块东西，和 画布.json 里 nodes 一项同形。 */
-export type StoredNode =
-  | {
-      readonly id: string;
-      readonly type: 'text';
-      readonly position: { readonly x: number; readonly y: number };
-      readonly data: { readonly text: string } & Box;
-    }
-  | {
-      readonly id: string;
-      readonly type: 'image';
-      readonly position: { readonly x: number; readonly y: number };
-      /** src 是画布文件夹里「素材/」下的相对路径。 */
-      readonly data: { readonly src: string; readonly crop?: Crop } & Box;
-    };
+export interface StoredNode {
+  readonly id: string;
+  readonly type: NodeKind;
+  readonly position: { readonly x: number; readonly y: number };
+  readonly data: NodeData;
+}
 
 export interface StoredEdge {
   readonly id: string;
@@ -145,41 +177,101 @@ export function assetPathOf(value: unknown): string | undefined {
   return path;
 }
 
-/** 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、图片路径不对的都丢掉。 */
+const KINDS: readonly NodeKind[] = ['text', 'image', 'vector', 'video'];
+/** 这几个字段界面自己校验、自己写；别的原样带过去。 */
+const CHECKED_KEYS = new Set([
+  'text',
+  'src',
+  'crop',
+  'labels',
+  'trim',
+  'starred',
+  'width',
+  'height',
+]);
+const COLOR = /^#[0-9a-f]{6}$/iu;
+
+export function labelsOf(value: unknown): Label[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): Label[] => {
+    if (!isRecord(item) || typeof item['id'] !== 'string' || typeof item['text'] !== 'string') {
+      return [];
+    }
+    const x = finite(item['x']);
+    const y = finite(item['y']);
+    const size = finite(item['size']);
+    if (x === undefined || y === undefined || x < 0 || x > 1 || y < 0 || y > 1) return [];
+    const color =
+      typeof item['color'] === 'string' && COLOR.test(item['color']) ? item['color'] : undefined;
+    return [
+      {
+        id: item['id'],
+        text: item['text'],
+        x,
+        y,
+        size: Math.min(0.5, Math.max(0.02, size ?? 0.08)),
+        ...(color === undefined ? {} : { color }),
+      },
+    ];
+  });
+}
+
+export function trimOf(value: unknown): Trim | undefined {
+  if (!isRecord(value)) return undefined;
+  const start = finite(value['start']) ?? 0;
+  const end = finite(value['end']);
+  if (start < 0 || (end !== undefined && end <= start)) return undefined;
+  return end === undefined ? { start } : { start, end };
+}
+
+/** 读回来的画布只留界面认得的：未知类型、缺 id、坐标不是数、素材路径不对的块丢掉；块上别的字段原样留着。 */
 export function canvasOf(value: unknown): StoredCanvas {
   if (!isRecord(value)) return { nodes: [], edges: [] };
   const rawNodes = Array.isArray(value['nodes']) ? value['nodes'] : [];
   const nodes = rawNodes.flatMap((item): StoredNode[] => {
     if (!isRecord(item) || typeof item['id'] !== 'string') return [];
+    const type = KINDS.find((kind) => kind === item['type']);
+    if (type === undefined) return [];
     const position = isRecord(item['position']) ? item['position'] : {};
     const x = finite(position['x']);
     const y = finite(position['y']);
     if (x === undefined || y === undefined) return [];
-    const data = isRecord(item['data']) ? item['data'] : {};
-    const width = finite(data['width']);
-    const height = finite(data['height']);
+    const raw = isRecord(item['data']) ? item['data'] : {};
+    const extra = Object.fromEntries(Object.entries(raw).filter(([key]) => !CHECKED_KEYS.has(key)));
+    const width = finite(raw['width']);
+    const height = finite(raw['height']);
     const box = {
       ...(width === undefined ? {} : { width }),
       ...(height === undefined ? {} : { height }),
     };
-    if (item['type'] === 'text') {
-      const text = typeof data['text'] === 'string' ? data['text'] : '';
-      return [{ id: item['id'], type: 'text', position: { x, y }, data: { text, ...box } }];
-    }
-    if (item['type'] === 'image') {
-      const src = assetPathOf(data['src']);
-      if (src === undefined) return [];
-      const crop = cropOf(data['crop']);
+    const starred = raw['starred'] === true ? { starred: true } : {};
+    if (type === 'text') {
+      const text = typeof raw['text'] === 'string' ? raw['text'] : '';
       return [
-        {
-          id: item['id'],
-          type: 'image',
-          position: { x, y },
-          data: { src, ...(crop === undefined ? {} : { crop }), ...box },
-        },
+        { id: item['id'], type, position: { x, y }, data: { ...extra, text, ...starred, ...box } },
       ];
     }
-    return [];
+    const src = assetPathOf(raw['src']);
+    if (src === undefined) return [];
+    const crop = type === 'image' ? cropOf(raw['crop']) : undefined;
+    const labels = type === 'image' ? labelsOf(raw['labels']) : [];
+    const trim = type === 'video' ? trimOf(raw['trim']) : undefined;
+    return [
+      {
+        id: item['id'],
+        type,
+        position: { x, y },
+        data: {
+          ...extra,
+          src,
+          ...(crop === undefined ? {} : { crop }),
+          ...(labels.length === 0 ? {} : { labels }),
+          ...(trim === undefined ? {} : { trim }),
+          ...starred,
+          ...box,
+        },
+      },
+    ];
   });
   const ids = new Set(nodes.map((node) => node.id));
   const rawEdges = Array.isArray(value['edges']) ? value['edges'] : [];

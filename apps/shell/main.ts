@@ -153,7 +153,7 @@ import {
 } from './src/quick-memo-window';
 import { captureHtml, floatButtonHtml, pageDataUrl } from './src/quick-memo-pages';
 import { handleToDecimal, probeForegroundWindow } from './src/foreground-window';
-import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
+import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD, type CanvasExportArgs } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
   connectBaseEvents,
@@ -367,6 +367,7 @@ const HOST_PROJECTS_COMMAND_CHANNEL = 'host:projects-command';
 const HOST_QUICK_MEMO_COMMAND_CHANNEL = 'host:quick-memo-command';
 const HOST_MY_RESOURCES_COMMAND_CHANNEL = 'host:my-resources-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
+const CANVAS_EXPORT_FILES_CHANNEL = 'canvas:exportFiles';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
 const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
@@ -2295,15 +2296,19 @@ ipcMain.handle(HOST_GEMINI_BRIDGE_COMMAND_CHANNEL, async (event, payload: unknow
   }
 });
 
-/** 画布界面能发的命令：列画布、新建、打开、保存，别的 op 一律不发。 */
+/** 画布界面能发的命令：列画布、新建、改名、删除、打开、保存、导入、导出、读素材，别的 op 一律不发。
+ * 成员用的 canvas.agentRead、canvas.agentEdit 不经界面发，走成员会话的画布工具。 */
 const CANVAS_COMMAND_OPS = [
   'canvas.list',
   'canvas.create',
+  'canvas.rename',
+  'canvas.delete',
   'canvas.load',
   'canvas.save',
   'canvas.import',
   'canvas.export',
   'canvas.asset',
+  'canvas.paths',
 ] as const;
 
 function isCanvasCommandOp(value: unknown): value is string {
@@ -2483,6 +2488,23 @@ ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
     );
   } catch (error: unknown) {
     // 整体错误回 {error: 中文}，不让 Electron 的英文前缀露到渲染进程。
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+// 画布导出：界面画好的图、矢量图、视频直接交外壳弹选文件夹写盘，不经过基座 ws（那条有 64 KB 上限）。
+ipcMain.handle(CANVAS_EXPORT_FILES_CHANNEL, async (event, payload: unknown) => {
+  try {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (!isRecord(payload) || !Array.isArray(payload['files'])) {
+      throw new Error('画布导出格式不对');
+    }
+    return await canvasExportHost.run({
+      files: payload['files'] as CanvasExportArgs['files'],
+    });
+  } catch (error: unknown) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
 });
