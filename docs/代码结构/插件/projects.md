@@ -150,12 +150,12 @@
 | `remoteUrlFromConfig(text)` | 函数 | 91 | 从版本库配置的正文里取远程地址：先认 origin，没有 origin 取第一个远程。认的是 `[remote "名字"]` 段里的 `url = …`。 |
 | `gitdirFromPointer(text, root)` | 函数 | 121 | `.git` 是文件时（工作副本、子模块）里面写着 `gitdir: 路径`：回真正的版本库目录。相对路径按项目根算。读不出来回 null。 |
 | `readGitInfo(fsFor, root)` | 函数 | 145 | 看一个文件夹是不是版本库、远程在哪： - kind：'repo' 普通仓库；'worktree' 别的仓库的工作副本；'submodule' 子模块；'none' 不是仓库。 - remoteUrl：去掉凭据后的远程地址，没有就是 null。 fsFor(路径) 给能只读那个路径的作用域。 |
-| `hasLicenseFile(fs, root)` | 函数 | 191 | 根目录有没有许可证文件。 |
-| `guessVisibility({…})` | 函数 | 207 | 猜开源还是私人：只是给界面预选的建议，登记时用户自己点定。没有远程 → 私人（只在这台电脑上）；有许可证文件 → 开源；其余 → 私人。不连网查远程仓库公开与否（插件不联网，也不经手登录）；reason 写明依据，界面照字显示，让用户核对。 |
-| `VISIBILITY_REASON_TEXT` | 常量 | 216 | 猜测依据的人话，界面和派活提示直接用。 |
-| `discoveryRoots({…})` | 函数 | 229 | 自动发现时从哪些文件夹往下找： 1. 已登记项目的上一层（同一个地方多半还放着别的项目）； 2. 风数据文件夹的上一层和再上一层（开发时是风自己的源码仓库和它旁边的项目，便携版是风的文件夹旁边）； 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。去重、只留存在的绝对路径由调用方再判。 |
-| `scanForRepos(fsFor, roots, {…})` | 函数 | 278 | 在起点下面找版本库。找到一个就不再往它里面找（不收子模块和嵌套仓库）。 - fsFor(路径)：只读作用域。 - roots：[{ path, depth }]。 - skipRoots：不进去的目录（风自己的数据文件夹）。 - shouldStop：插件关了就停。回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。 |
-| `shapeDiscovered(items)` | 函数 | 352 | 发现结果按名字排、整理成交给界面的样子。 |
+| `hasLicenseFile(fs, root)` | 函数 | 181 | 根目录有没有许可证文件。 |
+| `guessVisibility({…})` | 函数 | 197 | 猜开源还是私人：只是给界面预选的建议，登记时用户自己点定。没有远程 → 私人（只在这台电脑上）；有许可证文件 → 开源；其余 → 私人。不连网查远程仓库公开与否（插件不联网，也不经手登录）；reason 写明依据，界面照字显示，让用户核对。 |
+| `VISIBILITY_REASON_TEXT` | 常量 | 206 | 猜测依据的人话，界面和派活提示直接用。 |
+| `discoveryRoots({…})` | 函数 | 219 | 自动发现时从哪些文件夹往下找： 1. 已登记项目的上一层（同一个地方多半还放着别的项目）； 2. 风数据文件夹的上一层和再上一层（开发时是风自己的源码仓库和它旁边的项目，便携版是风的文件夹旁边）； 3. 家目录和几个常放代码的位置（Visual Studio、GitHub Desktop 的默认位置等）。去重、只留存在的绝对路径由调用方再判。 |
+| `scanForRepos(fsFor, roots, {…})` | 函数 | 268 | 在起点下面找版本库。找到一个就不再往它里面找（不收子模块和嵌套仓库）。 - fsFor(路径)：只读作用域。 - roots：[{ path, depth }]。 - skipRoots：不进去的目录（风自己的数据文件夹）。 - shouldStop：插件关了就停。回 { repos: [{ path, kind, remoteUrl }], scanned, truncated }；工作副本和子模块不算项目，不交回。 |
+| `shapeDiscovered(items)` | 函数 | 342 | 发现结果按名字排、整理成交给界面的样子。 |
 
 ### `server/gate.mjs`
 
