@@ -1232,6 +1232,8 @@ export function createAcpDriver(ctx, resources, options = {}) {
     const toolCallId = `ask-${permissionSeq.toString(36)}`;
     const approvalId = `acp-${session.sessionId}-${toolCallId}-${bootTag}`;
     const question = firstText(params['message']) || '成员没有写清要问什么';
+    // 跳过的时刻随卡交给界面，好写「还剩多少秒」；秒数每张卡现读，0 一直等。
+    const skipAt = questionDeadline(Date.now(), questionSkipSeconds());
     const card = {
       id: approvalId,
       approvalId,
@@ -1254,6 +1256,7 @@ export function createAcpDriver(ctx, resources, options = {}) {
       title: question,
       toolKind: 'question',
       ...(fields.length > 0 ? { questionFields: fields } : {}),
+      ...(skipAt === null ? {} : { skipAt }),
     };
     projectUpdate(session, {
       sessionUpdate: 'tool_call',
@@ -1293,15 +1296,14 @@ export function createAcpDriver(ctx, resources, options = {}) {
         sessionId: session.sessionId,
         card,
       });
-      armQuestionSkip(session, approvalId);
+      armQuestionSkip(session, approvalId, skipAt);
     });
   }
 
   /** 到点还在等的问答卡静默跳过；已经答了、撤回了的不动。 */
-  function armQuestionSkip(session, approvalId) {
-    const now = Date.now();
-    const deadline = questionDeadline(now, questionSkipSeconds());
+  function armQuestionSkip(session, approvalId, deadline) {
     if (deadline === null) return;
+    const now = Date.now();
     const pending = session.permissions.get(approvalId);
     const timer = setTimeout(() => {
       questionTimers.delete(timer);

@@ -579,7 +579,7 @@ export function Timeline({
                         onStop={onStop}
                       />
                     ) : entry.kind === 'app' ? (
-                      <AppRow entry={entry} />
+                      <AppRow entry={entry} lookOf={lookOf} />
                     ) : entry.kind === 'ask' ? (
                       <AskRow entry={entry} liveKeys={liveKeys} lookOf={lookOf} onStop={onStop} />
                     ) : (

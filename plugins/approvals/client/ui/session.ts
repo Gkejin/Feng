@@ -94,6 +94,16 @@ export async function executePlan(plan: PlanCardData): Promise<void> {
   });
 }
 
+/** 「不做了」：计划整个不要，不放行也不让成员重拆；写了理由一并记下。 */
+export async function dropPlan(plan: PlanCardData, reason: string): Promise<void> {
+  await live().host.backend.command({
+    op: 'dropPlan',
+    sessionId: plan.queueId,
+    planId: plan.id,
+    reason: reason.trim(),
+  });
+}
+
 /** 「接着改」：计划不放行，把理由回给成员重新规划。 */
 export async function revisePlan(plan: PlanCardData, reason: string): Promise<void> {
   await live().host.backend.command({

@@ -263,6 +263,7 @@ describe('界面发给主进程的命令都在外壳放行名单里', () => {
     );
     expect(byName.get('协作')!.has('close'), '协作没扫到 close').toBe(true);
     expect(byName.get('审批')!.has('revisePlan'), '审批没扫到 revisePlan').toBe(true);
+    expect(byName.get('审批')!.has('dropPlan'), '审批没扫到 dropPlan').toBe(true);
     expect(byName.get('审批')!.has('approve'), '审批没扫到 approve（三元那处）').toBe(true);
     expect(byName.get('群')!.has('trashSession'), '群没扫到 trashSession').toBe(true);
     expect(byName.get('群')!.has('preview'), '群没扫到 preview').toBe(true);

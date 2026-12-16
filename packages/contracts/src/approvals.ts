@@ -74,6 +74,8 @@ export interface ApprovalCard {
   readonly toolKind?: string;
   /** 成员问你问题时要填的几栏（从它给的表单拆出来）；没有就是只问同不同意。 */
   readonly questionFields?: readonly QuestionField[];
+  /** 问答卡到点静默跳过的时刻（毫秒时间戳，设置里的秒数大于 0 才有）；界面照它写还剩多少秒。 */
+  readonly skipAt?: number;
   /** 按会话权限档要你批的理由编号（见 session-scope.ts 的 ScopeAskReason）；不是按档出的卡没有。 */
   readonly scopeReason?: string;
   /** 出卡时这个会话的权限档。 */

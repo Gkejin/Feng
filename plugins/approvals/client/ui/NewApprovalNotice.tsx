@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { NoticeFrame, pendingCards, pendingPlans, serviceRef, useHost, useService } from '@host';
+import {
+  AWAITING_INPUT_LABEL,
+  isQuestionCard,
+  NoticeFrame,
+  pendingCards,
+  pendingPlans,
+  serviceRef,
+  useHost,
+  useService,
+} from '@host';
 import type { PendingTarget } from './pending-target';
 import { useQueue } from './session';
 
@@ -32,10 +41,12 @@ export function goApprove(target: PendingTarget, deps: GoApproveDeps): void {
 }
 
 function focusSlipSafeAction(approvalId: string): void {
-  document
-    .getElementById(`slip-${approvalId}`)
-    ?.querySelector<HTMLElement>('[data-safe-action]')
-    ?.focus();
+  // 问答卡落在第一道题的第一个选项（或输入框）上，好接着答；别的签条落在安全按钮上。
+  const slip = document.getElementById(`slip-${approvalId}`);
+  (
+    slip?.querySelector<HTMLElement>('.question-input, .question-answer') ??
+    slip?.querySelector<HTMLElement>('[data-safe-action]')
+  )?.focus();
 }
 
 /**
@@ -124,6 +135,8 @@ export function NewApprovalNotice() {
   const card = cards.find((item) => item.approvalId === first);
   const plan = plans.find((item) => item.id === first);
   const title = card?.title ?? plan?.goal ?? '';
+  // 只有一件、又是成员问你问题时说「需要您的输入」，按钮叫「去回答」。
+  const asking = pending.length === 1 && card !== undefined && isQuestionCard(card);
   const target: PendingTarget =
     card !== undefined
       ? { kind: 'card', approvalId: card.approvalId }
@@ -135,9 +148,11 @@ export function NewApprovalNotice() {
       <span>
         {pending.length > 1
           ? `有 ${pending.length} 件新的待批准`
-          : title === ''
-            ? '有 1 件新的待批准'
-            : `有 1 件新的待批准：${title}`}
+          : asking
+            ? `${AWAITING_INPUT_LABEL}：${title}`
+            : title === ''
+              ? '有 1 件新的待批准'
+              : `有 1 件新的待批准：${title}`}
       </span>
       <button
         type="button"
@@ -153,7 +168,7 @@ export function NewApprovalNotice() {
           setQueued([]);
         }}
       >
-        去批准
+        {asking ? '去回答' : '去批准'}
       </button>
     </NoticeFrame>
   );

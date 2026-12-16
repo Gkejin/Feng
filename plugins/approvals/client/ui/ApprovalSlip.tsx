@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   APPROVAL_KEYS,
+  AWAITING_INPUT_LABEL,
   baseName,
   Icon,
   Keycaps,
   messageOf,
-  Popover,
   shortPath,
+  useNow,
   type ApprovalCard,
 } from '@host';
-import { decide, editThenResubmit } from './session';
-import { EDIT_CHOICES, hasSubmissionFields, splitPaths, type EditChoice } from './fields';
-import { QuestionForm } from './QuestionForm';
-import { initialAnswers, submittedAnswers, type AnswerValue } from './question-answers';
+import { decide } from './session';
+import { hasSubmissionFields } from './fields';
+import { QuestionCard } from './QuestionCard';
+import { questionSettledHead, skipText, yesNoField } from './question-paging';
+import { SlipEdit } from './SlipEdit';
 import { slipConfirm, slipNotes } from './slip-confirm';
-import { questionAnswers } from '@feng/contracts';
 
 const COMMAND_LINES = 3;
 const PATHS_SHOWN = 3;
@@ -23,12 +24,6 @@ const PATHS_SHOWN = 3;
 function settledHead(status: string, restarted: boolean): string {
   if (status === 'withdrawn') return '已取消 · 成员不等了，这一步没做';
   return restarted ? '已失效 · 风重启过，这一步没做' : '已失效 · 成员退出了，这一步没做';
-}
-
-interface PendingEdit {
-  readonly option: EditChoice;
-  readonly patch: Record<string, unknown>;
-  readonly detail: string;
 }
 
 /**
@@ -41,12 +36,15 @@ export function ApprovalSlip({
   title,
   status = '',
   expiredBy = '',
+  kind = '',
 }: {
   card: ApprovalCard | null;
   title: string;
   /** 卡不在手上时照时间线记的状态画：已失效、已取消的不再说「还在路上」。 */
   status?: string;
   expiredBy?: string;
+  /** 时间线那一步的种类：question 是成员问你问题，卡没到时也说「需要您的输入」。 */
+  kind?: string;
 }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -55,16 +53,13 @@ export function ApprovalSlip({
   const [allLines, setAllLines] = useState(false);
   const [allMerged, setAllMerged] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const [choice, setChoice] = useState<EditChoice | ''>('');
-  const [pathValue, setPathValue] = useState('');
-  const [paramValue, setParamValue] = useState('');
-  const [files, setFiles] = useState<readonly string[]>([]);
-  const [editError, setEditError] = useState('');
-  const [lastEdit, setLastEdit] = useState<PendingEdit | null>(null);
-  const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
-  const [others, setOthers] = useState<Record<string, string>>({});
   const stayRef = useRef<HTMLButtonElement>(null);
+  const now = useNow(
+    card !== null &&
+      card.category === 'question' &&
+      card.skipAt !== undefined &&
+      card.status === 'pending',
+  );
   const shownId = useRef('');
 
   const approvalId = card?.approvalId ?? '';
@@ -81,17 +76,6 @@ export function ApprovalSlip({
     setAllLines(false);
     setAllMerged(false);
     setConfirmOpen(false);
-    setEditOpen(false);
-    setChoice('');
-    setEditError('');
-    setLastEdit(null);
-    setAnswers(initialAnswers(card?.questionFields ?? []));
-    setOthers({});
-    if (card !== null) {
-      setPathValue(card.paths.join('、'));
-      setParamValue(card.command);
-      setFiles(card.paths);
-    }
   }, [approvalId, card]);
 
   useEffect(() => {
@@ -102,13 +86,15 @@ export function ApprovalSlip({
 
   if (card === null) {
     const gone = status === 'expired' || status === 'withdrawn';
+    const head = gone
+      ? settledHead(status, expiredBy === 'restart')
+      : kind === 'question'
+        ? AWAITING_INPUT_LABEL
+        : '等你批准';
     return (
-      <section
-        className={gone ? 'slip is-settled' : 'slip'}
-        aria-label={`${gone ? settledHead(status, expiredBy === 'restart') : '等你批准'}：${title}`}
-      >
+      <section className={gone ? 'slip is-settled' : 'slip'} aria-label={`${head}：${title}`}>
         <header className="slip-head">
-          <span>{gone ? settledHead(status, expiredBy === 'restart') : '等你批准'}</span>
+          <span>{head}</span>
         </header>
         <div className="slip-body">
           <p className="slip-why">{title}</p>
@@ -118,10 +104,16 @@ export function ApprovalSlip({
     );
   }
 
+  // 成员问你几个问题（问答卡）：一次看一题、按字母挑、全部发送，另画一张。
+  // 只问一个没写题目的是非（问题就在第一行）仍是这张签条，「同意」就把那一栏答成「是」。
+  const yesNo = card.category === 'question' ? yesNoField(card.questionFields ?? []) : null;
+  if (card.category === 'question' && (card.questionFields ?? []).length > 0 && yesNo === null) {
+    return <QuestionCard key={card.approvalId} card={card} />;
+  }
+
   const isDelete = card.category === 'delete';
-  // 成员问你一个问题：同一张签条，按钮说「同意」「不同意」；问题已经写在第一行，不再列命令、路径和工作副本。
+  // 成员只问同不同意：同一张签条，按钮说「同意」「不同意」；问题已经写在第一行，不再列命令、路径和工作副本。
   const asking = card.category === 'question';
-  const fields = asking ? (card.questionFields ?? []) : [];
   const irreversible = !card.reversible;
   // 删除、推送、改配置不可撤时，批准前先就地复述后果再点一次；别的卡直接批。
   const confirm = slipConfirm(card, shortPath);
@@ -131,11 +123,13 @@ export function ApprovalSlip({
   const shownItems = allMerged ? mergedItems : mergedItems.slice(0, 3);
   const settled = card.status === 'expired' || card.status === 'withdrawn';
   const headWord = settled
-    ? settledHead(card.status, card.restarted === true)
+    ? asking
+      ? questionSettledHead(card)
+      : settledHead(card.status, card.restarted === true)
     : isDelete && irreversible
       ? '等你批准 · 删除'
       : asking
-        ? '成员问你'
+        ? AWAITING_INPUT_LABEL
         : '等你批准';
   const primaryWord =
     merged > 1
@@ -145,45 +139,36 @@ export function ApprovalSlip({
       : isDelete
         ? '允许删除'
         : asking
-          ? fields.length > 0
-            ? '交回答案'
-            : '同意'
+          ? '同意'
           : '允许执行';
   const lines = card.command.split('\n');
   const shownLines = allLines ? lines : lines.slice(0, COMMAND_LINES);
   const approveKey = APPROVAL_KEYS.approve[0] ?? '';
   const rejectKey = APPROVAL_KEYS.reject[0] ?? '';
+  // 到点会静默跳过的问答卡写还剩多久；设置是 0 时卡上没有 skipAt，不写。
+  const countdown = asking ? skipText(card.skipAt, now) : '';
 
   async function submit(allowed: boolean): Promise<void> {
     if (card === null || busy) {
       return;
-    }
-    // 回答问题：先按成员给的表单核一遍，没答完就留在这张卡上说清差哪栏，不发出去。
-    let filled: Record<string, AnswerValue> | undefined;
-    if (allowed && fields.length > 0) {
-      filled = submittedAnswers(fields, answers, others);
-      const checked = questionAnswers(fields, filled);
-      if (!checked.ok) {
-        setError(checked.reason);
-        return;
-      }
     }
     setBusy(true);
     setError('');
     setLastChoice(allowed);
     setConfirmOpen(false);
     try {
-      await decide(card, allowed, allowed ? '' : reason, filled);
+      await decide(
+        card,
+        allowed,
+        allowed ? '' : reason,
+        allowed && yesNo !== null ? { [yesNo.name]: true } : undefined,
+      );
     } catch (failure: unknown) {
-      // 带表单的提问卡按钮叫「交回答案」「不答」，报错跟按钮走：「没能把<按钮上的字>发出去」。
+      // 报错跟按钮走：「没能把<按钮上的字>发出去」。
       const verb = asking
-        ? fields.length > 0
-          ? allowed
-            ? '答案'
-            : '「不答」'
-          : allowed
-            ? '「同意」'
-            : '「不同意」'
+        ? allowed
+          ? '「同意」'
+          : '「不同意」'
         : allowed
           ? `「${primaryWord}」`
           : '「不允许」';
@@ -233,54 +218,6 @@ export function ApprovalSlip({
     }
   }
 
-  function patchFor(): PendingEdit | null {
-    if (choice === '') {
-      return null;
-    }
-    if (choice === '改路径') {
-      const paths = splitPaths(pathValue);
-      return paths.length > 0
-        ? {
-            option: choice,
-            patch: { option: choice, paths },
-            detail: `把位置换成 ${paths.join('、')}`,
-          }
-        : null;
-    }
-    if (choice === '改参数') {
-      const command = paramValue.trim();
-      return command !== ''
-        ? { option: choice, patch: { option: choice, command }, detail: `把命令换成 ${command}` }
-        : null;
-    }
-    return files.length > 0
-      ? {
-          option: choice,
-          patch: { option: choice, paths: [...files] },
-          detail: `只动 ${files.join('、')}`,
-        }
-      : null;
-  }
-
-  async function submitEdit(edit: PendingEdit): Promise<void> {
-    if (card === null || busy) {
-      return;
-    }
-    setBusy(true);
-    setEditError('');
-    setLastEdit(edit);
-    try {
-      await editThenResubmit(card, edit.patch, `改一下再来：${edit.detail}`);
-      setEditOpen(false);
-      setChoice('');
-      setConfirmOpen(false);
-    } catch (failure: unknown) {
-      setEditError(`没能发出修改要求：${messageOf(failure)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section
       className={settled ? 'slip is-settled' : isDelete && irreversible ? 'slip is-danger' : 'slip'}
@@ -296,15 +233,17 @@ export function ApprovalSlip({
           {!settled && merged > 1 ? ` · ${merged} 件相同动作` : ''}
         </span>
         <span className="slip-head-note">
-          {asking || settled
+          {settled
             ? ''
-            : merged > 1
-              ? card.paths.length > 0
-                ? `${merged} 件，涉及 ${card.paths.length} 个文件`
-                : `${merged} 件`
-              : card.paths.length > 0
-                ? `${isDelete ? '删' : '改'} ${card.paths.length} 个文件`
-                : ''}
+            : asking
+              ? countdown
+              : merged > 1
+                ? card.paths.length > 0
+                  ? `${merged} 件，涉及 ${card.paths.length} 个文件`
+                  : `${merged} 件`
+                : card.paths.length > 0
+                  ? `${isDelete ? '删' : '改'} ${card.paths.length} 个文件`
+                  : ''}
         </span>
       </header>
       <div className="slip-body">
@@ -318,16 +257,6 @@ export function ApprovalSlip({
               {note}
             </p>
           ))}
-        {fields.length > 0 && !settled && (
-          <QuestionForm
-            fields={fields}
-            answers={answers}
-            others={others}
-            disabled={busy}
-            onChange={(name, value) => setAnswers((current) => ({ ...current, [name]: value }))}
-            onOtherChange={(name, value) => setOthers((current) => ({ ...current, [name]: value }))}
-          />
-        )}
         {!asking && merged > 1 ? (
           <>
             <ul className="slip-merged">
@@ -429,19 +358,15 @@ export function ApprovalSlip({
               disabled={busy}
               onClick={() => void submit(false)}
             >
-              {asking ? (fields.length > 0 ? '不答' : '不同意') : '不允许'}
+              {asking ? '不同意' : '不允许'}
               {rejectKey === '' ? null : <Keycaps shortcut={rejectKey} decorative />}
             </button>
             <input
               className="slip-reason"
-              aria-label={
-                asking ? (fields.length > 0 ? '不答的理由' : '不同意的理由') : '不允许的理由'
-              }
+              aria-label={asking ? '不同意的理由' : '不允许的理由'}
               placeholder={
                 asking
-                  ? fields.length > 0
-                    ? '不答的话说一句为什么，会发给成员，可留空'
-                    : '不同意的话说一句理由，会发给成员，可留空'
+                  ? '不同意的话说一句理由，会发给成员，可留空'
                   : '说一句理由，会发给成员，可留空'
               }
               value={reason}
@@ -450,130 +375,13 @@ export function ApprovalSlip({
               onKeyDown={onReasonKey}
             />
             {!asking && (
-              <Popover.Root
-                open={editOpen}
-                onOpenChange={(open) => {
-                  setEditOpen(open);
-                  if (!open) {
-                    setChoice('');
-                    setEditError('');
-                  }
-                }}
-              >
-                <Popover.Trigger asChild>
-                  <button type="button" className="link-btn" disabled={busy}>
-                    改一步再批准
-                  </button>
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content
-                    className="popover slip-edit-popover"
-                    side="top"
-                    align="end"
-                    sideOffset={8}
-                    collisionPadding={8}
-                  >
-                    {choice === '' ? (
-                      <div className="slip-edit-options">
-                        {EDIT_CHOICES.map((item) => (
-                          <button
-                            key={item.value}
-                            type="button"
-                            className="slip-edit-option"
-                            onClick={() => setChoice(item.value)}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="slip-edit-form">
-                        {choice === '改路径' && (
-                          <input
-                            className="field-input slip-edit-input"
-                            aria-label="新的位置"
-                            value={pathValue}
-                            onChange={(event) => setPathValue(event.target.value)}
-                          />
-                        )}
-                        {choice === '改参数' && (
-                          <input
-                            className="field-input slip-edit-input"
-                            aria-label="新的命令"
-                            value={paramValue}
-                            onChange={(event) => setParamValue(event.target.value)}
-                          />
-                        )}
-                        {choice === '缩小到指定文件' &&
-                          (card.paths.length > 0 ? (
-                            <ul className="slip-edit-files">
-                              {card.paths.map((path) => (
-                                <li key={path}>
-                                  <label>
-                                    <input
-                                      type="checkbox"
-                                      checked={files.includes(path)}
-                                      onChange={(event) =>
-                                        setFiles(
-                                          event.target.checked
-                                            ? [...files, path]
-                                            : files.filter((item) => item !== path),
-                                        )
-                                      }
-                                    />
-                                    <span title={path}>{shortPath(path)}</span>
-                                  </label>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p className="slip-edit-hint">这一步没有列出文件</p>
-                          ))}
-                        <p className="slip-edit-hint">这次先不批，成员按你改的重新申请，还要你批</p>
-                        <div className="slip-edit-buttons">
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={busy || patchFor() === null}
-                            onClick={() => {
-                              const edit = patchFor();
-                              if (edit !== null) {
-                                void submitEdit(edit);
-                              }
-                            }}
-                          >
-                            按这个重来
-                          </button>
-                          <button
-                            type="button"
-                            className="link-btn"
-                            onClick={() => {
-                              setChoice('');
-                              setEditOpen(false);
-                            }}
-                          >
-                            不改了
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {editError !== '' && (
-                      <p className="slip-error" role="alert">
-                        {editError}
-                        {lastEdit !== null && (
-                          <button
-                            type="button"
-                            className="link-btn"
-                            onClick={() => void submitEdit(lastEdit)}
-                          >
-                            重试
-                          </button>
-                        )}
-                      </p>
-                    )}
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
+              <SlipEdit
+                key={card.approvalId}
+                card={card}
+                busy={busy}
+                onBusy={setBusy}
+                onSent={() => setConfirmOpen(false)}
+              />
             )}
           </div>
         )}

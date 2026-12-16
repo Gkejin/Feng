@@ -307,6 +307,29 @@ describe('计划模式接在群服务上', () => {
     expect(plans()).toHaveLength(2);
     expect(plans()[1]?.['steps']).toEqual(['只改标题']);
   });
+
+  it('不做了：不叫成员重拆、不发话，计划卡收走；下一句话照计划模式再拆', async () => {
+    const h = await startGroups();
+    h.command({ op: 'newSession', id: 'p1' });
+    h.command({ op: 'setSessionMode', sessionId: 'p1', mode: 'plan' });
+    h.command({ op: 'send', sessionId: 'p1', text: '改首页' });
+    h.reply('1. 改标题');
+    const plan = h.sent.find(
+      (entry) => entry.event === 'approvals/command' && entry.payload['op'] === 'plan',
+    )?.payload;
+    h.emit('approvals/decision', {
+      approvalId: plan?.['id'],
+      memberId: '',
+      allowed: false,
+      dropped: true,
+      reason: '',
+    });
+    expect(h.prompts()).toHaveLength(1);
+    expect(h.session('p1')?.['planCard']).toBeUndefined();
+    expect(h.session('p1')?.['planPending']).not.toBe(true);
+    h.command({ op: 'send', sessionId: 'p1', text: '换个做法' });
+    expect(String(h.prompts().at(-1)?.['text']).startsWith(PLAN_PREAMBLE)).toBe(true);
+  });
 });
 
 function isAuto(item: Payload, source: string): boolean {
