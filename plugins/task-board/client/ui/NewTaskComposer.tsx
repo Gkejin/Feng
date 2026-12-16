@@ -4,7 +4,7 @@ import { publishTask, titleProblem } from './new-task';
 
 /**
  * 新任务：在任务中心顶上就地展开，不开弹窗。第一屏只有一句标题，补充说明可选；
- * 步骤、验收、写范围由主助手补全。标题里回车、补充里 Ctrl+回车发出，发出后收起、由上层露出刚发的那件；
+ * 步骤、验收、写范围由主会话补全。标题里回车、补充里 Ctrl+回车发出，发出后收起、由上层露出刚发的那件；
  * Esc 或「收起」只收起，写了一半的留着，下次展开还在。
  */
 export function NewTaskComposer({
@@ -78,8 +78,9 @@ export function NewTaskComposer({
         if (!sending) void submit();
       }}
     >
-      <p id={hintId} className="tc-compose-hint">
-        写一句就能发，主助手会补上步骤和验收再派给成员
+      {/* 说明和按键不再挂灰色小字（走查第 81 条）：读屏照念，按键写在按钮的悬停提示里。 */}
+      <p id={hintId} className="sr-only">
+        写一句就能发，主会话会补上步骤和验收再派给成员
       </p>
       <label className="tc-compose-field">
         <span>要做什么</span>
@@ -119,13 +120,20 @@ export function NewTaskComposer({
           className="tc-compose-send"
           aria-busy={sending}
           aria-disabled={sending}
+          aria-keyshortcuts="Enter Control+Enter"
+          title="回车发出，补充里按 Ctrl + 回车"
         >
           发出
         </button>
-        <button type="button" className="tc-action" onClick={onClose}>
+        <button
+          type="button"
+          className="tc-action"
+          aria-keyshortcuts="Escape"
+          title="Esc"
+          onClick={onClose}
+        >
           收起
         </button>
-        <span className="tc-compose-keys">回车发出，补充里按 Ctrl+回车 · Esc 收起</span>
       </div>
     </form>
   );

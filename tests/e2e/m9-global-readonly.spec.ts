@@ -280,7 +280,7 @@ test('S29b2 已禁止改文件任务中心写文件出签条，允许改文件�
     await expect(exitNotice).toContainText(/禁止了.*分钟/);
     await expect(exitNotice).toContainText('期间来了 1 件事');
     await expect(exitNotice).toContainText('还有 1 条在等你批');
-    await exitNotice.getByText('查看详情（1）').click();
+    await exitNotice.locator('.app-notice-details summary', { hasText: '查看详情 · 1 条' }).click();
     await expect(exitNotice).toContainText('写入测试文件');
     // 只看这条提示：并行跑时全局快捷键被另一个实例占用，界面上还会多一条快捷键提示条。
     await expect(exitNotice).not.toContainText(/ap-m9-/);

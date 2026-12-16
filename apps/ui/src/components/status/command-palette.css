@@ -85,12 +85,7 @@
 
 .command-palette-shortcut {
   flex: 0 0 auto;
-  padding: 0 var(--space-1);
-  border: 1px solid var(--c-line-subtle);
-  border-radius: var(--radius-sm);
-  color: var(--c-fg-subtle);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
+  color: var(--c-fg-muted);
 }
 
 .command-palette-empty {

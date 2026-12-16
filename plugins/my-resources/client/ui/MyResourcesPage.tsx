@@ -2,7 +2,7 @@
  * 「我的资源」整页：顶栏标题和「新增资源」，下面一张张资源卡，快到期的排在最前（后端排好）。
  * 四种状态都有交代：正在读、读失败（带重试）、还没记任何资源、有内容；长名字、长权益不撑破卡片。
  */
-import { Icon, useHost, type PluginHost } from '@host';
+import { Icon, PageActions, useHost, type PluginHost } from '@host';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ask, isChangeEvent, STATE_EVENT } from './api';
 import { RemoveDialog, ResourceDialog } from './Dialogs';
@@ -148,16 +148,11 @@ function ResourcesBoard({ host }: { readonly host: PluginHost }) {
 
   return (
     <div className="mr-page">
-      <header className="mr-head">
-        <div className="mr-head-title">
-          <h1 className="mr-title">我的资源</h1>
-          <p className="mr-subtitle">
-            记下自己有哪些订阅和权益，快到期前 3 天发系统通知；AI 派活前也能查这份清单，只读不改。
-          </p>
-        </div>
+      {/* 页名由统一页头写一次；「新增资源」放进页头右侧（走查第 48、54 条）。 */}
+      <PageActions>
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary mr-add"
           disabled={load.kind !== 'ready'}
           onClick={() => {
             setDialogError('');
@@ -167,67 +162,75 @@ function ResourcesBoard({ host }: { readonly host: PluginHost }) {
           <Icon name="plus" small />
           新增资源
         </button>
-      </header>
-
-      {summary === '' ? null : <p className="mr-summary">{summary}</p>}
-
-      {notice === null ? null : (
-        <p className={notice.tone === 'ok' ? 'mr-notice is-ok' : 'mr-notice is-warn'} role="status">
-          {notice.text}
-          <button
-            type="button"
-            className="mr-notice-close"
-            aria-label="关掉这条提示"
-            onClick={() => setNotice(null)}
-          >
-            <Icon name="x" small />
-          </button>
+      </PageActions>
+      <div className="page-content mr-inner">
+        <p className="mr-subtitle">
+          记下自己有哪些订阅和权益，快到期前 3 天发系统通知；AI 派活前也能查这份清单，只读不改。
         </p>
-      )}
 
-      <div className="mr-body">
-        {load.kind === 'loading' ? (
-          <p className="mr-state is-loading" aria-busy="true" role="status">
-            正在读我的资源…
-          </p>
-        ) : load.kind === 'error' ? (
-          <div className="mr-state is-error" role="alert">
-            <p>我的资源没读出来：{load.error}</p>
+        {summary === '' ? null : <p className="mr-summary">{summary}</p>}
+
+        {notice === null ? null : (
+          <p
+            className={notice.tone === 'ok' ? 'mr-notice is-ok' : 'mr-notice is-warn'}
+            role="status"
+          >
+            {notice.text}
             <button
               type="button"
-              className="btn"
-              onClick={() => {
-                setLoad({ kind: 'loading' });
-                void refresh();
-              }}
+              className="mr-notice-close"
+              aria-label="关掉这条提示"
+              onClick={() => setNotice(null)}
             >
-              重试
+              <Icon name="x" small />
             </button>
-          </div>
-        ) : resources.length === 0 ? (
-          <div className="mr-state is-empty">
-            <p className="mr-empty-title">还没记任何资源</p>
-            <p>点「新增资源」，写上名称、续费或到期日和有哪些权益；快到期时风会提醒你。</p>
-          </div>
-        ) : (
-          <ul className="mr-list">
-            {resources.map((resource) => (
-              <ResourceCard
-                key={resource.id}
-                resource={resource}
-                today={today}
-                onEdit={() => {
-                  setDialogError('');
-                  setDialog({ kind: 'edit', resource });
-                }}
-                onRemove={() => {
-                  setDialogError('');
-                  setDialog({ kind: 'remove', resource });
-                }}
-              />
-            ))}
-          </ul>
+          </p>
         )}
+
+        <div className="mr-body">
+          {load.kind === 'loading' ? (
+            <p className="mr-state is-loading" aria-busy="true" role="status">
+              正在读我的资源…
+            </p>
+          ) : load.kind === 'error' ? (
+            <div className="mr-state is-error" role="alert">
+              <p>我的资源没读出来：{load.error}</p>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setLoad({ kind: 'loading' });
+                  void refresh();
+                }}
+              >
+                重试
+              </button>
+            </div>
+          ) : resources.length === 0 ? (
+            <div className="mr-state is-empty">
+              <p className="mr-empty-title">还没记任何资源</p>
+              <p>点「新增资源」，写上名称、续费或到期日和有哪些权益；快到期时风会提醒你。</p>
+            </div>
+          ) : (
+            <ul className="mr-list">
+              {resources.map((resource) => (
+                <ResourceCard
+                  key={resource.id}
+                  resource={resource}
+                  today={today}
+                  onEdit={() => {
+                    setDialogError('');
+                    setDialog({ kind: 'edit', resource });
+                  }}
+                  onRemove={() => {
+                    setDialogError('');
+                    setDialog({ kind: 'remove', resource });
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
 
       {dialog?.kind === 'add' ? (
@@ -286,6 +289,7 @@ function ResourceCard({
   const plan = planLine(resource);
   const source = sourceLine(resource);
   const urgent = resource.expiry.kind === 'soon' || resource.expiry.kind === 'overdue';
+  const due = expiryText(resource);
   return (
     <li className={urgent ? 'mr-card is-urgent' : 'mr-card'}>
       <div className="mr-card-head">
@@ -293,10 +297,12 @@ function ResourceCard({
           {resource.name}
         </h2>
         <span className={`mr-tag is-${resource.status}`}>{statusLabel(resource.status)}</span>
-        <span className={urgencyClass(resource)}>
-          {urgent ? <Icon name="clock" small /> : null}
-          {expiryText(resource)}
-        </span>
+        {due === '' ? null : (
+          <span className={urgencyClass(resource)}>
+            {urgent ? <Icon name="clock" small /> : null}
+            {due}
+          </span>
+        )}
       </div>
       {plan === '' ? null : <p className="mr-card-meta">{plan}</p>}
       {resource.date === '' ? null : (

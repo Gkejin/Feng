@@ -32,6 +32,7 @@ type TestWindow = Window & {
 function movingParts(page: Page): Locator[] {
   return [
     '.entry-side span',
+    '.entry-time',
     '.session-day',
     '.work-time',
     '.step-time',

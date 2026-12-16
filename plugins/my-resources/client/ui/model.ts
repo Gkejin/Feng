@@ -163,13 +163,13 @@ export function dateKindLabel(kind: DateKind): string {
   return kind === 'expire' ? '到期日' : '续费日';
 }
 
-/** 卡片右上角那句：离日子还有几天。暂停、已过期的不说远近。 */
+/** 卡片右上角那句：离日子还有几天。暂停、已过期的不说远近；没写日子回空串，卡片上就不写（走查第 54 条：不用文字复述空）。 */
 export function expiryText(resource: ResourceView): string {
   const { kind, daysLeft } = resource.expiry;
   const verb = resource.dateKind === 'expire' ? '到期' : '续费';
   if (kind === 'expired') return '已过期';
   if (kind === 'paused') return '暂停中';
-  if (kind === 'none' || daysLeft === null) return '没写日子';
+  if (kind === 'none' || daysLeft === null) return '';
   if (kind === 'overdue') return `${verb}日已过 ${String(-daysLeft)} 天`;
   if (daysLeft === 0) return `今天${verb}`;
   return `${String(daysLeft)} 天后${verb}`;

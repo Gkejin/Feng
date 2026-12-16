@@ -8,16 +8,20 @@ const REFRESH_MS = 4_000;
 /** 主题文件夹里的主题：打开时问一次，之后定时再问。 */
 export function useUserThemes(active = true): {
   themes: readonly UserThemeView[];
+  /** 第一次读回来之前是 false：这时说「正在读」，不说「还没有」（走查第 49 条）。 */
+  loaded: boolean;
   readError: string;
   refresh: () => void;
 } {
   const [themes, setThemes] = useState<readonly UserThemeView[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [readError, setReadError] = useState('');
   const refresh = useCallback(() => {
     window.fengApp
       .listUserThemes()
       .then((list) => {
         setThemes(list);
+        setLoaded(true);
         setReadError('');
       })
       .catch((error: unknown) => setReadError(`没能读到主题文件夹：${messageOf(error)}`));
@@ -28,7 +32,7 @@ export function useUserThemes(active = true): {
     const timer = window.setInterval(refresh, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [active, refresh]);
-  return { themes, readError, refresh };
+  return { themes, loaded, readError, refresh };
 }
 
 /**
@@ -88,7 +92,7 @@ export function UserThemeField({
   readonly values: Readonly<Record<string, unknown>>;
   readonly onChange: (values: Readonly<Record<string, unknown>>) => void;
 }) {
-  const { themes, readError } = useUserThemes();
+  const { themes, loaded, readError } = useUserThemes();
   const selected =
     typeof values[THEME_CUSTOM_SETTING_KEY] === 'string' ? values[THEME_CUSTOM_SETTING_KEY] : '';
   const usable = themes.filter((theme) => theme.css !== undefined);
@@ -114,9 +118,11 @@ export function UserThemeField({
         <p className="settings-field-description">
           {readError !== ''
             ? readError
-            : usable.length === 0
-              ? '主题文件夹里还没有能用的主题，放进去几秒内这里就能选。'
-              : '盖在上面选的主题上，只改你写了的颜色；主题文件改了几秒内换上。'}
+            : !loaded
+              ? '正在读主题文件夹…'
+              : usable.length === 0
+                ? '主题文件夹里还没有能用的主题，放进去几秒内这里就能选。'
+                : '盖在上面选的主题上，只改你写了的颜色；主题文件改了几秒内换上。'}
         </p>
         {missing ? (
           <p className="field-error" role="alert">

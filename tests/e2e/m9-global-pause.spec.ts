@@ -215,7 +215,7 @@ test('S29b 状态栏全部暂停：进程树消失、排队任务保留，可恢
     await expect(notice).toContainText(/停了.*分钟/);
     await expect(notice).toContainText('期间停下了');
     await expect(notice).toContainText('排队的 1 件没动');
-    await notice.getByText('查看详情（').click();
+    await notice.locator('.app-notice-details summary').click();
     await expect(notice).toContainText('排队任务：暂停期间保留的排队任务');
     await expect
       .poll(() => {

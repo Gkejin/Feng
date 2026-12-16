@@ -1,6 +1,6 @@
 /**
- * 随手记整页：上面直接写一条，按状态、项目和关键词筛；每条看正文、时间、当时窗口和截图缩略图，
- * 单条能编辑、归档、移入回收站；勾选几条后底部浮出操作条：复制脱敏汇总、转任务草稿、批量归档或删除。
+ * 随手记整页：页名在宿主页头；顶上一行写一条、按状态、项目和关键词筛；每条看正文、时间、当时窗口和截图缩略图，
+ * 单条能编辑、归档；勾选几条后底部浮出操作条：复制脱敏汇总、转任务草稿、批量归档，归档里能彻底删除。
  * 空、加载中、出错、长内容四种状态都画全；对话框用宿主 Dialog，焦点圈在框里，关上回到打开它的按钮。
  */
 import { Dialog, Icon, NoticeBar, useHost, type PluginHost } from '@host';
@@ -24,6 +24,10 @@ import {
   bulkActionsOf,
   emptyText,
   keepVisible,
+  mergeNewestFirst,
+  needTrashBeforePurge,
+  statusesOfTab,
+  tabCount,
   previewOf,
   projectOptions,
   removedText,
@@ -176,7 +180,7 @@ function Composer({
       <textarea
         className="field-input qm-composer-text"
         value={text}
-        rows={2}
+        rows={1}
         placeholder="记一笔，Ctrl+Enter 保存"
         aria-label="新随手记"
         onChange={(event) => setText(event.target.value)}
@@ -187,18 +191,16 @@ function Composer({
           }
         }}
       />
-      <div className="qm-composer-row">
-        <ProjectField
-          id="qm-new-project"
-          value={project}
-          onChange={setProject}
-          options={options}
-          label="新随手记的项目标签"
-        />
-        <button className="btn btn-primary" type="submit" disabled={busy || text.trim() === ''}>
-          {busy ? '记下中…' : '记下'}
-        </button>
-      </div>
+      <ProjectField
+        id="qm-new-project"
+        value={project}
+        onChange={setProject}
+        options={options}
+        label="新随手记的项目标签"
+      />
+      <button className="btn btn-primary" type="submit" disabled={busy || text.trim() === ''}>
+        {busy ? '记下中…' : '记下'}
+      </button>
     </form>
   );
 }
@@ -278,7 +280,14 @@ function EntryRow({
                   event.preventDefault();
                   setEditing(false);
                 }
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                // Ctrl+Enter 和 Ctrl+S 都保存（走查 84：和记忆页便签一样按 Ctrl+S 存）。
+                const save =
+                  (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) ||
+                  ((event.key === 's' || event.key === 'S') &&
+                    (event.ctrlKey || event.metaKey) &&
+                    !event.shiftKey &&
+                    !event.altKey);
+                if (save) {
                   event.preventDefault();
                   void run('memo.update', { id: entry.id, text: draft, project }, '改好了');
                 }
@@ -302,7 +311,20 @@ function EntryRow({
           </form>
         ) : (
           <>
-            <p className="qm-row-text">{expanded ? entry.text : preview.text}</p>
+            {/* 点正文直接改（走查 84），不用先找「编辑」按钮；以前移入回收站的（trashed）不能改。 */}
+            {entry.status === 'trashed' ? (
+              <p className="qm-row-text">{expanded ? entry.text : preview.text}</p>
+            ) : (
+              <button
+                type="button"
+                className="qm-row-text qm-row-text-edit"
+                aria-label="改这条随手记"
+                disabled={busy}
+                onClick={startEdit}
+              >
+                {expanded ? entry.text : preview.text}
+              </button>
+            )}
             {preview.clipped ? (
               <button
                 className="link-btn qm-more"
@@ -333,11 +355,6 @@ function EntryRow({
       </div>
       {editing ? null : (
         <div className="qm-row-actions">
-          {entry.status === 'trashed' ? null : (
-            <button className="btn" type="button" onClick={startEdit} disabled={busy}>
-              编辑
-            </button>
-          )}
           <button
             className="btn"
             type="button"
@@ -352,20 +369,6 @@ function EntryRow({
           >
             {statusAction.label}
           </button>
-          {entry.status === 'trashed' ? null : (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              aria-label="移入回收站"
-              title="移入回收站"
-              onClick={() =>
-                void run('memo.setStatus', { ids: [entry.id], status: 'trashed' }, '已移入回收站')
-              }
-            >
-              <Icon name="trash" small />
-            </button>
-          )}
         </div>
       )}
     </li>
@@ -672,7 +675,6 @@ const BULK_LABELS: Readonly<Record<BulkAction, string>> = {
   task: '转任务草稿',
   archive: '归档',
   restore: '放回待处理',
-  trash: '移入回收站',
   purge: '彻底删除',
 };
 
@@ -697,19 +699,26 @@ export function QuickMemoPage() {
   const load = useCallback(async (): Promise<void> => {
     loadSeq.current += 1;
     const seq = loadSeq.current;
-    const [listed, projects] = await Promise.all([
-      ask(host, 'memo.list', { status, project: projectFilter, query }),
+    // 归档页签要两种状态（以前的「已归档」和「回收站」），各要一份再并起来。
+    const [projects, ...lists] = await Promise.all([
       ask(host, 'memo.projects'),
+      ...statusesOfTab(status).map((one) =>
+        ask(host, 'memo.list', { status: one, project: projectFilter, query }),
+      ),
     ]);
     if (seq !== loadSeq.current) return;
-    if (!listed.ok) {
-      setLoadError(listed.error);
+    const failed = lists.find((reply) => !reply.ok);
+    if (failed !== undefined && !failed.ok) {
+      setLoadError(failed.error);
       setPhase('error');
       return;
     }
-    const next = entriesOf(listed.fields['entries']);
+    const next = mergeNewestFirst(
+      lists.map((reply) => (reply.ok ? entriesOf(reply.fields['entries']) : [])),
+    );
     setEntries(next);
-    setCounts(countsOf(listed.fields['counts']));
+    const first = lists[0];
+    if (first?.ok === true) setCounts(countsOf(first.fields['counts']));
     setSelected((current) => keepVisible(current, next));
     if (projects.ok) setChoices(projectsOf(projects.fields));
     setLoadError('');
@@ -757,8 +766,7 @@ export function QuickMemoPage() {
       setDialog({ kind: action, ids: picked });
       return;
     }
-    const to: MemoStatus =
-      action === 'archive' ? 'archived' : action === 'trash' ? 'trashed' : 'pending';
+    const to: MemoStatus = action === 'archive' ? 'archived' : 'pending';
     setBulkBusy(true);
     const reply = await ask(host, 'memo.setStatus', { ids: picked, status: to });
     setBulkBusy(false);
@@ -776,6 +784,16 @@ export function QuickMemoPage() {
   const purge = async (ids: readonly string[]): Promise<void> => {
     setDialog(null);
     setBulkBusy(true);
+    // 后端只彻底删 trashed 的：归档页签里以前点「归档」的先挪过去，删除语义和以前一样。
+    const archivedOnly = needTrashBeforePurge(entries, ids);
+    if (archivedOnly.length > 0) {
+      const moved = await ask(host, 'memo.setStatus', { ids: archivedOnly, status: 'trashed' });
+      if (!moved.ok) {
+        setBulkBusy(false);
+        setNotice({ text: moved.error, tone: 'danger' });
+        return;
+      }
+    }
     const reply = await ask(host, 'memo.purge', { ids });
     setBulkBusy(false);
     setNotice(
@@ -839,9 +857,9 @@ export function QuickMemoPage() {
   }
 
   return (
-    <div className="qm-page">
-      <header className="qm-head">
-        <h1 className="qm-title">随手记</h1>
+    <div className="qm-page page-content">
+      {/* 页名在宿主页头；写一条、页签、项目筛选、搜索收成一行，窗口窄了才折行。 */}
+      <div className="qm-toolbar">
         <Composer
           host={host}
           options={options}
@@ -850,8 +868,6 @@ export function QuickMemoPage() {
             if (next.tone === 'neutral') void load();
           }}
         />
-      </header>
-      <div className="qm-filters">
         <div className="qm-tabs" role="group" aria-label="按状态筛选">
           {STATUS_TABS.map((tab) => (
             <button
@@ -865,23 +881,24 @@ export function QuickMemoPage() {
               }}
             >
               {STATUS_LABELS[tab]}
-              <span className="qm-count">{String(counts[tab])}</span>
+              <span className="qm-count">{String(tabCount(tab, counts))}</span>
             </button>
           ))}
         </div>
-        <select
+        {/* 和项目标签同一种输入框：从候选里挑或直接打，清空就是全部项目；不用系统原生下拉。 */}
+        <input
           className="field-input qm-filter-project"
+          list="qm-filter-project-list"
           value={projectFilter}
+          placeholder="全部项目"
           aria-label="按项目筛选"
           onChange={(event) => setProjectFilter(event.target.value)}
-        >
-          <option value="">全部项目</option>
+        />
+        <datalist id="qm-filter-project-list">
           {filterOptions.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
+            <option key={name} value={name} />
           ))}
-        </select>
+        </datalist>
         <input
           className="field-input qm-search"
           type="search"

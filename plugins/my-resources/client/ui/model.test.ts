@@ -85,12 +85,12 @@ describe('我的资源界面：解析后端回的清单', () => {
     expect(resourcesOf({ resources: [] })).toEqual([]);
   });
 
-  it('到期那句：今天、已过几天、暂停、已过期、没写日子', () => {
+  it('到期那句：今天、已过几天、暂停、已过期、没写日子不写字', () => {
     expect(expiryText(fromServer({ name: '甲', date: TODAY }))).toBe('今天续费');
     expect(expiryText(fromServer({ name: '甲', date: shift(-3) }))).toBe('续费日已过 3 天');
     expect(expiryText(fromServer({ name: '甲', date: shift(1), status: 'paused' }))).toBe('暂停中');
     expect(expiryText(fromServer({ name: '甲', status: 'expired' }))).toBe('已过期');
-    expect(expiryText(fromServer({ name: '甲' }))).toBe('没写日子');
+    expect(expiryText(fromServer({ name: '甲' }))).toBe('');
   });
 
   it('活动起止和已结束', () => {

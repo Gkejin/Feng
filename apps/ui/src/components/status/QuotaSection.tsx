@@ -4,7 +4,14 @@
  */
 import { useEffect, useState } from 'react';
 import { useQuotaRows } from '../../host/kit/activity-store';
-import { memberDisplayName, sealText, useMemberLook, useService, WORKSPACE } from '@host';
+import {
+  FoldToggle,
+  MemberAvatar,
+  memberDisplayName,
+  useMemberLook,
+  useService,
+  WORKSPACE,
+} from '@host';
 import {
   accountText,
   QUOTA_WINDOWS,
@@ -86,13 +93,12 @@ function QuotaMemberCard({ member, now }: { readonly member: QuotaMember; readon
   return (
     <section className="quota-card" data-kind="quota-card" data-member={member.memberId}>
       <p className="quota-card-head">
-        <span
+        <MemberAvatar
           className="quota-seal"
-          style={{ background: look(member.memberId).color }}
-          aria-hidden="true"
-        >
-          {sealText(label)}
-        </span>
+          memberId={member.memberId}
+          label={label}
+          color={look(member.memberId).color}
+        />
         <span className="quota-card-name">{label}</span>
         {member.exhausted && <span className="quota-out-tag">用完</span>}
       </p>
@@ -100,14 +106,14 @@ function QuotaMemberCard({ member, now }: { readonly member: QuotaMember; readon
         <QuotaAccount key={row.account} row={row} now={now} />
       ))}
       {folded > 0 && (
-        <button
-          type="button"
-          className="link-btn quota-more"
-          aria-expanded={false}
-          onClick={() => setExpanded(true)}
-        >
-          还有 {folded} 个号
-        </button>
+        <FoldToggle
+          className="quota-more"
+          open={false}
+          onToggle={() => setExpanded(true)}
+          label="其余"
+          count={folded}
+          unit="个号"
+        />
       )}
     </section>
   );

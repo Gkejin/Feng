@@ -76,7 +76,7 @@ describe('退档视图', () => {
     const view = toRecoveryView(host({ startMode: 'safe' }));
 
     expect(view?.title).toBe('安全模式');
-    expect(view?.reason).toBe('只开了管家、体检和设置，别的插件这次没加载。原因：按安全模式启动');
+    expect(view?.reason).toBe('只开了主会话、体检和设置，别的插件这次没加载。原因：按安全模式启动');
   });
 
   it('保留最近一次降档和启动失败事实', () => {

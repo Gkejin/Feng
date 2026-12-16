@@ -6,6 +6,7 @@ import {
   type ThemeMode,
   type ThemePackage,
 } from '@feng/contracts';
+import { Icon } from '../../host/kit/icons';
 import { UserThemeField } from './UserThemes';
 
 const MODE_LABELS: Readonly<Record<ThemeMode, string>> = {
@@ -156,16 +157,26 @@ export function ThemeSettings({
                     checked={selectedPackage === item.id}
                     onChange={() => onChange({ 'theme.package': item.id })}
                   />
-                  <span className="settings-theme-swatch" aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
+                  {/* 选中只靠边框加勾，不写「已选」（走查 39） */}
+                  <span className="settings-theme-check" aria-hidden="true">
+                    <Icon name="check" small />
+                  </span>
+                  <span className="settings-theme-previews" aria-hidden="true">
+                    {(['light', 'dark'] as const).map((tone) => (
+                      <span key={tone} className="settings-theme-mini" data-tone={tone}>
+                        <span className="settings-theme-mini-side" />
+                        <span className="settings-theme-mini-main">
+                          <span className="settings-theme-mini-bubble" />
+                          <span className="settings-theme-mini-bubble is-user" />
+                          <span className="settings-theme-mini-input">
+                            <span className="settings-theme-mini-send" />
+                          </span>
+                        </span>
+                      </span>
+                    ))}
                   </span>
                   <span className="settings-theme-card-text">
-                    <span className="settings-theme-name">
-                      {item.label}
-                      {selectedPackage === item.id ? <span>已选</span> : null}
-                    </span>
+                    <span className="settings-theme-name">{item.label}</span>
                     <span
                       className="settings-theme-description"
                       id={'settings-theme-description-' + item.id}

@@ -18,9 +18,9 @@ const FIXED_ROWS: readonly PluginDepEntry[] = [
   },
   {
     pluginId: 'butler',
-    title: '管家',
+    title: '主会话工具',
     requires: [],
-    summary: '在群里帮你查日志、跑体检、改设置、开关插件，改前先问你。',
+    summary: '在主会话里帮你查日志、跑体检、改设置、开关插件，改前先问你。',
   },
   {
     pluginId: 'health',

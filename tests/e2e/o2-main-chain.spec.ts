@@ -57,7 +57,7 @@ async function openBoard(page: Page): Promise<void> {
 }
 
 async function closeBoard(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '回到对话' }).click();
+  await page.getByTestId('plugin-page-back').click();
   await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 
@@ -131,7 +131,8 @@ for (const width of [1280, 1024]) {
       // 执行条三层：展开看每一步，原始证据默认收起，点开才出来。
       await first.locator('.work-toggle').click();
       const step = first.locator('[data-kind="tool_call"]');
-      await expect(step).toContainText('成功');
+      // 做成的一步不写「成功」（走查第 2 条），只有勾。
+      await expect(step.locator('.step-state')).toHaveCount(0);
       await expect(first.locator('[data-kind="evidence"]')).toHaveCount(0);
       await step.locator('.step-head').click();
       const evidence = first.locator('[data-kind="evidence"]');

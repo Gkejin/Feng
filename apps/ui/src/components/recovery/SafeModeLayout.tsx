@@ -13,7 +13,7 @@ interface SafeRow {
 }
 
 const SAFE_ROWS: readonly SafeRow[] = [
-  { id: 'butler', label: '管家', href: '#/safe/minimal' },
+  { id: 'butler', label: '主会话', href: '#/safe/minimal' },
   { id: 'health', label: '体检', href: '#/settings/health' },
   { id: 'settings', label: '设置', href: '#/settings/theme' },
 ];
@@ -84,9 +84,9 @@ export function SafeModeCenter({ view }: { readonly view: RecoveryView }) {
         onAskButler={askButler}
       />
       <section className="safe-butler" data-testid="safe-butler-fallback">
-        <p className="safe-butler-title">管家</p>
+        <p className="safe-butler-title">主会话</p>
         <p className="safe-butler-fallback">
-          没能启动管家：原因记在日志里。先点上方提示里的「回到正常启动」；还不行，点上面体检里的「技术细节」，再点「打开日志文件夹」
+          没能启动主会话：原因记在日志里。先点上方提示里的「回到正常启动」；还不行，点上面体检里的「技术细节」，再点「打开日志文件夹」
         </p>
       </section>
     </section>

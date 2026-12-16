@@ -4,12 +4,6 @@
   overflow-y: auto;
 }
 
-.knowledge-page-inner {
-  max-width: 1440px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-8) var(--space-12);
-}
-
 .knowledge-page .knowledge-nodes,
 .knowledge-page .knowledge-images,
 .knowledge-page .knowledge-detail,
@@ -178,7 +172,7 @@
 
 .knowledge-notice {
   margin: 0;
-  color: var(--c-info);
+  color: var(--c-fg-muted);
 }
 
 /* 出错的提示用警示色，和设置页的报错同色。 */
@@ -236,6 +230,29 @@
   color: var(--c-fg-muted);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
+}
+
+/* 卡片上的两个按钮平时不露：指针移上去、或键盘把焦点移进这张卡才出现；不露时也在 Tab 顺序里，移到就显出来。 */
+.knowledge-node-actions {
+  opacity: 0;
+  transition: opacity var(--duration-1) var(--ease-enter);
+}
+
+.knowledge-node:hover .knowledge-node-actions,
+.knowledge-node:focus-within .knowledge-node-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .knowledge-node-actions {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-node-actions {
+    transition: none;
+  }
 }
 
 .knowledge-node h3 .link-btn {

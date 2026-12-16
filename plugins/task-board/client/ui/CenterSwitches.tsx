@@ -28,14 +28,18 @@ export function CenterSwitches({
   return (
     <div className="tc-switches">
       <div className="tc-switch">
+        {/* 一个开关说清楚（走查第 41 条）：不再写「全部暂停：开/关」再配一个按钮。 */}
         <span className="tc-switch-state" id={`${ids}-all`}>
-          全部暂停：{allPaused ? '开' : '关'}
+          全部暂停
         </span>
         <button
           type="button"
-          className="tc-action"
-          aria-describedby={`${ids}-all`}
+          role="switch"
+          aria-checked={allPaused}
+          aria-labelledby={`${ids}-all`}
+          aria-describedby={`${ids}-hint`}
           aria-busy={busy}
+          className={'settings-switch' + (allPaused ? ' is-on' : '')}
           disabled={busy}
           onClick={() =>
             run(
@@ -44,10 +48,9 @@ export function CenterSwitches({
             )
           }
         >
-          {/* 开着时按钮跟底栏、命令面板同叫「全部继续」；关着时前面已写「全部暂停：关」，按钮只写「暂停」。 */}
-          {allPaused ? '全部继续' : '暂停'}
+          <span className="settings-switch-thumb" />
         </button>
-        <span className="tc-switch-hint">
+        <span className="tc-switch-hint" id={`${ids}-hint`}>
           {allPaused ? '成员都停着，排队的不动' : '停新派，在跑的也停'}
         </span>
       </div>

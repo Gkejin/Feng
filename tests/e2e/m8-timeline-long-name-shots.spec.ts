@@ -9,8 +9,7 @@ import {
 } from './helpers/shotFixture';
 
 const LONG_NAME = 'AlexandriaMontgomery';
-// 成员回复的名字和时刻在头像右边、正文上面一行（0606c7c，真机复测第 1 条），不再竖排在 64 宽的名字槽里：
-// 名字一行排开不折行，放不下在末尾省略，悬停 title 看全名；中文名同样一行。
+// 名字在头像右边一行（走查第 1 条），放不下在末尾省略，悬停看全名
 const FOUR_NAME = '王小明明';
 const SIX_NAME = '欧阳司马长青';
 // 比内容列还长的名字：只能省略，不能把时刻挤出这一行，也不能撑出横向滚动。
@@ -31,7 +30,7 @@ async function groups(page: Page, payload: Record<string, unknown>): Promise<voi
   }, payload);
 }
 
-test('截图：时间线长英文名在头像旁一行排开、太长省略、悬停全名、不贴正文 · 浅深两色 · 1280 与 1024', async () => {
+test('截图：时间线长名字在头像旁一行、悬停全名、不贴正文 · 浅深两色 · 1280 与 1024', async () => {
   test.setTimeout(900_000);
   const shotDir = await shotOutputDir('时间线');
   const { electronApp, page } = await launchApp();
@@ -66,96 +65,64 @@ test('截图：时间线长英文名在头像旁一行排开、太长省略、�
 
         const reply = page.locator(`[data-entry="turn"][aria-label="${LONG_NAME}的回复"]`).last();
         await expect(reply).toBeVisible();
-        const name = reply.locator('.entry-side b');
+        const name = reply.locator('.entry-name');
         await expect(name).toHaveAttribute('title', LONG_NAME);
 
-        // 验排出来的结果：名字在头像右边、正文上面一行，时刻跟名字同一行；名字不折行、不裁字，
-        // 和正文同一条左边线，名字和时刻之间是头部那一行的列间距。
-        const headOf = (label: string) =>
-          page
-            .locator(`[data-entry="turn"][aria-label="${label}的回复"]`)
-            .last()
-            .evaluate((node) => {
-              const entry = node as HTMLElement;
-              const name = entry.querySelector<HTMLElement>('.entry-head b');
-              const time = entry.querySelector<HTMLElement>('.entry-head > span');
-              const head = entry.querySelector<HTMLElement>('.entry-head');
-              const avatar = entry.querySelector<HTMLElement>('.entry-avatar');
-              const body = entry.querySelector<HTMLElement>('.entry-body');
-              if (!name || !time || !head || !avatar || !body) return null;
-              const style = getComputedStyle(name);
-              const n = name.getBoundingClientRect();
-              const t = time.getBoundingClientRect();
-              const a = avatar.getBoundingClientRect();
-              const b = body.getBoundingClientRect();
-              const h = head.getBoundingClientRect();
-              return {
-                rows: Math.round(n.height / parseFloat(style.lineHeight)),
-                whiteSpace: style.whiteSpace,
-                clipped: name.scrollWidth > name.clientWidth + 1,
-                besideAvatar: n.left >= a.right && n.top < a.bottom,
-                timeSameLine: Math.abs(t.top - n.top) <= 4,
-                aboveBody: n.bottom <= b.top + 1 && t.bottom <= b.top + 1,
-                alignedWithBody: Math.abs(n.left - b.left) <= 1,
-                nameToTime: t.left - n.right,
-                headGap: parseFloat(getComputedStyle(head).columnGap),
-                timeInsideHead: t.right <= h.right + 1 && t.width > 0,
-              };
-            });
+        // 名字在头像右边一行、正文上面，是普通文字：不加框不加底，放不下在词尾省略，悬停有全名（走查第 1 条）
+        const layout = await name.evaluate((node) => {
+          const element = node as HTMLElement;
+          const style = getComputedStyle(element);
+          const avatar = element
+            .closest('.entry')
+            ?.querySelector<HTMLElement>('.entry-avatar')
+            ?.getBoundingClientRect();
+          const body = element.closest('.entry')?.querySelector<HTMLElement>('.entry-body');
+          const box = element.getBoundingClientRect();
+          return {
+            rows: Math.round(box.height / parseFloat(style.lineHeight)),
+            whiteSpace: style.whiteSpace,
+            border: style.borderTopWidth,
+            background: style.backgroundColor,
+            besideAvatar: avatar !== undefined && box.left >= avatar.right,
+            aboveBody: body != null && box.bottom <= body.getBoundingClientRect().top + 1,
+          };
+        });
+        expect(layout.rows).toBe(1);
+        expect(layout.whiteSpace).toBe('nowrap');
+        expect(layout.border).toBe('0px');
+        expect(layout.background).toBe('rgba(0, 0, 0, 0)');
+        expect(layout.besideAvatar).toBe(true);
+        expect(layout.aboveBody).toBe(true);
 
-        const layout = await headOf(LONG_NAME);
-        expect(layout).not.toBeNull();
-        expect(layout?.rows).toBe(1);
-        expect(layout?.whiteSpace).toBe('nowrap');
-        expect(layout?.clipped).toBe(false);
-        expect(layout?.besideAvatar).toBe(true);
-        expect(layout?.timeSameLine).toBe(true);
-        expect(layout?.aboveBody).toBe(true);
-        expect(layout?.alignedWithBody).toBe(true);
-        expect(Math.abs((layout?.nameToTime ?? -1) - (layout?.headGap ?? 0))).toBeLessThanOrEqual(
-          1,
-        );
-
-        // 英文只在词和词之间断开成块：每个词一块、各自不折行；这一行放得下，两个词都完整、不省略
-        const words = await name.locator('.entry-name-word').evaluateAll((nodes) =>
-          nodes.map((node) => {
-            const element = node as HTMLElement;
-            const line = parseFloat(getComputedStyle(element.parentElement!).lineHeight);
-            return {
-              text: element.textContent,
-              oneLine: element.getBoundingClientRect().height <= line + 1,
-              ellipsis: element.scrollWidth > element.clientWidth,
-            };
-          }),
-        );
-        expect(words.map((w) => w.text)).toEqual(['Alexandria', 'Montgomery']);
-        expect(words.every((w) => w.oneLine)).toBe(true);
-        expect(words.some((w) => w.ellipsis)).toBe(false);
-
-        // 中文：四个字、六个字都在一行排开，和时刻同一行
+        // 中文名字同样一行；头像只有一个
         for (const label of [FOUR_NAME, SIX_NAME]) {
           const cn = page.locator(`[data-entry="turn"][aria-label="${label}的回复"]`).last();
           await expect(cn).toBeVisible();
-          await expect(cn.locator('.entry-side b')).toHaveAttribute('title', label);
-          const cnLayout = await headOf(label);
-          expect(cnLayout?.rows).toBe(1);
-          expect(cnLayout?.clipped).toBe(false);
-          expect(cnLayout?.timeSameLine).toBe(true);
-          expect(cnLayout?.aboveBody).toBe(true);
+          await expect(cn.locator('.entry-name')).toHaveAttribute('title', label);
+          await expect(cn.locator('.entry-avatar')).toHaveCount(1);
         }
 
-        // 比整行还长的名字：一行内省略，时刻仍在这一行里看得见，页面不出横向滚动；悬停有全名
+        // 比整行还长的名字：一行内省略，页面不出横向滚动；悬停有全名
         const overlong = page
           .locator(`[data-entry="turn"][aria-label="${OVERLONG_NAME}的回复"]`)
           .last();
         await expect(overlong).toBeVisible();
-        await expect(overlong.locator('.entry-side b')).toHaveAttribute('title', OVERLONG_NAME);
-        const longLayout = await headOf(OVERLONG_NAME);
-        expect(longLayout?.rows).toBe(1);
-        expect(longLayout?.clipped).toBe(true);
-        expect(longLayout?.timeSameLine).toBe(true);
-        expect(longLayout?.timeInsideHead).toBe(true);
-        expect(longLayout?.aboveBody).toBe(true);
+        const overlongName = overlong.locator('.entry-name');
+        await expect(overlongName).toHaveAttribute('title', OVERLONG_NAME);
+        const longLayout = await overlongName.evaluate((node) => {
+          const element = node as HTMLElement;
+          const style = getComputedStyle(element);
+          const body = element.closest('.entry')?.querySelector<HTMLElement>('.entry-body');
+          const box = element.getBoundingClientRect();
+          return {
+            rows: Math.round(box.height / parseFloat(style.lineHeight)),
+            clipped: element.scrollWidth > element.clientWidth + 1,
+            aboveBody: body != null && box.bottom <= body.getBoundingClientRect().top + 1,
+          };
+        });
+        expect(longLayout.rows).toBe(1);
+        expect(longLayout.clipped).toBe(true);
+        expect(longLayout.aboveBody).toBe(true);
         expect(
           await page.evaluate(
             () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,

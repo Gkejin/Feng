@@ -4,6 +4,7 @@
  * - 成员的同一轮（成员 + 轮次）收成一行，别的成员插进来也不打散，避免两路输出交错；
  * - 换成员接手时的提示排在新成员那一轮的最前面，他真开口说的话接在同一轮里；
  * - 一轮里的工具调用和计划收进一段执行条，放在第一次动手的位置；
+ * - 一轮里每次调模型的思考并成一行，放在第一次思考的位置：同一时刻只有一个「思考中…」，不往下堆；
  * - 用量挂在这一轮末尾，配置变化和上下文压缩各占一行提示；
  * - 一句话同时发给几个成员（一问多答），各成员这一轮并排成一行，排在最先开口的那位的位置；
  * - 「回到这句之前」收起的连成一段折成一行，展开后那几行灰着画。
@@ -13,10 +14,22 @@ import { isNoticeRole } from './notice';
 
 export type Block =
   | { readonly kind: 'text'; readonly item: TimelineItem }
-  | { readonly kind: 'thought'; readonly item: TimelineItem }
+  | ThoughtBlock
   | { readonly kind: 'notice'; readonly item: TimelineItem }
   | { readonly kind: 'handoff'; readonly item: TimelineItem }
   | WorkBlock;
+
+/**
+ * 一轮里的思考并成的一行（走查第 65 条）：items 是这一轮每次调模型的思考，item 是第一段（跳转定位用）；
+ * active 是这一轮最新那条正是还在长的思考，只有它算「思考中」。前面几段的 streaming 要等这一轮回完才清，
+ * 不能拿来判。
+ */
+export interface ThoughtBlock {
+  readonly kind: 'thought';
+  readonly item: TimelineItem;
+  readonly items: readonly TimelineItem[];
+  readonly active: boolean;
+}
 
 export interface UserEntry {
   readonly kind: 'user';
@@ -71,6 +84,10 @@ interface TurnDraft {
   usage: TimelineItem | null;
   work: { steps: TimelineItem[]; plan: TimelineItem | null } | null;
   workIndex: number;
+  thoughts: TimelineItem[];
+  thoughtIndex: number;
+  /** 这一轮最新到的一条：判思考是不是还在长。 */
+  last: TimelineItem | null;
   askId: string;
 }
 
@@ -104,6 +121,9 @@ export function buildEntries(
       usage: null,
       work: null,
       workIndex: -1,
+      thoughts: [],
+      thoughtIndex: -1,
+      last: null,
       askId: '',
     };
     rows.push(turn);
@@ -139,6 +159,7 @@ export function buildEntries(
       turns.set(turnKey, turn);
     }
     lastOfMember.set(item.memberId, Math.max(lastOfMember.get(item.memberId) ?? 0, item.at));
+    turn.last = item;
     if (item.role === 'handoff') {
       turn.blocks.push({ kind: 'handoff', item });
       handoffs.set(item.memberId, turn);
@@ -178,7 +199,17 @@ export function buildEntries(
     } else if (item.role === 'usage') {
       turn.usage = item;
     } else if (item.role === 'thought') {
-      turn.blocks.push({ kind: 'thought', item });
+      if (turn.thoughtIndex < 0) {
+        turn.thoughtIndex = turn.blocks.length;
+        turn.blocks.push({ kind: 'thought', item, items: [], active: false });
+      }
+      turn.thoughts.push(item);
+      turn.blocks[turn.thoughtIndex] = {
+        kind: 'thought',
+        item: turn.thoughts[0] ?? item,
+        items: [...turn.thoughts],
+        active: false,
+      };
     } else if (isNoticeRole(item.role)) {
       turn.blocks.push({ kind: 'notice', item });
     } else {
@@ -191,7 +222,11 @@ export function buildEntries(
     memberId: row.memberId,
     round: row.round,
     at: row.at,
-    blocks: row.blocks,
+    blocks: row.blocks.map((block, index) =>
+      index === row.thoughtIndex && block.kind === 'thought'
+        ? { ...block, active: row.last?.role === 'thought' && row.last.streaming }
+        : block,
+    ),
     usage: row.usage,
   });
   // 一问多答：同一编号有两轮以上才并排；只有一位开口的照普通一轮放。

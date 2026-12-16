@@ -72,11 +72,12 @@ export function withNextStep(head: string, reason: string, next: string): string
 }
 
 /**
- * 工作统计按成员那几行的名字：「主助手自做」「未派」原样，别的和执行人同一套认法换成名字；
+ * 工作统计按成员那几行的名字：后端记的「主助手自做」改说「主会话自己做」，「未派」原样，别的和执行人同一套认法换成名字；
  * 都认不出写原编号，两个认不出的成员各占一行、各写各的编号，不并成两行同名。
  */
 export function reportMemberName(name: string, labelOf: (id: string) => string): string {
-  if (name === '主助手自做' || name === '未派') return name;
+  if (name === '主助手自做') return '主会话自己做'; // 文案检查：放行（后端统计行的旧键）
+  if (name === '未派') return name;
   return knownMemberName(name, labelOf) || name.trim() || '未知成员';
 }
 

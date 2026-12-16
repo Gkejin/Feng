@@ -68,7 +68,7 @@ test('S24 界面：对话列表、自动标题、当前对话、搜索、归档�
 
     // 归档当前对话：从默认列表消失，进「已归档 N 个」，恢复后回来。
     await cmd(page, 'archiveSession', { sessionId: 's-3' });
-    await expect(page.locator('.archived-toggle')).toContainText('已归档 1 个');
+    await expect(page.locator('.archived-toggle')).toContainText('已归档 · 1 个');
     await page.locator('.archived-toggle').click();
     await expect(
       page.locator('.session-list.is-archived .session-title').filter({ hasText: '接口联调' }),

@@ -54,7 +54,7 @@ async function finishedRegion(page: Page): Promise<Locator> {
 
 /** 从任务中心回到对话。 */
 async function backToChat(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '回到对话' }).click();
+  await page.getByTestId('plugin-page-back').click();
   await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 

@@ -36,7 +36,7 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
 
     const list = page.getByRole('list', { name: '「删除测试组」的对话' });
     const rows = list.locator('li[data-session-id]');
-    await expect(list.getByRole('button', { name: '展开其余 3 个对话' })).toBeVisible();
+    await expect(list.getByRole('button', { name: '其余对话 · 3 个' })).toBeVisible();
 
     // 勾选删除：进勾选后 8 条全列出来，勾两条删掉。
     await list.getByRole('button', { name: '选择', exact: true }).click();
@@ -46,7 +46,7 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await expect(list.getByText('已选 2 个')).toBeVisible();
     await list.getByRole('button', { name: '删除选中的' }).click();
     await expect(page.getByText('已把 2 个对话移到最近删除，7 天内可以恢复')).toBeVisible();
-    await expect(list.getByRole('button', { name: '最近删除 2 个' })).toBeVisible();
+    await expect(list.getByRole('button', { name: '最近删除 · 2 个' })).toBeVisible();
 
     // 整批撤销：两条都回来。
     await page.getByRole('button', { name: '撤销' }).click();
@@ -56,7 +56,7 @@ test('左栏批量删除：勾选删除、整批撤销、全部删除、按小�
     await list.getByRole('button', { name: '删除「删除测试组」的全部 8 个对话' }).click();
     await expect(page.getByText('已把「删除测试组」的 8 个对话移到最近删除')).toBeVisible();
     await expect(list.locator('li[data-session-id] .session-item:not(.is-trashed)')).toHaveCount(0);
-    await list.getByRole('button', { name: '最近删除 8 个' }).click();
+    await list.getByRole('button', { name: '最近删除 · 8 个' }).click();
     await expect(list.getByRole('list', { name: '最近删除' }).locator('li')).toHaveCount(8);
 
     // 按小组清空最近删除：彻底删掉，入口跟着消失。

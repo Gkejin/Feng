@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, Slot, shownSessionId, useHost, useMemberLook } from '@host';
 import { Composer } from './Composer';
+import { SelectionMenu } from './SelectionMenu';
 import { AsideButton, ExportButton, ForkSource, SessionNotice } from './SessionTools';
 import { sheetMetaTier, shortMembersLabel, type SheetMetaTier } from './sheet-meta';
 import { Timeline } from './Timeline';
@@ -196,6 +197,7 @@ export function ChatSheet() {
           noMembers={group.members.length === 0}
         />
       )}
+      {sessionId !== '' && !archived && <SelectionMenu sessionId={sessionId} />}
       <Composer
         group={group}
         sessionId={sessionId}

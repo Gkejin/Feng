@@ -4,6 +4,8 @@ import {
   bulkActionsOf,
   emptyText,
   keepVisible,
+  mergeNewestFirst,
+  needTrashBeforePurge,
   previewOf,
   PREVIEW_MAX_CHARS,
   projectOptions,
@@ -11,6 +13,10 @@ import {
   rowStatusAction,
   selectedInOrder,
   sourceText,
+  STATUS_LABELS,
+  STATUS_TABS,
+  statusesOfTab,
+  tabCount,
   timeText,
   toggled,
   toggledAll,
@@ -59,17 +65,44 @@ describe('随手记整页的纯函数', () => {
     expect([...keepVisible(new Set(['a', 'z']), list)]).toEqual(['a']);
   });
 
-  it('批量操作：回收站里只能还原、彻底删除，别的页签能汇总和转任务', () => {
-    expect(bulkActionsOf('trashed')).toEqual(['restore', 'purge']);
-    expect(bulkActionsOf('pending')).toEqual(['summary', 'task', 'archive', 'trash']);
-    expect(bulkActionsOf('archived')).toContain('restore');
+  it('批量操作：删除先归档，彻底删除只在归档里做', () => {
+    expect(bulkActionsOf('pending')).toEqual(['summary', 'task', 'archive']);
+    expect(bulkActionsOf('archived')).toEqual(['summary', 'task', 'restore', 'purge']);
+    expect(bulkActionsOf('trashed')).toEqual(bulkActionsOf('archived'));
   });
 
-  it('单条行尾操作按状态换', () => {
+  it('单条行尾操作按状态换：归档里的两种都放回待处理', () => {
     expect(rowStatusAction('pending')).toEqual({ label: '归档', to: 'archived' });
-    expect(rowStatusAction('archived').to).toBe('pending');
+    expect(rowStatusAction('archived')).toEqual({ label: '放回待处理', to: 'pending' });
     expect(rowStatusAction('dispatched').to).toBe('pending');
-    expect(rowStatusAction('trashed')).toEqual({ label: '还原', to: 'pending' });
+    expect(rowStatusAction('trashed')).toEqual({ label: '放回待处理', to: 'pending' });
+  });
+
+  it('「已归档」和「回收站」界面上只叫「归档」，旧数据两种都列在归档页签', () => {
+    expect(STATUS_TABS).toEqual(['pending', 'dispatched', 'archived']);
+    expect(STATUS_LABELS.archived).toBe('归档');
+    expect(STATUS_LABELS.trashed).toBe('归档');
+    expect(statusesOfTab('archived')).toEqual(['archived', 'trashed']);
+    expect(statusesOfTab('pending')).toEqual(['pending']);
+    const counts = { pending: 1, dispatched: 2, archived: 3, trashed: 4 };
+    expect(tabCount('archived', counts)).toBe(7);
+    expect(tabCount('dispatched', counts)).toBe(2);
+  });
+
+  it('两种状态的清单并成一份：新记的在前，同一条只留一份', () => {
+    const older = entry('a', { createdAt: 1, status: 'archived' });
+    const newer = entry('b', { createdAt: 5, status: 'trashed' });
+    expect(mergeNewestFirst([[older], [newer, older]]).map((item) => item.id)).toEqual(['b', 'a']);
+  });
+
+  it('彻底删除前：归档里以前点「归档」的先挪进 trashed，后端只删 trashed 的', () => {
+    const list = [
+      entry('a', { status: 'archived' }),
+      entry('b', { status: 'trashed' }),
+      entry('c', { status: 'pending' }),
+    ];
+    expect(needTrashBeforePurge(list, ['a', 'b'])).toEqual(['a']);
+    expect(needTrashBeforePurge(list, ['b'])).toEqual([]);
   });
 
   it('项目候选：登记的在前、历史在后，去重；没有项目工作台只剩历史', () => {
@@ -108,7 +141,8 @@ describe('随手记整页的纯函数', () => {
 
   it('空状态按页签和是否在筛选说不同的话', () => {
     expect(emptyText('pending', false)).toContain('快捷键');
-    expect(emptyText('trashed', false)).toBe('回收站是空的');
+    expect(emptyText('trashed', false)).toBe('归档里还没有随手记');
+    expect(emptyText('archived', false)).toBe('归档里还没有随手记');
     expect(emptyText('archived', true)).toContain('筛选');
   });
 });

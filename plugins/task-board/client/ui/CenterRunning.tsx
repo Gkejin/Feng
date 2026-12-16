@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { sealText, type MemberLook, type MemberOption } from '@host';
+import {
+  MemberAvatar,
+  sealText,
+  useMissingMembers,
+  withoutMissing,
+  type MemberLook,
+  type MemberOption,
+} from '@host';
 import type { CenterTaskItem, TaskItem } from './session';
 import { PlainRow, SectionHead, TaskRow, type RowKit } from './CenterRows';
 import { oldRunningText } from './CenterSections';
@@ -8,6 +15,8 @@ import { heldText, idleParts, laneRoom, laneRoomSpoken, type MemberCapacity } fr
 
 interface Lane {
   readonly name: string;
+  /** 成员编号：认官方图标用；主会话、未知成员这类不是成员的为空串。 */
+  readonly memberId: string;
   readonly color: string;
   readonly rows: ReactNode[];
 }
@@ -37,6 +46,7 @@ export function RunningSection({
   readonly why: string;
   readonly onJump: (sessionId: string) => void;
 }) {
+  const missing = useMissingMembers();
   const labelOf = (memberId: string): string => lookOf(memberId).label;
   const nameOf = (memberId: string): string => doerName(memberId, labelOf);
   const lanes = new Map<string, Lane>();
@@ -44,8 +54,13 @@ export function RunningSection({
     const name = nameOf(memberId);
     const found = lanes.get(name);
     if (found !== undefined) return found;
-    const person = name !== '主助手' && name !== '未知成员';
-    const lane: Lane = { name, color: person ? lookOf(memberId).color : '', rows: [] };
+    const person = name !== '主会话' && name !== '未知成员';
+    const lane: Lane = {
+      name,
+      memberId: person ? memberId : '',
+      color: person ? lookOf(memberId).color : '',
+      rows: [],
+    };
     lanes.set(name, lane);
     return lane;
   };
@@ -72,14 +87,15 @@ export function RunningSection({
     );
   }
 
-  // 组按成员名单的先后排，名单外的（主助手、报了别的名字的）排在后面，顺序不随活多活少跳。
+  // 组按成员名单的先后排，名单外的（主会话、报了别的名字的）排在后面，顺序不随活多活少跳。
   const rank = (lane: Lane): number => {
     const at = members.findIndex((member) => nameOf(member.id) === lane.name);
     return at < 0 ? members.length : at;
   };
   const ordered = [...lanes.values()].sort((a, b) => rank(a) - rank(b));
   const busy = new Set(ordered.map((lane) => lane.name));
-  const idle = members.filter((member) => !busy.has(nameOf(member.id)));
+  // 这台电脑上没装的成员不算「空闲」，也不列进别的几截（走查 27）。
+  const idle = withoutMissing(members, missing).filter((member) => !busy.has(nameOf(member.id)));
   const listOf = (items: readonly MemberOption[]): string =>
     items.map((member) => nameOf(member.id)).join('、');
   const off = idle.filter((member) => member.onDuty === false);
@@ -105,7 +121,7 @@ export function RunningSection({
     held.set(key, group);
   }
   const idleText = [
-    open.length > 0 ? `空着：${listOf(open)}` : '',
+    open.length > 0 ? `空闲：${listOf(open)}` : '',
     ...[...held.values()].map((group) => heldText(group.reason, group.reset, listOf(group.items))),
     paused.length > 0 ? `暂停着：${listOf(paused)}` : '',
     off.length > 0 ? `没开：${listOf(off)}` : '',
@@ -132,13 +148,13 @@ export function RunningSection({
               aria-label={`${padLatin(lane.name, 'after')}在做 ${String(lane.rows.length)} 件${spoken === '' ? '' : `，${spoken}`}`}
             >
               <h4 className="tc-lane-head">
-                <span
-                  className={lane.color === '' ? 'seal is-all' : 'seal'}
-                  style={lane.color === '' ? undefined : { background: lane.color }}
-                  aria-hidden="true"
-                >
-                  {sealText(lane.name)}
-                </span>
+                {lane.color === '' ? (
+                  <span className="seal is-all" aria-hidden="true">
+                    {sealText(lane.name)}
+                  </span>
+                ) : (
+                  <MemberAvatar memberId={lane.memberId} label={lane.name} color={lane.color} />
+                )}
                 <span className="tc-lane-name">{lane.name}</span>
                 <span className="tc-count">
                   在做 {lane.rows.length}

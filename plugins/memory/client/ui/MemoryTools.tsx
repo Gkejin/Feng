@@ -14,12 +14,19 @@ import { RemoteSyncPanel } from './RemoteSync';
 import { autoRecordLine } from './memory-auto-record-text';
 import { memoryHash } from './memory-hash';
 import { SYNC_CLIENTS_EXPLAIN, syncedLine, type SyncedLine } from './memory-sync-text';
-import { baseName, EMPTY_WORKSPACE_STORE, messageOf, useService, useStore, WORKSPACE } from '@host';
+import {
+  baseName,
+  EMPTY_WORKSPACE_STORE,
+  messageOf,
+  useService,
+  useStore,
+  whenText,
+  WORKSPACE,
+} from '@host';
 
+/** 「什么时候」用全软件同一种写法（@host 的 whenText）；读不出时刻写「—」。 */
 function clock(value: number): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return '—';
-  return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return whenText(value) || '—';
 }
 
 function SyncedText({ line }: { readonly line: SyncedLine }) {
@@ -323,9 +330,8 @@ export function MemorySyncTools({
               disabled={!client.installed}
               onChange={() => void toggleClient(client.id)}
             />
-            <span>
-              {client.label} · {client.installed ? '已安装' : '未安装'}
-            </span>
+            {/* 勾选框已经说了勾没勾，只在没装时补一句为什么勾不了；说法和设置「成员」那块一样（走查 37）。 */}
+            <span>{client.installed ? client.label : `${client.label} · 这台电脑上没装`}</span>
           </label>
         ))}
         {clientError !== '' ? <p role="alert">{clientError}</p> : null}

@@ -22,7 +22,7 @@ import { FengRules } from './FengRules';
 import { memberRoleText, useMainSession } from './main-session';
 import { runningCountOf, useCenterRunningCounts } from './member-running';
 import { plainReason } from './ModelServices';
-import { messageOf, Slot } from '@host';
+import { MemberAvatar, messageOf, Slot } from '@host';
 
 interface Props {
   readonly deepLinkId: string | null;
@@ -472,9 +472,7 @@ function ExecutionMemberCandidates({
             onClick={() => onAdd(row.id, row.label)}
           >
             {/* 加进辅助蜂群后用同一个颜色（见上面加成员时的 color），这里先照它上色，不然白字白底看不见 */}
-            <span className="seal" style={{ background: 'var(--c-member-6)' }} aria-hidden="true">
-              {row.label.slice(0, 1)}
-            </span>
+            <MemberAvatar memberId={row.id} label={row.label} color="var(--c-member-6)" />
             <span>
               <strong>{row.label}</strong>
               <small>
@@ -526,9 +524,12 @@ export function MemberHead({
     <>
       <div className="settings-member-head">
         <div className="settings-member-identity">
-          <span className="seal" style={{ background: member.color }} aria-hidden="true">
-            {member.seal}
-          </span>
+          <MemberAvatar
+            memberId={member.id}
+            label={member.name}
+            color={member.color}
+            text={member.seal}
+          />
           <h4 className="settings-member-name">
             {member.name}
             {member.role === '' ? null : (
@@ -548,11 +549,10 @@ export function MemberHead({
                 移出帮手
               </button>
             )}
-            <span className="settings-member-duty-label">在岗</span>
             <button
               type="button"
               role="switch"
-              aria-label={member.name + '在岗'}
+              aria-label={`${member.name}在岗`}
               aria-describedby={noteId}
               aria-checked={onDuty}
               aria-invalid={saveFailure === '' ? undefined : true}

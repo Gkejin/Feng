@@ -7,7 +7,7 @@
   "fengApp": {
     "id": "member-feng",
     "title": "风成员",
-    "summary": "让风自己也当成员接活、用管家和任务工具，风做主助手靠它。",
+    "summary": "让风自己也当成员接活、用主会话工具和任务工具，风主持主会话靠它。",
     "category": "成员",
     "server": "server/index.mjs",
     "client": "client/index.mjs",

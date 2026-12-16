@@ -305,17 +305,28 @@ export function PageSlot({ pageKey }: { readonly pageKey: string }) {
   return entry === undefined ? null : <SlotItem entry={entry} slot="app.page" props={{}} />;
 }
 
-/** 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 */
+/**
+ * 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。
+ * only / except 按插件编号只画、不画哪几家（插件中心详情只画这一家的设置那节，设置页就不再画它）。
+ */
 export function Slot<S extends SlotName>({
   name,
   props,
   separator,
+  only,
+  except,
 }: {
   readonly name: S;
   readonly props?: SlotProps[S];
   readonly separator?: ReactNode;
+  readonly only?: readonly string[];
+  readonly except?: readonly string[];
 }) {
-  const entries = useRuntimeState((state) => state.slots[name]);
+  const all = useRuntimeState((state) => state.slots[name]);
+  const entries = all.filter(
+    (entry) =>
+      (only?.includes(entry.pluginId) ?? true) && !(except?.includes(entry.pluginId) ?? false),
+  );
   return (
     <>
       {entries.map((entry, index) => (

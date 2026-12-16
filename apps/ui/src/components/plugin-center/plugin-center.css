@@ -1,24 +1,6 @@
-/* 插件中心整页：外框沿用插件整页（.plugin-page），页体是一条 760px 的中列，按分类往下排。 */
+/* 插件中心整页：外框沿用插件整页（.plugin-page），页头和内容宽度用宿主的 PageHead、.page-content，按分类往下排。 */
 .plugin-center-body {
   overflow-y: auto;
-}
-
-.plugin-center-inner {
-  max-width: 760px;
-  margin: 0 auto;
-  padding: var(--space-6) var(--space-4) var(--space-8);
-}
-
-/* 页名打开时会拿到焦点：浏览器只在键盘过来时画圈（:focus-visible），这里换成主题的焦点色。 */
-.plugin-center .plugin-page-head strong:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-  border-radius: var(--radius-xs);
-}
-
-.plugin-center-lead {
-  margin: 0 0 var(--space-4);
-  color: var(--c-fg-muted);
 }
 
 .plugin-center-notice {
@@ -60,17 +42,16 @@
 
 .plugin-center-group-name {
   display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-2) 0;
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
 }
 
-.plugin-center-group-note {
-  color: var(--c-fg-subtle);
-  font-size: var(--text-sm);
-  font-weight: normal;
+/* 折叠组展开后往里缩一格，和上面的普通分组分得开（走查第 24 条）。 */
+.plugin-center-group > .plugin-center-list {
+  margin-left: var(--space-4);
 }
 
 .plugin-center-list {
@@ -92,9 +73,17 @@
   padding: var(--space-2) 0;
 }
 
-.plugin-center-line > svg {
+/* 插件自己的图标（走查 82）：线条图标和成员官方图标放在同样大的方块里，一列对齐。 */
+.plugin-center-glyph {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-sm);
   color: var(--c-fg-muted);
+  object-fit: contain;
 }
 
 .plugin-center-text {
@@ -103,22 +92,67 @@
 }
 
 .plugin-center-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-fg);
+  font: inherit;
   font-size: var(--text-label);
   line-height: var(--leading-label);
   font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
 }
 
-.plugin-center-summary {
+.plugin-center-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* 详情：返回、页头一行（图标、名字、开关）、介绍、它自己的设置。 */
+.plugin-center-detail-back {
+  margin-bottom: var(--space-4);
+}
+
+.plugin-center-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--c-line-subtle);
+}
+
+.plugin-center-detail-name {
+  flex: 1;
+  min-width: 0;
   margin: 0;
-  color: var(--c-fg-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  font-size: var(--text-lg);
+  line-height: var(--leading-lg);
+  font-weight: var(--font-weight-semibold);
 }
 
-.plugin-center-old-off {
-  margin: 0 0 var(--space-2) var(--space-8);
+.plugin-center-detail-summary {
+  margin: var(--space-3) 0 0;
+  color: var(--c-fg);
 }
 
-.plugin-center-row > .field-error {
+.plugin-center-detail-settings {
+  margin-top: var(--space-8);
+}
+
+.plugin-center-detail-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 插件放进来的那一节本来是给设置页画的，自带的大标题上边距在详情里收掉。 */
+.plugin-center-detail-settings > .settings-group {
+  margin: 0;
+}
+
+.plugin-center-row > .field-error,
+.plugin-center-detail > .field-error {
   margin: 0 0 var(--space-2);
 }

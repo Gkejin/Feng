@@ -15,6 +15,7 @@ import {
   useUsageRow,
 } from '../../host/kit/activity-store';
 import {
+  MemberAvatar,
   memberDisplayName,
   Popover,
   serviceRef,
@@ -25,7 +26,6 @@ import {
 } from '@host';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { QuotaSection, useMinuteNow } from './QuotaSection';
-import { memberSeal } from './member-seal';
 import { exhaustedCount, usageTriggerLabel } from './quota-view';
 
 interface UsageByGroupItem {
@@ -323,17 +323,15 @@ function UsageBoard({
               {expanded === group.groupId && (
                 <div className="usage-members">
                   {group.members.map((member) => {
-                    const seal = memberSeal(look, member.memberId, nameOf(member.memberId));
                     return (
                       <div className="usage-member" key={member.memberId} data-kind="usage-member">
-                        <span
+                        <MemberAvatar
                           className="inbox-seal usage-member-seal"
                           data-kind="usage-member-seal"
-                          style={{ background: seal.background }}
-                          aria-hidden="true"
-                        >
-                          {seal.text}
-                        </span>
+                          memberId={member.memberId}
+                          label={nameOf(member.memberId)}
+                          color={look(member.memberId).color}
+                        />
                         <span className="usage-member-name" title={nameOf(member.memberId)}>
                           {nameOf(member.memberId)}
                         </span>

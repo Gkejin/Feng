@@ -37,6 +37,10 @@
 - 风的系统提示词：记忆页左栏「通用记忆」下面一组「风的系统提示词」：风的工作方式、派活固定规矩、指挥规矩三段，组底下「预览整份」在右边打开风新开对话时的整份（带技能索引）。内置两段只读，派活固定规矩能改、能和默认比、恢复默认、回到上一版。正文文件照旧在风的根目录「系统提示词」里，读写经宿主 `memberFengCommand`，编辑块是宿主组件 `FengPromptPane`，本插件只管放在哪。设置「成员 > 风」那一行点「去记忆管理」开到这里
 - 别处递来的草稿：资料库「存进记忆」这类经宿主 `requestMemoryDraft` 递来一段话：记忆页打开、填进一条新便签，确认后点「保存」才写；接住时回一声，记忆插件关着时递的那边就地说怎么打开。出处：`client/ui/index.ts`（onDraft）、`client/ui/MemoryOverlay.tsx`（openMemoryDraft）、`client/ui/MemoryPage.tsx`（draftRequest）
 - 技能退役清单：技能源根目录可放 `风-技能同步.json`，格式 `{"retired":["旧技能目录名"]}`。只删目标里明确列出的技能；未列出的目标技能一律保留，即使源目录已经没有它；
+- 记忆同步到的 AI 应用：每行右上角不再挂「已安装 · 已勾选 / 未勾选」这类状态小字，装没装、出没出错看下面那行说明，行上的 data-status 照旧给测试和辅助工具读。
+- 记忆管理整页：用宿主统一页头（页名只写一次、页动作、最右的关闭），左栏常驻不被盖住，点左栏的对话就回对话。便签清单、几组文件夹没读回来之前出骨架，不说「还没接上记忆文件夹」「文件夹里还没有文件」。
+- 记忆同步一节：分组之间留出段间距；每个 AI 应用一行带勾选框，勾上即写设置 `memory.syncClients` 再让后端重算，没装的应用勾选框不能点、写「这台电脑上没装 X，勾不了」；说明写成「勾上后，风的记忆写进 X 每次启动都读的记忆文件」，真实路径放在悬停提示里；风自己那行不再列出（走查 37）
+- 便签：新建时正文框直接摆出来、带「在这里写便签正文」占位；Ctrl+S（Mac 上 ⌘S）在编辑区里直接保存；删除按钮只写「删除便签」；开着普通记忆文件时右栏不出篇幅那一块（走查 84）
 
 ## 计划开发
 
@@ -181,10 +185,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `lineRange、memoryHash、parseMemoryHash` | 转出 | 87 | 从 ./memory-hash |
-| `MemoryPageTarget` | 转出 | 88 | 从 ./memory-hash |
-| `isMarkdownPath(path)` | 函数 | 126 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
-| `MemoryPage({…})` | 函数 | 357 |  |
+| `lineRange、memoryHash、parseMemoryHash` | 转出 | 101 | 从 ./memory-hash |
+| `MemoryPageTarget` | 转出 | 102 | 从 ./memory-hash |
+| `isMarkdownPath(path)` | 函数 | 140 | 是不是 Markdown 文件：只有它按排好版的样子读。 |
+| `MemoryPage({…})` | 函数 | 370 |  |
 
 ### `client/ui/MemorySyncBlock.tsx`
 
@@ -197,15 +201,16 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `syncReasonText(raw, empty)` | 函数 | 30 | 记忆插件回的原因可能是几段用「；」连起来的：逐段换成人话，重复的只留一段；空的写 empty。 |
-| `MemorySyncClientsProps` | 接口 | 48 |  |
-| `MemorySyncClients({…})` | 函数 | 55 | 成员状态页只展示记忆插件回包的同一份客户端检测与同步结果。 |
+| `MemorySyncClientsProps` | 接口 | 38 |  |
+| `syncPlaceText(label)` | 函数 | 51 | 勾上以后写到哪：不报程序内部的文件夹名，说是它每次都读的记忆文件，完整位置放悬停（走查 37）。 |
+| `MemorySyncClients({…})` | 函数 | 60 | 设置「成员」末尾的「记忆同步到的 AI 应用」（走查 37）：和上面成员卡隔开一段；每个装了的 AI 应用一个勾选框，勾的是设置 memory.syncClients；没装的说没装、不给勾。风自己不用同步（自带记忆），不列进来。状态只用一套说法：没装、同步出错、勾上写到哪。 |
 
 ### `client/ui/MemoryTools.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MemoryCheckTools({…})` | 函数 | 77 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
-| `MemorySyncTools({…})` | 函数 | 288 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
+| `MemoryCheckTools({…})` | 函数 | 84 | 「检查」展开的结果：规则体检（每处能定位到原文那一行）、对话复查（几个对话反复说的结论，点了才记）、 Magpie 的待确认建议（只读，点了才记）。三样都不自动改记忆。 |
+| `MemorySyncTools({…})` | 函数 | 295 | 「同步」展开的：同步到哪些 AI 客户端、上次同步每一步的结果、远程仓库。 |
 
 ### `client/ui/model.ts`
 
@@ -241,6 +246,8 @@
 | `SAVE_CONFLICT_TEXT` | 常量 | 227 | 保存时发现被别处改过（文件和便签一样）。 |
 | `RESTORE_VERSION_CONFIRM` | 常量 | 230 | 「回到这一版…」的确认。 |
 | `fileVersionSummary(version)` | 函数 | 233 | 修改记录里一版的摘要：几行几字。 |
+| `FolderListView` | 类型 | 242 | 左栏一组文件夹列表（通用记忆、记忆、经验、技能、外部工具）此刻该画什么：便签那份清单还没回来时不知道记忆文件夹接没接上，按加载中画；接上了但这组还没读回来，也是加载中。 2026-12-14 真机走查：打开先写「还没接上记忆文件夹」「「记忆」文件夹里还没有文件」，十几秒后才列出来（走查第 47 条）。 |
+| `folderListView(input)` | 函数 | 244 |  |
 
 ### `client/ui/note-delete.ts`
 
@@ -248,13 +255,13 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `deleteButtonText(dirty)` | 函数 | 7 | 有没保存的改动时把后果写在按钮上，点之前就看得到。 |
-| `deletedNoticeText(label)` | 函数 | 12 | 删掉以后提示条那句。 |
-| `DELETE_CONFLICT_TEXT` | 常量 | 18 | 删的时候版本对不上：别处刚改过。 |
-| `deleteFailedText(reason)` | 函数 | 21 | 别的原因没删成。 |
-| `restoreFailedText(label, reason)` | 函数 | 27 | 撤回删除时没成。 |
-| `DeletedNote` | 接口 | 33 | 删掉以后记下的那条：撤回要带删除后的版本号。 |
-| `deletedNoteOf(state, blockId, label)` | 函数 | 44 | 从删除命令的回执里认出删掉的那条：版本号先看 block，没有再看 change。 |
+| `deleteButtonText()` | 函数 | 10 | 按钮就写「删除便签」（走查 84：原来有改动时拖一长串后果）。删了能在提示条和撤回中心找回，找回的是存过的那版，没保存的改动本来就还没存进去。 |
+| `deletedNoticeText(label)` | 函数 | 15 | 删掉以后提示条那句。 |
+| `DELETE_CONFLICT_TEXT` | 常量 | 21 | 删的时候版本对不上：别处刚改过。 |
+| `deleteFailedText(reason)` | 函数 | 24 | 别的原因没删成。 |
+| `restoreFailedText(label, reason)` | 函数 | 30 | 撤回删除时没成。 |
+| `DeletedNote` | 接口 | 36 | 删掉以后记下的那条：撤回要带删除后的版本号。 |
+| `deletedNoteOf(state, blockId, label)` | 函数 | 47 | 从删除命令的回执里认出删掉的那条：版本号先看 block，没有再看 change。 |
 
 ### `client/ui/RemoteSync.tsx`
 
@@ -262,6 +269,12 @@
 | --- | --- | --- | --- |
 | `RemoteSyncPanelProps` | 接口 | 3 |  |
 | `RemoteSyncPanel({…})` | 函数 | 16 | 远程 Git 同步：地址与自动推开关存设置；失败时按六步列出哪一步卡住、怎么修。 |
+
+### `client/ui/save-keys.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `isSaveShortcut(event)` | 函数 | 2 | Ctrl+S 保存（走查 84）：Windows 上 Ctrl+S，Mac 上 ⌘S；带 Shift、Alt 的另作他用，不算。输入法拼字中不算。 |
 
 ### `client/ui/search-empty.ts`
 

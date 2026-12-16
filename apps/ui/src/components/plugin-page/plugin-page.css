@@ -1,7 +1,13 @@
-/* 插件整页工作区：盖法、页头高度和记忆管理页一致，页体不留内边距，交给插件自己排。 */
+/*
+ * 插件整页：落在中栏，左栏常驻不盖（左边界 --page-left 由骨架按档位给，见 styles/layout.css）；
+ * 页头、内容宽度用宿主的 PageFrame（host/kit/page-frame.css），页体不留内边距，交给插件自己排。
+ */
 .plugin-page {
   position: fixed;
-  inset: var(--titlebar-height) 0 var(--statusbar-height);
+  top: var(--titlebar-height);
+  right: 0;
+  bottom: var(--statusbar-height);
+  left: var(--page-left, 0px);
   /* 压在设置页下面：整页开着时从命令面板或 Ctrl+, 开设置，设置要盖在上面看得见 */
   z-index: var(--z-sticky);
   display: flex;
@@ -9,25 +15,4 @@
   background: var(--c-canvas);
   color: var(--c-fg);
   font-size: var(--text-base);
-}
-
-.plugin-page-head {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: var(--space-2);
-  height: 44px;
-  padding: 0 var(--space-4);
-  border-bottom: 1px solid var(--c-line-subtle);
-  background: var(--c-surface);
-}
-
-.plugin-page-head strong {
-  font-size: var(--text-lg);
-}
-
-.plugin-page-body {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
 }

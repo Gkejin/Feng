@@ -362,3 +362,45 @@ describe('执行条用时起点（真机复测第 2 条）', () => {
     expect(workOf(entries)).toMatchObject({ startedAt: 15_000 });
   });
 });
+
+describe('思考并成一行（走查第 65 条）', () => {
+  const thoughtOf = (entries: readonly Entry[]) =>
+    turnsOf(entries.at(-1) ?? entries[0]!)[0]?.blocks.filter((block) => block.kind === 'thought');
+
+  it('一轮里每次调模型的思考并成一行，放在第一次思考的位置，不在执行条下面往下堆', () => {
+    const entries = buildEntries([
+      item({ id: 'u1', memberId: 'user', role: 'user', at: 1, seq: 1 }),
+      item({ id: 't1', role: 'thought', at: 2, updatedAt: 5_000, seq: 2 }),
+      item({ id: 'c1', role: 'tool_call', at: 6_000, seq: 3 }),
+      item({ id: 't2', role: 'thought', at: 7_000, updatedAt: 9_000, seq: 4 }),
+      item({ id: 'c2', role: 'tool_call', at: 10_000, seq: 5 }),
+      item({ id: 't3', role: 'thought', at: 11_000, updatedAt: 12_000, seq: 6 }),
+      item({ id: 'm1', at: 13_000, seq: 7, text: '答完了' }),
+    ]);
+    const blocks = turnsOf(entries.at(-1)!)[0]!.blocks;
+    expect(blocks.map((block) => block.kind)).toEqual(['thought', 'work', 'text']);
+    expect(thoughtOf(entries)).toMatchObject([
+      { kind: 'thought', item: { id: 't1' }, active: false },
+    ]);
+    const [merged] = thoughtOf(entries) ?? [];
+    expect(merged?.kind === 'thought' ? merged.items.map((entry) => entry.id) : []).toEqual([
+      't1',
+      't2',
+      't3',
+    ]);
+  });
+
+  it('只有这一轮最新那条正是还在长的思考，才算「思考中」；前面几段还挂着 streaming 也不算', () => {
+    const thinking = buildEntries([
+      item({ id: 't1', role: 'thought', at: 1, seq: 1, streaming: true }),
+      item({ id: 'c1', role: 'tool_call', at: 2, seq: 2 }),
+      item({ id: 't2', role: 'thought', at: 3, seq: 3, streaming: true }),
+    ]);
+    expect(thoughtOf(thinking)).toMatchObject([{ active: true }]);
+    const acting = buildEntries([
+      item({ id: 't1', role: 'thought', at: 1, seq: 1, streaming: true }),
+      item({ id: 'c1', role: 'tool_call', at: 2, seq: 2 }),
+    ]);
+    expect(thoughtOf(acting)).toMatchObject([{ active: false }]);
+  });
+});

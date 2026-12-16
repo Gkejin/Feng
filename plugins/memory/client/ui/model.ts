@@ -233,3 +233,24 @@ export const RESTORE_VERSION_CONFIRM = '现在的内容会先存一版，回去�
 export function fileVersionSummary(version: { readonly lines: number; readonly chars: number }) {
   return `${version.lines} 行，${version.chars} 字`;
 }
+
+/**
+ * 左栏一组文件夹列表（通用记忆、记忆、经验、技能、外部工具）此刻该画什么：
+ * 便签那份清单还没回来时不知道记忆文件夹接没接上，按加载中画；接上了但这组还没读回来，也是加载中。
+ * 2026-12-14 真机走查：打开先写「还没接上记忆文件夹」「「记忆」文件夹里还没有文件」，十几秒后才列出来（走查第 47 条）。
+ */
+export type FolderListView = 'loading' | 'no-folder' | 'empty' | 'list';
+
+export function folderListView(input: {
+  /** 便签清单（带记忆文件夹在哪）回来了没有。 */
+  readonly listed: boolean;
+  readonly rulesPath: string;
+  /** 这组文件读回来了没有。 */
+  readonly rulesListed: boolean;
+  readonly count: number;
+}): FolderListView {
+  if (!input.listed) return 'loading';
+  if (input.rulesPath === '') return 'no-folder';
+  if (!input.rulesListed) return 'loading';
+  return input.count > 0 ? 'list' : 'empty';
+}

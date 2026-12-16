@@ -35,7 +35,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 管家 |
+| 名称 | 主会话工具 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `allowlist` |

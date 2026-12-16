@@ -33,7 +33,8 @@
     "用量和预算：每次调用记 token；配置里填了价格就算花费，可设每日上限，到了就停。",
     "删作品：界面走 `trashNovel` 只记删除时刻、列表不出，`restoreNovel` 撤销，`listTrashedNovels` 列「最近删除」并带彻底删除时刻 `purgeAt`；`listNovels` 和每次删作品时把放满 7 天（`NOVEL_TRASH_MS`）的经 `deleteNovel` 彻底删。出处：`src/store/store.ts`（trashNovel、restoreNovel、listTrashedNovels、purgeTrashedNovels）、`src/service/channels.ts`、`client/ui/NovelApp.tsx`（NovelList）",
     "存档：`src/store/store.ts` 只经 `ctx.fs()` 写插件数据目录下的「写小说/」：`meta.json`（模型配置、用量）、`novels/`（作品和设定）、`chapters/`（每章的场景正文）、`versions/`（历史版本）。先写临时文件再改名；改动停 0.8 秒合并写一次，关插件前写完。读到坏文件挪进 `broken/` 并记日志，其余照常打开。",
-    "装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。"
+    "装卸：`server/index.mjs` 的 `apply` 同步登记监听，存档在后台读；卸载时停掉所有生成、写完存档再退出，可反复热装热卸。",
+    "风里的整页：页名「写小说」只在统一页头写一次，「作品列表」「模型与用量」「新建作品」放进页头右侧；作品列表同页面统一宽度，写作三栏铺满（工作台例外）。作品列表、模型服务清单读回来之前说「正在读」，不说「还没有」。"
   ],
   "计划": [
     "真流式：外壳的 `modelServicesCall` 现在不流式、30 秒超时，所以长场景靠分段写。外壳以后支持流式或可调超时，分段可以去掉。",

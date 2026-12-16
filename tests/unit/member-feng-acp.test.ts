@@ -138,6 +138,8 @@ describe('风成员的 ACP 端', () => {
       title: '执行命令',
       status: 'failed',
       content: [{ content: { text: '命令失败' } }],
+      // 子调用自己量的耗时随 _meta 带给执行条（走查第 3 条）
+      _meta: { durationMs: 3 },
     });
     // 同一轮第二段正文前空一行，时间线上不会和上一段粘在一起。
     expect(agent.updates[6]).toMatchObject({

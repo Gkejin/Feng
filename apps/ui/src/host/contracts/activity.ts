@@ -5,7 +5,7 @@
 import { serviceRef } from '../define';
 import type { ActivityItem } from '../kit/activity-store';
 
-export { startActivity, requestOpenInbox } from '../kit/activity-store';
+export { startActivity, requestOpenInbox, setViewingSession } from '../kit/activity-store';
 export type { ActivityItem } from '../kit/activity-store';
 
 /** 群插件提供「跳到这条活动消息」的中性导航能力，宿主据此装配通知。 */

@@ -37,7 +37,8 @@ export function createChatComposerService(host: PluginHost): ChatComposerService
       data.groups
         .filter(
           (group) =>
-            group.name.includes('管家') || group.members.some((member) => member.id === 'feng'),
+            group.name.includes('管家') /* 文案检查：放行（旧数据里的群名） */ ||
+            group.members.some((member) => member.id === 'feng'),
         )
         .map((group) => group.id),
     );

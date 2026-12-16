@@ -1,8 +1,5 @@
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { PLUGIN_CATEGORY, SETTINGS_CATEGORIES, groupSections } from './SettingsNav';
-import { PluginSectionNote } from './SettingsPage';
 
 describe('设置目录的大类', () => {
   it('登记过的节按大类归组，顺序不变', () => {
@@ -58,11 +55,5 @@ describe('设置目录的大类', () => {
   it('插件都关着、页面里没有这些节时，「插件」大类不出现', () => {
     const groups = groupSections(['成员', '外观', '体检', '提示词模板']);
     expect(groups.map((group) => group.name)).not.toContain(PLUGIN_CATEGORY);
-  });
-
-  it('插件带来的节标题右边那行小字', () => {
-    expect(renderToStaticMarkup(createElement(PluginSectionNote))).toBe(
-      '<span class="settings-plugin-note">插件 · 在插件中心可以关掉</span>',
-    );
   });
 });
