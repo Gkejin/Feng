@@ -84,19 +84,19 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `src/canvas-export.ts`
 
-画布导出的宿主底座：外壳弹选文件夹、把图片按安全文件名写进去、写完打开那个文件夹。插件只给文件名和 base64；路径穿越、非法文件名、超量超大都在这一层挡掉。
+画布导出的宿主底座：外壳弹选文件夹、把图片、矢量图、视频按安全文件名写进去、写完打开那个文件夹。界面只给文件名和 base64（经 canvas:exportFiles 直传，不走 64 KB 上限的命令通道）；路径穿越、非法文件名、超量超大都在这一层挡掉。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MAX_CANVAS_EXPORT_FILES` | 常量 | 16 | 一次最多写 200 张；单张解码后上限 100 MiB。 |
-| `MAX_CANVAS_EXPORT_BYTES` | 常量 | 17 |  |
-| `canvasExportFileNameError(name)` | 函数 | 49 | 文件名不合法时给原因，合法回 null。只认 文件名.png/.jpg/.jpeg/.webp。 |
-| `CanvasExportDialogOpenResult` | 接口 | 66 |  |
-| `CanvasExportDialog` | 接口 | 71 |  |
-| `CanvasExportFs` | 接口 | 78 |  |
-| `CanvasExportHostDeps` | 接口 | 84 |  |
-| `CanvasExportHost` | 接口 | 90 |  |
-| `createCanvasExportHost(deps)` | 函数 | 132 |  |
+| `MAX_CANVAS_EXPORT_FILES` | 常量 | 17 | 一次最多写 200 张；单张解码后上限 100 MiB。 |
+| `MAX_CANVAS_EXPORT_BYTES` | 常量 | 18 |  |
+| `canvasExportFileNameError(name)` | 函数 | 50 | 文件名不合法时给原因，合法回 null。只认 png、jpg、jpeg、webp、svg、mp4、webm。 |
+| `CanvasExportDialogOpenResult` | 接口 | 67 |  |
+| `CanvasExportDialog` | 接口 | 72 |  |
+| `CanvasExportFs` | 接口 | 79 |  |
+| `CanvasExportHostDeps` | 接口 | 85 |  |
+| `CanvasExportHost` | 接口 | 91 |  |
+| `createCanvasExportHost(deps)` | 函数 | 133 |  |
 
 ### `src/canvas-import.ts`
 
@@ -106,22 +106,22 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- | --- |
 | `MAX_CANVAS_IMPORT_FILES` | 常量 | 17 | 一次最多拷 20 张；单张上限 50 MiB。 |
 | `MAX_CANVAS_IMPORT_BYTES` | 常量 | 18 |  |
-| `canvasNameError(name)` | 函数 | 52 | 不合法时给原因（照 store.mjs 的 canvasNameValid 那套），合法回 null。 |
-| `canvasNameValid(name)` | 函数 | 64 |  |
-| `safeAssetName(name)` | 函数 | 69 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
-| `CanvasImportOpenResult` | 接口 | 80 |  |
-| `CanvasImportDialog` | 接口 | 85 |  |
-| `CanvasImportFs` | 接口 | 95 |  |
-| `CanvasImportNativeImage` | 接口 | 106 |  |
-| `CanvasImportHostDeps` | 接口 | 112 |  |
-| `CanvasPutAssetFile` | 接口 | 122 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
-| `CanvasPutAssetResult` | 接口 | 129 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
-| `CanvasImportHost` | 接口 | 134 |  |
-| `PICK_MEMORY_FILE` | 常量 | 148 | 选图窗起始目录记在画布根目录旁边这份文件里：picked 是上次选图的文件夹，placed 是上次放进画布那张图的文件夹。 |
-| `PICK_DIALOG_TITLE` | 常量 | 151 | 选图窗标题：说清只收图片，网页和文档要先导出。 |
-| `isCanvasImagePath(path)` | 函数 | 154 | 扩展名是不是画布认的图片。 |
-| `pickStartDir(memory)` | 函数 | 168 | 选图窗起始目录：上次选过图的文件夹 → 最近一次放进画布那张图的文件夹 → 不给（系统默认）。 |
-| `createCanvasImportHost(deps)` | 函数 | 221 |  |
+| `canvasNameError(name)` | 函数 | 55 | 不合法时给原因（照 store.mjs 的 canvasNameValid 那套），合法回 null。 |
+| `canvasNameValid(name)` | 函数 | 67 |  |
+| `safeAssetName(name)` | 函数 | 72 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
+| `CanvasImportOpenResult` | 接口 | 83 |  |
+| `CanvasImportDialog` | 接口 | 88 |  |
+| `CanvasImportFs` | 接口 | 98 |  |
+| `CanvasImportNativeImage` | 接口 | 109 |  |
+| `CanvasImportHostDeps` | 接口 | 115 |  |
+| `CanvasPutAssetFile` | 接口 | 125 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
+| `CanvasPutAssetResult` | 接口 | 132 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
+| `CanvasImportHost` | 接口 | 137 |  |
+| `PICK_MEMORY_FILE` | 常量 | 151 | 选图窗起始目录记在画布根目录旁边这份文件里：picked 是上次选图的文件夹，placed 是上次放进画布那张图的文件夹。 |
+| `PICK_DIALOG_TITLE` | 常量 | 154 | 选图窗标题：说清只收图片，网页和文档要先导出。 |
+| `isCanvasImagePath(path)` | 函数 | 157 | 扩展名是不是画布认的图片。 |
+| `pickStartDir(memory)` | 函数 | 171 | 选图窗起始目录：上次选过图的文件夹 → 最近一次放进画布那张图的文件夹 → 不给（系统默认）。 |
+| `createCanvasImportHost(deps)` | 函数 | 224 |  |
 
 ### `src/daemon.ts`
 
