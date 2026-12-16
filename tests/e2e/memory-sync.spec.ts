@@ -280,17 +280,34 @@ test('记忆同步：勾已装的客户端写进托管段和技能、取消勾�
     }
     expect(commitCount(fixture.bare)).toBe(0);
 
-    // 远程 2、3：填本机裸仓库保存，立即上传有提交；再点一次是已是最新。
+    // 远程 2、3：填本机裸仓库保存，立即上传有提交，推上去的是设置库，不带数据库日志。
+    // 再点一次：数据仓库收的是活着的设置库（走查 104），应用开着时别的插件随时会写它，
+    // 所以第二次可能是「已是最新」，也可能多一个只改了设置库的提交；两种都对，别的文件不许变。
     await url.fill(fixture.bareUrl);
     await remote.getByTestId('memory-remote-save').click();
     await expect(remote.getByTestId('memory-remote-error')).toHaveCount(0);
     await remote.getByTestId('memory-remote-push').click();
     await expect(result).toHaveAttribute('data-status', 'synced', { timeout: 60_000 });
-    const pushed = commitCount(fixture.bare);
-    expect(pushed).toBeGreaterThan(0);
+    const firstPush = commitCount(fixture.bare);
+    expect(firstPush).toBeGreaterThan(0);
+    const files = git(fixture.bare, 'ls-tree', '-r', '--name-only', 'refs/heads/main').split('\n');
+    expect(files).toContain('settings.db');
+    expect(files.filter((name) => /\.db-(wal|shm)$/u.test(name))).toEqual([]);
+    const firstHead = git(fixture.bare, 'rev-parse', 'refs/heads/main');
     await remote.getByTestId('memory-remote-push').click();
-    await expect(result).toHaveAttribute('data-status', 'up-to-date', { timeout: 60_000 });
-    expect(commitCount(fixture.bare)).toBe(pushed);
+    await expect(result).toHaveAttribute('data-status', /^(synced|up-to-date)$/u, {
+      timeout: 60_000,
+    });
+    const second = await result.getAttribute('data-status');
+    const pushed = commitCount(fixture.bare);
+    if (second === 'up-to-date') {
+      expect(pushed).toBe(firstPush);
+    } else {
+      expect(pushed).toBe(firstPush + 1);
+      expect(git(fixture.bare, 'diff', '--name-only', firstHead, 'refs/heads/main')).toBe(
+        'settings.db',
+      );
+    }
 
     // 远程 4：勾保存后自动上传，改便签保存，裸仓库多一个提交。
     await remote.getByTestId('memory-remote-auto').check();
