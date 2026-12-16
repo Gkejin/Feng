@@ -5,7 +5,7 @@ import { say } from './helpers/chat';
 
 /**
  * 走查第 87–90、96 条：回答里划选一段浮出「添加到会话」「回复」，挂成引用块随下一句话发出去；
- * 截图这类没存在电脑上的图粘贴进来挂成标红芯片、说清原因；打「/」的菜单分模板、命令两类，←→ 换类。
+ * 截图这类没存在电脑上的图粘贴进来挂成标红芯片、说清原因；打「/」的菜单分模板、模式、技能、命令四类，←→ 换类。
  * 全程只用 M5 假成员（它把收到的原话回成「收到第 N 轮：…」）。
  */
 
@@ -53,7 +53,7 @@ async function selectInReply(page: Page, words: string): Promise<void> {
   }, words);
 }
 
-test('划选回答「添加到会话」「回复」挂成引用块一起发；截图粘贴标红；斜杠菜单分两类', async () => {
+test('划选回答「添加到会话」「回复」挂成引用块一起发；截图粘贴标红；斜杠菜单分四类', async () => {
   test.setTimeout(180_000);
   const { electronApp, page } = await launchApp();
   try {
@@ -115,9 +115,12 @@ test('划选回答「添加到会话」「回复」挂成引用块一起发；�
     await chip.getByRole('button', { name: '移除image.png' }).click();
     await expect(chip).toHaveCount(0);
 
-    // 斜杠菜单：模板、命令两类，→ 换到命令
+    // 斜杠菜单：模板、模式、技能、命令四类，→ 依次往后换，三下到命令
     await composer.fill('/导出');
     await expect(page.getByRole('tab', { name: '模板' })).toBeVisible();
+    await expect(page.getByRole('tab')).toHaveText(['模板', '模式', '技能', '命令']);
+    await composer.press('ArrowRight');
+    await composer.press('ArrowRight');
     await composer.press('ArrowRight');
     const commands = page.getByRole('listbox', { name: '命令' });
     await expect(commands.getByRole('option')).toHaveText([/导出对话/]);

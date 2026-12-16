@@ -13,6 +13,7 @@ import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@
 import validator from '@rjsf/validator-ajv8';
 import {
   definitionOf,
+  PERMISSION_TIER_LABELS,
   QUICK_ASK_SETTING_KEY,
   QUICK_MEMO_SETTING_KEY,
   validateSettingValue,
@@ -58,11 +59,8 @@ export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, stri
     xhigh: '极高',
     max: '最高',
   },
-  'security.defaultPermissionTier': {
-    'read-only': '仅可查看',
-    'workspace-write': '工作区内修改',
-    full: '完全权限',
-  },
+  // 档名只在契约里定一处，输入框底栏的权限档也用这份。
+  'security.defaultPermissionTier': PERMISSION_TIER_LABELS,
 };
 
 /**
