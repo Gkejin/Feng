@@ -347,3 +347,90 @@
     animation: none;
   }
 }
+
+/* 在这台电脑上找项目：一行一个候选，勾选框、名字和路径、分类下拉；多了在弹窗里滚。
+   长名字一行省略（悬停看全名），长路径任意处折行；已登记的那行变淡、不能勾。 */
+.pj-discover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.pj-discover-summary,
+.pj-discover-note {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  overflow-wrap: anywhere;
+}
+
+.pj-discover-note {
+  color: var(--c-warning-fg);
+}
+
+.pj-discover-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.pj-discover-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+}
+
+.pj-discover-row.is-registered {
+  color: var(--c-fg-muted);
+}
+
+.pj-discover-check {
+  margin-top: var(--space-0-5);
+}
+
+.pj-discover-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.pj-discover-name {
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  font-weight: var(--font-weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pj-discover-reason,
+.pj-discover-error {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  overflow-wrap: anywhere;
+}
+
+.pj-discover-reason {
+  color: var(--c-fg-muted);
+}
+
+.pj-discover-error {
+  color: var(--c-danger-fg);
+}
+
+.pj-discover-kind {
+  width: auto;
+}

@@ -24,7 +24,7 @@ interface ShellProps {
   readonly children: ReactNode;
 }
 
-function DialogShell({ title, busy, wide = false, onClose, children }: ShellProps) {
+export function DialogShell({ title, busy, wide = false, onClose, children }: ShellProps) {
   return (
     <Dialog.Root open onOpenChange={(next) => (next || busy ? undefined : onClose())}>
       <Dialog.Portal>
