@@ -41,9 +41,9 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   },
   {
     id: 'chat.askAside',
-    label: '分出新对话',
+    label: '开侧边会话',
     hint: '旁边问一句，不打断这里',
-    keywords: ['aside', '旁问', '顺便问'],
+    keywords: ['aside', 'side', '旁问', '顺便问', '分出新对话'],
   },
   {
     id: 'chat.exportSession',

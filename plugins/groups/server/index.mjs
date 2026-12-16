@@ -83,7 +83,12 @@ import { clearDraft, draftKey, draftOf, setDraft } from '../drafts.mjs';
 import { withForkContext, withRewindContext } from '../fork-context.mjs';
 import { AVATAR_MIME_TYPES, MAX_AVATAR_BYTES, normalizeAvatarKind } from '../avatar.mjs';
 import { createGroupsPersistence, GROUPS_STORE_SERVICE } from '../persist.mjs';
-import { scopePayloadFor, setSessionPermission, setSessionWorkspaces } from '../session-scope.mjs';
+import {
+  scopePayloadFor,
+  setSessionPermission,
+  setSessionWorkspaces,
+  shareSessionScope,
+} from '../session-scope.mjs';
 import {
   addSessionMembers,
   applyModelTitle,
@@ -691,6 +696,13 @@ export default async function apply(ctx, resources) {
     return false;
   }
 
+  /** 侧边会话和原会话共用工作区：分出来时照抄原会话的档和文件夹；普通分叉不动。 */
+  function shareSideScope(fork) {
+    if (fork.kind !== 'side') return;
+    const source = state.sessions.find((item) => item.id === fork.sourceSessionId);
+    shareSessionScope(fork, source ?? null);
+  }
+
   /** 计划卡定了：批准替你回「按计划做」，要改把意见发回成员。认不出是哪个会话的计划卡就不管。 */
   function planDecision(record) {
     const approvalId = str(record['approvalId']);
@@ -700,6 +712,8 @@ export default async function apply(ctx, resources) {
     delete session.planCard;
     if (record['allowed'] === true) {
       autoPrompt(session, memberId, '按计划做', PLAN_APPROVED_PROMPT, 'plan');
+    } else if (record['dropped'] === true) {
+      // 「不做了」：不叫成员重拆，这一轮就停在这（计划卡上写着没批）；下一句话照计划模式重新拆。
     } else {
       const reason = str(record['reason']).trim() || '计划要改';
       // 要改：再拆一遍计划，这一轮回完照样交卡。
@@ -1151,6 +1165,7 @@ export default async function apply(ctx, resources) {
         });
         if (fork !== null) {
           sessionId = fork.id;
+          shareSideScope(fork);
         }
         emitGroupsState({
           type: GROUPS_STATE_EVENT,
@@ -1168,6 +1183,7 @@ export default async function apply(ctx, resources) {
         });
         if (fork !== null) {
           sessionId = fork.id;
+          shareSideScope(fork);
         }
         emitGroupsState({
           type: GROUPS_STATE_EVENT,

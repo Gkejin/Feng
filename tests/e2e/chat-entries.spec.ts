@@ -84,21 +84,20 @@ test('群聊入口：从一句话分出去、顺便问一句、导出 Markdown�
     const forkLine = page.locator('.sheet-fork');
     await expect(forkLine).toContainText(`从「${original}」分出来的`);
     await expect(flow.getByText('先说第一句')).toBeVisible();
-    await forkLine.getByRole('button', { name: '回到那里' }).click();
+    await forkLine.getByRole('button', { name: '回到原对话' }).click();
     await expect(forkLine).toHaveCount(0);
     await expect(topic).toHaveText(original);
 
-    // 顺便问一句：分出一个新对话去问，原来的对话一个字不多。
-    // 别撞上聊天卡里每句话的「从这句分出新对话」，这里的旁问按钮读屏名就是原样的「分出新对话」。
-    await page.getByRole('button', { name: '分出新对话', exact: true }).click();
+    // 顺便问一句：开一条侧边会话去问，原来的对话一个字不多；头下写「…的侧边会话」，点「回到原对话」回去。
+    await page.getByRole('button', { name: '开侧边会话', exact: true }).click();
     await page.getByPlaceholder('@ 一个成员，或直接问').fill('顺口问一句');
     await page.getByRole('button', { name: '去问' }).click();
     await expect(topic).toHaveText('顺口问一句');
     await expect(
       page.locator('[data-entry="user"]').filter({ hasText: '顺口问一句' }),
     ).toBeVisible();
-    await expect(forkLine).toContainText(`从「${original}」分出来的`);
-    await forkLine.getByRole('button', { name: '回到那里' }).click();
+    await expect(forkLine).toContainText(`「${original}」的侧边会话`);
+    await forkLine.getByRole('button', { name: '回到原对话' }).click();
     await expect(topic).toHaveText(original);
     await expect(page.locator('[data-entry="user"]').filter({ hasText: '顺口问一句' })).toHaveCount(
       0,

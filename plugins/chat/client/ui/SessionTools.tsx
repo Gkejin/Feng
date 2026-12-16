@@ -3,7 +3,10 @@ import { Icon, messageOf, Popover, useHost, useStore } from '@host';
 import { exportCurrent, clearNotice, sessionTools, setAsideOpen } from './session-tools';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
-/** 旁问：问一句，不写进这个对话。会分出一个新对话去问，带上这里到现在的对话。 */
+/**
+ * 旁问（侧边会话，G8）：问一句，不写进这个对话。分出一条侧边会话去问：带上这里最近的摘要和之后的对话，
+ * 共用这个对话的工作区；侧边会话头上有「回到原对话」。
+ */
 export function AsideButton({ sessionId }: { sessionId: string }) {
   const ws = useWorkspaceService();
   const open = useStore(sessionTools, (state) => state.asideOpen);
@@ -36,8 +39,8 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
         <button
           type="button"
           className="icon-btn"
-          aria-label="分出新对话"
-          title="分出新对话：带上到目前为止的对话，另开一个去问"
+          aria-label="开侧边会话"
+          title="开侧边会话：带上到目前为止的对话，在旁边另开一个去问"
           disabled={disabled}
         >
           <Icon name="ask" />
@@ -68,7 +71,6 @@ export function AsideButton({ sessionId }: { sessionId: string }) {
               placeholder="@ 一个成员，或直接问"
               onChange={(event) => setQuestion(event.target.value)}
             />
-            <p className="aside-hint">会另开一个对话去问，带上到目前为止的对话；这个对话不动。</p>
             {error !== '' && (
               <p className="aside-error" role="alert">
                 {error}
@@ -106,9 +108,12 @@ export function ExportButton({ sessionId }: { sessionId: string }) {
   );
 }
 
-/** 分出来的对话在头下面写一行从哪分出来的，点得回去。 */
+/** 分出来的对话在头下面写一行从哪分出来的，点得回去；侧边会话写「侧边会话」。 */
 export function ForkSource({ sessionId }: { sessionId: string }) {
   const host = useHost();
+  const side = useWorkspace(
+    (store) => store.sessions.find((item) => item.id === sessionId)?.origin === 'side',
+  );
   const source = useWorkspace((store) => {
     const session = store.sessions.find((item) => item.id === sessionId);
     const from = session?.sourceSessionId;
@@ -117,13 +122,13 @@ export function ForkSource({ sessionId }: { sessionId: string }) {
   if (source === null) return null;
   return (
     <p className="sheet-fork">
-      从「{source.title}」分出来的{' '}
+      {side ? `「${source.title}」的侧边会话` : `从「${source.title}」分出来的`}{' '}
       <button
         type="button"
         className="link-btn"
         onClick={() => host.navigation.request('session', { sessionId: source.id })}
       >
-        回到那里
+        回到原对话
       </button>
     </p>
   );

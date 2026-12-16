@@ -8,6 +8,11 @@ export interface SessionScope {
 }
 
 export function sessionScopeOf(session: Partial<SessionRecord> | null | undefined): SessionScope;
+/** 侧边会话照抄原会话的档和文件夹（共用工作区）。 */
+export function shareSessionScope<T extends Partial<SessionRecord>>(
+  fork: T,
+  source: Partial<SessionRecord> | null | undefined,
+): T;
 export function setSessionPermission(
   state: GroupState,
   sessionId: string,

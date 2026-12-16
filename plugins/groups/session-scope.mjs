@@ -20,6 +20,17 @@ function findSession(state, sessionId) {
   return state.sessions.find((item) => item.id === sessionId) ?? null;
 }
 
+/**
+ * 侧边会话和原会话共用工作区（界面架构重整：侧边会话「共用工作区」）：分出来时照抄原会话的档和文件夹。
+ * 原会话没定档、没绑文件夹的，侧边会话也照样跟默认。
+ */
+export function shareSessionScope(fork, source) {
+  const scope = sessionScopeOf(source);
+  if (scope.permissionTier !== '') fork.permissionTier = scope.permissionTier;
+  if (scope.workspaces.length > 0) fork.workspaces = [...scope.workspaces];
+  return fork;
+}
+
 /** 会话自己的档（没定回 ''）和工作区。 */
 export function sessionScopeOf(session) {
   return {

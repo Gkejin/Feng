@@ -88,7 +88,6 @@
   font-weight: var(--font-weight-semibold);
 }
 
-.aside-hint,
 .aside-error {
   margin: 0;
   font-size: var(--text-sm);
