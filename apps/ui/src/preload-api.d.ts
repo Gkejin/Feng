@@ -207,6 +207,10 @@ declare global {
       quickMemoCommand(payload: Record<string, unknown>): Promise<unknown>;
       /** 我的资源整页：列清单、新增、编辑、删除；结果经 my-resources/state 事件按 requestId 回。 */
       myResourcesCommand(payload: Record<string, unknown>): Promise<unknown>;
+      /** 画布导出：文件字节直接交外壳弹选文件夹写盘，绕开基座 ws 的 64 KB 上限。 */
+      canvasExportFiles?(payload: {
+        readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+      }): Promise<unknown>;
       /** 粘贴、拖入的图片字节直接交外壳落盘，绕开基座 ws 的 64 KB 上限。 */
       canvasPutAsset(payload: {
         readonly canvas: string;

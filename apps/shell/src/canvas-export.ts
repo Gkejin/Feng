@@ -8,16 +8,17 @@ import type {
 } from '@feng/contracts';
 
 /**
- * 画布导出的宿主底座：外壳弹选文件夹、把图片按安全文件名写进去、写完打开那个文件夹。
- * 插件只给文件名和 base64；路径穿越、非法文件名、超量超大都在这一层挡掉。
+ * 画布导出的宿主底座：外壳弹选文件夹、把图片、矢量图、视频按安全文件名写进去、写完打开那个文件夹。
+ * 界面只给文件名和 base64（经 canvas:exportFiles 直传，不走 64 KB 上限的命令通道）；
+ * 路径穿越、非法文件名、超量超大都在这一层挡掉。
  */
 
 /** 一次最多写 200 张；单张解码后上限 100 MiB。 */
 export const MAX_CANVAS_EXPORT_FILES = 200;
 export const MAX_CANVAS_EXPORT_BYTES = 100 * 1024 * 1024;
 
-/** 只认这几种图片扩展名。 */
-const EXPORT_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp']);
+/** 只认这几种扩展名：图片、矢量图（svg）、视频（mp4、webm）。 */
+const EXPORT_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'svg', 'mp4', 'webm']);
 
 /** 和 store.mjs 的 WINDOWS_RESERVED 同一份。 */
 const WINDOWS_RESERVED = new Set([
@@ -45,7 +46,7 @@ const WINDOWS_RESERVED = new Set([
   'LPT9',
 ]);
 
-/** 文件名不合法时给原因，合法回 null。只认 文件名.png/.jpg/.jpeg/.webp。 */
+/** 文件名不合法时给原因，合法回 null。只认 png、jpg、jpeg、webp、svg、mp4、webm。 */
 export function canvasExportFileNameError(name: unknown): string | null {
   if (typeof name !== 'string' || name === '') return '文件名不能为空';
   if (name.includes('/') || name.includes('\\')) return '文件名不能包含路径分隔符';
@@ -55,7 +56,7 @@ export function canvasExportFileNameError(name: unknown): string | null {
   if (/[ .]$/u.test(name)) return '文件名不能以空格或点结尾';
   const dot = name.lastIndexOf('.');
   if (dot <= 0 || !EXPORT_EXTENSIONS.has(name.slice(dot + 1).toLowerCase())) {
-    return '只认 png/jpg/jpeg/webp 图片';
+    return '只认 png、jpg、webp、svg 图片和 mp4、webm 视频';
   }
   if (WINDOWS_RESERVED.has(name.split('.')[0]!.toUpperCase())) {
     return '文件名不能用系统保留名';

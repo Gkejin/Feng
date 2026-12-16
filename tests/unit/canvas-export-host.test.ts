@@ -122,7 +122,7 @@ describe('画布导出宿主实现', () => {
       written: [],
       failed: [
         { fileName: '../x.png', reason: '文件名不能包含路径分隔符' },
-        { fileName: 'a.gif', reason: '只认 png/jpg/jpeg/webp 图片' },
+        { fileName: 'a.gif', reason: '只认 png、jpg、webp、svg 图片和 mp4、webm 视频' },
         { fileName: 'ok.png', reason: 'base64 格式不对' },
       ],
     });
