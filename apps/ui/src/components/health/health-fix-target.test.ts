@@ -5,10 +5,10 @@ import { fixTargetOf } from './health-fix-target';
 function row(overrides: Partial<HealthRowView>): HealthRowView {
   return {
     id: 'model',
-    label: '管家的模型',
+    label: '主会话的模型',
     level: 'required',
     status: '有问题',
-    line: '管家的模型连不上：连接被拒绝。修法：去设置 > 模型服务看看',
+    line: '主会话的模型连不上：连接被拒绝。修法：去设置 > 模型服务看看',
     fix: '去设置 > 模型服务看看',
     checks: [],
     ...overrides,

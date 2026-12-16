@@ -3569,12 +3569,12 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
   }
   const request = parseButlerSecretAskRequest(payload);
   if (request === null) {
-    throw new Error('管家问话参数格式不对');
+    throw new Error('主会话问话参数格式不对');
   }
   const handshake = currentHandshake;
   const controller = baseEvents;
   if (handshake === null || controller === null) {
-    throw new Error('风的后台服务还没连上，给管家的话暂时发不出去');
+    throw new Error('风的后台服务还没连上，主会话的话暂时发不出去');
   }
   const commandPayload: Record<string, unknown> = {
     op: 'ask',
@@ -3589,8 +3589,8 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
       state: revealed.state,
       message:
         revealed.state === 'unconfigured'
-          ? '管家密钥未配置，不能调用模型。'
-          : '管家密钥解不开，不能调用模型。',
+          ? '主会话的模型密钥没配，不能调用模型。'
+          : '主会话的模型密钥解不开，不能调用模型。',
     };
   } else {
     const nonce = randomBytes(24).toString('hex');
@@ -3606,7 +3606,7 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
     } else {
       commandPayload['secretError'] = {
         state: 'shell-unavailable',
-        message: '风的后台服务没有响应，暂时拿不到管家密钥。',
+        message: '风的后台服务没有响应，暂时拿不到主会话的模型密钥。',
       };
     }
   }
@@ -3634,11 +3634,11 @@ ipcMain.handle(HOST_BUTLER_COMMAND_CHANNEL, async (event, payload: unknown) => {
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('管家命令格式不对');
+    throw new Error('主会话命令格式不对');
   }
   const op = payload['op'];
   if (!isButlerCommandOp(op)) {
-    throw new Error('管家命令不在白名单里');
+    throw new Error('主会话命令不在白名单里');
   }
   try {
     return await sendM7PluginCommand('butler', BUTLER_COMMAND_EVENT, { ...payload, op });

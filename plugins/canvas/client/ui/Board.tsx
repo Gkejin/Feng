@@ -17,7 +17,7 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Dialog, Icon, useService, WORKSPACE, type PluginHost } from '@host';
+import { CHAT_COMPOSER, Dialog, Icon, useService, WORKSPACE, type PluginHost } from '@host';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { ask, trimOf } from './api';
 import { CanvasScopeContext, readAsset } from './assets';
@@ -31,8 +31,8 @@ import { ImageNode } from './ImageNode';
 import { placeTemplate, unstarredVariants, type Placed, type Template } from './layout';
 import { dragKindOf, isEditable, type DragKind } from './paste';
 import type { PlaceRequest } from './place-request';
-import { draftWithQuote, quoteOf } from './quote';
-import { sendBackDraft, sendBackKey } from './send-back';
+import { addToSession, canvasQuoteOf } from './quote';
+import { sendBackDraft } from './send-back';
 import { focusWhenShown, TextNode } from './TextNode';
 import { gridOf, useBoardImport } from './use-board-import';
 import { useCanvasFile, type SaveState } from './use-canvas-file';
@@ -330,8 +330,10 @@ export function Board({
     }
   }, [stitching, selectedVideos, edges, scope, putFiles, name, addBlocks, host]);
 
-  // 「加到会话」：选中的块写成一段说明放进中栏正在看的那个对话的输入框，素材原件挂成附件。只挂不发。
+  // 「添加到会话」：选中的块写成一段引用挂到中栏正在看的那个对话的输入框上（和时间线划选同一条路），
+  // 素材原件挂成附件。只挂不发。
   const workspace = useService(WORKSPACE);
+  const composer = useService(CHAT_COMPOSER);
   const focusComposer = useCallback(() => {
     host.layout.show('center');
     window.requestAnimationFrame(() =>
@@ -339,7 +341,8 @@ export function Board({
     );
   }, [host]);
   const quote = useCallback(async () => {
-    if (selected.length === 0) return;
+    const picked = canvasQuoteOf(name, selected);
+    if (picked === null) return;
     if (workspace === undefined) {
       setNote({ text: '群聊没开，加不进会话：先在插件中心打开群聊', tone: 'warn' });
       return;
@@ -361,15 +364,13 @@ export function Board({
         return typeof path === 'string' ? [{ name: path.split(/[\\/]/u).pop() ?? path, path }] : [];
       });
     }
-    const data = workspace.store.getState();
-    const key = sendBackKey(data);
-    if (key === '') {
-      setNote({ text: '还没有对话可以加：先在左栏建一个群', tone: 'warn' });
+    const problem = addToSession(composer, workspace, picked, files);
+    if (problem !== '') {
+      setNote({ text: problem, tone: 'warn' });
       return;
     }
-    workspace.saveDraft(key, draftWithQuote(data.drafts[key], quoteOf(name, selected), files));
     focusComposer();
-  }, [selected, workspace, host, name, focusComposer]);
+  }, [selected, workspace, composer, host, name, focusComposer]);
 
   const sendBack = useCallback(
     (written: readonly string[]) => {

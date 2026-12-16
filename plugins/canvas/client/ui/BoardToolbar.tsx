@@ -1,5 +1,5 @@
 /**
- * 画板左上角的工具条：加块（文字、图片、视频、模板）、选中块的事（接成一段视频、加到会话）、
+ * 画板左上角的工具条：加块（文字、图片、视频、模板）、选中块的事（接成一段视频、添加到会话）、
  * 清理没标星的方案、导出。按钮灰着时悬停说清为什么。
  */
 import { Icon, Popover } from '@host';
@@ -117,7 +117,7 @@ export function BoardToolbar({
         title={state.selected === 0 ? '先在画布上选中要加的块' : undefined}
       >
         <Icon name="send" />
-        加到会话
+        添加到会话
       </button>
       {state.selectedVideos > 0 ? (
         <button type="button" className="btn" onClick={onStitch} disabled={state.stitching}>

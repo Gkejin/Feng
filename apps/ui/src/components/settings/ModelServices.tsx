@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import {
+  KNOWLEDGE_CHAT_REUSE_FENG,
+  knowledgeChatChoiceOf,
   MODEL_SERVICE_TYPE_INFO,
   MODEL_SERVICE_TYPES,
   modelChoice,
@@ -36,17 +38,14 @@ interface ListView {
   readonly knowledgeModel: string;
 }
 
-/** 资料库主力模型「跟着风用的那个」存的值，跟后端的 KNOWLEDGE_CHAT_REUSE_FENG 一致，也是设置的默认值。 */
-const CHAT_REUSE_FENG = 'feng';
-
 const EMPTY: ListView = {
   services: [],
   problems: [],
   keys: {},
   butlerModel: '',
   fengModel: '',
-  // 还没读到时先摆默认值，不闪一下「不用」。
-  knowledgeChatModel: CHAT_REUSE_FENG,
+  // 还没读到时先摆默认值（跟着风用的那个），不闪一下「不用」。
+  knowledgeChatModel: KNOWLEDGE_CHAT_REUSE_FENG,
   knowledgeModel: '',
 };
 
@@ -88,7 +87,8 @@ export function listViewFrom(value: unknown): ListView {
     keys,
     butlerModel: text(raw['butlerModel']),
     fengModel: text(raw['fengModel']),
-    knowledgeChatModel: text(raw['knowledgeChatModel']),
+    // 老版本存的也是 feng；读的时候统一收一遍，大小写、空白不同的旧值照样认成「跟着风用的那个」。
+    knowledgeChatModel: knowledgeChatChoiceOf(raw['knowledgeChatModel']),
     knowledgeModel: text(raw['knowledgeModel']),
   };
 }
@@ -202,7 +202,7 @@ function draftOf(service: ModelService | null): Draft {
   return { ...service, apiKey: '', noKey: service.secretRef === 0 };
 }
 
-export function ModelServices() {
+export function ModelServices({ thinking }: { readonly thinking?: ReactNode } = {}) {
   const [view, setView] = useState<ListView>(EMPTY);
   const [loaded, setLoaded] = useState(false);
   const [problem, setProblem] = useState('');
@@ -354,6 +354,8 @@ export function ModelServices() {
           ))}
         </ul>
       )}
+      {/* 风的思考程度跟在风用的模型和服务清单后面，同是风自己怎么答话。 */}
+      {thinking}
       {/* 主会话没单选时就用风现在用的那个：下拉直接显示并选中它，不写「和风一样」。 */}
       <ModelPicker
         settingKey="butler.model"
@@ -376,7 +378,7 @@ export function ModelServices() {
         defaultLabel="不用，只查字面和标题索引"
         value={view.knowledgeChatModel}
         choices={[
-          { value: CHAT_REUSE_FENG, label: fengLabel },
+          { value: KNOWLEDGE_CHAT_REUSE_FENG, label: fengLabel },
           ...choices.filter((choice) => choice.value !== view.fengModel),
         ]}
         onChange={(choice) =>

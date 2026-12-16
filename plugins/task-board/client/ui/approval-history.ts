@@ -22,14 +22,20 @@ export function historyTitle(card: Pick<ApprovalCard, 'status' | 'title'>): stri
   return `${DECIDED[card.status] ?? DECIDED_OTHER}：${card.title}`;
 }
 
+/** 记下的批准人换成界面说法；存的值不动，老卡照样认。 */
+const SHOWN_APPROVER: Readonly<Record<string, string>> = {
+  管家: '主会话', // 文案检查：放行（后端记的旧批准人）
+  主助手: '主会话', // 文案检查：放行（后端记的旧批准人）
+};
+
 /**
- * 谁批的：界面点的记成「用户」或「你」，都写「你」；管家代批写「管家」，只读自动放行写「自动放行」，
- * 别的批准人照记下的写。撤回、失效的卡和加这一项之前的旧卡没有记，不写。
+ * 谁批的：界面点的记成「用户」或「你」，都写「你」；主会话代批（后端记的是旧叫法）写「主会话」，
+ * 只读自动放行写「自动放行」，别的批准人照记下的写。撤回、失效的卡和加这一项之前的旧卡没有记，不写。
  */
 export function decidedByText(decidedBy: string | undefined): string {
   const who = (decidedBy ?? '').trim();
   if (who === '') return '';
-  return `谁批的：${who === '用户' ? '你' : who}`;
+  return `谁批的：${who === '用户' ? '你' : (SHOWN_APPROVER[who] ?? who)}`;
 }
 
 /** 行尾那行小字：提出人 · 时间 · 谁批的 · 理由，空的不写。 */

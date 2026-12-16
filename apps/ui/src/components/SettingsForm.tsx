@@ -12,9 +12,12 @@ import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
 import {
+  DEFAULT_SESSION_MEMBER_SETTING_KEY,
   definitionOf,
+  PERMISSION_TIER_LABELS,
   QUICK_ASK_SETTING_KEY,
   QUICK_MEMO_SETTING_KEY,
+  THINKING_LEVEL_LABELS,
   validateSettingValue,
   type SettingProblem,
 } from '@feng/contracts';
@@ -27,6 +30,7 @@ import {
 } from './reading/range';
 import { FoldLabel, messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
+import { DefaultMemberPicker } from './settings/DefaultMemberPicker';
 import { ShortcutInput } from './quick-ask/ShortcutInput';
 import '../styles/settings-form.css';
 
@@ -48,21 +52,9 @@ export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, stri
     '3h': '每 3 小时',
     '1d': '每天一次',
   },
-  'feng.thinkingLevel': {
-    auto: '自动',
-    none: '关思考',
-    minimal: '极低',
-    low: '低',
-    medium: '中',
-    high: '高',
-    xhigh: '极高',
-    max: '最高',
-  },
-  'security.defaultPermissionTier': {
-    'read-only': '仅可查看',
-    'workspace-write': '工作区内修改',
-    full: '完全权限',
-  },
+  // 八档和三档的名字在契约里一处定义，这里直接引，不另写一份。
+  'feng.thinkingLevel': THINKING_LEVEL_LABELS,
+  'security.defaultPermissionTier': PERMISSION_TIER_LABELS,
 };
 
 /**
@@ -291,7 +283,8 @@ type ControlKind =
   | 'textarea'
   | 'file'
   | 'quietHours'
-  | 'shortcut';
+  | 'shortcut'
+  | 'member';
 
 /** 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 */
 export function fileNameOf(path: string): string {
@@ -306,6 +299,8 @@ function controlKind(key: string, schema: RJSFSchema): ControlKind {
   // 快捷键按按键帽显示、点一下录键（走查第 59 条），存回去仍是原来的写法。
   if (key === QUICK_ASK_SETTING_KEY || key === QUICK_MEMO_SETTING_KEY) return 'shortcut';
   if (key === 'security.mode') return 'switch';
+  // 新会话默认成员存成员编号：画成一排头像加名字，只列装好的成员（走查 16）。
+  if (key === DEFAULT_SESSION_MEMBER_SETTING_KEY) return 'member';
   if (key === 'notify.mode') return 'segmented';
   if (isReadingRangeKey(key)) return 'range';
   if (definition?.kind === 'boolean') return 'switch';
@@ -516,6 +511,18 @@ function SettingsControl({
         labelId={labelId}
         descriptionId={descriptionId}
         allowClear={settingKey === QUICK_MEMO_SETTING_KEY}
+        onChange={(next) => onChange(next, [])}
+      />
+    );
+  }
+  if (kind === 'member') {
+    return (
+      <DefaultMemberPicker
+        id={id}
+        labelId={labelId}
+        descriptionId={descriptionId}
+        value={value}
+        disabled={disabled}
         onChange={(next) => onChange(next, [])}
       />
     );

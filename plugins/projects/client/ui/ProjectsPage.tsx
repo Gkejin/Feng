@@ -1,8 +1,9 @@
 /**
  * 项目工作台整页：顶部按「全部 / 开源 / 私人」筛选和搜索，下面一张张项目卡。
  * 四种状态都有交代：正在读清单、读失败（带重试）、还没登记任何项目、筛完没有匹配；长名字和长路径不撑破卡片。
+ * 页头除了一个个选文件夹登记，还能「在这台电脑上找项目」一次勾好几个（DiscoverDialog）。
  */
-import { dayLabel, Icon, PageActions, useHost, type PluginHost } from '@host';
+import { Icon, PageActions, useHost, type PluginHost } from '@host';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ask, isChangeEvent, STATE_EVENT } from './api';
 import {
@@ -13,16 +14,16 @@ import {
   type EditInput,
   type RegisterInput,
 } from './Dialogs';
+import { DiscoverDialog } from './DiscoverDialog';
+import { ProjectCard } from './ProjectCard';
 import {
   countsOf,
   filterProjects,
   FILTERS,
   folderInfoOf,
-  gateLine,
   gateResultOf,
   projectsOf,
   statusText,
-  visibilityLabel,
   type Filter,
   type FolderInfo,
   type GateResult,
@@ -37,6 +38,7 @@ type Load =
 type DialogState =
   | null
   | { readonly kind: 'register'; readonly folder: FolderInfo }
+  | { readonly kind: 'discover' }
   | { readonly kind: 'edit'; readonly project: ProjectView }
   | { readonly kind: 'remove'; readonly project: ProjectView }
   | {
@@ -226,6 +228,17 @@ function ProjectsWorkbench({ host }: { readonly host: PluginHost }) {
       <PageActions>
         <button
           type="button"
+          className="btn pj-discover-open"
+          onClick={() => {
+            setNotice(null);
+            setDialog({ kind: 'discover' });
+          }}
+        >
+          <Icon name="search" small />
+          在这台电脑上找项目
+        </button>
+        <button
+          type="button"
           className="btn btn-primary pj-add"
           disabled={pendingId === 'register'}
           onClick={() => void startRegister()}
@@ -306,8 +319,11 @@ function ProjectsWorkbench({ host }: { readonly host: PluginHost }) {
             <div className="pj-state is-empty">
               <p className="pj-empty-title">还没登记项目</p>
               <p>
-                点「登记项目」选一个电脑上已有的项目文件夹，再点选开源或私人就好；文件夹不会被搬动。
+                点「在这台电脑上找项目」让风列出电脑上的项目，勾上要的一次登记；也可以点「登记项目」自己选一个文件夹。文件夹不会被搬动。
               </p>
+              <button type="button" className="btn" onClick={() => setDialog({ kind: 'discover' })}>
+                在这台电脑上找项目
+              </button>
             </div>
           ) : shown.length === 0 ? (
             <div className="pj-state is-empty">
@@ -359,6 +375,16 @@ function ProjectsWorkbench({ host }: { readonly host: PluginHost }) {
           onClose={closeDialog}
         />
       ) : null}
+      {dialog?.kind === 'discover' ? (
+        <DiscoverDialog
+          host={host}
+          onAdded={(text) => {
+            setNotice({ tone: 'ok', text });
+            void refresh();
+          }}
+          onClose={closeDialog}
+        />
+      ) : null}
       {dialog?.kind === 'edit' ? (
         <EditDialog
           project={dialog.project}
@@ -387,94 +413,5 @@ function ProjectsWorkbench({ host }: { readonly host: PluginHost }) {
         />
       ) : null}
     </div>
-  );
-}
-
-function ProjectCard({
-  project,
-  now,
-  pending,
-  onReveal,
-  onGate,
-  onMemory,
-  onEdit,
-  onRelocate,
-  onRemove,
-}: {
-  readonly project: ProjectView;
-  readonly now: number;
-  readonly pending: boolean;
-  readonly onReveal: () => void;
-  readonly onGate: () => void;
-  readonly onMemory: () => void;
-  readonly onEdit: () => void;
-  readonly onRelocate: () => void;
-  readonly onRemove: () => void;
-}) {
-  const problem = statusText(project.status);
-  const usable = problem === '';
-  const openSource = project.visibility === 'open-source';
-  return (
-    <li className={usable ? 'pj-card' : 'pj-card is-broken'}>
-      <div className="pj-card-head">
-        <h2 className="pj-card-name" title={project.name}>
-          {project.name}
-        </h2>
-        <span className={openSource ? 'pj-tag is-open' : 'pj-tag is-private'}>
-          {visibilityLabel(project.visibility)}
-        </span>
-        {project.readonlyGuard ? <span className="pj-tag is-guard">只读保护</span> : null}
-      </div>
-      <p className="pj-path" title={project.rootPath}>
-        {project.rootPath}
-      </p>
-      {usable ? null : (
-        <p className="pj-card-problem" role="status">
-          <Icon name="alert" small />
-          {problem}
-        </p>
-      )}
-      {project.note === null ? null : <p className="pj-card-note">{project.note}</p>}
-      {openSource ? (
-        <p className="pj-card-meta">
-          {gateLine(
-            project.lastGate,
-            project.lastGate === null ? '' : dayLabel(project.lastGate.at, now),
-          )}
-        </p>
-      ) : null}
-      <div className="pj-card-actions">
-        {usable ? (
-          <button type="button" className="btn" onClick={onReveal}>
-            打开文件夹
-          </button>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled={pending} onClick={onRelocate}>
-            {pending ? '正在选文件夹…' : '重新定位'}
-          </button>
-        )}
-        {openSource ? (
-          <button type="button" className="btn" disabled={!usable} onClick={onGate}>
-            公开体检
-          </button>
-        ) : null}
-        {project.memoryProject === null ? null : (
-          <button type="button" className="btn" onClick={onMemory}>
-            看资料
-          </button>
-        )}
-        <button type="button" className="btn" onClick={onEdit}>
-          编辑
-        </button>
-        {usable ? (
-          <button type="button" className="btn" disabled={pending} onClick={onRelocate}>
-            {pending ? '正在选文件夹…' : '重新定位'}
-          </button>
-        ) : null}
-        <button type="button" className="btn" onClick={onRemove}>
-          移出清单
-        </button>
-      </div>
-    </li>
   );
 }

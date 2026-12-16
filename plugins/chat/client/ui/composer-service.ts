@@ -4,8 +4,11 @@ import {
   WORKSPACE,
   type ChatComposerData,
   type ChatComposerService,
+  type ComposerQuote,
   type PluginHost,
 } from '@host';
+import { splitQuotes, withQuotes } from './quote';
+import { requestQuote } from './quote-bus';
 
 /** 输入框草稿服务：草稿按对话存，切对话与写入都不经过发送路径。 */
 export function createChatComposerService(host: PluginHost): ChatComposerService {
@@ -51,5 +54,19 @@ export function createChatComposerService(host: PluginHost): ChatComposerService
     return true;
   }
 
-  return { store, setDraft, clearDraft, askButler };
+  /** 别的插件「添加到会话」：和时间线划选同一条路，交给引用中转，那个对话的输入框收走挂成引用块。 */
+  function addQuote(sessionId: string, quote: ComposerQuote): boolean {
+    if (sessionId === '' || quote.text.trim() === '') return false;
+    requestQuote(sessionId, quote);
+    return true;
+  }
+
+  /** 草稿里已有的引用块留着，新的接在它们后面，正文仍在最后。 */
+  function quoteIntoText(text: string, quote: ComposerQuote): string {
+    if (quote.text.trim() === '') return text;
+    const { quotes, body } = splitQuotes(text);
+    return withQuotes(body, [...quotes, quote]);
+  }
+
+  return { store, setDraft, clearDraft, askButler, addQuote, quoteIntoText };
 }

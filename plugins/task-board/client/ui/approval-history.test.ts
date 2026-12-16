@@ -15,7 +15,8 @@ describe('审批记录每行写谁批的', () => {
   it('界面点的（记成「用户」或「你」）写你，管家、自动放行照写', () => {
     expect(decidedByText('用户')).toBe('谁批的：你');
     expect(decidedByText('你')).toBe('谁批的：你');
-    expect(decidedByText('管家')).toBe('谁批的：管家');
+    expect(decidedByText('管家')).toBe('谁批的：主会话');
+    expect(decidedByText('主助手')).toBe('谁批的：主会话');
     expect(decidedByText('自动放行')).toBe('谁批的：自动放行');
   });
 
@@ -36,7 +37,7 @@ describe('审批记录每行写谁批的', () => {
         nameOf,
         now,
       ),
-    ).toMatch(/^Claude · .+ · 谁批的：管家$/u);
+    ).toMatch(/^Claude · .+ · 谁批的：主会话$/u);
   });
 
   it('行标题写定成什么，没登记的状态不露英文', () => {

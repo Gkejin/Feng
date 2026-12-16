@@ -145,14 +145,14 @@ describe('管家模型那一行按探针结果写', () => {
     );
     const row = modelRowOf(report);
     expect(row.status).toBe(STATUS_OK);
-    expect(row.line).toBe('管家的模型连得上，连的是模型服务「我的服务」');
+    expect(row.line).toBe('主会话的模型连得上，连的是模型服务「我的服务」');
   });
 
   it('连不上：记有问题，写原因和修法「去设置 > 模型服务看看」', async () => {
     const report = await runHealthCheck(
       makeDependencies(() => ({
         ok: false,
-        reason: '本机 Magpie（http://127.0.0.1:3425）连不上，管家这会儿派不出活',
+        reason: '本机 Magpie（http://127.0.0.1:3425）连不上，主会话这会儿派不出活',
       })),
     );
     const row = modelRowOf(report);
@@ -160,7 +160,7 @@ describe('管家模型那一行按探针结果写', () => {
     expect(row.line).toContain('本机 Magpie（http://127.0.0.1:3425）连不上');
     expect(row.line).toContain(BUTLER_MODEL_FIX);
     expect(row.fix).toBe(BUTLER_MODEL_FIX);
-    expect(installedOf(row).detail).toContain('管家这会儿派不出活');
+    expect(installedOf(row).detail).toContain('主会话这会儿派不出活');
     expect(installedOf(row).fix).toBe(BUTLER_MODEL_FIX);
   });
 
@@ -187,7 +187,7 @@ describe('管家模型那一行按探针结果写', () => {
     const row = modelRowOf(report);
     expect(row.status).toBe(STATUS_UNKNOWN);
     expect(row.fix).toBeNull();
-    expect(row.line).toContain('管家的模型这次没查');
+    expect(row.line).toContain('主会话的模型这次没查');
     expect(installedOf(row).detail).toContain('派活和模型服务都没给检查口子');
   });
 });
@@ -202,7 +202,7 @@ describe('体检经服务真查管家模型', () => {
     });
     const row = modelRowOf(report);
     expect(row.status).toBe(STATUS_OK);
-    expect(row.line).toBe('管家的模型连得上，连的是本机 Magpie（http://127.0.0.1:3425）');
+    expect(row.line).toBe('主会话的模型连得上，连的是本机 Magpie（http://127.0.0.1:3425）');
     const emitted = harness.events.find((entry) => entry.event === HEALTH_REPORT_EVENT);
     expect(emitted).toBeDefined();
     expect((emitted?.payload as { report?: HealthReport }).report).toBe(report);
@@ -242,7 +242,7 @@ describe('体检经服务真查管家模型', () => {
     });
     const row = modelRowOf(report);
     expect(row.status).toBe(STATUS_OK);
-    expect(row.line).toBe('管家的模型连得上，连的是模型服务「我的服务」');
+    expect(row.line).toBe('主会话的模型连得上，连的是模型服务「我的服务」');
     expect(tested).toEqual([{ id: 'mine', model: 'gpt-4o' }]);
   });
 
@@ -275,7 +275,7 @@ describe('体检经服务真查管家模型', () => {
     const row = modelRowOf(report);
     expect(row.status).toBe(STATUS_UNKNOWN);
     expect(row.fix).toBeNull();
-    expect(row.line).toContain('管家的模型这次没查');
+    expect(row.line).toContain('主会话的模型这次没查');
   });
 
   it('两个服务都拿不到：记查不了', async () => {

@@ -140,7 +140,7 @@ describe('删群', () => {
     ctx.emit('groups/command', { op: 'deleteGroup', groupId: 'group-butler' });
 
     const state = lastState(of);
-    expect(state?.groupError).toBe('管家群不能删');
+    expect(state?.groupError).toBe('主会话所在的小组不能删');
     expect(state?.groups.map((group) => group.id)).toEqual(['group-butler']);
   });
 });

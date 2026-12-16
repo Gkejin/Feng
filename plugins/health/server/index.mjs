@@ -248,7 +248,7 @@ function optionalService(ctx, name) {
 }
 
 /**
- * 管家的模型连通探针：先问派活插件管家走不走本机 Magpie，走了探那个地址；
+ * 主会话的模型连通探针：先问派活插件管家走不走本机 Magpie，走了探那个地址；
  * 没走 Magpie 就用模型服务插件的 list/test 测管家选用的那条自建服务。
  * 两个服务都拿不到（或模型服务没给测连通的口子、管家没选用服务）只报「查不了」，
  * 连不上报原因，交给 checkButlerModel 写修法。
@@ -261,7 +261,7 @@ function createButlerModelProbe(ctx) {
       return {
         ok: false,
         unavailable: true,
-        detail: '派活和模型服务都没给检查口子，管家用的模型连没连上没查到',
+        detail: '派活和模型服务都没给检查口子，主会话用的模型连没连上没查到',
       };
     }
     if (dispatch !== null && typeof dispatch.probeButlerModel === 'function') {
@@ -276,14 +276,14 @@ function createButlerModelProbe(ctx) {
         const where = address === '' ? '本机 Magpie' : `本机 Magpie（${address}）`;
         return magpie.up === true
           ? { ok: true, where, detail: `${where} 连得上` }
-          : { ok: false, reason: `${where} 连不上，管家这会儿派不出活` };
+          : { ok: false, reason: `${where} 连不上，主会话这会儿派不出活` };
       }
     }
     if (models === null || typeof models.list !== 'function' || typeof models.test !== 'function') {
       return {
         ok: false,
         unavailable: true,
-        detail: '模型服务没给测连通的口子，管家用的模型连没连上没查到',
+        detail: '模型服务没给测连通的口子，主会话用的模型连没连上没查到',
       };
     }
     let view;
@@ -308,7 +308,7 @@ function createButlerModelProbe(ctx) {
       return {
         ok: false,
         unavailable: true,
-        detail: '管家没选用可用的模型服务，连没连上没查到',
+        detail: '主会话没选用可用的模型服务，连没连上没查到',
       };
     }
     const name = typeof service.name === 'string' && service.name !== '' ? service.name : serviceId;

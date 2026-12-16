@@ -585,7 +585,7 @@ contextBridge.exposeInMainWorld('fengApp', {
   },
   butlerAsk: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('管家问话格式不合法');
+      throw new Error('主会话问话格式不合法');
     }
     return ipcRenderer.invoke('host:butler-ask', payload) as Promise<readonly PluginClientEntry[]>;
   },
@@ -621,7 +621,7 @@ contextBridge.exposeInMainWorld('fengApp', {
     >,
   butlerCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('管家命令格式不合法');
+      throw new Error('主会话命令格式不合法');
     }
     return ipcRenderer.invoke('host:butler-command', payload) as Promise<
       readonly PluginClientEntry[]

@@ -17,6 +17,7 @@ import {
 } from '@host';
 import { pluginEventOwner } from '@feng/contracts';
 import { parseCapacity, type MemberCapacity } from './capacity';
+import { mainSessionWording } from './center-view';
 import { parseWatchAlert, type WatchAlert } from './watch-alert';
 import { runOpenApproval } from './open-approval';
 
@@ -432,11 +433,11 @@ function parseCenterTask(value: unknown): CenterTaskItem | null {
     artifacts: parseArtifacts(submission['artifacts']),
     diffs: parseDiffs(submission['diffs']),
     reviewVerdict: str(review['verdict']),
-    reviewNote: str(review['note']),
-    stuckReason: str(record['stuckReason']),
-    cancelReason: str(record['cancelReason']),
+    reviewNote: mainSessionWording(str(review['note'])),
+    stuckReason: mainSessionWording(str(record['stuckReason'])),
+    cancelReason: mainSessionWording(str(record['cancelReason'])),
     mergeStatus: str(merge['status']),
-    mergeError: str(merge['error']),
+    mergeError: mainSessionWording(str(merge['error'])),
     updatedAt: num(record['updatedAt']),
     createdAt: num(record['createdAt']),
     finishedAt: num(record['finishedAt']),
@@ -508,7 +509,8 @@ function parseCenter(value: unknown, reportsValue: unknown): CenterData {
         taskId: str(event['taskId']),
         actor: str(event['actor']),
         kind: str(event['kind']),
-        text: str(event['text']),
+        // 后端记的动静里还有旧叫法，界面一律说「主会话」。
+        text: mainSessionWording(str(event['text'])),
         at: num(event['at']),
       };
     }),

@@ -11,7 +11,7 @@ import {
   variantsOf,
   type Placed,
 } from './layout';
-import { draftWithQuote, quoteOf } from './quote';
+import { canvasQuoteOf } from './quote';
 import { colorsIn, hexOfCss, normalizeColor, recolor } from './svg-colors';
 import { gridOf, kindOfAsset } from './use-board-import';
 import { clockOf, spanOf, stitchOrder } from './video';
@@ -175,8 +175,8 @@ describe('方案、九宫格、模板', () => {
   });
 });
 
-describe('加到会话', () => {
-  it('选中的块写成一段说明接在原来的草稿后面，附件去重', () => {
+describe('添加到会话', () => {
+  it('选中的块写成一段引用：出处写哪张画布，正文一块一行', () => {
     const nodes = toFlowNodes(
       canvasOf({
         nodes: [
@@ -191,14 +191,13 @@ describe('加到会话', () => {
         edges: [],
       }),
     );
-    const quote = quoteOf('海报', nodes);
-    expect(quote).toContain('画布「海报」里选中的 2 块');
-    expect(quote).toContain('- 文字块 t1：要暖色');
-    expect(quote).toContain('- 图片块 i1：素材/a.png（裁剪过）');
-    const file = { name: 'a.png', path: 'D:/画布/海报/素材/a.png' };
-    const draft = draftWithQuote({ text: '看一下', attachments: [file] }, quote, [file, file]);
-    expect(draft.text).toBe(`看一下\n\n${quote}`);
-    expect(draft.attachments).toEqual([file]);
+    const quote = canvasQuoteOf('海报', nodes);
+    expect(quote?.kind).toBe('add');
+    expect(quote?.from).toBe('画布「海报」');
+    expect(quote?.text).toContain('选中的 2 块');
+    expect(quote?.text).toContain('- 文字块 t1：要暖色');
+    expect(quote?.text).toContain('- 图片块 i1：素材/a.png（裁剪过）');
+    expect(canvasQuoteOf('海报', [])).toBeNull();
   });
 });
 

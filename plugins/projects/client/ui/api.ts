@@ -11,6 +11,8 @@ const REPLY_TIMEOUT_MS = 15_000;
 const PICKER_TIMEOUT_MS = 10 * 60_000;
 /** 全仓体检要把项目文件过一遍，大仓库要多等一会儿。 */
 const GATE_TIMEOUT_MS = 5 * 60_000;
+/** 在这台电脑上找项目：要把常放代码的几处往下翻两层，文件夹多时要几十秒。 */
+const DISCOVER_TIMEOUT_MS = 2 * 60_000;
 
 export type Reply =
   | { readonly ok: true; readonly fields: Record<string, unknown> }
@@ -20,10 +22,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 一条命令最多等多久：要弹选文件夹的按人选的工夫算，体检按扫文件算，别的按读写清单算。 */
+/** 一条命令最多等多久：要弹选文件夹的按人选的工夫算，体检和找项目按翻文件夹算，别的按读写清单算。 */
 export function replyTimeoutOf(op: string, fields: Record<string, unknown> = {}): number {
   if (fields['pick'] === true) return PICKER_TIMEOUT_MS;
   if (op === 'projects.gate') return GATE_TIMEOUT_MS;
+  if (op === 'projects.discover') return DISCOVER_TIMEOUT_MS;
   return REPLY_TIMEOUT_MS;
 }
 

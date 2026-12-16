@@ -12,6 +12,7 @@ import { modifiedSettingKeys } from './settings-changes';
 import { SettingsForm, type SettingsDeclarationLike } from '../SettingsForm';
 import { DispatchMembers } from './DispatchMembers';
 import { ModelServices } from './ModelServices';
+import { THINKING_LEVEL_SETTING_KEY, ThinkingLevelRow } from './ThinkingLevelRow';
 import { DispatchRules } from './DispatchRules';
 import { ThemeSettings } from './ThemeSettings';
 import { requestOpenUsage } from '../status/UsageCard';
@@ -180,6 +181,12 @@ export const DISPATCH_INDEX = [
     groupName: '模型服务',
     name: '风用的模型',
     aliases: ['风的模型', '风成员模型', '路由组'],
+  },
+  {
+    key: 'feng.thinkingLevel',
+    groupName: '模型服务',
+    name: '思考程度',
+    aliases: ['思考深度', '推理强度', '思考档', '想多深'],
   },
   {
     key: 'knowledge.chatModel',
@@ -998,7 +1005,18 @@ export function SettingsPage({
               ) : null}
               {sectionShown(shownKeys, dispatchKeysOf('分工规则')) ? <DispatchRules /> : null}
               {sectionShown(shownKeys, dispatchKeysOf('模型服务', ['usage.quota'])) ? (
-                <ModelServices />
+                <ModelServices
+                  thinking={
+                    <ThinkingLevelRow
+                      value={values[THINKING_LEVEL_SETTING_KEY]}
+                      modified={modified.has(THINKING_LEVEL_SETTING_KEY)}
+                      onChange={(level) => onChange({ [THINKING_LEVEL_SETTING_KEY]: level })}
+                      onRestore={() => {
+                        void runRestore({ scope: 'key', key: THINKING_LEVEL_SETTING_KEY });
+                      }}
+                    />
+                  }
+                />
               ) : null}
               {sectionShown(shownKeys, ['usage.quota']) ? (
                 <button

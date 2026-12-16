@@ -673,7 +673,7 @@ describe('S36 后端补齐', () => {
     expect(missingRow.fix).toBeNull();
   });
 
-  it('管家的模型拿不到探活服务时写后果话，原因留在原始输出', async () => {
+  it('主会话的模型拿不到探活服务时写后果话，原因留在原始输出', async () => {
     const report = await runHealthCheck({
       ...makeDependencies({ executor: makeExecutor(() => failed(1)).executor, dirs: [] }),
       probeButlerModel: () => ({
@@ -685,7 +685,7 @@ describe('S36 后端补齐', () => {
     const model = rowOf(report, 'model');
     expect(model.level).toBe(LEVEL_OPTIONAL);
     expect(model.status).toBe(STATUS_UNKNOWN);
-    expect(model.line).toContain('管家的模型这次没查');
+    expect(model.line).toContain('主会话的模型这次没查');
     expect(itemOf(model, 'installed').detail).toContain('派活和模型服务都没给检查口子');
   });
 
