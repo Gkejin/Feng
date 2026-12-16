@@ -1,0 +1,306 @@
+/*
+ * 右栏「文件」「审阅」：树、只读预览、改动列表、行视图。
+ * 字都用正文档（--text-label），不加小字；红绿底只给差异里加上、删去的行；
+ * 选中用暖灰底（--c-surface-selected），蓝色只给键盘焦点框。
+ */
+.side-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--c-fg-subtle);
+  cursor: pointer;
+}
+
+.side-icon-btn:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.side-icon-btn:focus-visible,
+.side-tree:focus-visible,
+.side-lines:focus-visible,
+.side-preview-name:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 树：一行 28px；名字太长时省略，悬停或键盘落在这行时展开成多行写全，不靠浮出的提示。 */
+.side-tree {
+  max-height: 360px;
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow: auto;
+  list-style: none;
+  border-radius: var(--radius-md);
+}
+
+.side-tree-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-height: 28px;
+  padding-block: var(--space-1);
+  padding-inline-end: var(--space-1);
+  border-radius: var(--radius-md);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  cursor: pointer;
+}
+
+.side-tree-row:hover {
+  background: var(--c-surface-hover);
+}
+
+.side-tree-row[aria-selected='true'] {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+}
+
+.side-tree:focus-visible .side-tree-row[data-focused='true'] {
+  box-shadow: inset 0 0 0 2px var(--c-focus-ring);
+}
+
+.side-tree-row[data-ignored='true'] {
+  color: var(--c-fg-subtle);
+}
+
+.side-tree-row[data-kind='link'] {
+  font-style: italic;
+}
+
+.side-tree-twisty,
+.side-tree-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: calc(var(--text-label) * var(--leading-label));
+}
+
+.side-tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-tree-row:hover .side-tree-name,
+.side-tree:focus-visible .side-tree-row[data-focused='true'] .side-tree-name {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.side-tree-note {
+  padding-block: var(--space-1);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-subtle);
+}
+
+.side-tree-note[data-note='error'] {
+  color: var(--c-danger-fg);
+}
+
+/* 预览：在树下面，顶上一行文件名和关上按钮。 */
+.side-preview {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--c-line-subtle);
+}
+
+.side-preview-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+}
+
+.side-preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+  border-radius: var(--radius-md);
+}
+
+.side-preview-name:hover,
+.side-preview-name:focus-visible {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.side-preview-image {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+}
+
+.side-files-error {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-1);
+}
+
+/* 行视图：等宽、行号一栏（差异两栏）、整块能横向滚；选中的几行暖灰底。 */
+.side-lines-wrap {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.side-lines {
+  max-height: 420px;
+  overflow: auto;
+  padding: var(--space-1) 0;
+  border: 1px solid var(--c-line-subtle);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  user-select: none;
+}
+
+.side-line {
+  display: grid;
+  grid-template-columns: var(--space-10) max-content;
+  width: max-content;
+  min-width: 100%;
+  color: var(--c-fg-muted);
+  white-space: pre;
+  cursor: text;
+}
+
+.side-lines[data-diff='true'] .side-line {
+  grid-template-columns: var(--space-10) var(--space-10) var(--space-4) max-content;
+}
+
+.side-line-no {
+  padding-inline-end: var(--space-2);
+  text-align: end;
+  color: var(--c-fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-line-mark {
+  text-align: center;
+}
+
+.side-line-text {
+  padding-inline-end: var(--space-2);
+}
+
+.side-line[data-kind='added'] {
+  background: var(--c-success-soft);
+  color: var(--c-fg);
+}
+
+.side-line[data-kind='added'] .side-line-mark {
+  color: var(--c-success-fg);
+}
+
+.side-line[data-kind='removed'] {
+  background: var(--c-danger-soft);
+  color: var(--c-fg);
+}
+
+.side-line[data-kind='removed'] .side-line-mark {
+  color: var(--c-danger-fg);
+}
+
+.side-line[data-kind='hunk'] {
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-subtle);
+}
+
+.side-line[aria-selected='true'] {
+  box-shadow: inset 3px 0 0 var(--c-border);
+  background: var(--c-surface-selected);
+}
+
+.side-lines:focus-visible .side-line[data-cursor='true'] {
+  box-shadow: inset 0 0 0 2px var(--c-focus-ring);
+}
+
+/* 右键菜单的落点：一个不占地方的点，菜单挂在它下面。 */
+.side-menu-anchor {
+  position: fixed;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* 审阅：范围切换一排、分支选择、改动文件一行一个（沿用 .side-change），点开的差异在那行下面。 */
+.side-review-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-1) 0;
+}
+
+.side-review-scope {
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  cursor: pointer;
+}
+
+.side-review-scope:hover {
+  background: var(--c-surface-hover);
+}
+
+.side-review-scope[aria-pressed='true'] {
+  border-color: var(--c-border);
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+}
+
+.side-review-scope:focus-visible,
+.side-review-select:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.side-review-select {
+  max-width: 100%;
+  min-height: 28px;
+  margin: var(--space-2) var(--space-1) 0;
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  font: inherit;
+  font-size: var(--text-label);
+  color: var(--c-fg);
+}
+
+.side-change[aria-expanded='true'] {
+  background: var(--c-surface-selected);
+  color: var(--c-fg);
+}
+
+.side-review-diff {
+  padding: var(--space-1) 0 var(--space-2);
+}
