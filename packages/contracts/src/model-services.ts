@@ -45,7 +45,7 @@ export interface ModelService {
 
 /** 服务清单存成一段 JSON 文本，和「主题覆盖」一样走普通文本设置项。 */
 export const MODEL_SERVICES_SETTING_KEY = 'models.services';
-/** 管家用哪个模型：「服务编号/模型名」，空串是默认。 */
+/** 主助手用哪个模型：「服务编号/模型名」，空串是默认。 */
 export const BUTLER_MODEL_SETTING_KEY = 'butler.model';
 /** 风这个成员用哪个模型：「服务编号/模型名」，空串是默认的 Magpie 路由组。 */
 export const FENG_MODEL_SETTING_KEY = 'feng.model';
@@ -53,6 +53,18 @@ export const FENG_MODEL_SETTING_KEY = 'feng.model';
 export const KNOWLEDGE_CHAT_SETTING_KEY = 'knowledge.chatModel';
 /** 知识库主力对话模型复用风当前模型时填这个值。 */
 export const KNOWLEDGE_CHAT_REUSE_FENG = 'feng';
+
+/**
+ * 读设置里存的资料库主力模型，几处读法统一（模型服务清单、资料库搜索、设置页）：
+ * - 没存过或不是文字：按出厂值，跟着风用的那个（feng）；
+ * - 前后空白去掉；「跟着风用的那个」不分大小写都认成 feng（老版本界面写的就是 feng，手改设置写成 Feng 也认）；
+ * - 空串是不用对话模型、只查索引；其余是「服务编号/模型名」，原样交回。
+ */
+export function knowledgeChatChoiceOf(value: unknown): string {
+  if (typeof value !== 'string') return KNOWLEDGE_CHAT_REUSE_FENG;
+  const trimmed = value.trim();
+  return trimmed.toLowerCase() === KNOWLEDGE_CHAT_REUSE_FENG ? KNOWLEDGE_CHAT_REUSE_FENG : trimmed;
+}
 /** 知识问答按意思找用哪个嵌入模型：只认 OpenAI 兼容服务，空串是只按词找。 */
 export const KNOWLEDGE_EMBEDDING_SETTING_KEY = 'knowledge.embeddingModel';
 
@@ -316,8 +328,8 @@ export const FENG_MODEL_LAUNCH_SERVICE = 'models:feng-launch';
 export const FENG_MODEL_LAUNCH_PATH = '/models/feng-launch';
 
 /**
- * 风有两个用处，各选各的模型：风这个成员（feng），和管家群里当管家（butler，管家就是用风）。
- * 管家没选时用风这个成员的。
+ * 风有两个用处，各选各的模型：风这个成员（feng），和当主助手（butler，就是用风）。
+ * 主助手没选时用风这个成员的。
  */
 export const FENG_MODEL_LAUNCH_ROLES = ['feng', 'butler'] as const;
 export type FengModelLaunchRole = (typeof FENG_MODEL_LAUNCH_ROLES)[number];
@@ -333,7 +345,7 @@ export function parseFengModelLaunchRole(value: unknown): FengModelLaunchRole | 
     : null;
 }
 
-/** 管家群的编号：首次打开时建，管家群里的风按管家那一位起。 */
+/** 主助手那个群的编号：首次打开时建，群里的风按主助手那一位起。 */
 export const BUTLER_GROUP_ID = 'group-butler';
 
 /** 风的进程认的环境变量名，和 apps/风 里读的一一对应。 */

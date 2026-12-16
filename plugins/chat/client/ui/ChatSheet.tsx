@@ -1,6 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Icon, Slot, shownSessionId, useHost, useMemberLook } from '@host';
+import {
+  APPROVALS,
+  AWAITING_INPUT_LABEL,
+  EMPTY_APPROVALS_STORE,
+  Icon,
+  Slot,
+  sessionsAwaitingInput,
+  shownSessionId,
+  useHost,
+  useMemberLook,
+  useService,
+  useStore,
+} from '@host';
+import { BUTLER_GROUP_ID } from '@feng/contracts';
 import { Composer } from './Composer';
+import { MAIN_CHAT_GROUP_NAME } from './FirstChat';
+import { SelectionMenu } from './SelectionMenu';
 import { AsideButton, ExportButton, ForkSource, SessionNotice } from './SessionTools';
 import { sheetMetaTier, shortMembersLabel, type SheetMetaTier } from './sheet-meta';
 import { Timeline } from './Timeline';
@@ -8,7 +23,7 @@ import { useWorkspace, useWorkspaceService } from './workspace';
 
 const NO_MEMBERS: readonly string[] = [];
 
-/** 中栏那张纸：群名和成员、时间线、输入框。没有群时整张纸只给一个动作：建一个群。 */
+/** 中栏那张纸：会话标题和成员、时间线、输入框。还没有会话时整张纸只给一个动作：开新对话。 */
 export function ChatSheet() {
   const ready = useWorkspace((store) => store.ready);
   const group = useWorkspace(
@@ -22,6 +37,10 @@ export function ChatSheet() {
     const id = shownSessionId(store);
     return id === '' ? '' : (store.sessions.find((item) => item.id === id)?.title ?? '新对话');
   });
+  // 还没会话时写这页落在哪：首启那个群在库里叫「主助手」，界面上一律叫「主对话」；别的群写它的名字。
+  const placeTitle =
+    group === null ? '新对话' : group.id === BUTLER_GROUP_ID ? MAIN_CHAT_GROUP_NAME : group.name;
+  const headTitle = title === '' ? placeTitle : title;
   const archived = useWorkspace((store) => {
     const id = shownSessionId(store);
     return id === '' ? false : (store.sessions.find((item) => item.id === id)?.archived ?? false);
@@ -33,7 +52,7 @@ export function ChatSheet() {
   const host = useHost();
   const lookOf = useMemberLook(useWorkspaceService());
 
-  // 副行三段：话题、成员、状态；状态永不截，先收成员名，最后才让话题出省略号。
+  // 页头一行写会话标题（单行省略、全文进悬停）；副行两段：成员、状态；状态永不截，放不下先收成员名。
   // 量「完整副行」的自然宽决定要不要收成员名；量不到（首帧、无 DOM）时按全列起，随后纠正。
   const metaRef = useRef<HTMLSpanElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
@@ -41,7 +60,16 @@ export function ChatSheet() {
   const memberLabels = group === null ? [] : group.members.map((member) => lookOf(member.id).label);
   const memberNames = memberLabels.join('、');
   const shortNames = shortMembersLabel(memberLabels);
-  const liveText = running.length > 0 ? `${running.length} 个在回话` : '';
+  // 有问答卡等你回答时，状态那段说「需要您的输入」，盖过「N 个在回话」（成员正停着等你）。
+  const awaiting = useStore(
+    useService(APPROVALS)?.store ?? EMPTY_APPROVALS_STORE,
+    (data) => sessionId !== '' && sessionsAwaitingInput(data).has(sessionId),
+  );
+  const liveText = awaiting
+    ? AWAITING_INPUT_LABEL
+    : running.length > 0
+      ? `${running.length} 个在回话`
+      : '';
 
   useLayoutEffect(() => {
     const meta = metaRef.current;
@@ -54,7 +82,7 @@ export function ChatSheet() {
     const observer = new ResizeObserver(update);
     observer.observe(meta);
     return () => observer.disconnect();
-  }, [title, memberNames, liveText]);
+  }, [memberNames, liveText]);
 
   // S24：Ctrl+N 在任何输入法状态下都开新对话；输入框本体的按键先处理，不在这里拦。
   useEffect(() => {
@@ -76,21 +104,19 @@ export function ChatSheet() {
         <div className="sheet-empty">
           {ready ? (
             <>
-              <h2 className="sheet-empty-title">还没有帮手小组</h2>
-              <p className="flow-hint">
-                新建一个帮手小组，把要一起干活的成员拉进来，就能在这里跟他们说话。
-              </p>
+              <h2 className="sheet-empty-title">还没有会话</h2>
+              <p className="flow-hint">新建一个会话，说一句要做什么，成员会在这里回话。</p>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => host.commands.run('groups.newGroup')}
+                onClick={() => host.commands.run('groups.newSession')}
               >
                 <Icon name="plus" small />
-                新建帮手小组
+                新对话
               </button>
             </>
           ) : (
-            <p className="flow-hint">正在读取帮手小组…</p>
+            <p className="flow-hint">正在读取会话…</p>
           )}
         </div>
       </>
@@ -101,22 +127,11 @@ export function ChatSheet() {
     <>
       <header className="sheet-head">
         <div className="sheet-heading">
-          <h2 className="sheet-title" title={group.name}>
-            {group.name}
+          {/* 没有小组这一层：有会话时页头写正看着的会话；没会话时写落在哪，首启那个群不露库里的「主助手」。 */}
+          <h2 className="sheet-title" title={headTitle}>
+            {headTitle}
           </h2>
           <span className="sheet-meta" ref={metaRef}>
-            {title !== '' && (
-              <>
-                <span className="meta-topic" title={title}>
-                  {title}
-                </span>
-                {(memberNames !== '' || liveText !== '') && (
-                  <span className="meta-sep" aria-hidden="true">
-                    {' · '}
-                  </span>
-                )}
-              </>
-            )}
             {memberNames !== '' && (
               <>
                 <span className="meta-members">{tier === 'roomy' ? memberNames : shortNames}</span>
@@ -130,7 +145,7 @@ export function ChatSheet() {
             {liveText !== '' && <span className="meta-status">{liveText}</span>}
           </span>
           <span className="sheet-meta-measure" ref={measureRef} aria-hidden="true">
-            {[title, memberNames, liveText].filter((part) => part !== '').join(' · ')}
+            {[memberNames, liveText].filter((part) => part !== '').join(' · ')}
           </span>
         </div>
         <div className="sheet-head-actions">
@@ -150,8 +165,8 @@ export function ChatSheet() {
           <button
             type="button"
             className="icon-btn"
-            aria-label="小组设置"
-            title="小组设置"
+            aria-label="会话成员"
+            title="会话成员"
             onClick={() => host.commands.run('groups.openSettings')}
           >
             <Icon name="users" />
@@ -160,18 +175,18 @@ export function ChatSheet() {
       </header>
       <ForkSource sessionId={sessionId} />
       <SessionNotice />
-      {/* 群里没成员时，新对话也先说缺成员：不然发不出去却看不到原因 */}
-      {group.members.length === 0 && (sessionId === '' || newSessionPending) ? (
+      {/* 群里没成员、也没开新对话时说缺成员；开了新对话就不拦：发第一句时按默认成员建会话、拉人进来 */}
+      {group.members.length === 0 && sessionId === '' && !newSessionPending ? (
         <div className="sheet-empty">
-          <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
-          <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+          <h2 className="sheet-empty-title">这个会话还没有能接话的成员</h2>
+          <p className="flow-hint">开一个新对话，按设置里定的默认成员接话。</p>
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => host.commands.run('groups.openSettings')}
+            onClick={() => host.commands.run('groups.newSession')}
           >
-            <Icon name="users" small />
-            去加成员
+            <Icon name="plus" small />
+            新对话
           </button>
         </div>
       ) : newSessionPending ? (
@@ -184,7 +199,7 @@ export function ChatSheet() {
       ) : sessionId === '' ? (
         <div className="flow">
           <div className="flow-empty">
-            <p className="flow-empty-title">这个帮手小组还没有消息</p>
+            <p className="flow-empty-title">这个会话还没有消息</p>
             <p className="flow-hint">在下面的输入框说一句要做什么，成员会在这里回话</p>
           </div>
         </div>
@@ -196,6 +211,7 @@ export function ChatSheet() {
           noMembers={group.members.length === 0}
         />
       )}
+      {sessionId !== '' && !archived && <SelectionMenu sessionId={sessionId} />}
       <Composer
         group={group}
         sessionId={sessionId}

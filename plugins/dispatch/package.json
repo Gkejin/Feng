@@ -7,7 +7,7 @@
   "fengApp": {
     "id": "dispatch",
     "title": "派活",
-    "summary": "主助手接了活替你分给成员、盯进度，卡住了重派。",
+    "summary": "主会话接了活替你分给成员、盯进度，卡住了重派。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [
@@ -20,7 +20,9 @@
     ],
     "optional": [
       "gemini-bridge:service",
-      "my-resources:service"
+      "my-resources:service",
+      "projects:registry",
+      "canvas:service"
     ],
     "slots": [],
     "permissions": []

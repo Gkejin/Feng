@@ -237,12 +237,12 @@ export function TaskBoard() {
         : lists.queued.some((task) => task.interrupted)
           ? '没开动：有活中途中断了，点开选「接着做」或「丢掉」'
           : lists.queued.length > 0 && lists.queued.every((task) => task.needsSplit)
-            ? '没开动：排队的都在等主助手补步骤'
+            ? '没开动：排队的都在等主会话补步骤'
             : lists.queued.length > 0 && lists.queued.every((task) => task.held)
               ? '没开动：排队的都停下了，点开一件选「派出」'
               : lists.queued.length > 0 &&
                   lists.queued.every((task) => task.held || !task.dispatchRequested)
-                ? '没开动：排队的等主助手或你派，点开一件选「派出」'
+                ? '没开动：排队的等主会话或你派，点开一件选「派出」'
                 : stalled !== ''
                   ? `没开动：${stalled}`
                   : blocked !== ''
@@ -365,7 +365,7 @@ export function TaskBoard() {
 
   function onCreated(id: string, title: string): void {
     setComposing(false);
-    setSent(`已记下《${title}》，主助手补全步骤后由它派，或你点开选「派出」`);
+    setSent(`已记下《${title}》，主会话补全步骤后由它派，或你点开选「派出」`);
     window.clearTimeout(sentTimer.current);
     sentTimer.current = window.setTimeout(() => setSent(''), SENT_NOTE_MS);
     if (id === '') return;
@@ -430,7 +430,7 @@ export function TaskBoard() {
   return (
     // 整页外框（宿主的 PluginPage）已经是名为「任务中心」的区域，这里不再套一层同名区域。
     <div className="tc tc-page" ref={boardRef}>
-      <div className="tc-page-inner">
+      <div className="page-content tc-page-inner">
         <div className="tc-bar">
           <p className="tc-summary" role="status">
             {board.loaded ? summary : ''}
@@ -449,7 +449,9 @@ export function TaskBoard() {
         </div>
         <CenterSwitches allPaused={workspace.allPaused} onFail={setNote} />
         {center.schedulerAway && (
-          <p className="tc-note">主助手不在：在做的照做，交回的等它回来验收</p>
+          <p className="tc-note">
+            负责派活和验收的主会话现在没开：已经在做的照常做完，交回的等它再开时验收
+          </p>
         )}
         {center.storeProblem !== '' && <p className="tc-note is-warn">{center.storeProblem}</p>}
         {note !== '' && (
@@ -495,7 +497,7 @@ export function TaskBoard() {
         ) : isEmpty ? (
           <div className="tc-blank">
             <p className="tc-blank-title">还没有任务</p>
-            <p>要几步配合才做得完的事，主助手会拆成任务列在这里</p>
+            <p>要几步配合才做得完的事，主会话会拆成任务列在这里</p>
             {!composing && (
               <button type="button" className="btn btn-primary" onClick={() => setComposing(true)}>
                 写下要做的事

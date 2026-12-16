@@ -401,7 +401,10 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
         read: false,
       };
       const index = items.findIndex((entry) => entry.id === id);
-      if (index >= 0) items[index] = { ...item, read: items[index]?.read ?? false };
+      const before = index >= 0 ? items[index] : undefined;
+      // 群后端同一成员同一对话的条目复用编号、来了新消息就把时刻往后挪：时刻变新了算又一条没看过的。
+      if (before !== undefined)
+        items[index] = { ...item, read: before.read && item.at <= before.at };
       else items.push(item);
     }
     // 删了小组、彻底删了或删进「最近删除」的对话：指向它们的通知点了只会说「没能打开这个对话」，
@@ -473,6 +476,8 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
       compactSeen: tally.seen,
       quotaRows,
     });
+    // 正看着的对话里刚到的新回复和进展，用户眼前就是，不再进通知。
+    if (viewingSession !== '' && pageInView()) markSeen(seenIn(shown, viewingSession));
     return;
   }
   if (type === 'usage/updated') {
@@ -500,12 +505,26 @@ export function applyActivityEvent(type: string, event: Record<string, unknown>)
   }
 }
 
+/**
+ * 看过的告诉群后端（op inboxRead），它只把没看过的存盘，重开风就不再冒出来。
+ * 没装群插件或还没订阅时为空：只改本地。
+ */
+let readSink: ((ids: readonly string[]) => void) | null = null;
+/** 群插件报来的、正打开着的对话；空串是没开对话。 */
+let viewingSession = '';
+/** 对话区真摆在眼前：设置页、插件整页盖着时为 false（App 报来）。 */
+let conversationInView = true;
+
 /** 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 */
 export function startActivity(host: PluginHost): () => void {
   const onState = (event: Record<string, unknown>): void =>
     applyActivityEvent('groups/state', event);
   // 插件只能收自己后端的事件；用量和压缩由群后端记进 groups/state 的 usage 里转发过来。
   const offs = [host.events.on('groups/state', onState)];
+  readSink = (ids) => {
+    // 交不上只是下次重开还冒出来，本地已经标好，不打断用户。
+    void host.backend.command({ op: 'inboxRead', ids: [...ids] }).catch(() => undefined);
+  };
   const onTest = (event: Event): void => {
     const detail = (event as CustomEvent<{ type: string; payload: Record<string, unknown> }>)
       .detail;
@@ -513,7 +532,14 @@ export function startActivity(host: PluginHost): () => void {
       applyActivityEvent(detail.type, detail.payload);
   };
   if (typeof window !== 'undefined') window.addEventListener('s25-test-event', onTest);
+  // 窗口从最小化回来：正开着的对话这段时间到的新回复补清一遍。
+  const onVisible = (): void => setViewingSession(viewingSession);
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
   return () => {
+    if (typeof document !== 'undefined')
+      document.removeEventListener('visibilitychange', onVisible);
+    discardUndo();
+    readSink = null;
     offs.forEach((off) => off());
     if (typeof window !== 'undefined') window.removeEventListener('s25-test-event', onTest);
   };
@@ -643,13 +669,67 @@ export function activityState(): ActivityState {
   return store.getState();
 }
 
-/** 只写本地 read 快照，同时记住这一批 id 给撤销条。 */
+function commitRead(ids: readonly string[]): void {
+  if (ids.length > 0) readSink?.(ids);
+}
+
+/**
+ * 标看过：先改本地，记住这一批给「撤回」；上一批撤不回了，这时才告诉后端。
+ * 后端没有「改回没看过」的口子，所以还能撤回的这一批留到撤回窗口过了（浮层关上、换下一批）再交。
+ */
 export function markRead(ids: readonly string[]): void {
   if (ids.length === 0) return;
+  commitRead(store.getState().undo);
   const items = store
     .getState()
     .items.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item));
   store.setState({ items, undo: [...ids] });
+}
+
+/** 窗口没被最小化、对话区没被别的页盖着：这时正打开的对话才算「看着」。 */
+function pageInView(): boolean {
+  return (
+    conversationInView && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+  );
+}
+
+/** App 报对话区是不是摆在眼前；从设置页、整页回到对话时，把正开着的对话补清一遍。 */
+export function setConversationInView(shown: boolean): void {
+  conversationInView = shown;
+  if (shown) setViewingSession(viewingSession);
+}
+
+/**
+ * 群插件告诉这里正打开哪个对话；打开时把那个对话的新回复和进展清掉，之后再来的也随到随清。
+ * 传空串表示没开对话。
+ */
+export function setViewingSession(sessionId: string): void {
+  viewingSession = sessionId;
+  if (sessionId !== '' && pageInView()) markSeen(seenIn(store.getState().items, sessionId));
+}
+
+/** 自动清：正看着的对话里的新回复和进展算看过，直接交后端，不进撤回。 */
+export function markSeen(ids: readonly string[]): void {
+  const fresh = store
+    .getState()
+    .items.filter((item) => ids.includes(item.id) && !item.read)
+    .map((item) => item.id);
+  if (fresh.length === 0) return;
+  const items = store
+    .getState()
+    .items.map((item) => (fresh.includes(item.id) ? { ...item, read: true } : item));
+  store.setState({ items });
+  commitRead(fresh);
+}
+
+/**
+ * 正看着这个对话时，哪些条目算看过：新回复和进展；「等你回复」要你答了才算完，不自动清。
+ */
+export function seenIn(items: readonly ActivityItem[], sessionId: string): string[] {
+  if (sessionId === '') return [];
+  return items
+    .filter((item) => !item.read && item.sessionId === sessionId && item.kind !== 'waiting_reply')
+    .map((item) => item.id);
 }
 
 export function undoRead(): void {
@@ -660,7 +740,9 @@ export function undoRead(): void {
   store.setState({ items, undo: [] });
 }
 
+/** 撤回窗口过了：这一批交给后端存成看过。 */
 export function discardUndo(): void {
+  commitRead(store.getState().undo);
   store.setState({ undo: [] });
 }
 

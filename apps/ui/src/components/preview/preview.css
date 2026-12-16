@@ -133,7 +133,7 @@
   left: 0;
   width: 40%;
   height: 2px;
-  background: var(--c-info);
+  background: var(--c-accent);
   animation: preview-progress-move 1.2s var(--ease-move) infinite;
 }
 

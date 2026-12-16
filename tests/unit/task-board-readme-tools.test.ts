@@ -6,12 +6,12 @@ import { EXECUTOR_TOOL_NAMES, SCHEDULER_TOOL_NAMES } from '../../plugins/dispatc
 // 工具清单写在任务中心的功能文件里（唯一出处），不看生成出来的页面。
 const README = fileURLToPath(new URL('../../docs/功能/task-board.json', import.meta.url));
 
-/** README「主助手与成员工具」那行用反引号列出的工具名（去重）。 */
+/** README「主会话与成员工具」那行用反引号列出的工具名（去重）。 */
 function listedTools(): string[] {
   const text = readFileSync(README, 'utf8');
-  const row = text.split('\n').find((line) => line.includes('主助手与成员工具'));
+  const row = text.split('\n').find((line) => line.includes('主会话与成员工具'));
   if (!row)
-    throw new Error('README 找不到「主助手与成员工具」这行，工具清单换了地方就同步改这份测试');
+    throw new Error('README 找不到「主会话与成员工具」这行，工具清单换了地方就同步改这份测试');
   return [
     ...new Set(
       [...row.matchAll(/`([a-z][a-z0-9_]*)`/g)]

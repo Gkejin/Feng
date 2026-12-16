@@ -19,7 +19,7 @@ import {
 
 const TEST_PLAINTEXT = 'unit-test-plain-1234';
 
-describe('GJ6b 管家一次性明文契约', () => {
+describe('GJ6b 主助手一次性明文契约', () => {
   it('新通道、路径、服务名固定', () => {
     expect(BUTLER_SECRET_SET_CHANNEL).toBe('butler:secret-set');
     expect(BUTLER_SECRET_STATUS_CHANNEL).toBe('butler:secret-status');

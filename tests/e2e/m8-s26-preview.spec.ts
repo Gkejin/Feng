@@ -627,6 +627,14 @@ test('S26 不在预览范围：点路径交默认程序，窗格不开也不换�
       groupId: 'g-s26-txt',
     });
     await expect(page.getByRole('heading', { name: '预览范围' })).toBeVisible();
+    // 没有小组这一层：群里没会话时发第一句会按默认成员新开会话，不落到这个群。
+    // 先在群里开一条（成员照群名单，有假成员），发的话才交给假成员；页头跟着写这条的标题。
+    await control(page, 'groupsCommand', 'createSession', {
+      id: 's-s26-txt',
+      groupId: 'g-s26-txt',
+      appTitle: '预览范围对话',
+    });
+    await expect(page.getByRole('heading', { name: '预览范围对话', level: 2 })).toBeVisible();
     await control(page, 'acpCommand', 'start', {
       sessionId: 's26-txt-session',
       logFile: join(dataDir ?? '', 'm6-fake-agent.log'),

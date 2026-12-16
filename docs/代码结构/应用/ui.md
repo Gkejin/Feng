@@ -12,9 +12,11 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 右栏「对话容量」：查看当前对话各成员上下文用量与压缩次数 | 主窗口右栏「对话容量」分组 | `m8-s25.spec.ts` | M-右栏环境与容量 |
+| 对话容量：对话头上一个按钮只显示用得最满那位成员的比例（80% 起变提醒色、95% 起变警示色），点开看各成员上下文用量与压缩次数；勾「常驻显示在右栏」才在右栏常驻那一组 | 中栏对话头右侧容量按钮；勾选常驻后主窗口右栏「对话容量」分组 | `m8-s25.spec.ts` | M-右栏环境与容量 |
 | 右栏「工作环境」：查看当前对话各成员的工作目录、所用模型与权限档位 | 主窗口右栏「工作环境」分组 | `right-side-panel.spec.ts` | M-右栏环境与容量 |
-| 右栏「改动文件」：列出当前对话成员在工作副本中可撤回的改动并点击跳转撤回中心 | 主窗口右栏「改动文件」分组 | `right-side-panel.spec.ts` | 无 |
+| 右栏「改动文件」：列出当前对话成员在工作副本中可撤回的改动并点击跳转撤回中心；对话绑了工作区时合进「审阅」的「上一轮」，这一组不单独画 | 主窗口右栏「改动文件」分组 | `right-side-panel.spec.ts` | 无 |
+| 右栏「文件」：对话绑了工作区时看工作区文件树（多个工作区各一个根，一层层按需读），点文件在下半只读预览（代码等宽带行号、图片原图），右键添加到会话、复制路径，预览里选几行右键添加到会话、加评论 | 主窗口右栏「文件」分组（对话绑了工作区才出现） | `side-panel-files.spec.ts` | 无 |
+| 右栏「审阅」：按「上一轮 / 未提交 / 相对分支」列改了的文件和加减行数，点一行展开统一视图的差异，差异里选几行右键添加到会话、加评论；工作区不是 git 仓库时只给上一轮 | 主窗口右栏「审阅」分组（对话绑了工作区才出现） | `side-panel-files.spec.ts` | 无 |
 | 右栏「产出」：查看当前对话关联的任务产出列表 | 主窗口右栏「产出」分组 | `right-side-panel.spec.ts` | 无 |
 | 左栏插件入口排序：通过拖动、右键菜单或 Alt+↑/↓ 调整左栏插件组入口顺序并保存 | 左栏底部插件组入口列表 | `shell-prefs-and-order.spec.ts` | M-左栏入口排序 |
 | 命令面板：按 Ctrl+K 打开，关键词实时筛选命令、方向键选择回车执行、支持填值型命令与 Esc 焦点还回 | 全局快捷键 Ctrl+K | `m9-command-palette.spec.ts`、`m9-command-palette-shots.spec.ts` | M-命令面板 |
@@ -27,9 +29,33 @@
 | 插件命令失败带着错误码和文案显示在界面上，浅深主题的错误态 | 各插件页的出错提示 | `command-failure.spec.ts`、`command-failure-shots.spec.ts` | 无 |
 | 界面走查截图：普通用户一路会看到的页面、浅深两色 | 主窗口各页面 | `product-walkthrough-shots.spec.ts`、`screenshots.spec.ts` | 无 |
 
+## 要点
+
+- 成员和 AI 产品头像全软件走宿主 `MemberAvatar`（`host/kit/MemberAvatar.tsx`）：有官方图标的画图标（Claude Code、Antigravity、Gemini、Marvis；风用自己的应用图标），还没有官方图的 Codex 画名字字印；左栏成员、新建与小组设置、@ 菜单、任务中心进行中、设置成员卡与候选、记忆同步、通知、用量和额度卡都用它，不再各画首字。
+- 快捷键一律画成按键帽（`Keycaps`，`host/kit/Keycaps.tsx`）：命令面板、审批签条都用它，程序写法（CommandOrControl）不进界面；设置里随手问、随手记的快捷键是 `ShortcutInput`：点一下开始录，按下组合就存，Esc 或点别处放弃；Windows 的 Ctrl、macOS 的 ⌘ 都存成原来的 CommandOrControl 写法，旧值照读；除 F 键外至少带 Ctrl 或 Alt；随手记能点「不用」清空（随手问清空外壳也不认，所以不给）。
+- 折叠行一个样式（`host/kit/fold.css`、`FoldLabel`、`FoldToggle`）：全部 `<summary>` 和自己管开关的展开按钮都是「名字 · 条数」加一个箭头，收起朝右、展开朝下；左栏其余对话、已归档、最近删除，任务中心待验收、已结束和「其余几件」，排队消息，额度卡其余几个号，插件中心分组，设置「高级」，提示条「查看详情」，记忆页项目组，撤回中心没变的行都用它。
+- 灰色说明小字不挂在界面上（走查第 81 条）：设置项说明放进名字的悬停提示，读屏照旧经 `aria-describedby` 念；左栏最近删除、插件中心「随风一起」组的说明改成悬停提示；新任务表单、提示词模板、定时任务、撤回中心开头那句说明只给读屏念。删掉的小字按 `scripts/small-text-registry.json` 重记。
+- 三区骨架：左栏常驻，整页（任务中心、资料库、记忆、画布、写小说、项目、随手记、我的资源、插件中心、设置）只换中栏和右栏那块，同一时刻只开一张；左栏入口标出当前页。页头用 `host/kit/PageFrame.tsx`（PageFrame / PageHead / PageActions，经 @host 给插件用）：页名只写一次、页动作、最右的关闭；内容宽度统一 `.page-content`（最宽 --page-content-max）。宿主另给 `listPhase` 判断加载中 / 出错 / 空 / 有，加载中不说空。
+- 右栏：工作环境、对话容量没内容时整组不画，组头不挂个数；定时任务不放对话右栏。窄档标题栏只留最左一组两个栏按钮（左栏、右栏图标各不相同）。对话列：成员回答正文铺满整行正文那一栏，和执行条、输入框同一列，三者一起由整行最宽收住。
+- 设置页目录：`SettingsNav` 贴着设置页左边固定成一列，和内容顶部对齐，一级同一种样式，分类之间只留间距；高亮按可见区 30% 处那条线算正在看哪一节（`readingLine`），点目录跳过去时先钉住，用户一滚轮、一按键就放开（走查 25、58）
+- 阅读三项做成带单位的滑块（`components/reading/range.ts`）：`reading.fontSize` 在设置里叫「界面缩放」，按 100/110/125/150/175/200 的阶梯走、写「N %」，所有间距和字号都按 rem 跟着缩放；行高写「x.x 倍」，行宽按对话正文写「对话每行约 N 字」（对话正文是阅读宽度的 1.5 倍，`reading/measure.ts` 的 `CONVERSATION_MEASURE_RATIO`；记忆这类整页正文仍按阅读宽度，说明里写「约是它的三分之二」），一步一个字（10 像素）。外观「调整外观」面板里同一个值也叫「界面缩放」、走同一套阶梯。设置键和取值范围不变，旧值照读（走查 34、57）
+- 下拉统一样式：`styles/base.css` 给所有单选下拉去掉系统外观，画同一个下箭头、同样的右边距（走查 57）
+- 主题卡：每张卡用纯 CSS 画浅色、深色两个迷你窗口（左栏、对话气泡、输入框、强调色按钮），颜色取自 `--theme-preview-<包>-<浅深>-<部位>` 令牌；选中态是强调色边框加右上角的勾，不再整块铺底色、写「已选」（走查 39）
+- 插件中心（外框和页头同其他整页，见三区骨架）：每个插件用自己的图标（和左栏入口同一套，成员插件经 `MemberAvatar` 用成员官方图标），没有专属图标的统一用拼图占位；列表只留图标、名字、开关，点名字进详情（介绍、它的设置、开关、返回「全部插件」）。Magpie 换模型、清理帮手对话这两样插件自己的设置从设置页「插件」一节挪进各自详情，设置页用 `Slot` 的 `except` 不再画它们，详情里用 `only` 只画这一个（走查 60、82）
+- 没装的成员不进可选项：`host/kit/member-installed` 按体检报告认出这台电脑上没装的成员，新建小组、任务中心「空闲」、定时任务的成员下拉都把它们去掉（正在用的那个照样留着显示）；插件中心详情写「这台电脑上没装 X」。成员卡状态统一成检查中、没体检到、没装、没登录、已装好、能干活几种说法，「去登录」只在确认没登录时出现；成员卡头像和全软件一样走 `MemberAvatar`（有官方图标画图标，没有的才写字印），Claude Code 不再写「主」（走查 27）
+- 通知面板：看过的自动清——正摆在眼前的对话（设置页、插件整页没盖着、窗口没最小化）里来的新回复和进展随到随清，「等你回复」要答了才算完；手点「看过了」能在浮层里撤回，浮层一关就交给群后端 `inboxRead` 存成看过，重开风不再冒出来；同一条复用编号来了新消息又算没看过。时间统一用 `whenText`（今天 09:05、昨天 23:59、3 月 1 日 08:00、2025 年 1 月 2 日），随手记、记忆、对话清理、做新版、撤回中心同一种写法（走查 56）
+- 关于与更新：版本号和路径跟这一行同一种字、同样大小，不再换等宽字；「恢复全部默认」挪到整页最后，只用一条分隔线隔开，不铺红框，按钮仍是危险色描边（走查 61）
+- 对话容量按钮挂在对话头的 `chat.header-actions` 插槽上（不改契约）；还没有成员回话时不出按钮，右栏也不再放空块。是否常驻右栏存在本机设置键 `feng.context-capacity.pinned`，默认不常驻。
+- 右栏文件与审阅（`apps/ui/src/components/side-panel/FilesSection.tsx`、`ReviewSection.tsx`）：只认会话上登记的工作区（`SessionView.workspaces`），界面只交对话号、第几个工作区和相对路径，读目录、读文件、跑 git 都经项目插件的 `projects.files.*`（契约 `packages/contracts/src/workspace-files.ts`，回执走 `projects/files`、按 requestId 认领，`workspace-files-api.ts`）；树的展开、键位在 `file-tree.ts`，差异行解析和选几行写成引用在 `diff-rows.ts`，都有单测。
+- 「审阅 · 上一轮」接原来「改动文件」那份工作副本撤回清单，只取最近一件活（同一个 taskId）写下的，差异用命令 `undoDetail` 的前后全文加 `@host` 的 `lineDiff`（和撤回中心同一份，挪进 `apps/ui/src/host/kit/line-diff.ts`）；更早的、要撤回的都去撤回中心。对话有工作区时 `ChangesSection` 不画，免得同一份改动列两遍。
+- 送进输入框走聊天插件的输入框服务（`CHAT_COMPOSER` 的 `addAttachments`、`addQuote`），和时间线划选「添加到会话」「回复」同一条路，不发消息；聊天插件关着时右栏说一句，不报错。
+
 ## 计划开发
 
-暂无。
+- 容量弹层里还没有自动压缩阈值和按类别（系统、工具、对话）拆开的明细：成员上报的数据里没有这些，等后端给了再加。
+- 右栏文件预览：md 在渲染、源码、编辑之间切换，代码按语言高亮（界面架构重整「右侧工具面板」）；现在只有等宽带行号的只读文本和图片原图。
+- 右栏审阅：新旧两栏并排的差异视图（现在只有统一视图）；主会话直接改的文件不经工作副本，「上一轮」还列不到。
+- 右栏文件、审阅：真机过一遍（键盘、读屏、长名展开、大目录和大差异的手感）后补手测编号。
 
 ## 文件
 
@@ -37,7 +63,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `App()` | 函数 | 123 |  |
+| `SETTINGS_PAGE` | 常量 | 121 | 外壳自己的两张中栏页：和插件整页记在宿主运行时的同一处（state.page），一次只开一张；点左栏的对话（插件走 layout.show）就一起收起，左栏一直在，不靠「回到对话」返回。 |
+| `PLUGIN_CENTER_PAGE` | 常量 | 122 |  |
+| `App()` | 函数 | 131 |  |
 
 ### `src/bridge.ts`
 
@@ -117,7 +145,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ActivityInbox({…})` | 函数 | 51 |  |
+| `ActivityInbox({…})` | 函数 | 47 |  |
 
 ### `src/components/inbox/inbox-view.ts`
 
@@ -148,42 +176,48 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CatalogRow` | 接口 | 8 | 插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.2、3.3、3.4。 |
-| `SWITCH_CATEGORIES` | 常量 | 17 | 能开关的分类，从上到下；清单里写的分类名照这几个认。 |
-| `OTHER_CATEGORY` | 常量 | 19 | 清单没写分类、或写了不认得的（用户自装的）：有这种插件时才显示。 |
-| `CORE_CATEGORY` | 常量 | 21 | 随风一起的基础插件：只读，没有开关。 |
-| `COLLAPSED_CATEGORIES` | 常量 | 23 | 默认收起的两组。 |
-| `CORE_APP_ROW` | 常量 | 26 | 主程序不在插件目录里，名字和说明只在这里。 |
-| `isCorePlugin(pluginId)` | 函数 | 33 |  |
-| `isProtectedPlugin(pluginId)` | 函数 | 38 | 停用表里写了也不作数的几个：安全模式要保留，旧版关过也照样跑着。 |
-| `categoryOf(row)` | 函数 | 43 | 一个插件归哪一组。 |
-| `PLUGIN_ORDER` | 常量 | 50 | 分类里的先后，照规格 3.2 分类表；表里没有的排在后面，按名字排。 |
-| `sortInCategory(rows)` | 函数 | 71 | 一组里的先后：表里的按表，表外的排后面按名字。 |
-| `groupRows(rows)` | 函数 | 82 | 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 |
-| `filterRows(rows, query)` | 函数 | 95 | 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 |
-| `withCoreApp(rows)` | 函数 | 104 | 目录里的几行加上主程序；目录里没有主程序时补上。 |
-| `OpenedPlace` | 类型 | 109 | 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 |
-| `openedPlace(pluginId)` | 函数 | 132 |  |
-| `openedNoticeText(title, place)` | 函数 | 141 | 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 |
-| `switchFailureText(off, reason)` | 函数 | 149 | 开关写不上时这一行下面那句。 |
-| `nextDisabled(disabled, pluginIds, off)` | 函数 | 155 | 停用表里改几个：关的放进去，开的拿出来。 |
-| `MEMBER_PLUGIN_MEMBERS` | 常量 | 168 | 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。 |
-| `busyCountOf(pluginId, running)` | 函数 | 177 | 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 |
-| `stopAskText(title, busy, others, joined)` | 函数 | 185 | 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 |
-| `stopConfirmLabel(othersCount)` | 函数 | 197 | 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 |
+| `CatalogRow` | 接口 | 9 | 插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。规格见记忆仓库 项目/风/调研/界面参考/插件中心/插件中心.md 3.2、3.3、3.4。 |
+| `SWITCH_CATEGORIES` | 常量 | 18 | 能开关的分类，从上到下；清单里写的分类名照这几个认。 |
+| `OTHER_CATEGORY` | 常量 | 20 | 清单没写分类、或写了不认得的（用户自装的）：有这种插件时才显示。 |
+| `CORE_CATEGORY` | 常量 | 22 | 随风一起的基础插件：只读，没有开关。 |
+| `COLLAPSED_CATEGORIES` | 常量 | 24 | 默认收起的两组。 |
+| `CORE_APP_ROW` | 常量 | 27 | 主程序不在插件目录里，名字和说明只在这里。 |
+| `isCorePlugin(pluginId)` | 函数 | 34 |  |
+| `isProtectedPlugin(pluginId)` | 函数 | 39 | 停用表里写了也不作数的几个：安全模式要保留，旧版关过也照样跑着。 |
+| `categoryOf(row)` | 函数 | 44 | 一个插件归哪一组。 |
+| `PLUGIN_ORDER` | 常量 | 51 | 分类里的先后，照规格 3.2 分类表；表里没有的排在后面，按名字排。 |
+| `sortInCategory(rows)` | 函数 | 72 | 一组里的先后：表里的按表，表外的排后面按名字。 |
+| `groupRows(rows)` | 函数 | 83 | 分好的组：照固定顺序，「其他」排在开发用前面，「随风一起」最后；空组不出。 |
+| `filterRows(rows, query)` | 函数 | 96 | 页顶搜索：按名字和一句说明筛，不分大小写；空词不筛。 |
+| `withCoreApp(rows)` | 函数 | 105 | 目录里的几行加上主程序；目录里没有主程序时补上。 |
+| `PLUGIN_ICONS` | 常量 | 114 | 每个插件自己的图标（走查 82）：和左栏入口同一套（各插件 app.page 里写的 icon、App.tsx 里记忆那一条）。插件关着时左栏没有它的入口、读不到它写的图标，所以照抄在这里；model.test.ts 去插件源码里核对抄得对不对。没有左栏入口的插件不编图标，统一用占位符号 PLACEHOLDER_ICON。 |
+| `PLACEHOLDER_ICON` | 常量 | 128 | 没有自己图标的插件统一用这个：一块拼图，就是「一个插件」的意思。 |
+| `memberOfPlugin(pluginId)` | 函数 | 131 | 成员插件管着的成员编号里取第一个，用来找这个成员的官方图标（kit/member-icons）。 |
+| `pluginIconOf(pluginId)` | 函数 | 136 | 一个插件在列表和详情里用哪个图标。 |
+| `PLUGIN_DETAIL_SETTINGS` | 常量 | 144 | 插件自己的设置不放设置页、放进插件中心它的详情里（走查 60）： Magpie 换模型的「插件文件夹位置」，清理帮手对话插件放进 settings.section 的那一节。 |
+| `OpenedPlace` | 类型 | 147 | 打开以后去哪看：左栏入口、插件中心里它的详情、设置页「成员」；开发用的不出入口。 |
+| `SIDE_PLUGINS` | 常量 | 154 | 开了以后在左栏插件组出入口的插件。 |
+| `openedPlace(pluginId)` | 函数 | 165 |  |
+| `openedNoticeText(title, place)` | 函数 | 173 | 打开没有连带的插件后页顶那句；没有去处（开发用、其他）回空串，不出提示。 |
+| `switchFailureText(off, reason)` | 函数 | 182 | 开关写不上时这一行下面那句。 |
+| `nextDisabled(disabled, pluginIds, off)` | 函数 | 188 | 停用表里改几个：关的放进去，开的拿出来。 |
+| `MEMBER_PLUGIN_MEMBERS` | 常量 | 201 | 成员插件管着哪几个成员（任务中心里领活记的成员编号）。关掉插件，这些成员手上的活会停。编号照各插件源码里的成员编号写；对不上时 model.test.ts 会去插件源码里核出来。 |
+| `busyCountOf(pluginId, running)` | 函数 | 210 | 关掉这个插件会停下几件在做的活：按它管的成员把任务中心里在做的件数加起来；不是成员插件为 0。 |
+| `stopAskText(title, busy, others, joined)` | 函数 | 218 | 关成员插件前就地问的那句：手上有活才问；同时有连带的，两件事一起说。 |
+| `stopConfirmLabel(othersCount)` | 函数 | 230 | 就地问的确认按钮：只有手上的活时写「仍然关掉」，有连带时写一起关几个。 |
 
 ### `src/components/plugin-center/PluginCenterPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `PluginCenterPage({…})` | 函数 | 72 | 插件中心整页：只管开和关。按分类列插件，每行图标、名字、一句说明、开关；开关逻辑沿用设置里的插件开关（有连带先就地问一句），写盘期间这一行忙着，写不上翻回并写原因。 |
+| `PluginCenterPage({…})` | 函数 | 97 | 插件中心整页（走查 82）：按分类列插件，每行只有图标、名字和开关；点名字进详情，详情里是介绍、它自己的设置和开关。开关逻辑沿用设置里的插件开关（有连带先就地问一句），写盘期间这一行忙着，写不上翻回并写原因。 |
 
 ### `src/components/plugin-page/PluginPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `titleTakesFocus(page, active)` | 函数 | 17 | 换页时要不要把焦点给页名：焦点已经在这一页里面就不给，别的情况（在页外、没人拿着）都给。 |
-| `PluginPage({…})` | 函数 | 22 |  |
+| `titleTakesFocus(page, active)` | 函数 | 18 | 换页时要不要把焦点给页名：焦点已经在这一页里面就不给，别的情况（在页外、没人拿着）都给。 |
+| `PluginPage({…})` | 函数 | 23 |  |
 
 ### `src/components/PluginFrame.tsx`
 
@@ -273,8 +307,19 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `KeyPlatform` | 类型 | 5 | 把 Electron 的快捷键写法（CommandOrControl+Shift+Space）换成用户认得的键名： Windows、Linux 上 CommandOrControl 写 Ctrl，macOS 写 ⌘；其余键照常，键之间用「 + 」隔开。 |
-| `shortcutLabel(accelerator, platform)` | 函数 | 27 |  |
-| `currentKeyPlatform()` | 函数 | 40 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+| `shortcutKeys(accelerator, platform)` | 函数 | 28 | 一个快捷键拆成一颗颗按键帽上的字：「Ctrl」「Shift」「Space」。旧写法、新写法都照读。 |
+| `shortcutLabel(accelerator, platform)` | 函数 | 44 |  |
+| `KeyPress` | 接口 | 49 | 按键录入时收到的一次按键，只取认键要用的几项，单测好造。 |
+| `RecordedShortcut` | 类型 | 105 | 按键录入的结果：done 是录好的 Electron 写法；pending 是只按了修饰键，先把已按的显示出来。 |
+| `acceleratorFromKeyPress(press, platform)` | 函数 | 114 | 把一次按键换成 Electron 快捷键写法，存回设置的格式和原来一样（CommandOrControl+Shift+Space、Alt+Shift+N）： Windows、Linux 上的 Ctrl 和 macOS 上的 ⌘ 都存成 CommandOrControl；除 F 键外至少带 Ctrl、Alt 这类修饰键。 |
+| `currentKeyPlatform()` | 函数 | 135 | 界面跑在哪种系统上：只分 macOS 和别的。 |
+
+### `src/components/quick-ask/ShortcutInput.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ShortcutInputProps` | 接口 | 10 |  |
+| `ShortcutInput({…})` | 函数 | 22 |  |
 
 ### `src/components/quick-ask/useQuickAskShortcut.ts`
 
@@ -293,10 +338,25 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEASURE_PX_PER_CHAR` | 常量 | 4 | 行宽设置按像素存，换成 em 时一个汉字约占 15 像素：600 像素约 40 字。 |
+| `MEASURE_PX_PER_CHAR` | 常量 | 4 | 行宽设置按像素存，换成 em 时一个汉字约占 15 像素：600 像素是阅读宽度约 40 字、对话正文约 60 字。 |
 | `defaultMaxWidth()` | 函数 | 7 | 设置里行宽的默认值，取不到时按 600（约 40 字）。 |
 | `readingMeasure(maxWidth)` | 函数 | 13 | 写给 --reading-measure 的值：设置里填了就按它，没填按默认值。 |
-| `measureHint(maxWidth)` | 函数 | 19 | 设置页行宽滑杆旁那句说明，数字跟着滑杆变。 |
+| `CONVERSATION_MEASURE_RATIO` | 常量 | 23 | 对话正文比「阅读宽度」宽：成员回答铺满整行减名字槽，整行最宽是阅读宽度 × 1.5 + 名字槽（inbox/activity.css 的 .col-center .flow .entry-row 和 .entry-text），所以对话正文约是阅读宽度的 1.5 倍；记忆这类整页正文仍按阅读宽度收（reading.css 的 .reading-body）。 |
+| `measureText(maxWidth)` | 函数 | 29 | 设置页行宽滑杆旁那个数：按对话正文换算，一行最多约几个字（600 像素约 60 字）。改前写「每行最多约 40 字」是按阅读宽度算的，对话正文放宽以后对不上了。 |
+
+### `src/components/reading/range.ts`
+
+阅读一节的三个数字设置画成带单位的滑杆（走查 57、34）。存的仍是原来的设置键和原来的数（百分比、行距百分比、像素），旧值照读，只改怎么显示、怎么拖。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `SCALE_LADDER` | 常量 | 13 | 界面缩放的字号阶梯：根字号按这几档放大，全软件的字号和间距都按 rem 跟着走。拖滑杆、按方向键只停在这几档上；旧设置里存的不在档上的数照样生效，显示成那个数。 |
+| `ReadingRangeKey` | 类型 | 15 |  |
+| `isReadingRangeKey(key)` | 函数 | 56 |  |
+| `rangeSpecOf(key)` | 函数 | 60 |  |
+| `rangeValueOf(key, value)` | 函数 | 65 | 设置里存的值不是数（没设过、坏值）时按默认值画。 |
+| `snapRange(key, previous, next)` | 函数 | 75 | 滑杆拖到 next 时落在哪一档：往大拖取不小于它的第一档，往小拖取不大于它的最后一档，方向键一次走一步也能跨到下一档，不会被吸回原档。没有阶梯的按范围夹住。 |
+| `rangeFill(key, value)` | 函数 | 89 | 已走过的那一段占轨道多少，写给 --range-fill。 |
 
 ### `src/components/reading/reading.ts`
 
@@ -343,13 +403,31 @@
 | `SafeModeSkippedList({…})` | 函数 | 97 | 右栏在插件清单之后追加：只在退档档显示，空清单不造空行。 |
 | `SafeModeStatusChip({…})` | 函数 | 123 | 状态栏只报当前档位；窄窗口用短写，避免挤掉连接和体检信息。 |
 
+### `src/components/settings/default-member.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MemberChoice` | 接口 | 9 |  |
+| `FENG_LABEL` | 常量 | 15 | 风的显示名：注册表没报名单时也写得出来。 |
+| `defaultMemberChoices(available, missing)` | 函数 | 18 | 可选成员：风在最前，其余照注册表的先后；编号重复的只留第一个，确定没装的不列。 |
+| `DefaultMemberView` | 类型 | 38 |  |
+| `defaultMemberView(saved, choices, ready)` | 函数 | 50 | 现在该显示谁。ready 为假（群服务还没给第一份状态）时只说在读；存的值不是文字或空着，按没设过算，就是风，不算回退。 |
+| `fallbackText(savedLabel)` | 函数 | 65 | 回退时那一句：说原来是谁、现在怎样、之后能怎么办。 |
+| `stepChoice(choices, currentId, step)` | 函数 | 70 | 方向键在一排成员里挪：到头绕回另一头。 |
+
+### `src/components/settings/DefaultMemberPicker.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DefaultMemberPicker({…})` | 函数 | 36 |  |
+
 ### `src/components/settings/DesignPanel.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DESIGN_PANEL_KEYS` | 常量 | 24 | 外观三项：打开面板时记下它们，「取消改动」原样写回。 |
-| `DesignPanelProps` | 接口 | 223 |  |
-| `DesignPanel({…})` | 函数 | 236 | 边看边改：贴在窗口一侧的浮动面板，不挡另一侧，也不拦别的页面，开着就能去各页看效果。每一下改动马上存进设置、用到整个窗口和插件面板；「取消改动」回到打开面板前，「完成」留下。 |
+| `DESIGN_PANEL_KEYS` | 常量 | 25 | 外观三项：打开面板时记下它们，「取消改动」原样写回。 |
+| `DesignPanelProps` | 接口 | 229 |  |
+| `DesignPanel({…})` | 函数 | 242 | 边看边改：贴在窗口一侧的浮动面板，不挡另一侧，也不拦别的页面，开着就能去各页看效果。每一下改动马上存进设置、用到整个窗口和插件面板；「取消改动」回到打开面板前，「完成」留下。 |
 
 ### `src/components/settings/dispatch-draft.ts`
 
@@ -362,15 +440,15 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `DispatchMembers({…})` | 函数 | 33 | 成员注册表与并发设置都读写派活配置.json，应用不另存一份。 |
-| `DUTY_CROSS_NOTE` | 常量 | 503 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
-| `MemberHead({…})` | 函数 | 505 |  |
+| `DUTY_CROSS_NOTE` | 常量 | 501 | 成员卡「在岗」下面那句：派不派给它还要看分工规则里的「允许接活」，两处都开才有人接。 |
+| `MemberHead({…})` | 函数 | 503 |  |
 
 ### `src/components/settings/DispatchRules.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ENABLED_CROSS_NOTE` | 常量 | 412 | 分工规则「允许接活」下面那句：成员卡上的「在岗」也管派活，两处都开才有人接。 |
-| `DispatchRules()` | 函数 | 414 |  |
+| `ENABLED_CROSS_NOTE` | 常量 | 417 | 分工规则「允许接活」下面那句：成员卡上的「在岗」也管派活，两处都开才有人接。 |
+| `DispatchRules()` | 函数 | 419 |  |
 
 ### `src/components/settings/feng-rules.ts`
 
@@ -412,6 +490,18 @@
 | `FengRules({…})` | 函数 | 122 | 设置「成员 > 风」那一行：风的系统提示词搬进了记忆管理（记忆页参考包第 5 节），这里只留一句和「去记忆管理」。点了经记忆页的深链打开记忆页、选中「派活固定规矩」；设置搜「系统提示词」「风的规矩」照旧落到这一行。记忆管理插件关着时深链没人接，按钮改叫「看和改」，在设置里弹出同一块，不替用户打开插件。 |
 | `FengPromptPane({…})` | 函数 | 208 | 记忆页右边打开风系统提示词的一段（宿主组件，经 |
 
+### `src/components/settings/form-sync.ts`
+
+设置表单跟上别处改的值：外观面板拖「界面缩放」、另一个窗口改了设置、快捷键换了档，后端推回新值时，开着的设置页要显示新值；不然表单还拿着旧值，下次随便改一项又把旧值整份写回去。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PendingEchoes` | 类型 | 11 | 表单交出去、还没等到后端推回来的值：设置键 → 最后一次交出去的值。 |
+| `sameSettingValue(left, right)` | 函数 | 14 | 设置值都是 JSON：数、字、真假、数组、对象，按内容比。 |
+| `recordEmitted(pending, before, emitted)` | 函数 | 40 | 表单这次交出去的值里，和上一次表单里不一样的那几项记成待回声。 |
+| `externalChanges(previous, next, pending)` | 函数 | 54 | 外面推来的值里，哪些是别处改的、要写进表单：和上一份推来的比变了的项，去掉表单自己的回声。推回来的正好是表单最后交出去的值：回声，清掉记录、不写；还不是：用户还在改这项，也不写。 |
+| `withExternalValues(formData, changes)` | 函数 | 78 | 把别处改的值写进表单数据（按声明分组的那份）：只动这几项，别的项、表单里还留着的坏值照旧。一项都没变就交回原来那份，免得表单白白重画。 |
+
 ### `src/components/settings/LoginItemRow.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
@@ -425,7 +515,7 @@
 | `BUTLER_SESSION` | 常量 | 5 | 没在分工规则里选过主助手时，由风的管家当。 |
 | `mainSessionFrom(rules)` | 函数 | 8 | 从分工规则的一帧状态里取主助手；这帧没带规则就返回 null，调用方保持原值。 |
 | `useMainSession()` | 函数 | 15 | 现在谁当主助手：跟着分工规则里的设置走，成员列表据此标「主助手」。 |
-| `BUTLER_MEMBER_ID` | 常量 | 31 | 管家由风这个成员来当：主助手选「风的管家」时，主助手标在风身上。 |
+| `BUTLER_MEMBER_ID` | 常量 | 31 | 规则里存 butler 的意思是由风来主持主会话，标在风这个成员身上。 |
 | `memberRoleText(memberId, baseRole, mainSession)` | 函数 | 34 | 成员名后面那个身份词：本来的身份（比如风是管家）加上「主助手」标记。 |
 
 ### `src/components/settings/member-registry.ts`
@@ -439,11 +529,14 @@
 | `REGISTRY_MEMBERS` | 常量 | 38 | 顺序是规格定下的，不随体检结果或配置顺序改变。 |
 | `healthRowOf(report, member)` | 函数 | 90 |  |
 | `installedState(row)` | 函数 | 97 |  |
-| `memberDescription(member, row, report)` | 函数 | 108 | 成员卡下面那句说明。report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。 |
-| `showLoginButton(member, row)` | 函数 | 144 | 「去登录」按钮显不显示：Codex 只在确实没登录时给； Claude Code 查不了登录状态时也给，装了才给。 |
-| `dispatchSaveFailureMessage(reason)` | 函数 | 156 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
-| `dutyOn(duty, memberId)` | 函数 | 177 | 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 |
-| `needsLogin(row)` | 函数 | 181 |  |
+| `MemberStatus` | 类型 | 108 | 成员现在什么状态（走查 27：成员卡、记忆同步、可选成员列表说法统一）：正在查、体检没查到、没装、没登录、已装好（登录在这里查不了）、能干活，六种只用这一套说法。 |
+| `memberStatus(row, report)` | 函数 | 111 |  |
+| `missingText(member)` | 函数 | 124 | 讲没装的那句，成员卡、记忆同步都用它：「这台电脑上没装 Codex 命令行（codex）」。 |
+| `memberDescription(member, row, report)` | 函数 | 132 | 成员卡下面那句说明：能干活的写它擅长什么接状态，没装的只说没装。 report 是整份体检结果：体检已经做完、却没有这位成员那一行时，不再一直写「正在查」。 |
+| `showLoginButton(member, row)` | 函数 | 164 | 「去登录」按钮显不显示：确实查出没登录才给（Claude Code、Codex 都一样）；登录状态这里查不了时不给，免得开关开着、又叫人去登录，两句打架（走查 27）。 |
+| `dispatchSaveFailureMessage(reason)` | 函数 | 173 | 写入失败只给用户后果话；原始错误由调用方 console.error 留日志。在岗开关、同时最多干几件、定时休息都走这里，所以说「设置」不说「开关」。 |
+| `dutyOn(duty, memberId)` | 函数 | 194 | 「在岗」开关显示开还是关：没写就算在岗，和外壳、派活的读法一致；写了 false 才是关。 |
+| `needsLogin(row)` | 函数 | 198 |  |
 
 ### `src/components/settings/member-running.ts`
 
@@ -458,15 +551,20 @@
 
 ### `src/components/settings/ModelServices.tsx`
 
-设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、管家和资料库选用。密钥只经壳的主进程加密保存，界面拿不到明文。
+设置页「模型服务」一节：像同类桌面 AI 产品一样，用户自己接入 Anthropic、OpenAI 兼容的服务，云端的填密钥，本机或局域网的免密服务勾「不用密钥」；测连通、勾模型，再给风、主会话和资料库选用。密钥只经壳的主进程加密保存，界面拿不到明文。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `listViewFrom(value)` | 函数 | 64 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
-| `keyStateText(key)` | 函数 | 96 |  |
-| `plainReason(raw, empty)` | 函数 | 111 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
-| `failureLine(what, error, next)` | 函数 | 130 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
-| `ModelServices()` | 函数 | 170 |  |
+| `listViewFrom(value)` | 函数 | 63 | 壳回来的清单按契约再过一遍，坏数据不进界面。 |
+| `FENG_CONFIG_MODEL_LABEL` | 常量 | 97 | 「风用的模型」没选时实际走的是风配置文件里写的那个；界面读不到它的名字，就照实这么写。 |
+| `fengModelLabel(fengModel, choices)` | 函数 | 103 | 风现在实际用的那个模型在下拉里叫什么：选了服务里的模型就写「服务名 · 模型」，没选写配置文件里的那个。设计约束第 4 条：下拉直接显示实际在用的模型，不写「和风一样」这类口头说法。 |
+| `keyStateText(key)` | 函数 | 110 |  |
+| `plainReason(raw, empty)` | 函数 | 125 | 原因换成人话：去掉引号里的和盘符开头的路径后还有中文的照写；「没能读到：英文报错」这种只换冒号后面那段；英文报错先认常见的，认不出就写「出了没认出来的错」，不往界面上贴原文。 |
+| `failureLine(what, error, next)` | 函数 | 144 | 报错一句话：没做成的事、原因、下一步；原因里已经说了再试、稍后、重启这类下一步，就不再补一遍。 |
+| `TYPE_ORDER` | 常量 | 160 | 添加服务的类型一排：照 Magpie 接入页的顺序，OpenAI 的写法放最前、默认选它。只列外壳真能接的类型（契约里的 MODEL_SERVICE_TYPES），后端不认的写法不摆出来。 |
+| `TYPE_INTRO` | 常量 | 165 | 每种类型一句话说明它是什么。 |
+| `requestExample(type, baseUrl)` | 函数 | 172 | 示例：风按这个类型拿地址去请求哪个接口，照着能核对地址填得对不对。 |
+| `ModelServices({…})` | 函数 | 205 |  |
 
 ### `src/components/settings/plugin-deps.ts`
 
@@ -496,26 +594,26 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_CATEGORIES` | 常量 | 14 | 目录只露几个大类（挑刺第二轮第 1 条：18 个分类平铺找不着；业内一级大类多在 3～12 个，二级在页内分节，见记忆仓库 项目/风/调研/界面设计/设置页怎么分大类.md）。大类按页面里节的先后把相邻几节归成一组；滚到哪组，那组下面才展开各节。名字由 Antigravity 定。 Gemini 网页版、记忆五组、资料库搬进了各自插件的页，插件开关搬进了插件中心，这里不再列。 |
+| `SETTINGS_CATEGORIES` | 常量 | 13 | 相邻几节归成一组（挑刺第二轮第 1 条：18 个分类平铺找不着）。走查 25 定目录只有一级、同一种样式，组名不画出来，组和组之间隔一段空，组名只给读屏读。 Gemini 网页版、记忆五组、资料库搬进了各自插件的页，插件开关搬进了插件中心，这里不再列。 |
 | `PLUGIN_CATEGORY` | 常量 | 28 | 插件带来的节（Magpie 换模型、清理帮手对话，以及上面没登记的节）归进「插件」，排在目录最后，不管它在页面里排在哪；这类插件都关着、页面里没有这些节时，「插件」大类也不出现。 |
 | `groupSections(names)` | 函数 | 46 | 按先后把相邻的同一大类归成一组；同一大类隔开出现时各成一组，不打乱页面顺序。「插件」那几节不论在页面哪里，都收进排在最后的一组。 |
 | `pickActive(tops, line, atBottom, pinned)` | 函数 | 99 | 高亮哪一节：刚点过目录、滚动还没停稳时就是点的那项；否则取标题顶端已经过了阅读线的最后一节，滚到底算最后一节。tops 是各节标题顶端的位置。 |
-| `navLeft(textLeft)` | 函数 | 136 | 目录贴在正文左边：正文那一列的左边减去间距和目录宽；放不下时至少离窗口左边 16。 |
-| `SettingsNav({…})` | 函数 | 147 | 设置页左侧的分类目录（挑刺 2026-12-01 第 15 条）：从页面里各节的标题现取，插件加的节也在；点一下滚到那一节，滚动时标出正在看的那节。窗口窄到左边放不下时不显示，靠搜索找。 |
+| `readingLine(top, sticky, visible)` | 函数 | 119 | 阅读线放在吸顶区下沿往下可视高度的三成处（走查 58）：只看标题过没过吸顶区下沿时，一节内容已经占了大半屏、它的标题还没顶上去，目录就还停在上一节。 |
+| `SettingsNav({…})` | 函数 | 164 | 设置页左侧的目录（走查 25、58）：贴在设置页左边的固定侧栏，从设置页顶上一直到底，各节一级平铺、同一种样式，大类之间只隔一段空，不再写大类名、不再两级展开。节从页面里各节的标题现取，插件加的节也在；点一下滚到那一节，滚动时标出正在看的那节。窗口窄到放不下侧栏时不显示（见 settings-page.css），靠搜索找。 |
 
 ### `src/components/settings/SettingsPage.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DISPATCH_INDEX` | 常量 | 87 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
-| `IndexItem` | 接口 | 210 |  |
-| `settingsIndex(declarations)` | 函数 | 247 | 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。 |
-| `PluginSectionNote()` | 函数 | 277 | 插件带来的节，标题右边那行小字：让人知道这节跟着插件开关一起出现、消失。 |
-| `searchHits(index, query)` | 函数 | 288 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
-| `searchShownKeys(index, query)` | 函数 | 301 | 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。 |
-| `themeSectionShown(options)` | 函数 | 322 | 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。 theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。「只看我改过的」开着时，主题这几项要有改过的才留。 |
-| `SettingsPageProps` | 接口 | 342 |  |
-| `SettingsPage({…})` | 函数 | 366 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
+| `PREFERRED_SUGGESTIONS` | 常量 | 49 | 搜不到时给的建议词：写设置页上看得到的那几项的名字（字号那项现在叫「界面缩放」）。只从现有设置项里挑，挑不出就不显示；单测查每个词都还是某一项的名字，改名时跟着改。 |
+| `DISPATCH_INDEX` | 常量 | 92 | 成员组由派活配置.json 支撑，不在通用声明的 schema 里，搜索单列。 |
+| `IndexItem` | 接口 | 221 |  |
+| `settingsIndex(declarations)` | 函数 | 265 | 设置搜索的索引：专门界面那几项在前，声明里的每一项跟在后面。搬进插件页的组（记忆、资料库）照样进索引，带上归哪个插件，结果行据此写去哪找。 |
+| `searchHits(index, query)` | 函数 | 301 | 搜索按名称、别名和组名命中（不分大小写），照索引里的先后排；空词不命中。 |
+| `searchShownKeys(index, query)` | 函数 | 314 | 搜索时这页留下哪些：命中、又还在这页上的设置项。没在搜、或一项都没命中（那时出「没找到」），回 null 表示全显示。整块自画的节（成员、分工规则、模型服务、外观主题、Magpie）按里头有没有命中的项决定留不留；插件带来的节、恢复默认和关于这类搜不到的，搜索时一律收起，清空搜索再出来。 |
+| `themeSectionShown(options)` | 函数 | 335 | 主题那块（主题包、明暗、自己的主题）留不留（复审 R17）：看过滤前有没有外观这组，不看过滤后的。 theme.custom 只在搜索索引里、外观声明把它藏着，搜它的别名时过滤后的外观组是空的，以前整块就不画了。「只看我改过的」开着时，主题这几项要有改过的才留。 |
+| `SettingsPageProps` | 接口 | 355 |  |
+| `SettingsPage({…})` | 函数 | 379 | S09 设置页骨架：全屏单列、顶部搜索、别名定位、深链直达。渲染器沿用 S08。 |
 
 ### `src/components/settings/theme-settings.ts`
 
@@ -552,8 +650,16 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ThemeSettingsProps` | 接口 | 17 |  |
-| `ThemeSettings({…})` | 函数 | 53 | 外观组保留三段式字段外壳；主题包用卡片展示每套介绍，明暗仍存旧 theme 值。 |
+| `ThemeSettingsProps` | 接口 | 18 |  |
+| `ThemeSettings({…})` | 函数 | 54 | 外观组保留三段式字段外壳；主题包用卡片展示每套介绍，明暗仍存旧 theme 值。 |
+
+### `src/components/settings/ThinkingLevelRow.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `THINKING_LEVEL_SETTING_KEY` | 常量 | 14 |  |
+| `thinkingLevelOptions()` | 函数 | 17 | 下拉的几项，按八档的先后。 |
+| `ThinkingLevelRow({…})` | 函数 | 21 |  |
 
 ### `src/components/settings/useModelChoices.ts`
 
@@ -571,78 +677,110 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `useUserPlugins()` | 函数 | 28 | 数据文件夹里的插件清单：定时问一次，设置一变也马上问。 |
-| `UserPluginList()` | 函数 | 61 | 设置「插件」里内置插件下面那一块：数据文件夹里的插件（风改自己）。第一次见到的关着，打开就装上；关掉就卸下。装不了的写清原因，开关点不动。 |
-| `useNewUserPluginNotice()` | 函数 | 172 | 窗口里的提示：数据文件夹里有新插件等着决定装不装。关掉以后，再来新的才再提示。 |
+| `UserPluginList()` | 函数 | 65 | 设置「插件」里内置插件下面那一块：数据文件夹里的插件（风改自己）。第一次见到的关着，打开就装上；关掉就卸下。装不了的写清原因，开关点不动。 |
+| `useNewUserPluginNotice()` | 函数 | 180 | 窗口里的提示：数据文件夹里有新插件等着决定装不装。关掉以后，再来新的才再提示。 |
 
 ### `src/components/settings/UserThemes.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `useUserThemes(active)` | 函数 | 9 | 主题文件夹里的主题：打开时问一次，之后定时再问。 |
-| `useUserTheme(selected)` | 函数 | 64 | 外观里选了自己的主题：把那份 .css 套到页面上，根元素带上 data-theme-custom，盖在内置主题上面。文件没了、写错了就撤掉，回到内置主题。 |
-| `UserThemeField({…})` | 函数 | 84 | 外观组里「自己的主题」那一项：不用、或主题文件夹里能用的一份；用不了的列出来说清原因。 |
+| `useUserTheme(selected)` | 函数 | 68 | 外观里选了自己的主题：把那份 .css 套到页面上，根元素带上 data-theme-custom，盖在内置主题上面。文件没了、写错了就撤掉，回到内置主题。 |
+| `UserThemeField({…})` | 函数 | 88 | 外观组里「自己的主题」那一项：不用、或主题文件夹里能用的一份；用不了的列出来说清原因。 |
 
 ### `src/components/SettingsForm.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 13 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `OPTION_LABELS` | 常量 | 16 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 46 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 69 |  |
-| `fixHintFor(key, message)` | 函数 | 74 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 92 |  |
-| `SettingsDeclarationLike` | 接口 | 154 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 165 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 197 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 213 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 230 |  |
-| `acceptValidSettings(values)` | 函数 | 236 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 257 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 570 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 708 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 816 |  |
-| `SettingsForm({…})` | 函数 | 848 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `SETTINGS_ID_PREFIX` | 常量 | 44 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
+| `OPTION_LABELS` | 常量 | 47 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
+| `OPTION_LABELS_NOT_NEEDED` | 常量 | 70 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
+| `settingTitleOf(key)` | 函数 | 97 |  |
+| `fixHintFor(key, message)` | 函数 | 102 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 120 |  |
+| `SettingsDeclarationLike` | 接口 | 183 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 194 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 226 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 242 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 259 |  |
+| `acceptValidSettings(values)` | 函数 | 265 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 296 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 662 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 805 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 922 |  |
+| `SettingsForm({…})` | 函数 | 954 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `TitleBar({…})` | 函数 | 82 | 顶栏：应用名和一句全局状态（各插件各说一段）。系统标题栏已去掉，这一条就是拖动窗口的地方；最小化、最大化、关闭由 Windows 画在右侧，颜色跟着主题换。 |
-| `SideShortcut` | 接口 | 115 | 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 |
-| `SideShortcutGroups` | 接口 | 128 | 左栏底入口的两组：上面插件组（按用户排的顺序），下面必备组（任务中心、插件中心、设置，钉在最下）。 |
-| `SideAlertSource` | 接口 | 142 | 插件给左栏入口报「有问题」的形状：插件经服务「<插件编号>.side-alert」交出来， getAlert 回现在的说法（空串是没问题），说法变了经 subscribe 通知。 |
-| `SIDE_FOOT_FADE_MS` | 常量 | 150 | 入口出现、消失的淡入淡出时长（规格：插件中心 3.3，150ms，不做位移）。 |
-| `SideFootPhase` | 类型 | 153 | 一个入口这会儿在干什么：刚出现在淡入、刚被关掉在淡出、平常为空。 |
-| `sideFootChanges(before, after)` | 函数 | 164 | 两次之间入口有什么变化：被移走的（带原来的位置）和新出现的。 |
-| `withLeavingEntries(items, leaving)` | 函数 | 180 | 把正在淡出的入口插回它原来的位置（又开回来的不重复插）。 |
-| `useSideFootFade(items)` | 函数 | 197 | 插件组的入口开关时淡入淡出：头一回画出来的不淡入（启动时不闪）；之后新出现的标「淡入」150ms，刚被移走的在原位置多留 150ms 标「淡出」，到点再拿掉。用户要求少动画时不留、不标，直接出现和消失。返回要画的入口（含正在淡出的）和每个入口的状态。 |
-| `SideFootButton({…})` | 函数 | 263 | 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。正在淡出的入口点不了、拖不动、读屏不念（已经关掉了，只是还没从眼前消失）。 |
-| `SideFoot({…})` | 函数 | 319 | 左栏底入口：插件组在上，一个都没有时整组和分隔线都不出；必备组钉在最下。两组外观一样，只靠中间一条 1px 分隔线分开。 |
-| `Regions({…})` | 函数 | 366 | 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。 |
-| `StatusBar({…})` | 函数 | 512 |  |
+| `SideShortcut` | 接口 | 120 | 左栏底的一个入口：独立的几张页（记忆管理、资料库、定时任务、设置）从这里进。 |
+| `SideShortcutGroups` | 接口 | 135 | 左栏底入口的两组：上面插件组（按用户排的顺序），下面必备组（任务中心、插件中心、设置，钉在最下）。 |
+| `SideAlertSource` | 接口 | 149 | 插件给左栏入口报「有问题」的形状：插件经服务「<插件编号>.side-alert」交出来， getAlert 回现在的说法（空串是没问题），说法变了经 subscribe 通知。 |
+| `SIDE_FOOT_FADE_MS` | 常量 | 157 | 入口出现、消失的淡入淡出时长（规格：插件中心 3.3，150ms，不做位移）。 |
+| `SideFootPhase` | 类型 | 160 | 一个入口这会儿在干什么：刚出现在淡入、刚被关掉在淡出、平常为空。 |
+| `sideFootChanges(before, after)` | 函数 | 171 | 两次之间入口有什么变化：被移走的（带原来的位置）和新出现的。 |
+| `withLeavingEntries(items, leaving)` | 函数 | 187 | 把正在淡出的入口插回它原来的位置（又开回来的不重复插）。 |
+| `useSideFootFade(items)` | 函数 | 204 | 插件组的入口开关时淡入淡出：头一回画出来的不淡入（启动时不闪）；之后新出现的标「淡入」150ms，刚被移走的在原位置多留 150ms 标「淡出」，到点再拿掉。用户要求少动画时不留、不标，直接出现和消失。返回要画的入口（含正在淡出的）和每个入口的状态。 |
+| `SideFootButton({…})` | 函数 | 270 | 左栏底一个入口按钮：图标、名字，整页入口行尾带件数；插件报了有问题时右边一个警示小点。正在淡出的入口点不了、拖不动、读屏不念（已经关掉了，只是还没从眼前消失）。 |
+| `SideFoot({…})` | 函数 | 327 | 左栏底入口：插件组在上，一个都没有时整组和分隔线都不出；必备组钉在最下。两组外观一样，只靠中间一条 1px 分隔线分开。 |
+| `Regions({…})` | 函数 | 374 | 三栏：每栏一个插槽；中宽时右栏收成抽屉，抽屉条挂在中栏右缘。开了预览时宽档把右栏换成预览窗格（宽 = 窗口宽 × 40%，夹在 420–720），中栏窄到 480 以下就改成盖住中栏。 |
+| `StatusBar({…})` | 函数 | 517 |  |
 
 ### `src/components/side-panel/ChangesSection.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `CHANGES_SHOWN` | 常量 | 12 | 右栏只列最近几条，全部的在撤回中心里看。 |
-| `worktreesLoaded(loaded)` | 函数 | 22 | 工作副本插件加载完了才去读撤回记录：没加载时这条命令没人接，基座只能回 PLUGIN_NOT_LOADED，后台每次启动都记一条「命令失败」的噪声。基座还没报上装着哪些插件时（清单是 null）也当作没加载，先不发。 |
-| `visibleChanges(items, conversationId)` | 函数 | 31 | 这次对话里还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。只认派活时记下的对话号：别的对话的、没记对话号的旧记录都不列，它们在撤回中心里看；临时新对话还没有对话号，一条都不列。 |
-| `UNDONE_TRACE_MS` | 常量 | 47 | 撤回成功的那行灰着留多久再消失。 |
-| `UndoTrace` | 接口 | 50 | 右栏记下的一次撤回结果：只在界面里，不存库；切换对话就清掉。 |
-| `ChangeRow` | 类型 | 57 | 右栏一行：照常能点的改动、撤回成功后短留的灰行，或带一行警示小字的改动。 |
-| `withUndoTrace(traces, result, now)` | 函数 | 62 | 收到一次撤回结果，记进这条改动的留痕；新的盖掉旧的。 |
-| `undoWarningOf(trace)` | 函数 | 73 | 没撤成的那行下面写什么：审批没通过单说，别的带上原因。 |
-| `changeRows(items, conversationId, traces, now)` | 函数 | 84 | 右栏要画的行：还能撤回的改动照常列（最多 CHANGES_SHOWN 条），没撤成的带警示小字；刚撤回成功的那行按原来的先后插回去，灰着留 UNDONE_TRACE_MS 再消失。灰行是状态行，不算进计数。 |
-| `changesGroupShown(rowCount, notice)` | 函数 | 132 | 这一组要不要露出来：当前对话一条可看的改动（含刚撤回的灰行）都没有、也没有要说的话，就整组不画。主会话经任务中心发的活不带对话号，这一组对它们永远是空的，空着只占地方。 |
-| `ChangesSection()` | 函数 | 142 | 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `CHANGES_SHOWN` | 常量 | 13 | 右栏只列最近几条，全部的在撤回中心里看。 |
+| `worktreesLoaded(loaded)` | 函数 | 23 | 工作副本插件加载完了才去读撤回记录：没加载时这条命令没人接，基座只能回 PLUGIN_NOT_LOADED，后台每次启动都记一条「命令失败」的噪声。基座还没报上装着哪些插件时（清单是 null）也当作没加载，先不发。 |
+| `visibleChanges(items, conversationId)` | 函数 | 32 | 这次对话里还能撤回的改动，新的在前；已合并、已撤销、失效的和标明不可撤回的不算「这次的改动」。只认派活时记下的对话号：别的对话的、没记对话号的旧记录都不列，它们在撤回中心里看；临时新对话还没有对话号，一条都不列。 |
+| `UNDONE_TRACE_MS` | 常量 | 48 | 撤回成功的那行灰着留多久再消失。 |
+| `UndoTrace` | 接口 | 51 | 右栏记下的一次撤回结果：只在界面里，不存库；切换对话就清掉。 |
+| `ChangeRow` | 类型 | 58 | 右栏一行：照常能点的改动、撤回成功后短留的灰行，或带一行警示小字的改动。 |
+| `withUndoTrace(traces, result, now)` | 函数 | 63 | 收到一次撤回结果，记进这条改动的留痕；新的盖掉旧的。 |
+| `undoWarningOf(trace)` | 函数 | 74 | 没撤成的那行下面写什么：审批没通过单说，别的带上原因。 |
+| `changeRows(items, conversationId, traces, now)` | 函数 | 85 | 右栏要画的行：还能撤回的改动照常列（最多 CHANGES_SHOWN 条），没撤成的带警示小字；刚撤回成功的那行按原来的先后插回去，灰着留 UNDONE_TRACE_MS 再消失。灰行是状态行，不算进计数。 |
+| `changesGroupShown(rowCount, notice)` | 函数 | 133 | 这一组要不要露出来：当前对话一条可看的改动（含刚撤回的灰行）都没有、也没有要说的话，就整组不画。主会话经任务中心发的活不带对话号，这一组对它们永远是空的，空着只占地方。 |
+| `ChangesSection()` | 函数 | 144 | 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。主会话直接改的文件不经工作副本，没有记录，先不列。对话绑了工作区时这一组合进「审阅」（ReviewSection 的「上一轮」），这里不画。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/context-pin.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `useContextPinned()` | 函数 | 21 |  |
+| `setContextPinned(pinned)` | 函数 | 25 |  |
+
+### `src/components/side-panel/ContextButton.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `fullestPercent(rows)` | 函数 | 16 | 按钮上那个比例：这段对话里各成员报的用量取最满的那个；谁都没报过比例回 null。 |
+| `capacityLevel(value)` | 函数 | 26 | 比例到多少换颜色：和用量卡同一个口径，八成提醒、九成五告急。 |
+| `ContextButton()` | 函数 | 35 | 对话头上的「对话容量」按钮：平时只显示用量比例，点开看这段对话里每个成员的明细（和状态栏「用量」同一张卡）；明细里能勾「常驻显示」，右栏就一直摆着这一块（ContextSection）。这段对话还没有成员报过用量时整个不出。 |
 
 ### `src/components/side-panel/ContextSection.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ContextSection()` | 函数 | 16 | 右栏第二组「对话容量」：这次对话里每个成员一张用量卡，和状态栏「用量」浮层是同一个组件。卡外包一层 UsageScope 传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；状态栏浮层不包，照旧看成员全部的。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `ContextSection()` | 函数 | 19 | 右栏「对话容量」：平时不摆，对话头上的容量按钮（ContextButton）点开看；在那里勾了「常驻显示」才摆在右栏。这次对话里每个成员一张用量卡，和状态栏「用量」浮层是同一个组件；还没有成员报过用量时整块不出。卡外包一层 UsageScope 传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；状态栏浮层不包，照旧看成员全部的。还没有成员回话时整组不画；组头不挂个数（走查第 43 条：标题右边一个孤零零的「1」看不懂）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+
+### `src/components/side-panel/diff-rows.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `LineKind` | 类型 | 7 |  |
+| `LineRow` | 接口 | 9 |  |
+| `splitLines(text)` | 函数 | 19 | 拆成行：\r\n 和 \n 都认；末尾那个换行不算多出一行空行。 |
+| `textRows(text)` | 函数 | 27 | 代码预览：每行带行号。 |
+| `unifiedRows(diff)` | 函数 | 42 | git 统一格式的差异（从第一个 |
+| `lineDiffRows(lines)` | 函数 | 75 | 撤回记录前后全文的按行对比（@host 的 lineDiff）换成带行号的行。 |
+| `rowCounts(rows)` | 函数 | 88 | 差异里加了几行、删了几行。 |
+| `LineSelection` | 接口 | 99 | 选中的那几行：按画出来的顺序，起止都含。 |
+| `selectionRange(selection)` | 函数 | 104 |  |
+| `lineNumberOf(row)` | 函数 | 112 | 一行的行号：差异里删去的行用旧行号，其余用新行号；@@ 分段行没有。 |
+| `rowsQuote(path, rows, selection, diff)` | 函数 | 120 | 选中几行写成引用：from 是「文件 第 a–b 行」（一行时「第 a 行」），差异里再标「改动」；正文是这几行原文，差异行前面带 + / -，@@ 分段行不进引用。选中的全是分段行时回 null。 |
+| `LINE_VIEW_PAGE` | 常量 | 154 | 大差异、长文件一次最多画多少行；再多给「再显示 N 行」。 |
 
 ### `src/components/side-panel/EnvSection.tsx`
 
@@ -650,25 +788,124 @@
 | --- | --- | --- | --- |
 | `shortPath(cwd)` | 函数 | 7 | 工作目录太长时只留最后两层，完整路径放进悬停提示：右栏 272px 放不下整条路径。 |
 | `permissionText(mode)` | 函数 | 24 |  |
-| `EnvSection()` | 函数 | 43 | 右栏第一组「工作环境」：这次对话里每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 envBySession（acp-driver 的 session/env，按成员会话号记），只取中栏正在看的那段对话；状态栏照旧看每个成员最新的一份。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `EnvSection()` | 函数 | 46 | 右栏第一组「工作环境」：这次对话里每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。数据来自群后端转进 groups/state 的 envBySession（acp-driver 的 session/env，按成员会话号记），只取中栏正在看的那段对话；状态栏照旧看每个成员最新的一份。还没有成员报上来时整组不画（走查第 43、93 条：没内容的块不显示，不写「为什么空」）。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
 
-### `src/components/side-panel/SchedulesLine.tsx`
+### `src/components/side-panel/file-tree.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NextSchedule` | 接口 | 7 |  |
-| `nextSchedule(schedules)` | 函数 | 15 | 没暂停、算得出下一次的条目里最先到点的那条；一条都没有返回 null。 |
-| `scheduleLineText(next, now)` | 函数 | 33 | 「下次定时」那行字：时刻已经过去（错过了点、调度器还没把下一次往后推）时，在时刻后面写明「错过了，等补跑」，不把过去的时刻当成接下来要发生的事。 |
-| `ALL_PAUSED_TEXT` | 常量 | 39 | 定时任务都暂停了时留的那一行字。 |
-| `ScheduleLineView` | 接口 | 41 |  |
-| `scheduleLine(schedules, now)` | 函数 | 53 | 右栏那一行写什么：有算得出下一次的，写最先到点的那条；有条目但全暂停了，写「定时任务都暂停了」，不整行消失，点开照旧管理；一条都没有、或没暂停的都算不出下一次，不占位置（null）。 |
-| `SchedulesLine()` | 函数 | 76 | 右栏第五组「后台任务」的末行：定时任务下一次什么时候跑、跑什么；点开定时任务中心。一条定时任务都没有就不占位置；全暂停了留一行「定时任务都暂停了」当入口，免得找不到在哪接着开。规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。 |
+| `DirState` | 类型 | 9 | 一层目录现在怎样：在读、读到了、读不了。 |
+| `TreeState` | 接口 | 18 |  |
+| `EMPTY_TREE_STATE` | 常量 | 25 |  |
+| `treeKey(root, path)` | 函数 | 32 | 一个位置的键：第几个工作区加相对路径；根是「序号:」。 |
+| `TreeRoot` | 接口 | 36 |  |
+| `TreeRow` | 类型 | 45 | 树里画出来的一行。 |
+| `canExpand(row)` | 函数 | 77 | 这一行能不能展开：根、目录能；文件、链接不能。 |
+| `setExpanded(state, root, path, open)` | 函数 | 86 | 展开或收起一个位置；收起时它下面展开着的也一起忘掉，再展开从这一层看起。 |
+| `withDir(state, root, path, dir)` | 函数 | 109 |  |
+| `withListed(state, result)` | 函数 | 114 | 读到一层目录的回执，记进树里。 |
+| `dirsToLoad(state, roots)` | 函数 | 123 | 展开着、还没读也没在读的那几层：界面据此去要。 |
+| `moreText(more)` | 函数 | 144 | 「还有 N 项」那句。 |
+| `treeRows(state, roots)` | 函数 | 225 | 要画的行，从上到下。只有一个工作区时不画根那一行，直接从它的第一层开始（省一层缩进）；多个工作区时每个一行根，按工作区分开。 |
+| `TreeMove` | 类型 | 247 | 键盘在树上按了一下，要做什么。 |
+| `treeMove(rows, current, key)` | 函数 | 260 | 树的键位。rows 是 treeRows 画出来的行，current 是焦点所在那行的键；说明行不是树项，跳过。焦点还没在任何一行上时，任何移动都先落到第一项。 |
+| `splitTreeKey(key)` | 函数 | 304 | 拆回第几个工作区和相对路径。 |
+| `folderName(path)` | 函数 | 310 | 工作区路径的最后一段，当根的名字。 |
+
+### `src/components/side-panel/FilePreview.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FilePreview({…})` | 函数 | 27 |  |
+
+### `src/components/side-panel/FilesSection.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FilesSection()` | 函数 | 54 | 换了对话或工作区就整块换新（按 key 重挂）：树从头读、预览关上，之前发出去的回执也不认。 |
+
+### `src/components/side-panel/LineView.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `LineView({…})` | 函数 | 40 |  |
+
+### `src/components/side-panel/preview-text.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `sizeText(bytes)` | 函数 | 8 | 字节数写成人看的大小：1023 字节、2.5 KB、3.1 MB。 |
+| `truncatedText(limit)` | 函数 | 19 | 文本截断时预览顶上那句。 |
+| `previewNote(preview, size)` | 函数 | 24 | 不画内容时那一句：二进制、太大；能画的回空串。 |
+
+### `src/components/side-panel/review-state.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ReviewScope` | 类型 | 12 |  |
+| `REVIEW_SCOPE_TEXT` | 常量 | 14 |  |
+| `reviewScopes(lastCount, git)` | 函数 | 21 | 这几种范围里现在给哪些：上一轮有改动才给；git 两种要工作区是 git 仓库（还没查清时先给，查清不是再收）。 |
+| `pickScope(current, scopes)` | 函数 | 29 | 选着的范围不在可给的里面时换成第一个；一个都没有回 null。 |
+| `latestRound(changes)` | 函数 | 41 | 上一轮：visibleChanges 排好的（新的在前）里，和最新那条同一件活的那几条；其余算更早的。没记活号的旧记录各算一轮。 |
+| `changeName(change)` | 函数 | 53 | git 改动一行读屏念什么：路径、怎么变的、加减几行。 |
+| `moreChangesText(more)` | 函数 | 63 | 「还有 N 个文件」那句。 |
+| `emptyChangesText(scope, base)` | 函数 | 68 | 列表空时那句：按范围说。 |
+
+### `src/components/side-panel/ReviewSection.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ReviewSection()` | 函数 | 223 | 换了对话或工作区就整块换新（按 key 重挂）：范围、展开的那行、查过的 git 都从头来。 |
 
 ### `src/components/side-panel/shown-conversation.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `useShownConversation()` | 函数 | 7 |  |
+
+### `src/components/side-panel/side-workspace.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `sessionWorkspaces(data, sessionId)` | 函数 | 22 | 这段对话绑的工作区；找不到这段对话或没绑时是空的。 |
+| `workspaceRoots(workspaces)` | 函数 | 29 | 工作区换成树根：序号就是会话上的顺序，项目插件按这个序号认。 |
+| `ShownWorkspaces` | 接口 | 33 |  |
+| `useShownWorkspaces()` | 函数 | 40 |  |
+| `attachmentPath(root, relative, folder)` | 函数 | 56 | 一个位置的完整路径；文件夹末尾带分隔符，输入框据此画文件夹图标（见 kit/attachments.ts）。 |
+| `COMPOSER_MISSING` | 常量 | 64 | 聊天插件关着、或版本老没有这项时说的话。 |
+| `addPathToSession(composer, sessionId, root, relative, folder)` | 函数 | 67 | 把一个文件或文件夹挂进这段对话的输入框；成功回空串，不成回给人看的话。 |
+| `addQuoteToSession(composer, sessionId, kind, quote)` | 函数 | 83 | 把几行原文挂成引用：add 是「添加到会话」，reply 是「加评论」（光标进框接着写评论）。 |
+| `useComposer()` | 函数 | 94 |  |
+
+### `src/components/side-panel/SideMenu.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MenuItem` | 接口 | 8 |  |
+| `MenuPoint` | 接口 | 15 | 菜单开在哪：窗口里的坐标。 |
+| `pointOf(element)` | 函数 | 21 | 键盘打开菜单时用那一行的左下角。 |
+| `isMenuKey(event)` | 函数 | 27 | 这个按键是不是「打开菜单」：菜单键或 Shift+F10。 |
+| `SideMenu({…})` | 函数 | 47 |  |
+| `copyText(text)` | 函数 | 118 | 复制到剪贴板；成功回空串，不成回给人看的话。 |
+
+### `src/components/side-panel/undo-items.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `useUndoItems()` | 函数 | 13 |  |
+| `UndoDetailState` | 类型 | 31 |  |
+| `undoDetailFrom(id, state)` | 函数 | 37 | 工作副本插件回的一份状态，对正看的这条有什么用；没用回 null（和撤回中心 detailFromState 同一个认法）。 |
+| `UNDO_DETAIL_UNREACHABLE` | 常量 | 57 | 读不到回音时说的话：工作副本插件没开或命令没发出去。 |
+| `useUndoDetail(id)` | 函数 | 60 |  |
+
+### `src/components/side-panel/workspace-files-api.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `WORKSPACE_FILES_TIMEOUT_MS` | 常量 | 13 | 等回执最多多久：git 那头自己 20 秒就收手，这里多留一点。 |
+| `WORKSPACE_FILES_UNREACHABLE` | 常量 | 16 | 发不出去、等不到时界面说的话。 |
+| `nextRequestId()` | 函数 | 21 | 每次请求一个新编号：同一个面板连点几下，只认最后一次的回执。 |
+| `requestWorkspaceFiles(op, fields, parse, timeoutMs)` | 函数 | 30 | 发一条命令，等到它的回执再交回；解析交给调用方（契约里的 workspaceListOf 这类）。浏览器预览里没有 fengApp，直接回失败，不挂着转圈。 |
 
 ### `src/components/sidebar-order.ts`
 
@@ -677,10 +914,10 @@
 | `ESSENTIAL_IDS` | 常量 | 8 | 必备组三项的编号，依次是任务中心、插件中心、设置；它们不进插件组，也不写进顺序。 |
 | `isEssentialId(id)` | 函数 | 16 |  |
 | `readPluginOrder(value)` | 函数 | 21 | 设置里读出来的值整理成编号数组：不是数组、不是字符串的项、重复的、必备组的都去掉。 |
-| `sortPluginEntries(entries, order)` | 函数 | 35 | 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、再按出现的先后排在末尾。必备组的入口不进插件组。 |
-| `MoveKind` | 类型 | 52 |  |
-| `movePluginEntry(shown, order, id, kind)` | 函数 | 58 | 在显示着的插件组里挪一项，回新的整份顺序：先按显示的样子排好，再把关着的插件按原来的位置插回去，关过再开还回原处。到顶、到底再挪不动，回 null。 |
-| `moveToIndex(shown, order, id, to)` | 函数 | 72 | 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 |
+| `sortPluginEntries(entries, order)` | 函数 | 46 | 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、再按出现的先后排在末尾。必备组的入口不进插件组。 |
+| `MoveKind` | 类型 | 63 |  |
+| `movePluginEntry(shown, order, id, kind)` | 函数 | 69 | 在显示着的插件组里挪一项，回新的整份顺序：先按显示的样子排好，再把关着的插件按原来的位置插回去，关过再开还回原处。到顶、到底再挪不动，回 null。 |
+| `moveToIndex(shown, order, id, to)` | 函数 | 83 | 拖到第 to 位（按挪完以后的位置数）；越界、原地、不认得的回 null。 |
 
 ### `src/components/SideFootReorder.tsx`
 
@@ -729,6 +966,7 @@
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `dispatchPaletteItems(actions)` | 函数 | 5 | 规格里的四条固定命令；状态只决定能不能点，不改名字。 |
+| `readOnlyControlShown(actions)` | 函数 | 43 | 状态栏上要不要出「禁止改文件」那一组（走查 79）：总开关平时只在命令面板里开，状态栏只在它开着或排着队时出现，写明状态并给「允许改文件」；关着时不常驻一个看不出状态的字。一个会话自己不准改文件用输入框旁的「仅可查看」档。 |
 
 ### `src/components/status/dispatch-copy.ts`
 
@@ -743,14 +981,14 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `DispatchPauseActions` | 接口 | 17 |  |
-| `DispatchNotice` | 接口 | 39 |  |
-| `useDispatchPause()` | 函数 | 46 |  |
-| `DispatchPauseState({…})` | 函数 | 137 | 状态字是文本，不是按钮热区；窄屏收起按钮时它仍留在状态栏外层。 |
-| `DispatchReadOnlyState({…})` | 函数 | 142 |  |
-| `DispatchPauseButton({…})` | 函数 | 154 |  |
-| `DispatchReadOnlyButton({…})` | 函数 | 195 |  |
-| `DispatchPauseNotice({…})` | 函数 | 248 |  |
+| `DispatchPauseActions` | 接口 | 20 |  |
+| `DispatchNotice` | 接口 | 42 |  |
+| `useDispatchPause()` | 函数 | 49 |  |
+| `DispatchPauseState({…})` | 函数 | 140 | 状态字是文本，不是按钮热区；窄屏收起按钮时它仍留在状态栏外层。 |
+| `DispatchReadOnlyState({…})` | 函数 | 145 |  |
+| `DispatchPauseButton({…})` | 函数 | 157 |  |
+| `DispatchReadOnlyButton({…})` | 函数 | 198 |  |
+| `DispatchPauseNotice({…})` | 函数 | 246 |  |
 
 ### `src/components/status/ErrorNextSteps.tsx`
 
@@ -759,13 +997,6 @@
 | `ErrorNextStepHandlers` | 接口 | 9 | 报错下面那排「下一步」按钮：顶部横幅和成员执行卡共用这一份。按错误指引给的顺序出按钮；调用方没接上的种类不出，同一种只出第一个。 |
 | `NO_BUTLER_HINT` | 常量 | 27 | 没有管家对话时的那句话。 |
 | `ErrorNextSteps({…})` | 函数 | 29 |  |
-
-### `src/components/status/member-seal.ts`
-
-| 导出 | 种类 | 行号 | 说明 |
-| --- | --- | --- | --- |
-| `MemberSeal` | 接口 | 7 |  |
-| `memberSeal(look, memberId, name)` | 函数 | 13 | name 是界面上显示的名字（已经按 memberDisplayName 补过的那份）。 |
 
 ### `src/components/status/more-keys.ts`
 
@@ -812,8 +1043,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `NoticeBarProps` | 接口 | 6 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
-| `NoticeBar({…})` | 函数 | 52 |  |
+| `NoticeBarProps` | 接口 | 7 | 窗口内共用提示条：状态、失败、重试和关闭都只在这一处定义；有提示条栈时放进栈里排开。 |
+| `NoticeBar({…})` | 函数 | 53 |  |
 
 ### `src/components/status/NoticeStack.tsx`
 
@@ -867,8 +1098,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useMinuteNow()` | 函数 | 24 | 倒计时一分钟走一次：挂着的时候每分钟换一次「现在」。 |
-| `QuotaSection()` | 函数 | 117 | 「订阅额度」一节：一条都没有时说还没拿到，有就一个成员一张卡。 |
+| `useMinuteNow()` | 函数 | 31 | 倒计时一分钟走一次：挂着的时候每分钟换一次「现在」。 |
+| `QuotaSection()` | 函数 | 123 | 「订阅额度」一节：一条都没有时说还没拿到，有就一个成员一张卡。 |
 
 ### `src/components/status/UsageCard.tsx`
 
@@ -876,10 +1107,10 @@
 | --- | --- | --- | --- |
 | `contextLine(row, noUsage)` | 函数 | 59 |  |
 | `UsageCard({…})` | 函数 | 78 |  |
-| `requestOpenUsage(now)` | 函数 | 372 |  |
-| `takeUsageOpen(now)` | 函数 | 377 | 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 |
-| `useUsageOpenPending()` | 函数 | 384 |  |
-| `UsageStatus()` | 函数 | 389 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
+| `requestOpenUsage(now)` | 函数 | 370 |  |
+| `takeUsageOpen(now)` | 函数 | 375 | 接走待开的请求：有、且没过期就回 true 并清掉，只接一次。 |
+| `useUsageOpenPending()` | 函数 | 382 |  |
+| `UsageStatus()` | 函数 | 387 | 顶栏状态段里的「用量」按钮：浮层给当前对话全部成员的占用，成员没报的写明。 |
 
 ### `src/components/status/useUndoResultNotice.ts`
 
@@ -916,9 +1147,9 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `useSelfRelease()` | 函数 | 21 | 派活状态里最近一次做新版：风改了自己的源码、改动并回去以后，派活排队做的那一版。 |
-| `selfReleaseText(view, now, canUpdate)` | 函数 | 44 | 做新版这一段写的话：在做、做好了、没做成各一句。做好了以后更新程序接手去查；这一份风没法一键更新（开发时跑的、旧摆法）时说清换不上。没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。 |
-| `useSelfReleaseActions(view)` | 函数 | 66 | 没做成时那两个按钮背后的事：看日志、再做一次；没办成的原因交给「更新」那行下面写出来。原因只照实说，不一律劝「过一会儿再试」；打不开日志时把日志在哪写出来，自己去找也行。 |
+| `useSelfRelease()` | 函数 | 16 | 派活状态里最近一次做新版：风改了自己的源码、改动并回去以后，派活排队做的那一版。 |
+| `selfReleaseText(view, now, canUpdate)` | 函数 | 39 | 做新版这一段写的话：在做、做好了、没做成各一句。做好了以后更新程序接手去查；这一份风没法一键更新（开发时跑的、旧摆法）时说清换不上。没做成的原因由后台用日常话写好（如「类型检查没过」），这里只接时间、安抚和下一步。 |
+| `useSelfReleaseActions(view)` | 函数 | 61 | 没做成时那两个按钮背后的事：看日志、再做一次；没办成的原因交给「更新」那行下面写出来。原因只照实说，不一律劝「过一会儿再试」；打不开日志时把日志在哪写出来，自己去找也行。 |
 
 ### `src/components/update/UpdateNotice.tsx`
 
@@ -946,7 +1177,7 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `startActivity、requestOpenInbox` | 转出 | 8 | 从 ../kit/activity-store |
+| `startActivity、requestOpenInbox、setViewingSession` | 转出 | 8 | 从 ../kit/activity-store |
 | `ActivityItem` | 转出 | 9 | 从 ../kit/activity-store |
 | `ACTIVITY_JUMP` | 常量 | 12 | 群插件提供「跳到这条活动消息」的中性导航能力，宿主据此装配通知。 |
 
@@ -956,30 +1187,34 @@
 | --- | --- | --- | --- |
 | `ApprovalStatus` | 类型 | 10 |  |
 | `ApprovalCard` | 接口 | 12 |  |
-| `PlanCardData` | 接口 | 49 | S22 计划卡：后端 plans 里的一件待点头计划。 |
-| `ApprovalData` | 接口 | 65 |  |
-| `EMPTY_APPROVALS` | 常量 | 72 |  |
-| `ApprovalQueueService` | 接口 | 74 |  |
-| `APPROVALS` | 常量 | 78 |  |
-| `EMPTY_APPROVALS_STORE` | 常量 | 81 | 服务没接上时用的空仓库。 |
-| `allCards(data)` | 函数 | 85 |  |
-| `pendingCards(data)` | 函数 | 90 | 等你批准的卡：新来的在上面。 |
-| `decidedCards(data, limit)` | 函数 | 97 | 最近定下来的卡（批了、没批、自动放行、撤回、失效），新的在上面。 |
-| `cardFor(data, approvalId)` | 函数 | 104 |  |
-| `allPlans(data)` | 函数 | 108 |  |
-| `pendingPlans(data)` | 函数 | 113 | 等你点头的计划；「接着改」退回的、重启后失效的不再算待批。 |
-| `latestPlanFor(data, taskId)` | 函数 | 120 | 这件任务最近的一份计划，不管定没定；一份都没有返回 null。 |
-| `planFor(data, taskId)` | 函数 | 129 | 时间线里的计划项用 taskId 与后端的计划对齐。 |
+| `PlanCardData` | 接口 | 51 | S22 计划卡：后端 plans 里的一件待点头计划。 |
+| `ApprovalData` | 接口 | 69 |  |
+| `EMPTY_APPROVALS` | 常量 | 76 |  |
+| `ApprovalQueueService` | 接口 | 78 |  |
+| `APPROVALS` | 常量 | 82 |  |
+| `EMPTY_APPROVALS_STORE` | 常量 | 85 | 服务没接上时用的空仓库。 |
+| `allCards(data)` | 函数 | 89 |  |
+| `isQuestionCard(card)` | 函数 | 94 | 成员问你问题的卡（问答卡）：和危险动作同一张签条，类别是 question。 |
+| `AWAITING_INPUT_LABEL` | 常量 | 99 | 会话等你回答问答卡时，左栏行和对话头旁写的状态。 |
+| `sessionsAwaitingInput(data)` | 函数 | 105 | 有问答卡等你回答的群会话号（卡上的 conversationId）。左栏行、对话头据此标「需要您的输入」；审批插件没装时数据是空的，一个都没有。 |
+| `pendingCards(data)` | 函数 | 115 | 等你批准的卡：新来的在上面。 |
+| `decidedCards(data, limit)` | 函数 | 122 | 最近定下来的卡（批了、没批、自动放行、撤回、失效），新的在上面。 |
+| `cardFor(data, approvalId)` | 函数 | 129 |  |
+| `allPlans(data)` | 函数 | 133 |  |
+| `pendingPlans(data)` | 函数 | 138 | 等你点头的计划；「接着改」退回的、重启后失效的不再算待批。 |
+| `latestPlanFor(data, taskId)` | 函数 | 145 | 这件任务最近的一份计划，不管定没定；一份都没有返回 null。 |
+| `planFor(data, taskId)` | 函数 | 154 | 时间线里的计划项用 taskId 与后端的计划对齐。 |
 
 ### `src/host/contracts/chat-composer.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `ChatComposerDraft` | 接口 | 5 |  |
-| `ChatComposerData` | 接口 | 11 |  |
-| `EMPTY_CHAT_COMPOSER` | 常量 | 15 |  |
-| `ChatComposerService` | 接口 | 17 |  |
-| `CHAT_COMPOSER` | 常量 | 25 |  |
+| `ChatComposerDraft` | 接口 | 6 |  |
+| `ChatComposerData` | 接口 | 12 |  |
+| `EMPTY_CHAT_COMPOSER` | 常量 | 16 |  |
+| `ComposerQuote` | 接口 | 22 | 挂到输入框上面的一段引用：和时间线上划选后点「添加到会话」是同一种东西。 add 写成「摘自 某某：」，reply 写成「回复 某某：」，下面是引的原文。 |
+| `ChatComposerService` | 接口 | 29 |  |
+| `CHAT_COMPOSER` | 常量 | 46 |  |
 
 ### `src/host/contracts/dispatch.ts`
 
@@ -1019,10 +1254,10 @@
 | `REGION_IDS` | 常量 | 6 |  |
 | `RegionId` | 类型 | 7 |  |
 | `SlotProps` | 接口 | 11 |  |
-| `SlotName` | 类型 | 83 |  |
-| `SLOT_NAMES` | 常量 | 85 |  |
-| `NavParams` | 接口 | 105 |  |
-| `NavKind` | 类型 | 118 |  |
+| `SlotName` | 类型 | 87 |  |
+| `SLOT_NAMES` | 常量 | 89 |  |
+| `NavParams` | 接口 | 109 |  |
+| `NavKind` | 类型 | 122 |  |
 
 ### `src/host/contracts/templates.ts`
 
@@ -1049,25 +1284,28 @@
 | `MemberOption` | 接口 | 13 |  |
 | `GroupView` | 接口 | 19 |  |
 | `SessionView` | 接口 | 27 |  |
-| `MessageMatch` | 接口 | 46 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
-| `TimelineState` | 接口 | 52 |  |
-| `EMPTY_TIMELINE` | 常量 | 61 |  |
-| `MemberPause` | 接口 | 69 |  |
-| `MemberPauseNotice` | 接口 | 76 |  |
-| `QueuedMessage` | 接口 | 82 | 排队等发的一句：成员都回完了按顺序自动发。 |
-| `ComposerDraft` | 接口 | 88 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
-| `EMPTY_DRAFT` | 常量 | 93 |  |
-| `WorkspaceData` | 接口 | 95 |  |
-| `EMPTY_WORKSPACE` | 常量 | 126 |  |
-| `WorkspaceService` | 接口 | 146 |  |
-| `WORKSPACE` | 常量 | 173 |  |
-| `EMPTY_WORKSPACE_STORE` | 常量 | 176 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
-| `currentSessionId(data, groupId)` | 函数 | 181 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
-| `draftKeyOf(sessionId, groupId)` | 函数 | 196 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
-| `shownSessionId(data)` | 函数 | 202 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
-| `runningInGroup(data, groupId)` | 函数 | 212 |  |
-| `MemberLook` | 接口 | 224 |  |
-| `useMemberLook(service)` | 函数 | 232 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
+| `SessionGoalView` | 接口 | 70 | 目标模式跑到哪了，照 packages/contracts 的 GoalState。 |
+| `PendingSessionScope` | 接口 | 78 | 新会话还没发第一句前在输入框旁选好的档位、模式和工作区：发第一句时一起交给后端。 |
+| `EMPTY_PENDING_SCOPE` | 常量 | 86 |  |
+| `MessageMatch` | 接口 | 95 | 全文搜索命中的一句：在哪个对话、哪条消息，命中处前后各留一小段原文。 |
+| `TimelineState` | 接口 | 111 |  |
+| `EMPTY_TIMELINE` | 常量 | 120 |  |
+| `MemberPause` | 接口 | 128 |  |
+| `MemberPauseNotice` | 接口 | 135 |  |
+| `QueuedMessage` | 接口 | 141 | 排队等发的一句：成员都回完了按顺序自动发。 |
+| `ComposerDraft` | 接口 | 147 | 输入框里还没发的话：正文和附件，按对话各存一份，重启后还在。 |
+| `EMPTY_DRAFT` | 常量 | 152 |  |
+| `WorkspaceData` | 接口 | 154 |  |
+| `EMPTY_WORKSPACE` | 常量 | 187 |  |
+| `WorkspaceService` | 接口 | 208 |  |
+| `WORKSPACE` | 常量 | 248 |  |
+| `EMPTY_WORKSPACE_STORE` | 常量 | 251 | 服务没接上时用的空仓库：用法和真仓库一样，永远是空状态。 |
+| `currentSessionId(data, groupId)` | 函数 | 256 | 群当前的对话：没归档的里面最近有动静的那个；还没说过话就是空串，第一句话会新开一个。 |
+| `draftKeyOf(sessionId, groupId)` | 函数 | 271 | 草稿的键：有对话号用对话号；还没发第一句的新对话用「new:群编号」，和群后端同一个写法。 |
+| `shownSessionId(data)` | 函数 | 277 | S24：中栏正在看哪个对话。临时新对话返回空串；否则用显式选中的，没选中就跟随群内最近未归档对话。 |
+| `runningInGroup(data, groupId)` | 函数 | 287 |  |
+| `MemberLook` | 接口 | 299 |  |
+| `useMemberLook(service)` | 函数 | 307 | 成员编号 → 显示名和颜色：名字先看注册表，再看各群名单；颜色按注册表里的先后固定。服务没接上时名字就是编号。 |
 
 ### `src/host/define.ts`
 
@@ -1075,17 +1313,18 @@
 | --- | --- | --- | --- |
 | `Disposer` | 类型 | 10 |  |
 | `CanvasAssetPayload` | 接口 | 13 | 画布放图：画布名和每张图的文件名、base64 字节。 |
-| `ServiceRef` | 接口 | 19 | 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 |
-| `serviceRef(id)` | 函数 | 24 |  |
-| `RegionMeta` | 接口 | 29 | 一栏叫什么：读屏念的区域名、窄屏页签上的字、中宽时右缘抽屉条上的字。 |
-| `PageMeta` | 接口 | 36 | 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 |
-| `Badge` | 接口 | 45 | 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 |
-| `Contribution` | 接口 | 50 |  |
-| `AnyContribution` | 类型 | 63 |  |
-| `CommandDefinition` | 接口 | 69 | 一条命令：命令面板照 label 搜、把 shortcut 写在右边，run 干活。 label 与菜单/按钮同名；shortcut 只在真有键位时写，没有就不写（不写占位）。 |
-| `PluginHost` | 接口 | 88 | 宿主给插件的全部接口；插件拿不到 window.fengApp，也拿不到别的插件。 |
-| `UiPluginDefinition` | 接口 | 146 |  |
-| `definePlugin(definition)` | 函数 | 162 |  |
+| `CanvasExportPayload` | 接口 | 19 | 画布导出：每个文件的文件名和 base64 字节；外壳弹选文件夹写进去。 |
+| `ServiceRef` | 接口 | 24 | 服务引用：编号写成「提供方插件编号.名字」，宿主据此拦下冒名登记；type 只给类型推断用。 |
+| `serviceRef(id)` | 函数 | 29 |  |
+| `RegionMeta` | 接口 | 34 | 一栏叫什么：读屏念的区域名、窄屏页签上的字、中宽时右缘抽屉条上的字。 |
+| `PageMeta` | 接口 | 41 | 整页工作区叫什么：左栏底部入口和页头写 label，命令面板列「打开 label」；id 在插件内唯一。 |
+| `Badge` | 接口 | 50 | 一栏的件数：窄屏页签和抽屉条上显示，label 给读屏念。 |
+| `Contribution` | 接口 | 55 |  |
+| `AnyContribution` | 类型 | 68 |  |
+| `CommandDefinition` | 接口 | 74 | 一条命令：命令面板照 label 搜、把 shortcut 写在右边，run 干活。 label 与菜单/按钮同名；shortcut 只在真有键位时写，没有就不写（不写占位）。 |
+| `PluginHost` | 接口 | 93 | 宿主给插件的全部接口；插件拿不到 window.fengApp，也拿不到别的插件。 |
+| `UiPluginDefinition` | 接口 | 153 |  |
+| `definePlugin(definition)` | 函数 | 169 |  |
 
 ### `src/host/discover.ts`
 
@@ -1097,8 +1336,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `pluginsDegraded(status)` | 函数 | 29 | 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。 |
-| `framePanels(bridge, getJson)` | 函数 | 36 |  |
+| `pluginsDegraded(status)` | 函数 | 31 | 要不要出「这次没打开插件」卡：只认这次启动出了岔子（退档启动、启动时跳过了插件）。用户在插件中心自己关掉的不算：那是用户的选择，卡上说「这次启动没开、重启会自动打开」是错的（真机复测第 5 条）。 |
+| `framePanels(bridge, getJson)` | 函数 | 38 |  |
 
 ### `src/host/index.ts`
 
@@ -1107,63 +1346,73 @@
 | `definePlugin、serviceRef、Badge、Disposer、PluginHost` | 转出 | 14 | 从 ./define |
 | `SlotProps` | 转出 | 15 | 从 ./contracts/slots |
 | `isUserItem、TimelineItem、WorkBlock` | 转出 | 16 | 从 ./contracts/timeline |
-| `currentSessionId、EMPTY_TIMELINE、EMPTY_WORKSPACE、EMPTY_WORKSPACE_STORE、draftKeyOf、EMPTY_DRAFT、runningInGroup、shownSessionId、useMemberLook、WORKSPACE、ComposerDraft、GroupView、MemberLook、MemberOption、MemberPause、MemberPauseNotice、MessageMatch、QueuedMessage、SessionView、TimelineState、WorkspaceData、WorkspaceService` | 转出 | 17 | 从 ./contracts/workspace |
-| `allPlans、APPROVAL_KEYS、APPROVALS、cardFor、decidedCards、EMPTY_APPROVALS、EMPTY_APPROVALS_STORE、latestPlanFor、pendingCards、pendingPlans、planFor、ApprovalCard、ApprovalData、ApprovalStatus、PlanCardData、QuestionField` | 转出 | 41 | 从 ./contracts/approvals |
-| `ACTIVITY_JUMP、requestOpenInbox、startActivity、ActivityItem` | 转出 | 59 | 从 ./contracts/activity |
-| `RENDER_RUN_SEND、RenderRunSend` | 转出 | 65 | 从 ./contracts/render-run |
-| `HEALTH、HealthCheckItem、HealthLevel、HealthPhase、HealthProgressView、HealthReportView、HealthRowView、HealthService、HealthStatusText、HealthUiState` | 转出 | 66 | 从 ./contracts/health |
-| `CHAT_COMPOSER、EMPTY_CHAT_COMPOSER、ChatComposerData、ChatComposerDraft、ChatComposerService` | 转出 | 78 | 从 ./contracts/chat-composer |
-| `EMPTY_TEMPLATES、TEMPLATES、PromptTemplate、TemplatesData、TemplatesService` | 转出 | 85 | 从 ./contracts/templates |
-| `NoticeBar、NoticeBarProps` | 转出 | 92 | 从 ../components/status/NoticeBar |
-| `NoticeFrame` | 转出 | 93 | 从 ../components/status/NoticeStack |
-| `ErrorNextSteps、NO_BUTLER_HINT、ErrorNextStepHandlers` | 转出 | 94 | 从 ../components/status/ErrorNextSteps |
-| `HealthCard` | 转出 | 99 | 从 ../components/health/HealthCard |
-| `HealthSettingsSection、HealthStatus` | 转出 | 100 | 从 ../components/health/HealthStatus |
-| `PluginSettings、usePluginSettingPending` | 转出 | 101 | 从 ./PluginSettings |
-| `useHealthCard` | 转出 | 102 | 从 ../components/health/useHealth |
-| `FengPromptPane` | 转出 | 104 | 从 ../components/settings/FengRules |
-| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 105 | 从 ../components/health/store |
-| `dispatchCommand、HostCommandUnavailableError` | 转出 | 114 | 从 ./contracts/dispatch |
-| `REGISTRY_MEMBERS、RegistryMember` | 转出 | 115 | 从 ../components/settings/member-registry |
-| `asDict、count、list、text、Dict` | 转出 | 116 | 从 ./kit/read |
-| `createStore、useStore、StoreApi` | 转出 | 117 | 从 ./kit/store |
-| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath` | 转出 | 118 | 从 ./kit/format |
-| `Icon、TOOL_ICONS` | 转出 | 132 | 从 ./kit/icons |
-| `Markdown` | 转出 | 133 | 从 ./kit/Markdown |
-| `RevealContext、useDisclosure` | 转出 | 134 | 从 ./kit/reveal |
-| `openPreview、previewKindOf` | 转出 | 135 | 从 ../components/preview/store |
-| `useNow` | 转出 | 136 | 从 ./kit/now |
-| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 137 | 从 ./react |
-| `Dialog、Popover` | 转出 | 146 | 从 ../components/preview/overlay |
-| `DialogCloseX` | 转出 | 147 | 从 ../components/DialogCloseX |
-| `PathLink` | 转出 | 148 | 从 ./kit/path-link |
-| `revealLocalPath` | 转出 | 149 | 从 ../components/preview/store |
-| `fileSizeText、pathForFile、splitAttachments、withAttachments、Attachment` | 转出 | 150 | 从 ./kit/attachments |
-| `useVirtualizer` | 转出 | 157 | 从 @tanstack/react-virtual |
-| `ControlledFileAction` | 类型 | 160 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
-| `controlledFileCommand(source, id, action)` | 函数 | 162 |  |
-| `onDispatchState(listener)` | 函数 | 180 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
-| `onDispatchNotice(listener)` | 函数 | 188 | 派活读写的提示：定时任务界面据此显示一条警告。 |
-| `getSettings()` | 函数 | 196 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
-| `patchSettings(values)` | 函数 | 205 |  |
-| `pickFolder(title)` | 函数 | 213 | 系统选文件夹窗口：选好回路径，取消回空串。 |
-| `getMemoryHomeState()` | 函数 | 219 | 第一次打开：记忆现在接在哪、还要不要选。 |
-| `chooseMemoryHome(choice)` | 函数 | 225 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
-| `knowledgeCommand(payload)` | 函数 | 233 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
-| `KnowledgePassage` | 接口 | 240 |  |
-| `KnowledgeSemanticStatus` | 类型 | 251 |  |
-| `KnowledgePassagesResult` | 接口 | 257 |  |
-| `knowledgePassagesCommand(payload)` | 函数 | 262 |  |
-| `knowledgeRecommendCommand(payload)` | 函数 | 281 |  |
-| `requestMemoryDraft(text, label)` | 函数 | 304 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
-| `SessionExportResult` | 类型 | 310 |  |
-| `exportSession(sessionId)` | 函数 | 340 |  |
-| `worktreesCommand(payload)` | 函数 | 367 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
-| `memoryCommand(payload)` | 函数 | 374 |  |
-| `groupsCommand(payload)` | 函数 | 381 |  |
-| `onPluginEvent(listener)` | 函数 | 389 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
-| `onChatDefaultTarget(listener)` | 函数 | 457 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
-| `onRuleEnabled(listener)` | 函数 | 470 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
+| `currentSessionId、EMPTY_TIMELINE、EMPTY_WORKSPACE、EMPTY_WORKSPACE_STORE、draftKeyOf、EMPTY_DRAFT、runningInGroup、shownSessionId、useMemberLook、WORKSPACE、EMPTY_PENDING_SCOPE、ComposerDraft、GroupView、MemberLook、MemberOption、MemberPause、MemberPauseNotice、MessageMatch、QueuedMessage、SessionView、SessionGoalView、PendingSessionScope、TimelineState、WorkspaceData、WorkspaceService` | 转出 | 17 | 从 ./contracts/workspace |
+| `allPlans、APPROVAL_KEYS、APPROVALS、AWAITING_INPUT_LABEL、cardFor、decidedCards、EMPTY_APPROVALS、EMPTY_APPROVALS_STORE、latestPlanFor、pendingCards、pendingPlans、isQuestionCard、planFor、sessionsAwaitingInput、ApprovalCard、ApprovalData、ApprovalStatus、PlanCardData、QuestionField` | 转出 | 44 | 从 ./contracts/approvals |
+| `ACTIVITY_JUMP、requestOpenInbox、setViewingSession、startActivity、ActivityItem` | 转出 | 65 | 从 ./contracts/activity |
+| `RENDER_RUN_SEND、RenderRunSend` | 转出 | 72 | 从 ./contracts/render-run |
+| `HEALTH、HealthCheckItem、HealthLevel、HealthPhase、HealthProgressView、HealthReportView、HealthRowView、HealthService、HealthStatusText、HealthUiState` | 转出 | 73 | 从 ./contracts/health |
+| `CHAT_COMPOSER、EMPTY_CHAT_COMPOSER、ChatComposerData、ChatComposerDraft、ChatComposerService、ComposerQuote` | 转出 | 85 | 从 ./contracts/chat-composer |
+| `EMPTY_TEMPLATES、TEMPLATES、PromptTemplate、TemplatesData、TemplatesService` | 转出 | 93 | 从 ./contracts/templates |
+| `NoticeBar、NoticeBarProps` | 转出 | 100 | 从 ../components/status/NoticeBar |
+| `NoticeFrame` | 转出 | 101 | 从 ../components/status/NoticeStack |
+| `ErrorNextSteps、NO_BUTLER_HINT、ErrorNextStepHandlers` | 转出 | 102 | 从 ../components/status/ErrorNextSteps |
+| `HealthCard` | 转出 | 107 | 从 ../components/health/HealthCard |
+| `HealthSettingsSection、HealthStatus` | 转出 | 108 | 从 ../components/health/HealthStatus |
+| `PluginSettings、usePluginSettingPending` | 转出 | 109 | 从 ./PluginSettings |
+| `useHealthCard` | 转出 | 110 | 从 ../components/health/useHealth |
+| `FengPromptPane` | 转出 | 112 | 从 ../components/settings/FengRules |
+| `acceptProgress、acceptReport、beginCheck、createHealthStore、failCheck、onlyNotInstalled、summaryLine` | 转出 | 113 | 从 ../components/health/store |
+| `dispatchCommand、HostCommandUnavailableError` | 转出 | 122 | 从 ./contracts/dispatch |
+| `REGISTRY_MEMBERS、RegistryMember` | 转出 | 123 | 从 ../components/settings/member-registry |
+| `asDict、count、list、text、Dict` | 转出 | 124 | 从 ./kit/read |
+| `createStore、useStore、StoreApi` | 转出 | 125 | 从 ./kit/store |
+| `baseName、clock、dayLabel、elapsed、memberDisplayName、messageOf、nextRunLabel、resetText、sealText、senderNameParts、shortName、shortPath、whenText` | 转出 | 126 | 从 ./kit/format |
+| `Icon、TOOL_ICONS` | 转出 | 141 | 从 ./kit/icons |
+| `FoldLabel、FoldToggle、FoldLabelProps、FoldToggleProps` | 转出 | 142 | 从 ./kit/Fold |
+| `Keycaps、KeycapsProps` | 转出 | 143 | 从 ./kit/Keycaps |
+| `MemberAvatar、MemberAvatarProps` | 转出 | 144 | 从 ./kit/MemberAvatar |
+| `memberIcon` | 转出 | 145 | 从 ./kit/member-icons |
+| `listPhase、ListPhase` | 转出 | 146 | 从 ./kit/list-phase |
+| `PageActions、PageFrame、PageHead` | 转出 | 147 | 从 ./kit/PageFrame |
+| `PAGE_OPENING_EVENT` | 转出 | 148 | 从 ./runtime |
+| `Markdown` | 转出 | 149 | 从 ./kit/Markdown |
+| `RevealContext、useDisclosure` | 转出 | 150 | 从 ./kit/reveal |
+| `openPreview、previewKindOf` | 转出 | 151 | 从 ../components/preview/store |
+| `useNow` | 转出 | 152 | 从 ./kit/now |
+| `missingMembersOf、useMissingMembers、withoutMissing` | 转出 | 153 | 从 ./kit/member-installed |
+| `Slot、useFocusTarget、useHost、useHostConnected、usePortableState、useRequiredService、useService` | 转出 | 154 | 从 ./react |
+| `Dialog、Popover` | 转出 | 163 | 从 ../components/preview/overlay |
+| `DialogCloseX` | 转出 | 164 | 从 ../components/DialogCloseX |
+| `PathLink` | 转出 | 165 | 从 ./kit/path-link |
+| `foldUnchanged、lineDiff、DiffBlock、DiffLine` | 转出 | 166 | 从 ./kit/line-diff |
+| `revealLocalPath` | 转出 | 167 | 从 ../components/preview/store |
+| `attachmentKind、attachmentsOf、fileSizeText、folderAttachment、pastedAttachments、pathForFile、splitAttachments、transferItems、withAttachments、Attachment、AttachmentKind` | 转出 | 168 | 从 ./kit/attachments |
+| `useVirtualizer` | 转出 | 181 | 从 @tanstack/react-virtual |
+| `ControlledFileAction` | 类型 | 184 | 受控文件动作：插件只给来源名和文件标识，壳按来源校验过才打开、定位或复制位置。 |
+| `controlledFileCommand(source, id, action)` | 函数 | 186 |  |
+| `onDispatchState(listener)` | 函数 | 204 | 派活状态的订阅：定时任务界面只关心下次几点跑，外壳原样转给它。 |
+| `onDispatchNotice(listener)` | 函数 | 212 | 派活读写的提示：定时任务界面据此显示一条警告。 |
+| `getSettings()` | 函数 | 220 | 设置读写：插件只给要改的键，具体落在哪份设置文件由外壳定。 |
+| `patchSettings(values)` | 函数 | 229 |  |
+| `pickFolder(title)` | 函数 | 237 | 系统选文件夹窗口：选好回路径，取消回空串。 |
+| `getMemoryHomeState()` | 函数 | 243 | 第一次打开：记忆现在接在哪、还要不要选。 |
+| `chooseMemoryHome(choice)` | 函数 | 249 | 第一次打开选记忆放哪：existing 选自己已有的文件夹，blank 在「我的」建一份空白的。 |
+| `knowledgeCommand(payload)` | 函数 | 257 | 资料库自己的后端命令：图谱、图片搜索都走这一条。 |
+| `KnowledgePassage` | 接口 | 264 |  |
+| `KnowledgeSemanticStatus` | 类型 | 275 |  |
+| `KnowledgePassagesResult` | 接口 | 281 |  |
+| `knowledgePassagesCommand(payload)` | 函数 | 286 |  |
+| `knowledgeRecommendCommand(payload)` | 函数 | 305 |  |
+| `requestMemoryDraft(text, label)` | 函数 | 328 | 往记忆管理送一段草稿：记忆插件接住就开记忆页、填进一条新便签，插件不直接读记忆页。返回有没有人接：记忆插件关着时没人接，调用方要自己告诉人怎么办。 |
+| `SessionExportResult` | 类型 | 334 |  |
+| `exportSession(sessionId)` | 函数 | 364 |  |
+| `worktreesCommand(payload)` | 函数 | 391 | 撤回中心要用工作副本、记忆两边的撤回引擎，对话组的恢复也走命令：两个引擎留在各自插件，只经这几条调。 |
+| `memoryCommand(payload)` | 函数 | 398 |  |
+| `groupsCommand(payload)` | 函数 | 405 |  |
+| `getAvatar(payload)` | 函数 | 416 | 头像现在用的是哪张：外壳转基座 /avatar，回种类、编号、来源（uploaded 换过 / default 默认图标）和引用。只读引用，不回图片字节；换头像走 groupsCommand 的 avatarUpload。 |
+| `onPluginEvent(listener)` | 函数 | 429 | 撤回中心同时听工作副本和记忆两边的状态：一个插件只跟一个后端，这里给一条不按后端编号过滤的监听。 |
+| `onChatDefaultTarget(listener)` | 函数 | 497 | 帮手小组里说话没 @ 谁时交给谁（成员编号）：读分工规则里的 chatDefaultTarget，规则一改就再报一次。 |
+| `onRuleEnabled(listener)` | 函数 | 510 | 分工规则里各成员的「允许接活」（成员编号 → 开没开），规则一改就再报一次。输入框「没点名，发给 X」靠它说清 X 会不会接：派活只交给允许接活的成员。 |
 
 ### `src/host/kit/activity-store.ts`
 
@@ -1179,45 +1428,59 @@
 | `sortByLiveTargets(items, parked, live)` | 函数 | 326 | 按整状态把通知分成三份：还指向在的 → 显示；指向「最近删除」里的对话（小组还在）→ 暂存；别的丢掉。暂存里的对话撤销回来了，就带着原来的已读没读放回显示。没带整状态（live 为 null）时照旧全显示。 |
 | `pointsToLive(item, groups, sessions)` | 函数 | 354 | 这条通知指的小组、对话还在不在；没写小组或对话（idle）的不算指向谁，留着。 |
 | `applyActivityEvent(type, event)` | 函数 | 367 | 事件落地：真事件和测试事件走同一条路，保证 e2e 造出来的状态和线上一致。 |
-| `startActivity(host)` | 函数 | 504 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
-| `kindOf(value)` | 函数 | 522 |  |
-| `useActivityItems()` | 函数 | 529 |  |
-| `useActivityUndo()` | 函数 | 533 |  |
-| `useActivityOpenRequest()` | 函数 | 537 |  |
-| `UsageScope` | 常量 | 545 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
-| `usageRowIn(state, memberId, scope)` | 函数 | 548 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
-| `noUsageIn(state, memberId, scope)` | 函数 | 559 | 这个成员报过用量却没报 token 数没有，范围同上。 |
-| `compactCountIn(state, memberId, scope)` | 函数 | 566 | 这个成员压缩过几次，范围同上。 |
-| `useUsageRow(memberId)` | 函数 | 576 |  |
-| `useNoUsage(memberId)` | 函数 | 581 |  |
-| `useCompactCount(memberId)` | 函数 | 586 |  |
-| `useUsageByMember()` | 函数 | 592 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
-| `useConversationUsage(conversationId)` | 函数 | 597 | 这段对话里各成员的用量。 |
-| `useMemberEnv()` | 函数 | 603 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
-| `useConversationEnv(conversationId)` | 函数 | 608 | 这段对话里各成员的环境。 |
-| `useNoUsageMembers()` | 函数 | 614 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
-| `useConversationNoUsage(conversationId)` | 函数 | 619 | 这段对话里报过用量却没报 token 数的成员。 |
-| `noUsageMembersOf(sessions, conversationId)` | 函数 | 625 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
-| `useQuotaRows()` | 函数 | 634 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
-| `useGroupNames()` | 函数 | 638 |  |
-| `activityState()` | 函数 | 642 |  |
-| `markRead(ids)` | 函数 | 647 | 只写本地 read 快照，同时记住这一批 id 给撤销条。 |
-| `undoRead()` | 函数 | 655 |  |
-| `discardUndo()` | 函数 | 663 |  |
-| `requestOpenInbox()` | 函数 | 668 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
-| `formatCount(value)` | 函数 | 673 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
-| `percent(row)` | 函数 | 680 |  |
-| `formatCost(row)` | 函数 | 686 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
+| `startActivity(host)` | 函数 | 519 | 只在插件装上时调一次；卸下时退订，避免热重载重复接事件。 |
+| `kindOf(value)` | 函数 | 548 |  |
+| `useActivityItems()` | 函数 | 555 |  |
+| `useActivityUndo()` | 函数 | 559 |  |
+| `useActivityOpenRequest()` | 函数 | 563 |  |
+| `UsageScope` | 常量 | 571 | 用量卡取数的范围：右栏「对话容量」包一层、传当前对话号，卡里的用量、没报、压缩次数就只算这段对话；没包的地方（状态栏「用量」浮层）是 null，照旧看成员全部的。 |
+| `usageRowIn(state, memberId, scope)` | 函数 | 574 | 一个成员的用量：范围是 null 看它全部的，给了对话号只看这段对话的。 |
+| `noUsageIn(state, memberId, scope)` | 函数 | 585 | 这个成员报过用量却没报 token 数没有，范围同上。 |
+| `compactCountIn(state, memberId, scope)` | 函数 | 592 | 这个成员压缩过几次，范围同上。 |
+| `useUsageRow(memberId)` | 函数 | 602 |  |
+| `useNoUsage(memberId)` | 函数 | 607 |  |
+| `useCompactCount(memberId)` | 函数 | 612 |  |
+| `useUsageByMember()` | 函数 | 618 | 全部成员的用量，状态栏「用量」浮层用；右栏用 useConversationUsage。 |
+| `useConversationUsage(conversationId)` | 函数 | 623 | 这段对话里各成员的用量。 |
+| `useMemberEnv()` | 函数 | 629 | 每个成员最新的环境，状态栏用；右栏用 useConversationEnv。 |
+| `useConversationEnv(conversationId)` | 函数 | 634 | 这段对话里各成员的环境。 |
+| `useNoUsageMembers()` | 函数 | 640 | 全部成员里报过用量却没报 token 数的，状态栏用；右栏用 useConversationNoUsage。 |
+| `useConversationNoUsage(conversationId)` | 函数 | 645 | 这段对话里报过用量却没报 token 数的成员。 |
+| `noUsageMembersOf(sessions, conversationId)` | 函数 | 651 | 没报 token 数的成员会话号里，挑出这段对话的，还原成成员编号。 |
+| `useQuotaRows()` | 函数 | 660 | 按账号的额度行：状态栏「用量」浮层的「订阅额度」一节读它。 |
+| `useGroupNames()` | 函数 | 664 |  |
+| `activityState()` | 函数 | 668 |  |
+| `markRead(ids)` | 函数 | 680 | 标看过：先改本地，记住这一批给「撤回」；上一批撤不回了，这时才告诉后端。后端没有「改回没看过」的口子，所以还能撤回的这一批留到撤回窗口过了（浮层关上、换下一批）再交。 |
+| `setConversationInView(shown)` | 函数 | 697 | App 报对话区是不是摆在眼前；从设置页、整页回到对话时，把正开着的对话补清一遍。 |
+| `setViewingSession(sessionId)` | 函数 | 706 | 群插件告诉这里正打开哪个对话；打开时把那个对话的新回复和进展清掉，之后再来的也随到随清。传空串表示没开对话。 |
+| `markSeen(ids)` | 函数 | 712 | 自动清：正看着的对话里的新回复和进展算看过，直接交后端，不进撤回。 |
+| `seenIn(items, sessionId)` | 函数 | 728 | 正看着这个对话时，哪些条目算看过：新回复和进展；「等你回复」要你答了才算完，不自动清。 |
+| `undoRead()` | 函数 | 735 |  |
+| `discardUndo()` | 函数 | 744 | 撤回窗口过了：这一批交给后端存成看过。 |
+| `requestOpenInbox()` | 函数 | 750 | 命令面板的「通知」：浮层自己订阅这个数，看见涨了就打开。 |
+| `formatCount(value)` | 函数 | 755 | 一万以上写「12.4 万」，末尾 .0 去掉，跟规格和时间线同一套写法。 |
+| `percent(row)` | 函数 | 762 |  |
+| `formatCost(row)` | 函数 | 768 | 金额只在成员真报时出现：前面写明是花费；没报币种就说清，不让人对着一个数字猜。 |
 
 ### `src/host/kit/attachments.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `Attachment` | 接口 | 5 | 附件跟着这句话走，不上传：正文后面空一行，每个附件一行「[附件:名字:完整路径]」，成员照路径去读；时间线上再拆出来画成芯片。Windows 文件名里没有冒号，路径里的盘符冒号不影响拆。 |
-| `withAttachments(body, files)` | 函数 | 13 |  |
-| `splitAttachments(text)` | 函数 | 22 | 从一句话末尾拆出附件行；没有附件时正文原样返回。 |
-| `fileSizeText(bytes)` | 函数 | 44 | 大小写到 B、KB、MB，数和单位之间空一格。 |
-| `pathForFile(file)` | 函数 | 58 | 选的、拖进来的文件在本机的完整位置；拿不到回空串，芯片标红、发送按钮说明原因。 |
+| `Attachment` | 接口 | 6 | 附件跟着这句话走，不上传：正文后面空一行，每个附件一行「[附件:名字:完整路径]」，成员照路径去读；时间线上再拆出来画成芯片。Windows 文件名里没有冒号，路径里的盘符冒号不影响拆。文件夹也按路径挂，路径末尾多一个分隔符：成员一看就知道是文件夹，界面据此画文件夹图标。 |
+| `withAttachments(body, files)` | 函数 | 14 |  |
+| `splitAttachments(text)` | 函数 | 23 | 从一句话末尾拆出附件行；没有附件时正文原样返回。 |
+| `fileSizeText(bytes)` | 函数 | 45 | 大小写到 B、KB、MB，数和单位之间空一格。 |
+| `pathForFile(file)` | 函数 | 59 | 选的、拖进来的文件在本机的完整位置；拿不到回空串，芯片标红、发送按钮说明原因。 |
+| `PickedItem` | 接口 | 70 | 拖进来、粘贴进来、选进来的一项：浏览器给的文件对象，加上它是不是文件夹。 |
+| `TransferLike` | 接口 | 76 | 拖放、粘贴给的那一包：只用到文件列表和条目（条目认得出文件夹）。 |
+| `transferItems(data)` | 函数 | 107 | 从拖放或粘贴那一包里取出文件和文件夹；条目和文件按顺序一一对应，认不出的当文件。 |
+| `folderPath(path)` | 函数 | 116 | 文件夹的路径末尾补一个分隔符（照路径里用的那种斜杠）；空路径原样回空。 |
+| `attachmentsOf(items, pathOf)` | 函数 | 122 | 选的、拖进来、粘贴进来的一批记成芯片：名字、本机位置、大小；文件夹不带大小。位置拿不到的芯片标红，发之前要移除。 |
+| `folderAttachment(path)` | 函数 | 135 | 文件夹的路径交给芯片：名字取最后一段，路径末尾补分隔符。 |
+| `AttachmentKind` | 类型 | 144 |  |
+| `attachmentKind(item)` | 函数 | 147 | 芯片画什么图标：路径末尾带分隔符的是文件夹，图片后缀的是图片，别的都是文件。 |
+| `PasteResult` | 接口 | 153 | 粘贴那一下：要挂上的附件，和要不要拦下浏览器自己的粘贴（拦了框里就不再进字）。 |
+| `pastedAttachments(data, pathOf)` | 函数 | 164 | 输入框里按 Ctrl+V：剪贴板里有文件（资源管理器里复制的文件、文件夹、图片文件）就按本机位置挂上，不复制；截图这类没存在电脑上的图也挂成芯片，没有位置标红，说清要先存成文件。从文档里复制的一段字常常还捎着一张同样内容的图：有字又只有没位置的图时，照常贴字、不挂图。剪贴板里没有文件就不管，浏览器照常把字贴进框里。 |
 
 ### `src/host/kit/compaction-tally.ts`
 
@@ -1229,6 +1492,15 @@
 | `CompactionTally` | 接口 | 14 | 活动存储里跟压缩有关的三份：各成员次数、最近一次的时刻、算过的记录。 |
 | `tallyCompactions(prev, records)` | 函数 | 22 | 把一批压缩记录并进已有的计数，算过的编号跳过；返回新的一份，不改传进来的。 |
 
+### `src/host/kit/Fold.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `FoldLabelProps` | 接口 | 8 |  |
+| `FoldLabel({…})` | 函数 | 17 | 折叠行上的字：「开发用 · 1 个」。 |
+| `FoldToggleProps` | 接口 | 34 |  |
+| `FoldToggle({…})` | 函数 | 47 | 自己管开关的折叠行：一个按钮，aria-expanded 跟着开关，箭头随它转。 |
+
 ### `src/host/kit/format.ts`
 
 界面上的时间、时长、路径、成员色、印章字和错误提示：纯函数，单测直接测。
@@ -1239,23 +1511,49 @@
 | `memberColor(memberId, catalog)` | 函数 | 48 | 成员色跟着成员走，不跟着群走：按成员在注册表里的先后取色，同一个成员在哪个群、哪一栏都是同一个颜色；注册表里没有的（比如老消息里的成员）按编号散列取色。 |
 | `sealText(label)` | 函数 | 61 | 印章上的字：中文取第一个字；英文多词取各词首字母（Claude Code → CC），单词取前两个字母。 |
 | `shortName(label)` | 函数 | 82 | 时间线左栏那一小格放不下长名字：去掉末尾括号里的注释（假成员（M5） → 假成员），全名放在提示里。 |
-| `senderNameParts(name)` | 函数 | 91 | 时间线左栏名字切段（规格 03 第 44 行）：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。AlexandriaMontgomery → Alexandria、Montgomery。 |
-| `memberDisplayName(candidate, memberId)` | 函数 | 105 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 |
-| `clock(at)` | 函数 | 114 | 消息旁边的时刻：14:26。 |
-| `dayLabel(at, now)` | 函数 | 120 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
-| `nextRunLabel(at, now)` | 函数 | 150 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
-| `elapsed(ms)` | 函数 | 163 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
-| `shortPath(path)` | 函数 | 176 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
-| `baseName(path)` | 函数 | 185 | 路径的最后一段：工作副本、文件名只显示名字。 |
-| `resetText(resetAt, now)` | 函数 | 198 | 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。 |
+| `senderNameParts(name)` | 函数 | 92 | 成员名字切段：英文按空格和小写接大写处切成词，词内不断；其余字符一个一段，中文在字间换行。时间线里名字在头像右边、只占一行；一问多答的并排卡片里名字最多两行，靠这几段决定在哪换行。 AlexandriaMontgomery → Alexandria、Montgomery。 |
+| `memberDisplayName(candidate, memberId)` | 函数 | 106 | 成员显示名：名单里查不到（被移走或测试注入的假编号）时写「未知成员」（跟右栏任务中心同一个说法），不露内部编号。 |
+| `clock(at)` | 函数 | 115 | 消息旁边的时刻：14:26。 |
+| `whenText(at, now)` | 函数 | 125 | 一件事发生在什么时候，全软件同一种写法：今天「今天 09:05」、昨天「昨天 23:59」、今年更早「3 月 1 日 08:00」、往年「2025 年 1 月 2 日」。汉字和数字之间留半角空格。通知、随手记、记忆、对话清理、做新版这些「什么时候」都走这一个，不再各写一套。 |
+| `dayLabel(at, now)` | 函数 | 139 | 列表里的日子：今天写时刻，昨天写「昨天」，今年写月-日，更早写年-月-日。 |
+| `nextRunLabel(at, now)` | 函数 | 169 | 下一次什么时候跑：今天、明天直接说，再往后写「12月2日 周三」，都带 24 小时制的钟点。系统的 toLocaleString 写出来是「11/30周一 18:30」，日期和星期挤在一起。 |
+| `elapsed(ms)` | 函数 | 182 | 用时：12 秒、2 分 14 秒、1 小时 5 分。 |
+| `shortPath(path)` | 函数 | 195 | 路径太长时留最后三段，前面用「…/」代替；完整路径放提示和读屏文案里。 |
+| `baseName(path)` | 函数 | 204 | 路径的最后一段：工作副本、文件名只显示名字。 |
+| `resetText(resetAt, now)` | 函数 | 217 | 额度重置时刻：1 小时内写「47 分后重置」，24 小时内写「2 小时 13 分后重置」，再远写「12 月 11 日 17:31 重置」；没给或给错写「重置时刻未知」，已过点写「应已重置，等确认」。额度卡片和任务中心共用。 |
 
 ### `src/host/kit/icons.tsx`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `IconName` | 类型 | 102 |  |
-| `TOOL_ICONS` | 常量 | 105 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
-| `Icon({…})` | 函数 | 118 |  |
+| `IconName` | 类型 | 125 |  |
+| `TOOL_ICONS` | 常量 | 128 | 工具类别对应的图标：读、改、删、跑、搜、联网各一个，不随场景换。 |
+| `Icon({…})` | 函数 | 141 |  |
+
+### `src/host/kit/Keycaps.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `KeycapsProps` | 接口 | 12 |  |
+| `Keycaps({…})` | 函数 | 21 |  |
+
+### `src/host/kit/line-diff.ts`
+
+两段全文按行对比，没变的行只留改动前后各 3 行，中间折起来。撤回中心「看完整差异」和右栏「审阅」的上一轮共用。跟设置「风的固定规矩」那份 lineDiff 同一个输出（没变、删去、加上按原顺序列），但要扛 256KB 的文件：先剥掉首尾相同的行，剩下的小段整张表算最长公共子序列，大段先按两边各只出现一次的行切开再算，实在切不开就整段算删去再加上，不让界面卡住。原先放在撤回中心插件里，右栏也要用，挪进界面工具箱经 @host 给。
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `DiffLine` | 接口 | 8 | 两段全文按行对比，没变的行只留改动前后各 3 行，中间折起来。撤回中心「看完整差异」和右栏「审阅」的上一轮共用。跟设置「风的固定规矩」那份 lineDiff 同一个输出（没变、删去、加上按原顺序列），但要扛 256KB 的文件：先剥掉首尾相同的行，剩下的小段整张表算最长公共子序列，大段先按两边各只出现一次的行切开再算，实在切不开就整段算删去再加上，不让界面卡住。原先放在撤回中心插件里，右栏也要用，挪进界面工具箱经 |
+| `lineDiff(before, after)` | 函数 | 130 | 逐行比：照原来的顺序列出没变的、删去的、加上的。beforeText 为 null（改之前没有这个文件）时传空串。 |
+| `DiffBlock` | 类型 | 185 | 展开区的一块：照常列出的几行，或者折起来的一串没变的行；start 是这块第一行在整份对比里的位置。 |
+| `foldUnchanged(lines, context)` | 函数 | 193 | 没变的行只留每处改动前后各 context 行，其余连着的折成一块，点了再展开。只藏一行时不折：换成一个「没变的 1 行」按钮也不省地方。 |
+
+### `src/host/kit/list-phase.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `ListPhase` | 类型 | 6 | 异步读的列表现在处在哪一步：还没读完是「加载中」，读完是空的才是「空」。 2026-12-14 真机走查：记忆页、资料库打开时先说「还没有」「已读进 0 份」，十几秒后才列出来，像是没接上。各页按这一个判断分四态，不拿「列表还是空数组」当「空」。 |
+| `listPhase(state)` | 函数 | 8 |  |
 
 ### `src/host/kit/markdown-paths.ts`
 
@@ -1278,13 +1576,36 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `memberIcon(memberId)` | 函数 | 13 | 成员编号对应的头像地址；编号带后缀的（例如 antigravity-claude）按前缀认。没有就是空串。 |
+| `memberIcon(memberId)` | 函数 | 14 | 成员编号对应的头像地址；编号带后缀的（例如 antigravity-claude）按前缀认。没有就是空串。 |
+
+### `src/host/kit/member-installed.ts`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `missingMembersOf(report)` | 函数 | 10 | 这台电脑上确定没装的成员（走查 27）：体检的「装没装」那一项查出来没装才算；还没体检、体检读不到、查不了的都不算没装，照旧列出来，免得数据没到就把人藏掉。新建小组的成员勾选、任务中心「空着」、定时任务的「交给谁」这些可选项都按它把没装的拿掉。 |
+| `withoutMissing(members, missing)` | 函数 | 16 | 可选成员里拿掉没装的；成员编号带后缀的（antigravity-claude）按前缀认。 |
+| `useMissingMembers()` | 函数 | 65 | 确定没装的成员编号；体检结论一变就跟着变。 |
+
+### `src/host/kit/MemberAvatar.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `MemberAvatarProps` | 接口 | 11 |  |
+| `MemberAvatar({…})` | 函数 | 26 |  |
 
 ### `src/host/kit/now.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `useNow(active)` | 函数 | 4 | 正在跑的东西每秒走一次表：折叠成一行时也看得出它还活着。 |
+
+### `src/host/kit/PageFrame.tsx`
+
+| 导出 | 种类 | 行号 | 说明 |
+| --- | --- | --- | --- |
+| `PageHead({…})` | 函数 | 15 |  |
+| `PageFrame({…})` | 函数 | 64 | 整页外框：页头 + 页体；页体里的 PageActions 摆进页头的动作格。 |
+| `PageActions({…})` | 函数 | 95 | 页自己的动作（新任务、新增资源…）摆进页头那一行，不在页体里再起一行标题栏。不在整页外框里（比如单测、别处借用）就原地画出来。 |
 
 ### `src/host/kit/path-link.tsx`
 
@@ -1369,26 +1690,27 @@
 | `PageEntry` | 接口 | 280 | 整页工作区一页：哪份贡献、叫什么。 |
 | `usePages()` | 函数 | 287 | 列出插件放进 app.page 的整页工作区；没写 page 的贡献不算，启动失败的也不出入口。 |
 | `PageSlot({…})` | 函数 | 301 | 只画 app.page 里的那一页；那页的插件卸掉了就什么也不画，由调用方关掉。 |
-| `Slot({…})` | 函数 | 309 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 |
-| `RegionBadge({…})` | 函数 | 342 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
-| `PageBadge({…})` | 函数 | 373 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
-| `RootBoundary` | 类 | 406 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
+| `Slot({…})` | 函数 | 312 | 插槽：按先后画出各插件放进来的组件；separator 夹在相邻两份中间。 only / except 按插件编号只画、不画哪几家（插件中心详情只画这一家的设置那节，设置页就不再画它）。 |
+| `RegionBadge({…})` | 函数 | 353 | 某一栏的件数：由给这一栏起名的插件报；没人报或报的时候出错，就当没有件数。 |
+| `PageBadge({…})` | 函数 | 384 | 一张插件整页的件数：左栏底入口上显示；那页没报件数或报的时候出错，就当没有。 |
+| `RootBoundary` | 类 | 417 | 整个界面的最后一道：宿主自己画崩了才到这里，给一个重新加载。 |
 
 ### `src/host/runtime.ts`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HostBridge` | 接口 | 22 | 宿主用到的预加载接口；单测里换成假的。 |
-| `PluginStatus` | 类型 | 51 |  |
-| `SlotEntry` | 类型 | 53 |  |
-| `ActiveEntry` | 类型 | 70 |  |
-| `RegionView` | 接口 | 72 |  |
-| `CommandView` | 接口 | 79 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
-| `RuntimeState` | 接口 | 91 |  |
-| `HostRuntime` | 接口 | 114 |  |
-| `RuntimeOptions` | 接口 | 139 |  |
-| `fetchJson(url)` | 函数 | 221 | 取基座的一个只读地址，按 JSON 读回来。 |
-| `createHostRuntime(options)` | 函数 | 230 |  |
+| `HostBridge` | 接口 | 23 | 宿主用到的预加载接口；单测里换成假的。 |
+| `PluginStatus` | 类型 | 54 |  |
+| `SlotEntry` | 类型 | 56 |  |
+| `ActiveEntry` | 类型 | 73 |  |
+| `RegionView` | 接口 | 75 |  |
+| `CommandView` | 接口 | 82 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
+| `RuntimeState` | 接口 | 94 |  |
+| `HostRuntime` | 接口 | 117 |  |
+| `RuntimeOptions` | 接口 | 142 |  |
+| `PAGE_OPENING_EVENT` | 常量 | 154 | 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 |
+| `fetchJson(url)` | 函数 | 227 | 取基座的一个只读地址，按 JSON 读回来。 |
+| `createHostRuntime(options)` | 函数 | 236 |  |
 
 ### `src/layout.ts`
 

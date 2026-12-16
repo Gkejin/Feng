@@ -6,6 +6,7 @@ import {
 } from '@feng/contracts';
 import { useRuntime, useRuntimeState } from '../../host/react';
 import { useShownConversation } from './shown-conversation';
+import { useShownWorkspaces } from './side-workspace';
 import './side-panel.css';
 
 /** 右栏只列最近几条，全部的在撤回中心里看。 */
@@ -137,6 +138,7 @@ export function changesGroupShown(rowCount: number, notice: string): boolean {
  * 右栏第四组「改动文件」：这次对话里成员在工作副本写下、现在还能撤回的文件，每行写对象和增删行数。
  * 点一行打开撤回中心看前后对比、决定撤不撤；这里只看不撤，撤回要过审批，不在 272px 里做。
  * 主会话直接改的文件不经工作副本，没有记录，先不列。
+ * 对话绑了工作区时这一组合进「审阅」（ReviewSection 的「上一轮」），这里不画。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function ChangesSection() {
@@ -147,6 +149,8 @@ export function ChangesSection() {
   const [now, setNow] = useState(() => Date.now());
   const ready = useRuntimeState((state) => worktreesLoaded(state.backendPlugins));
   const conversationId = useShownConversation();
+  // 这段对话绑了工作区时，「审阅」组的「上一轮」接这份数据并能看差异：这一组不再单独画（ReviewSection）。
+  const inReview = useShownWorkspaces().roots.length > 0;
 
   useEffect(() => {
     const off = window.fengApp.onPluginEvent((event) => {
@@ -200,7 +204,7 @@ export function ChangesSection() {
     if (item.added === undefined && item.removed === undefined) return head;
     return head + `（加 ${item.added ?? 0} 行，删 ${item.removed ?? 0} 行）`;
   };
-  if (!changesGroupShown(rows.length, notice)) return null;
+  if (inReview || !changesGroupShown(rows.length, notice)) return null;
   return (
     <section className="side-group" aria-label="改动文件" data-kind="side-changes">
       <h3 className="side-head">

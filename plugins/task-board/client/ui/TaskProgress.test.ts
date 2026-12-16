@@ -114,7 +114,7 @@ describe('每种状态一行写什么', () => {
       warn: true,
     });
     expect(rowText(replan!, NOW, nameOf)).toMatchObject({
-      text: '卡住《改文案》：小风没能做完，等主助手重新安排',
+      text: '卡住《改文案》：小风没能做完，等主会话重新安排',
       warn: true,
     });
     expect(rowText(lost!, NOW, nameOf)).toMatchObject({

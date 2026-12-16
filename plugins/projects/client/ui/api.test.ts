@@ -57,6 +57,8 @@ describe('项目页命令回执', () => {
       replyTimeoutOf('projects.gate'),
     );
     expect(replyTimeoutOf('projects.gate')).toBeGreaterThan(replyTimeoutOf('projects.list'));
+    // 找项目要翻文件夹，不能按读清单的 15 秒算超时
+    expect(replyTimeoutOf('projects.discover')).toBeGreaterThan(replyTimeoutOf('projects.list'));
   });
 
   it('ask 收到回执就回，超时回中文提示，发不出去也不抛', async () => {

@@ -301,4 +301,31 @@ describe('关掉的成员插件，重启后不回到派活名单', () => {
       sharedRegistry.reinstate(['claude', 'feng']);
     }
   });
+
+  it('设置服务没 inject、直接读会抛时，借 reflect 取到关掉的插件照样撤', async () => {
+    const { sharedRegistry } = await import('../../plugins/member-registry/registry.mjs');
+    const dataDir = mkdtempSync(join(tmpdir(), 'feng-member-registry-reflect-'));
+    const settings = {
+      get: (key: string) => (key === 'plugins.disabled' ? ['member-claude'] : undefined),
+    };
+    const { ctx } = makeCtx({ 'settings:service': settings }, dataDir);
+    // 真实内核里 optional 的服务不 inject：直接读属性抛「without inject」，只有 reflect 取得到。
+    const strict = new Proxy(ctx, {
+      get(target, key, receiver) {
+        if (key === 'settings:service') throw new Error('cannot get property without inject');
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const cleanup: Cleanup = await registryPlugin.default(
+      strict as unknown as Parameters<typeof registryPlugin.default>[0],
+      makeResources(dataDir),
+    );
+    try {
+      expect(sharedRegistry.has('claude')).toBe(false);
+      expect(sharedRegistry.has('codex')).toBe(true);
+    } finally {
+      await cleanup();
+      sharedRegistry.reinstate(['claude']);
+    }
+  });
 });

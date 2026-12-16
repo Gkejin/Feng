@@ -15,16 +15,6 @@
   line-height: var(--leading-xl);
 }
 
-/* 插件带来的节：标题右边一行小字，跟标题基线对齐。 */
-.settings-plugin-note {
-  margin-left: var(--space-3);
-  color: var(--c-fg-muted);
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  font-weight: var(--font-weight-normal);
-  line-height: var(--leading-sm);
-}
-
 .settings-group-fields {
   display: flex;
   flex-direction: column;
@@ -138,7 +128,7 @@
 }
 
 /*
- * 滑杆（设置页规格「控件规矩」）：轨道 4 高 --c-line，已走过的一段 --c-info，圆钮 16、浮起面底、1px --c-border。
+ * 滑杆（设置页规格「控件规矩」）：轨道 4 高 --c-line，已走过的一段 --c-accent，圆钮 16、浮起面底、1px --c-border。
  * 已走过的比例由组件写进行内的 --range-fill；朱红只给主按钮和审批，滑杆不用。
  */
 .settings-range {
@@ -155,7 +145,7 @@
   height: 16px;
   background: linear-gradient(
       to right,
-      var(--c-info) var(--range-fill),
+      var(--c-accent) var(--range-fill),
       var(--c-line) var(--range-fill)
     )
     center / 100% 4px no-repeat;
@@ -175,11 +165,17 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* 开关：关时轨道透明只描边框、圆钮次要文字色；开时轨道链接色、圆钮白色；120ms。 */
+/*
+ * 开关（走查 23）：细小的胶囊，28×16，照 macOS、Claude 桌面版设置页的尺寸。
+ * 关时轨道是关态底色、圆钮白；开时轨道用主题自己的强调色（暖色），不铺蓝。
+ * 画出来只有 16 高，点按范围靠 ::before 往上下各扩 4，凑够 24 的指针目标。
+ */
 .settings-switch {
   position: relative;
-  width: calc(var(--space-8) + var(--space-2));
-  height: var(--space-6);
+  flex: 0 0 auto;
+  width: calc(var(--space-6) + var(--space-1));
+  height: var(--space-4);
+  padding: 0;
   border: 1px solid var(--c-border);
   border-radius: var(--radius-pill);
   background: var(--c-switch-off-track);
@@ -189,17 +185,23 @@
     border-color var(--duration-1) var(--ease-enter);
 }
 
+.settings-switch::before {
+  position: absolute;
+  inset: calc(-1 * var(--space-1)) 0;
+  content: '';
+}
+
 .settings-switch.is-on {
-  border-color: var(--c-info);
-  background: var(--c-info);
+  border-color: var(--c-accent);
+  background: var(--c-accent);
 }
 
 .settings-switch-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: var(--space-4);
-  height: var(--space-4);
+  top: 1px;
+  left: 1px;
+  width: var(--space-3);
+  height: var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--c-fg-on-solid);
   transition:
@@ -209,7 +211,14 @@
 
 .settings-switch.is-on .settings-switch-thumb {
   background: var(--c-fg-on-solid);
-  transform: translateX(18px);
+  transform: translateX(var(--space-3));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-switch,
+  .settings-switch-thumb {
+    transition: none;
+  }
 }
 
 /* 依赖设置关着时整行变灰禁用。 */
@@ -247,7 +256,7 @@
   flex: 0 0 auto;
   padding: 0;
   border: 0;
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font-size: var(--text-caption);
   line-height: var(--leading-caption);
 }

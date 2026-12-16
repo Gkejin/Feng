@@ -192,7 +192,7 @@ export function createButlerRuntime(ctx, resources = {}) {
   const providerConfigs = resources['butlerProviderConfigs'] ?? resources['providerConfigs'];
   const state = createButlerState({
     providerConfigs,
-    lastResult: '管家已就绪。',
+    lastResult: '主会话已就绪。',
   });
 
   let emitState;
@@ -259,10 +259,10 @@ export function createButlerRuntime(ctx, resources = {}) {
 
   const secretFailureMessage = (state) => {
     if (state === 'unconfigured') {
-      return '管家密钥未配置，不能调用模型。';
+      return '主会话的模型密钥未配置，不能调用模型。';
     }
     if (state === 'undecryptable') {
-      return '管家密钥解不开，不能调用模型。';
+      return '主会话的模型密钥解不开，不能调用模型。';
     }
     if (state === 'nonce-invalid') {
       return '一次性密钥已被使用或不存在，不能调用模型。';
@@ -270,7 +270,7 @@ export function createButlerRuntime(ctx, resources = {}) {
     if (state === 'nonce-expired') {
       return '一次性密钥已经过期，不能调用模型。';
     }
-    return '外壳没响应，不能取得管家密钥。';
+    return '外壳没响应，拿不到主会话的模型密钥。';
   };
 
   const failAsk = (secretState, message) => {
@@ -495,7 +495,7 @@ export function createButlerRuntime(ctx, resources = {}) {
   async function runTool(payload) {
     const requestId = firstText(payload['requestId']);
     if (requestId === '') {
-      state.lastError = '管家工具调用要带请求编号。';
+      state.lastError = '主会话工具调用要带请求编号。';
       emitState();
       return;
     }
@@ -557,9 +557,9 @@ export function createButlerRuntime(ctx, resources = {}) {
           workCopy: '',
           // 设置改了还能改回来，插件关了还能再开。
           reversible: true,
-          why: `管家要修一处：${firstText(card['summary'])}`,
-          ifNot: '不批的话，这一处不改，管家会换个办法或停下来问你。',
-          alternative: '管家会换个办法或停下来问你。',
+          why: `风要在主会话里修一处：${firstText(card['summary'])}`,
+          ifNot: '不批的话，这一处不改，风会换个办法或停下来问你。',
+          alternative: '风会换个办法或停下来问你。',
           merge: false,
           memberId: 'feng',
           conversationId,

@@ -1,7 +1,7 @@
 {
   "单元": "plugins/canvas",
   "名称": "画布（canvas）插件",
-  "是什么": "左栏底部一个「画布」入口，打开是一整页无限画布：写字块、放图片、拉线连起来，图片能裁剪、按想要的格式和倍率导到文件夹，改动自己存好。",
+  "是什么": "左栏底部一个「画布」入口，打开是一整页无限画布：放文字、图片、矢量图、视频四种块，拉线连起来；图能裁剪、加字、切九宫格，矢量图能改色，视频能截帧、设时间条、几段接成一条；整张画布或单张图按想要的格式导到文件夹，改动自己存好。成员（风和别的命令行成员）也能用画布工具读、改画布，选中的块能一键添加到会话。",
   "功能": [
     {
       "功能": "对话里的图片路径右键「放进画布」直接导入画布",
@@ -10,10 +10,11 @@
       "手测": []
     },
     {
-      "功能": "画布：新建和切换无限白板，摆放文字块与图片、裁剪图片、自动保存，导出图片并作为草稿发回群聊",
+      "功能": "画布：新建、改名、删除、切换无限白板，摆放文字、图片、矢量、视频块，裁剪、加字、九宫格、改色、截帧、时间条、拼接视频、多方案和标星、常用模板，自动保存，导出单张或整张画布，选中块添加到会话，成员用画布工具读改画布",
       "入口": "左栏插件组「画布」、命令面板「打开画布」",
       "端到端": [
         "canvas-accept-shots.spec.ts",
+        "canvas-add-to-session.spec.ts",
         "canvas-export-send-back.spec.ts",
         "chat-image-to-canvas.spec.ts",
         "layout.spec.ts"
@@ -22,25 +23,33 @@
     }
   ],
   "要点": [
-    "整页画布与入口：`client/ui/index.ts` 把画布挂到左栏页面入口，点开是 `client/ui/CanvasPage.tsx` 的一整页无限画布；左边一列画布清单，右边是当前这张。",
-    "新建和切换画布：清单里点「新建画布」当场起名，名字不合规当场说清；点清单里某张就切过去。`server/index.mjs` 接 `canvas.list`、`canvas.create`，`server/store.mjs` 把画布按更新时间排序、同名不给建。",
-    "文字块：`client/ui/TextNode.tsx` 顶上一条是拖动把手，下面整块能写字、选字、滚动，在里面操作不会拖动画布；选中后四角能缩放，最小 160×88。写要求、风格参考就放这儿。",
-    "图片块：`client/ui/ImageNode.tsx` 按原比例显示，缩放锁住比例不把图拉变形；`client/ui/assets.ts` 把本机图片经后端读成 data URL 给界面用，同一张只读一次，换画布清空。",
+    "整页画布与入口：`client/ui/index.ts` 把画布挂到左栏页面入口，点开是 `client/ui/CanvasPage.tsx` 的一整页：左边 `client/ui/CanvasList.tsx` 的画布清单，右边 `client/ui/Board.tsx` 的当前这张。",
+    "清单：`client/ui/CanvasPage.tsx` 按名字排（`client/ui/flow-model.ts` 的 `sortedByName`，数字按大小），存盘不再把刚动过的那张挪到最上面，点哪张亮哪张。每行右键、Shift+F10 或行尾「更多」出「改名」「删除…」，F2 直接改名；改名就地改、同名当场说清；删除先问一句，整个画布文件夹连素材进系统回收站。改名、删除正在看的那张前先把没存的存掉。",
+    "新建：清单里点「新建画布」当场起名，名字不合规当场说清。`server/index.mjs` 接 `canvas.list`、`canvas.create`、`canvas.rename`、`canvas.delete`；`server/store.mjs` 的 `renameCanvas` 先把整个文件夹拷到新名字、存好再把旧的送回收站，拷到一半出错就删掉新的、旧的原样留着；`deleteCanvas` 回收站用不了就不删、照实说。",
+    "四种块：`client/ui/TextNode.tsx` 文字块（点「文字」新建后光标直接落进去）；`client/ui/ImageNode.tsx` 图片块；`client/ui/VectorNode.tsx` 矢量块（svg，整张按比例放进框）；`client/ui/VideoNode.tsx` 视频块（mp4、webm，单个 50 MB 以内）。素材经 `client/ui/assets.ts` 读成 data URL，同一份只读一次，换画布清空。",
+    "块上数据整份保留：`client/ui/api.ts` 读回时四种块都认、不认得的字段原样带着，`client/ui/flow-model.ts` 存回去时整份写回，新版风或成员写进来的东西不会被界面存一次就丢了。",
     "裁剪与撤销：选中图片点「裁剪」开 `client/ui/CropDialog.tsx`：拖框移动、拉四角改大小、方向键微调（按 Shift 步子更大），「还原原图」再确认才生效。裁剪框按原图比例记（`client/ui/crop.ts`），原图不动；`client/ui/ImageNode.tsx` 记一步裁剪历史，「撤销」能一步步退回去，关掉画布就清空。",
-    "选图片放进来：工具条点「图片」走 `server/index.mjs` 的 `canvas.import` 请外壳弹窗选图；能读宽高的就按宽高摆，没放进来的逐张说原因（比如超过 20 张、单张超过 50 MB、不是图片）。",
-    "粘贴和拖入图片：Ctrl+V 或直接把文件拖进来，`client/ui/CanvasPage.tsx` 把图片字节经 `host.backend.putCanvasAsset` 交外壳落进素材文件夹，绕开命令通道 64 KB 上限；网页图拖不进来会当场提示右键复制再粘贴。`client/ui/paste.ts` 按张判类型、归拢跳过原因。",
-    "多图一次摆好：`client/ui/CanvasPage.tsx` 把一批图排成最多 4 列的网格、留 24 的缝，正好压着已有的东西就往右下错开；放好整批选中，顺手能一起挪走或按 Delete 删掉。",
-    "粘贴文字变文字块：在画布空白处 Ctrl+V 文字，`client/ui/CanvasPage.tsx` 就地建一个文字块；焦点在输入框或文字块里时字归它，画布不抢（`client/ui/paste.ts`）。",
-    "连线和删除：从一块右边的点拉到另一块左边就连上（`client/ui/CanvasPage.tsx` 的连线条），Backspace/Delete 删选中的块和线；`client/ui/api.ts` 读回来时把指向不存在块的线丢掉。",
-    "自动保存：`client/ui/CanvasPage.tsx` 改动停 0.8 秒存一次，连续改只存最后一次，切走、关页立刻补存；右上角一直写着「正在保存 / 已自动保存 / 没存上」，没存上能点「再存一次」。`server/index.mjs` 同一张画布的保存排队，`server/store.mjs` 先写临时文件再改名，避免写坏。",
-    "存档和路径安全：`server/store.mjs` 用「画布.json」存版本、名字、时间、块和线；名字最多 60 字，不许带路径符、`..`、系统保留名；图片只认画布下「素材/」里的相对路径，带 `..` 或绝对路径的一律不要，`client/ui/api.ts` 读回时也会丢掉不认得的内容和坏坐标。",
-    "旧素材清理：打开一张画布时 `server/index.mjs` 请 `server/store.mjs` 把「素材/」里没被任何节点引用、最后改动超过一小时的图经 `scopedFs.trash` 送回收站；还在用的和刚导入的不动，清理失败只记日志不挡开图，保存时不删，撤销删除还来得及。",
-    "导出图片：工具条点「导出」开 `client/ui/ExportDialog.tsx`：能选「选中的」或「全部」，PNG/JPG/WebP、1/2/3 倍，自己起文件名（Windows 不认的字符自动换掉）；`client/ui/export.ts` 按裁剪框画到新画布，最长边超 8192 就等比缩回、原图不动，JPG 透明处铺白；后端请外壳弹文件夹写盘并按张报结果。",
-    "画布导航：`client/ui/CanvasPage.tsx` 用点阵背景、缩放控件和缩略图；空画布不显示缩略图，缩放范围 0.1 到 4 倍，读完画布自动对准内容。",
-    "命令回执和报错：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执，15 秒不回当超时；错误码翻成中文（名字不合规、同名、找不到、文件坏了等），不认识的原样带上方便对日志；`server/index.mjs` 用 `canvas/state` 事件回每条命令。"
+    "图上加字：图片块点「加字」开 `client/ui/LabelDialog.tsx`：写字、选九个位置之一、小中大三档字号、颜色；字按图的比例记（位置 0 到 1、字高占框高的比例），块缩放字跟着缩，导出时一起画进图里。选中后每处字右上角有 × 能删。",
+    "九宫格：图片块点「九宫格」按当前裁剪框切成 3×3 九块排在右边，每块是原图的一个裁剪框，原图和素材文件都不动（`client/ui/layout.ts` 的 `nineGrid`）。",
+    "矢量改色：矢量块点「改颜色」，`client/ui/svg-colors.ts` 找出 svg 里用到的颜色（fill、stroke、stop-color，属性和 style 都算），按「旧色 → 新色」整份换掉另存一份「…-改色.svg」，原文件不动；渐变、图案引用不碰。",
+    "视频：`client/ui/VideoNode.tsx` 能播放；「截帧」把当前画面存成一张图放在右边连上；「从这里开始」「到这里结束」「用整段」设时间条，播放只放这一段。选中一个或几个视频块，工具条出「剪出这一段」或「接成一段视频」：`client/ui/video.ts` 顺着连线（没连线按从左到右）把各段时间条那段在界面里放一遍、连声音录成 WebM，存进素材、新块放在右边。",
+    "多方案和标星：每块选中后能「标星」和「多方案」（复制两份排在右边、记成同一组）；有组标了星，工具条出「清理没标星的方案」，先问一句，只清有星的组里没星、也没连线的块（`client/ui/layout.ts` 的 `unstarredVariants`），素材文件不删。",
+    "常用模板：工具条「模板」里有出图要求、两版对比、四格分镜、海报草稿，放下是摆好的几块文字和连线，起头的字写清这块放什么，放在已有东西右边（`client/ui/layout.ts`）。",
+    "放素材：工具条点「图片」走 `server/index.mjs` 的 `canvas.import` 请外壳弹窗选图；「视频」、Ctrl+V、拖入都由 `client/ui/use-board-import.ts` 把字节经 `host.backend.putCanvasAsset` 交外壳落进素材文件夹，绕开命令通道 64 KB 上限；按扩展名分成图片、矢量、视频块，一批排成最多 4 列的网格，压着旧块就往右下错开，放好整批选中。没放进来的逐个说原因（`client/ui/paste.ts`）。",
+    "粘贴文字变文字块：在画布空白处 Ctrl+V 文字就地建一个文字块；焦点在输入框或文字块里时字归它，画布不抢（`client/ui/paste.ts`）。",
+    "连线和删除：从一块右边的点拉到另一块左边就连上，Backspace/Delete 删选中的块和线；`client/ui/api.ts` 读回来时把指向不存在块的线丢掉。",
+    "自动保存：`client/ui/use-canvas-file.ts` 改动停 0.8 秒存一次，连续改只存最后一次，切走、关页立刻补存；右上角一直写着「正在保存 / 已自动保存 / 没存上」，没存上能点「再存一次」。存盘带读时的版本，别处先存过就回冲突、换成最新的并提示；画布刚被改名或删掉时，`server/index.mjs` 不在旧名字下悄悄再建一张。`server/store.mjs` 先写临时文件再改名，避免写坏。",
+    "成员读改画布：`mcp/server.mjs`、`mcp/core.mjs` 是一个「画布」MCP 服务，派活插件（`plugins/dispatch/server/plan-start.mjs`）给非执行者的成员会话挂上，带 `canvas_list`、`canvas_read`、`canvas_edit` 三个工具，经基座事件口把命令交给 `server/index.mjs` 的 `canvas.agentRead`、`canvas.agentEdit`。改画布由 `server/agent.mjs` 按动作清单做：加文字、改字、挪、改大小、删、连线、断线、图上加字、改裁剪框，一次最多 50 步，每步回结果；改完和界面的保存走同一个排队，推一句 changed，画板存完手上的再换成最新的。",
+    "添加到会话：选中几块点「添加到会话」，`client/ui/quote.ts` 的 `canvasQuoteOf` 把选中的块写成一段引用（出处是「画布「名字」」，正文是每块的编号和内容），`addToSession` 交给聊天插件输入框服务的 `addQuote`，和时间线划选后点「添加到会话」走同一条路，挂成「摘自 画布「名字」：」的引用块；还没发第一句的新对话按输入框存草稿的写法写进这个群的新对话草稿，打开时一样拆成引用块。图片、矢量、视频块的原件经 `canvas.paths` 换成完整路径挂成附件；只挂不发，成员收到后能按块编号用画布工具读、改。",
+    "存档和路径安全：`server/store.mjs` 用「画布.json」存版本、名字、时间、块和线；名字最多 60 字，不许带路径符、`..`、系统保留名；素材只认画布下「素材/」里的相对路径，带 `..` 或绝对路径的一律不要，`client/ui/api.ts` 读回时也会丢掉坏坐标和坏素材路径。",
+    "旧素材清理：打开一张画布时 `server/index.mjs` 请 `server/store.mjs` 把「素材/」里没被任何节点引用、最后改动超过一小时的文件经 `scopedFs.trash` 送回收站；还在用的和刚导入的不动，清理失败只记日志不挡开图，保存时不删。",
+    "导出：工具条「导出」只要画布上有东西就能点，开 `client/ui/ExportDialog.tsx`：选中的图、全部图（带图上的字）、整张画布拼成一张（只有文字也能导，可出 PNG、JPG、WebP 或文字能再改的 SVG，`client/ui/compose.ts`）、视频块的原文件；1/2/3 倍，自己起文件名。`client/ui/export-run.ts` 画好后经 `host.backend.exportCanvasFiles` 直传外壳写盘（大图不卡 64 KB），旧外壳退回命令通道；最长边超 8192 等比缩回、原图不动，JPG 透明处铺白。",
+    "画布导航：`client/ui/Board.tsx` 用点阵背景和缩放控件；缩略图平时不出，画上的东西按当前缩放一屏放不下才出（`client/ui/flow-model.ts` 的 `needsMinimap`）。React Flow 角上的署名用 `proOptions.hideAttribution` 关掉，在设置「关于与更新」里致谢。空画布只留一句说明，不再重复一排加块按钮。顶上一条横跨画布：左边工具条（放不下就折行）、右边保存状态，两样同一行不互相压；空处不接鼠标，照样拖画布。",
+    "命令回执和报错：`client/ui/api.ts` 发命令带 requestId，按同一个 id 认回执，15 秒不回当超时；错误码翻成中文，不认识的原样带上方便对日志；`server/index.mjs` 用 `canvas/state` 事件回每条命令，画布在别处变了另推 changed。"
   ],
   "计划": [
-    "用 AI 生成、改画布：`plugins/canvas/package.json` 已经报了 `canvasEdit` 派活命令，也把模型服务、Gemini 桥、管家密钥列为可选依赖，但后端路由里没有这条命令、界面也没有入口；`client/ui/index.ts` 那句「后面几轮加图片、导出、生成」里只剩「生成」没做。",
-    "导出文字块：`client/ui/ExportDialog.tsx` 写明这一版只导图片，文字块还不导出。"
+    "生成台：用模型或 Gemini 网页出图、扩图、涂抹重画还没做。要一条能把大图直传进画布的生成通道、用到付费接口时先问清，再接 Gemini 桥；`plugins/canvas/package.json` 报的 `canvasEdit` 派活命令后端还没有路由。",
+    "界面画板：把风自己或别的网页嵌进画布、点哪块就带上源码位置，还没做；要能跟着画布缩放的网页视图和带源码标记的开发版，现在的预览视图跟不上画布缩放。",
+    "拼接视频在界面里按原速放一遍再录，几分钟的片子要等同样长；出 MP4 要另配编码器，这一版只出 WebM。"
   ]
 }

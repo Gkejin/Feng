@@ -19,6 +19,9 @@ export const MAX_CANVAS_IMPORT_BYTES = 50 * 1024 * 1024;
 
 /** 画布素材认的图片扩展名，选图对话框和粘贴落盘共用这一份。 */
 const ASSET_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'] as const;
+/** 粘贴、拖入、画布里截帧拼接出来的视频也经 putAssets 落盘；选图窗和按路径放仍只收图片。 */
+const VIDEO_EXTENSIONS = ['mp4', 'webm'] as const;
+const PUT_EXTENSIONS: readonly string[] = [...ASSET_EXTENSIONS, ...VIDEO_EXTENSIONS];
 /** base64 串超过这个长度，解码后必定大于 50 MiB，先挡掉免得白解一遍。 */
 const MAX_ASSET_BASE64_LEN = Math.ceil((MAX_CANVAS_IMPORT_BYTES * 4) / 3);
 
@@ -383,10 +386,10 @@ export function createCanvasImportHost(deps: CanvasImportHostDeps): CanvasImport
           continue;
         }
         const ext = name.split('.').pop()?.toLowerCase() ?? '';
-        if (!(ASSET_EXTENSIONS as readonly string[]).includes(ext)) {
+        if (!PUT_EXTENSIONS.includes(ext)) {
           skipped.push({
             name,
-            reason: `只能放图片（${ASSET_EXTENSIONS.map((e) => e.toUpperCase()).join('、')}）`,
+            reason: `只能放图片或视频（${PUT_EXTENSIONS.map((e) => e.toUpperCase()).join('、')}）`,
           });
           continue;
         }

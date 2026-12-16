@@ -73,7 +73,7 @@ async function seedChat(page: Page): Promise<void> {
     },
     { group: GROUP, session: SESSION },
   );
-  await expect(page.locator('.sheet-title')).toHaveText('文档站重构');
+  await expect(page.locator('.sheet-title')).toHaveText('导航字段核对');
 }
 
 /** 任务中心三件：一件在跑、一件排队、一件标题长到要省略。 */

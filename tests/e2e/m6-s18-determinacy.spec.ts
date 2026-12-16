@@ -24,7 +24,7 @@ async function say(page: Page, words: string): Promise<void> {
   await expect(composer).toHaveValue('');
 }
 
-/** 执行条上的三档标记：只有字、没有底色和边框，拿不准的摘要换成口语说法。 */
+/** 执行条上的确定性标记：确定的不标，可能、拿不准只有字、没有底色和边框，拿不准的摘要换成口语说法。 */
 test('S18 执行条三档确定性标记', async () => {
   test.setTimeout(120000);
   const { electronApp, page } = await launchApp();
@@ -37,22 +37,28 @@ test('S18 执行条三档确定性标记', async () => {
     const work = page.getByRole('region', { name: FAKE.label + '的执行过程' });
     await expect(work.locator('.work-toggle')).toBeVisible({ timeout: 15000 });
 
-    const state = await electronApp.evaluate(
-      () =>
-        (
-          globalThis as typeof globalThis & {
-            __fengAppDebug?: {
-              readonly groupStates?: readonly { readonly sessionId?: string }[];
-            };
-          }
-        ).__fengAppDebug?.groupStates?.slice(-1)[0],
-    );
-    const groupSessionId = typeof state?.sessionId === 'string' ? state.sessionId : '';
+    // 执行状态按「会话号~成员」存：会话号取中栏正看着的那条（左栏标着当前的那一行）。
+    // 不再从群状态快照里拿最后一份：新会话落在首页那个群里，快照推的未必是这条会话。
+    const groupSessionId =
+      (await page
+        .locator('li[data-session-id]')
+        .filter({ has: page.locator('.session-item[aria-current="true"]') })
+        .getAttribute('data-session-id')) ?? '';
     expect(groupSessionId).not.toBe('');
     const sessionId = groupSessionId + '~' + FAKE.id;
 
+    // 确定的不标字：「确定」挨着摘要像一颗确认按钮（走查第 67 条）；只标可能、拿不准
+    await page.evaluate(
+      async ({ id }) => {
+        await (window as unknown as TestWindow).fengApp.renderRunCommand({
+          op: 'determinacy',
+          payload: { level: 'certain', summary: '已核实', sessionId: id },
+        });
+      },
+      { id: sessionId },
+    );
+    await expect(work.locator('.work-certainty')).toHaveCount(0);
     for (const [level, word] of [
-      ['certain', '确定'],
       ['likely', '可能'],
       ['uncertain', '拿不准'],
     ] as const) {
@@ -108,6 +114,17 @@ test('S18 没成那一步：改这一步再跑的浮层和表单', async () => {
     const retry = page.getByRole('button', { name: '改这一步再跑' });
     await expect(retry).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('button', { name: '整轮重跑' })).toBeVisible();
+    // 失败说明写成员实际报的错（走查第 6 条），不是「暂时无法识别的错误」
+    await expect(page.locator('[data-kind="step-reason"]')).toContainText(
+      'Tests: 1 failed, 4 passed',
+    );
+    await expect(page.getByText('遇到暂时无法识别的错误')).toHaveCount(0);
+    // 「整轮重跑」不折成两行（走查第 5 条）
+    const rerunAll = await page.getByRole('button', { name: '整轮重跑' }).evaluate((element) => ({
+      height: element.getBoundingClientRect().height,
+      line: parseFloat(getComputedStyle(element).lineHeight),
+    }));
+    expect(rerunAll.height).toBeLessThan(rerunAll.line * 1.8);
     // 不自动抢焦点
     await expect(retry).not.toBeFocused();
     const show = async (): Promise<void> => {

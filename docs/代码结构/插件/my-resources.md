@@ -24,9 +24,10 @@
 - 编辑防冲突：编辑时带上打开表单那一刻的修改时间，后端发现这条刚在别处改过就回「刷新后再改」，不覆盖。
 - 命令和回执：界面经 `host.backend.command` 发 `my-resources/command`（`resources.list`、`resources.add`、`resources.update`、`resources.remove`，带 requestId），外壳按白名单转给插件，回执经 `my-resources/state` 按 requestId 回；新增、编辑、删除成功后再广播一次清单变了，开着的页面自己重读。
 - 到期提醒：插件起来 20 秒后查一次，之后每半小时查一次，每次改动后也查；只提醒「有效」的资源，经 `notify/test` 交给外壳发系统通知，按用户的通知方式和免打扰走。发过的提醒记在「提醒记录.json」，同一件同一个日子只发一次，日子改了会再提醒；记录 60 天后清掉。
-- 查资源工具：`mcp/server.mjs` 是一个独立的 stdio MCP 进程，只读那份 JSON，工具名 `query_resources`、标题「查资源」，标了只读；插件服务 `my-resources:service` 给出启动配置，派活插件起会话时给直接对话的成员、主会话和管家挂上，任务中心派出去的辅助会话不挂。
+- 查资源工具：`mcp/server.mjs` 是一个独立的 stdio MCP 进程，只读那份 JSON，工具名 `query_resources`、标题「查资源」，标了只读；插件服务 `my-resources:service` 给出启动配置，派活插件起会话时给直接对话的成员和主会话里的风挂上，任务中心派出去的辅助会话不挂。
 - 开关与释放：插件关掉时撤下服务、停掉定时器和命令监听，之后的派活不再挂查资源；已经在跑的会话里的工具进程跟着会话结束。
 - 界面：`client/ui/MyResourcesPage.tsx` 有加载中、出错（可重试）、空、清单四种状态；弹窗用风的 Dialog（遮罩、焦点围栏、Esc 关）；颜色、字号、间距全用主题令牌。
+- 整页外框：页名「我的资源」只在统一页头写一次，「新增资源」在页头右侧；内容同页面统一宽度（--page-content-max），整页一层滚动。没写到期日的卡片不写字；编辑、删除悬停或键盘 Tab 进卡片时才出现（触屏一直显示）。
 
 ## 计划开发
 
@@ -114,7 +115,7 @@
 | `statusLabel(status)` | 函数 | 154 |  |
 | `cycleLabel(cycle)` | 函数 | 158 |  |
 | `dateKindLabel(kind)` | 函数 | 162 |  |
-| `expiryText(resource)` | 函数 | 167 | 卡片右上角那句：离日子还有几天。暂停、已过期的不说远近。 |
+| `expiryText(resource)` | 函数 | 167 | 卡片右上角那句：离日子还有几天。暂停、已过期的不说远近；没写日子回空串，卡片上就不写（走查第 54 条：不用文字复述空）。 |
 | `planLine(resource)` | 函数 | 179 | 套餐、价格、周期连成一句；都没填回空串。 |
 | `promoLine(promo, today)` | 函数 | 185 | 活动的起止：「到你说停为止」照写；today 用来标出已结束的。 |
 | `sourceLine(resource)` | 函数 | 202 | 来源和核对日期那一行。 |

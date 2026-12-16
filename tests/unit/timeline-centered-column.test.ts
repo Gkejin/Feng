@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   defaultMaxWidth,
-  measureHint,
+  measureText,
   readingMeasure,
 } from '../../apps/ui/src/components/reading/measure';
 
@@ -54,13 +54,17 @@ describe('对话流居中限宽', () => {
     const rule = block('.col-center .flow .entry-text:not(.is-folded) .md :is(table, pre)');
     expect(rule).toContain('left: 50%');
     expect(rule).toContain('translate: -50% 0');
-    expect(rule).toContain(
-      'max-width: min(1100px, 100cqw - 80px - max(0px, var(--reading-measure) / 2 - 80px))',
-    );
+    expect(rule).toContain('max-width: min(1100px, 100cqw - 80px)');
     expect(block('.col-center .flow')).toContain('container-type: inline-size');
   });
 
-  // 放宽的上限：正文中心到消息流两边的距离取近的一边的两倍，不小于 CSS 里给的上限，就不会伸出主区。
+  it('成员的回答正文铺满整行正文那一栏，和执行条、输入框同一列（走查第 70 条）', () => {
+    expect(block('.col-center .flow .entry:not(.is-user) .entry-text')).toContain(
+      'max-width: 100%',
+    );
+  });
+
+  // 放宽的上限：正文铺满整行减名字槽，正文中心到消息流两边的距离取近的一边的两倍，不小于 CSS 里给的上限，就不会伸出主区。
   it.each([
     [600, 480],
     [600, 720],
@@ -68,31 +72,31 @@ describe('对话流居中限宽', () => {
     [1300, 480],
     [1300, 720],
     [1600, 816],
-  ])('消息流宽 %i、正文 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
+  ])('消息流宽 %i、阅读宽度 %i 时以正文为中心对称最宽不小于 CSS 上限', (flow, measure) => {
     const row = Math.min(flow, measure * 1.5 + 80);
-    const body = Math.min(measure, row - 80);
+    const body = row - 80;
     const start = (flow - row) / 2;
     const center = start + 80 + body / 2;
-    const cap = flow - 80 - Math.max(0, measure / 2 - 80);
+    const cap = flow - 80;
     expect(2 * Math.min(center, flow - center)).toBeGreaterThanOrEqual(cap - 0.001);
   });
 });
 
-// 行宽默认 600（每行最多约 40 字），去掉写死的 40em 上限，只认设置里的值；设置页说明跟着滑杆换算字数。
+// 行宽默认 600（阅读宽度约 40 字、对话正文约 60 字），去掉写死的 40em 上限，只认设置里的值；设置页滑杆旁的数按对话正文换算字数。
 describe('行宽只认设置里的值', () => {
   const read = (file: string): string =>
     readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
 
-  it('默认 600，约 40 字', () => {
+  it('默认 600：阅读宽度 40em，对话正文约 60 字', () => {
     expect(defaultMaxWidth()).toBe(600);
-    expect(measureHint(undefined)).toBe('每行最多约 40 字，窗口窄时自动收窄');
+    expect(measureText(undefined)).toBe('对话每行约 60 字');
     expect(readingMeasure(undefined)).toBe('40em');
     expect(read('apps/ui/src/styles/tokens.css')).toContain('--reading-measure: calc(600em / 15);');
   });
 
-  it('滑杆拖到别的数，说明里的字数跟着变', () => {
-    expect(measureHint(480)).toBe('每行最多约 32 字，窗口窄时自动收窄');
-    expect(measureHint(800)).toBe('每行最多约 53 字，窗口窄时自动收窄');
+  it('滑杆拖到别的数，旁边的字数跟着变', () => {
+    expect(measureText(480)).toBe('对话每行约 48 字');
+    expect(measureText(750)).toBe('对话每行约 75 字');
     expect(readingMeasure(600)).toBe('40em');
   });
 

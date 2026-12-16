@@ -35,6 +35,9 @@ import {
 } from '../state.mjs';
 import { isRecord, str } from './util.mjs';
 
+/** 项目工作台的登记清单：派活按项目分类（开源 / 私人）附规矩（G9）。 */
+const PROJECTS_REGISTRY_SERVICE = 'projects:registry';
+
 /**
  * 没点名时的缺省成员：和派活规则自己的缺省一致
  * （plugins/dispatch-rules/plan.mjs 的 CHAT_DEFAULT_TARGET_FALLBACK）。
@@ -43,6 +46,8 @@ const DEFAULT_MEMBER_ID = 'feng';
 
 /** 「我的资源」只读工具在会话里的 MCP 名字。 */
 const MY_RESOURCES_MCP_NAME = 'my-resources';
+/** 「画布」工具在会话里的 MCP 名字。 */
+const CANVAS_MCP_NAME = 'canvas';
 /** 卡里提到 DeepWiki 时按需挂的 MCP：和派满风的 mcpEnvFor 同一份地址与规则。 */
 const DEEPWIKI_SERVER = Object.freeze({
   name: 'deepwiki',
@@ -314,6 +319,21 @@ export function createPlanStart(shared) {
   }
 
   /**
+   * 画布插件的「画布」工具：成员能列、读、改画布。工具进程经基座的事件口连回画布插件，
+   * 所以和派活自己的工具一样补上基座地址和口令；插件关掉后回 null，新起的会话就不挂。
+   */
+  function canvasMcpServer(port, token) {
+    if (typeof shared.CANVAS_SERVICE !== 'string' || port === '' || token === '') return null;
+    const launch = serviceLaunch(shared.CANVAS_SERVICE, 'mcpLaunch');
+    if (launch === null) return null;
+    return {
+      name: CANVAS_MCP_NAME,
+      ...launch,
+      env: { ...launch.env, FENG_BASE_PORT: port, FENG_BASE_TOKEN: token },
+    };
+  }
+
+  /**
    * 连接器入口文件在不在：插件服务端不能直接碰 fs，走 shared.ctx.fs 异步查一次、按入口路径缓存结论。
    * 查不到（没服务、越界、文件不在）一律当没有。
    */
@@ -392,6 +412,9 @@ export function createPlanStart(shared) {
       // 派活前先查用户手上有哪些订阅和权益：只读工具，和 Gemini 一样不给辅助蜂群挂。
       const myResources = myResourcesMcpServer();
       if (myResources !== null) servers.push(myResources);
+      // 画布：用户在提示词里附了画布块，成员要能读那几块、按要求改；辅助蜂群不挂。
+      const canvas = canvasMcpServer(port, token);
+      if (canvas !== null) servers.push(canvas);
     }
     // 卡里写了 DeepWiki（标题、目标、步骤、补充都会进 prompt 或 text）的，起会话时接上；
     // 没写的不接，已有同名项不重复加。规则看的是这张卡本身，不是随包配置。
@@ -599,7 +622,7 @@ export function createPlanStart(shared) {
    * 派活起的会话在小组里落成一段对话：起会话前先按任务标题把这段对话开好，左栏一眼分得清是哪件活。
    * 群聊里点名派的（带 conversationId）回话落回发话的那段，不另开；已经有的对话由群服务原样留着。
    */
-  function openRequesterConversation(config) {
+  function openRequesterConversation(config, prompt = '') {
     if (str(config?.conversationId) !== '') return;
     const sessionId = str(config?.sessionId);
     const taskTitle = str(config?.title);
@@ -608,7 +631,14 @@ export function createPlanStart(shared) {
       op: 'openDispatchSession',
       sessionId,
       taskTitle,
+      // 派给成员的原话（不带派活卡和规则）：对话里记成用户这边的一句。
+      ...(str(prompt).trim() === '' ? {} : { prompt: str(prompt) }),
       ...(str(config?.groupId) === '' ? {} : { groupId: str(config.groupId) }),
+      // G3：派出会话记下执行成员和所属主会话（派活方会话号），群服务据此标成派出会话。
+      ...(str(config?.memberId) === '' ? {} : { memberId: str(config.memberId) }),
+      ...(str(config?.requesterConversationId) === ''
+        ? {}
+        : { mainSessionId: str(config.requesterConversationId) }),
       at: Date.now(),
     });
   }
@@ -628,7 +658,9 @@ export function createPlanStart(shared) {
       ? waitMemberStartAck(str(config.sessionId))
       : null;
     const scope = cardRuleScopeOf(config);
+    const projectRules = await projectRulesFor(config);
     const cardText = await cardWithRules(memberId, prompt, {
+      projectRules,
       cwd: config.cwd,
       exists: (path) => shared.ctx.fs({ readonlyAllow: [config.cwd] }).exists(path),
       readOnly: scope.readOnly,
@@ -659,7 +691,7 @@ export function createPlanStart(shared) {
     }
     // 发话前给在工作副本里干活的成员打检查点：标签记第几轮；打不上不挡活。
     shared.worktrees.checkpointBeforePrompt(config);
-    openRequesterConversation(config);
+    openRequesterConversation(config, prompt);
     shared.emitAcp('start', {
       sessionId: config.sessionId,
       // 派活刚起的会话，会话号是派活的编号，不是成员的旧会话：直接新建，别先 load/resume 卡住。
@@ -704,6 +736,47 @@ export function createPlanStart(shared) {
     }
     // 起了会话就挂上静默探测的按需定时器：没有会话时它是空的，不占周期。
     shared.armSessionScan();
+  }
+
+  /**
+   * 这件活落在项目工作台登记的哪个项目里：先看任务带的目标仓库，在工作副本里做的看副本出自哪个仓库，
+   * 都没有再看工作目录。项目插件没开、没登记、查出错都回 null，卡首不加项目规矩。
+   */
+  async function projectRulesFor(config) {
+    const registry = projectsRegistry();
+    if (!isRecord(registry) || typeof registry['rulesForPath'] !== 'function') return null;
+    const cwd = str(config?.cwd);
+    let target = str(config?.repoPath);
+    if (target === '' && cwd !== '') {
+      const row = shared.worktrees?.worktreeRowForCwd?.(cwd);
+      target = isRecord(row) ? str(row['repoPath']) : '';
+    }
+    if (target === '') target = cwd;
+    if (target === '') return null;
+    try {
+      const rules = await registry['rulesForPath'](target);
+      return isRecord(rules) ? rules : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 项目工作台的登记清单服务；项目插件没装、没起来就是 undefined。装载不按依赖排，运行时再取。 */
+  function projectsRegistry() {
+    const reflect = shared.ctx['reflect'];
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      try {
+        const service = reflect['get'](PROJECTS_REGISTRY_SERVICE);
+        if (service !== undefined && service !== null) return service;
+      } catch {
+        // 没登记：下面直接取一次。
+      }
+    }
+    try {
+      return shared.ctx[PROJECTS_REGISTRY_SERVICE];
+    } catch {
+      return undefined;
+    }
   }
 
   /** 这次运行里已经带过规则和记忆的成员会话（应用重启后，头一件活会再带一次）。 */

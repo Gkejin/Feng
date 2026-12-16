@@ -1,13 +1,14 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 跨段检查：stylelint 只看单个声明，这里管「三套主题是否对齐、引用是否有定义、
 // 业务代码里是否绕过令牌、焦点环是否被抹掉」这四件它看不见的事。
 const stagedMode = process.argv[2] === '--staged';
+const rootArgument = process.argv.slice(2).find((arg) => !arg.startsWith('--'));
 const repoRoot = stagedMode
   ? process.cwd()
-  : (process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
+  : (rootArgument ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
 const stagedFiles = stagedMode ? process.argv.slice(3) : [];
 const tokensRelative = join('apps/ui', 'src', 'styles', 'tokens.css');
 const themeFiles = ['eye-care.css', 'paper.css', 'ink.css'].map((name) =>
@@ -189,6 +190,87 @@ for (const file of files) {
       !/var\(--(?:c-focus-ring|focus-ring)/.test(body)
     ) {
       report(where, `outline: none 没有等效焦点替代（${block[1].trim()}）`);
+    }
+  }
+}
+
+// 设计约束（界面架构重整「设计约束」第 2、3 条），只看业务代码，令牌文件本身不算：
+// 一、蓝色只给键盘焦点：--c-info、--c-info-soft 不许再拿来铺底、标选中、做提示或链接字。
+//     焦点框用 --c-focus-ring；选中用加深边框（--c-border）或暖灰底（--c-surface-selected）；提示用主题自己的暖色。
+// 二、小于正文字号的字（--text-caption、--text-sm 和同名类名）按文件登记在 scripts/small-text-registry.json：
+//     只许减不许加。删掉了就跑 `node scripts/check-tokens.mjs --重记小字` 把登记数改小；
+//     真要多留一处，手改登记数并在 why 里写原因（多半该放进悬停提示，或者改用正文字号）。
+const INFO_COLOR = /var\((--c-info(?:-soft)?)\)/g;
+const SMALL_TEXT_CSS = /var\(--text-(?:caption|sm)\)/g;
+const SMALL_TEXT_CLASS = /(?<![-\w])text-(?:caption|sm)(?![-\w])/g;
+const registryRelative = join('scripts', 'small-text-registry.json');
+const registryPath = join(repoRoot, registryRelative);
+const rewriteRegistry = process.argv.includes('--重记小字');
+
+function slash(path) {
+  return path.split(sep).join('/');
+}
+
+function readRegistry() {
+  try {
+    const parsed = JSON.parse(readFileSync(registryPath, 'utf8'));
+    return parsed !== null && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function registeredCount(entry) {
+  const count = Number(entry?.count);
+  return Number.isFinite(count) ? count : 0;
+}
+
+const smallTextCounts = new Map();
+for (const file of files) {
+  if (tokenSourceFiles.has(file)) continue;
+  const text = readFileSync(file, 'utf8');
+  const where = slash(relative(repoRoot, file));
+  for (const match of text.matchAll(INFO_COLOR)) {
+    report(
+      where,
+      `用了 ${match[1]}：蓝色只给键盘焦点框（--c-focus-ring），选中用加深边框或 --c-surface-selected，提示用主题暖色`,
+    );
+  }
+  let count = [...text.matchAll(SMALL_TEXT_CSS)].length;
+  if (file.endsWith('.tsx')) count += [...text.matchAll(SMALL_TEXT_CLASS)].length;
+  if (count > 0) smallTextCounts.set(where, count);
+}
+
+const registry = readRegistry();
+if (rewriteRegistry && !stagedMode) {
+  // 只往小里改：比登记多的照旧报错，等人手改登记写原因。
+  const next = {};
+  for (const [file, entry] of Object.entries(registry).sort(([a], [b]) => a.localeCompare(b))) {
+    const now = smallTextCounts.get(file) ?? 0;
+    if (now === 0) continue;
+    next[file] = { ...entry, count: Math.min(now, registeredCount(entry)) };
+  }
+  writeFileSync(registryPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  for (const key of Object.keys(registry)) delete registry[key];
+  Object.assign(registry, next);
+}
+for (const [file, count] of smallTextCounts) {
+  const allowed = registeredCount(registry[file]);
+  if (count > allowed) {
+    report(
+      file,
+      `小于正文的字号（--text-caption、--text-sm）有 ${String(count)} 处，登记的是 ${String(allowed)} 处：说明放悬停提示或改用正文字号；真要留，在 ${slash(registryRelative)} 写原因`,
+    );
+  }
+}
+if (!stagedMode) {
+  for (const [file, entry] of Object.entries(registry)) {
+    const now = smallTextCounts.get(file) ?? 0;
+    if (now < registeredCount(entry)) {
+      report(
+        file,
+        `小字已减到 ${String(now)} 处，登记还是 ${String(registeredCount(entry))} 处：跑 node scripts/check-tokens.mjs --重记小字 把登记改小`,
+      );
     }
   }
 }

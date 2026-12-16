@@ -98,6 +98,15 @@ async function holdUntilReleased() {
   }
 }
 
+/**
+ * 截图用例要「暂停时这一轮还在回」又不能在画面里写暗号：FAKE_AGENT_HOLD_TEXT 给一段原话，
+ * 收到含这段话的一轮照 s19-hold 那样先不回完。进程被暂停杀掉时这一轮就停在半路。
+ */
+function holdsOn(text) {
+  const marker = process.env['FAKE_AGENT_HOLD_TEXT'];
+  return typeof marker === 'string' && marker !== '' && text.includes(marker);
+}
+
 function promptText(params) {
   const prompt = params?.prompt;
   if (!Array.isArray(prompt)) {
@@ -167,6 +176,47 @@ async function askStep(sessionId) {
   const accepted = answer?.result?.action === 'accept' && answer.result.content?.ok === true;
   update(sessionId, 'agent_message_chunk', {
     content: { type: 'text', text: accepted ? '\n\n好，接着跑全部测试。' : '\n\n那我先不跑。' },
+  });
+}
+
+/**
+ * 问答卡 e2e（走查 99）：一次问三道题——单选（带说明、推荐、允许自己写）、多选、写一句（可不答），
+ * 按你交回的答案说一句；不答就说不答。最长等 10 分钟。
+ */
+async function askCards(sessionId) {
+  const answer = await request('elicitation/create', {
+    sessionId,
+    message: '开工前定几件事',
+    requestedSchema: {
+      type: 'object',
+      properties: {
+        lib: {
+          type: 'string',
+          title: '用哪个库',
+          enum: ['a', 'b', 'c'],
+          enumNames: ['甲库', '乙库', '丙库'],
+          'x-feng-descriptions': ['老牌', '轻', '新'],
+          'x-feng-recommended': 'b',
+          'x-feng-other': true,
+        },
+        parts: {
+          type: 'array',
+          title: '要改哪几处',
+          items: { type: 'string', enum: ['head', 'foot'], enumNames: ['页头', '页脚'] },
+        },
+        note: { type: 'string', title: '还有什么要交代' },
+      },
+      required: ['lib', 'parts'],
+    },
+  });
+  const content = answer?.result?.action === 'accept' ? (answer.result.content ?? {}) : null;
+  const parts = Array.isArray(content?.parts) ? content.parts.join('、') : '';
+  update(sessionId, 'agent_message_chunk', {
+    content: {
+      type: 'text',
+      text:
+        content === null ? '\n\n不答也行，我先按老样子做。' : `\n\n收到：${content.lib}；${parts}`,
+    },
   });
 }
 
@@ -465,10 +515,13 @@ async function handlePrompt(id, params) {
   if (text.includes('o3-ask')) {
     await askStep(sessionId);
   }
+  if (text.includes('q99-cards')) {
+    await askCards(sessionId);
+  }
   if (text.includes('o3-exit')) {
     await exitWhileWaiting(sessionId);
   }
-  if (text.includes('s19-hold')) {
+  if (text.includes('s19-hold') || holdsOn(text)) {
     await holdUntilReleased();
   }
   if (text.includes('approval')) {

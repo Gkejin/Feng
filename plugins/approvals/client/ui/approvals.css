@@ -439,101 +439,147 @@ button.board-item:hover {
   margin: 0;
 }
 
-/* 成员问你的几个问题：一栏一个问题，选项一行一个、说明跟在下面，选中的那项描边加深。 */
-.slip-question {
+/* 问答卡：一次一题。选项是一块块，左边大字母（按字母键直接挑），选中的那块描边加深、底色换成选中色，不用蓝。 */
+.question {
   align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-}
-
-.slip-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
 
-.slip-field-title {
+.question-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   padding: 0;
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: 600;
+  font-size: var(--text-base);
+  line-height: var(--leading-base);
+  font-weight: var(--font-weight-semibold);
   color: var(--c-fg);
 }
 
-.slip-field-optional,
-.slip-field-note {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-  font-weight: 400;
+/* 「可多选」「可不答」「推荐」：小标签，最小一档字；底色用纸色，不用蓝。 */
+.question-tag {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  line-height: var(--leading-caption);
+  font-weight: var(--font-weight-normal);
   color: var(--c-fg-muted);
 }
 
-.slip-field-note {
+.question-note {
   margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  color: var(--c-fg-muted);
 }
 
-/* 「（可不答）」是标签，留最小档；说明那行要读，用小号正文。 */
-.slip-field-optional {
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-}
-
-.slip-options {
+.question-options {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
-.slip-option {
+.question-option {
+  position: relative;
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--c-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
-.slip-option:hover {
+.question-option:hover {
   background: var(--c-surface-hover);
 }
 
-.slip-option.is-picked {
+.question-option.is-picked {
   border-color: var(--c-accent);
-  background: var(--c-accent-soft);
+  background: var(--c-surface-selected);
 }
 
-.slip-option input {
-  /* 选框和第一行字的中线对齐。 */
-  margin-top: var(--space-1);
-  accent-color: var(--c-accent);
+/* 真的单选、复选框藏起来但留给读屏和键盘；焦点落在它上面时整块画焦点环。 */
+.question-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.slip-option-text {
+.question-option:has(.question-input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.question-letter {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--c-fg-muted);
+}
+
+.question-option.is-picked .question-letter {
+  border-color: var(--c-accent);
+  color: var(--c-accent-fg);
+}
+
+.question-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.slip-option-label {
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+.question-label {
   color: var(--c-fg);
 }
 
-.slip-option-note {
+.question-desc {
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
   color: var(--c-fg-muted);
 }
 
-.slip-other,
-.slip-answer {
+.question-check {
+  flex: none;
+  display: inline-flex;
+  width: var(--space-4);
+  color: var(--c-accent-fg);
+}
+
+.question-other,
+.question-answer {
   align-self: stretch;
+}
+
+.question-pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--c-fg-muted);
+}
+
+/* 「上一项」用同一个右箭头转过来。 */
+.question-prev svg {
+  transform: rotate(180deg);
 }

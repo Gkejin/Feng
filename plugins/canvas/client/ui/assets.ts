@@ -1,5 +1,5 @@
 /**
- * 当前打开的是哪张画布，以及画布里图片怎么取：图片原件在画布文件夹的「素材/」里，
+ * 当前打开的是哪张画布，以及画布里图片、视频怎么取：图片原件在画布文件夹的「素材/」里，
  * 界面拿不到本机路径，经后端 canvas.asset 读成 data URL；同一张只读一次，换画布清空。
  */
 import type { PluginHost } from '@host';
@@ -35,9 +35,10 @@ function load(scope: CanvasScope, path: string): Promise<Asset> {
     (reply): Asset => {
       if (!reply.ok) return { error: reply.error };
       const url = reply.fields['dataUrl'];
-      return typeof url === 'string' && url.startsWith('data:image/')
+      return typeof url === 'string' &&
+        (url.startsWith('data:image/') || url.startsWith('data:video/'))
         ? { url }
-        : { error: '不支持这张图片的格式，转成 PNG、JPG 或 WebP 再放' };
+        : { error: '不支持这个素材的格式，图片转成 PNG、JPG 或 WebP，视频转成 MP4 或 WebM 再放' };
     },
   );
   cache.set(path, pending);

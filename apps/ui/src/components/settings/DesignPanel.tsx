@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEv
 import '../../styles/settings-form.css';
 import './settings-page.css';
 import './design-panel.css';
+import { rangeFill, rangeSpecOf, snapRange } from '../reading/range';
 import {
   COLOR_TOKENS,
   colorsFor,
@@ -138,13 +139,15 @@ function Segmented<T extends string>({
   );
 }
 
-/** 滑杆一行：名字左、当前值右，滑杆单占下一行；已走过的一段照设置页规格用 --c-info 画。 */
+/** 滑杆一行：名字左、当前值右，滑杆单占下一行；已走过的一段用主题暖色 --c-accent 画（蓝色只给焦点框）。 */
 function RangeField({
   label,
   min,
   max,
   value,
   unit,
+  step,
+  fill: givenFill,
   onChange,
 }: {
   readonly label: string;
@@ -152,10 +155,12 @@ function RangeField({
   readonly max: number;
   readonly value: number;
   readonly unit: string;
+  readonly step?: number;
+  readonly fill?: string;
   readonly onChange: (value: number) => void;
 }) {
   const id = useId();
-  const fill = `${(((value - min) / (max - min)) * 100).toFixed(2)}%`;
+  const fill = givenFill ?? `${(((value - min) / (max - min)) * 100).toFixed(2)}%`;
   return (
     <div className="design-panel-field">
       <label htmlFor={id}>{label}</label>
@@ -169,6 +174,7 @@ function RangeField({
         type="range"
         min={min}
         max={max}
+        step={step}
         value={value}
         style={{ '--range-fill': fill } as CSSProperties}
         onChange={(event) => onChange(Number(event.target.value))}
@@ -370,13 +376,18 @@ export function DesignPanel({ values, onChange, onDone, onCancel }: DesignPanelP
         ) : null}
 
         <h3 className="design-panel-section">字号、间距和圆角</h3>
+        {/* 和「阅读」里的「界面缩放」是同一个值、同一套阶梯（走查 34）。 */}
         <RangeField
-          label="字号"
-          min={100}
-          max={200}
+          label="界面缩放"
+          min={rangeSpecOf('reading.fontSize').min}
+          max={rangeSpecOf('reading.fontSize').max}
+          step={rangeSpecOf('reading.fontSize').step}
           value={fontSize}
-          unit="%"
-          onChange={(next) => onChange({ 'reading.fontSize': next })}
+          unit=" %"
+          fill={rangeFill('reading.fontSize', fontSize)}
+          onChange={(next) =>
+            onChange({ 'reading.fontSize': snapRange('reading.fontSize', fontSize, next) })
+          }
         />
         <div className="design-panel-field">
           <span id={`${id}-density`}>间距</span>

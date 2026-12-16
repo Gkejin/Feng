@@ -1,5 +1,6 @@
 /** 把自建辅助蜂群「风」登记进成员注册表；只登记启动配置，不启动进程。 */
 
+import { MEMBER_THINKING_NATIVE } from '@feng/contracts';
 import { buildFengLaunch } from './launch.mjs';
 
 export const FENG_MEMBER_ID = 'feng';
@@ -15,6 +16,8 @@ export function registerFengMember(registry, options = {}) {
     label: FENG_LABEL,
     // 出方案稿时切到「只看不改」（agent/acp-agent.mjs 的 MODES）。
     draftMode: 'ask',
+    // 思考档派活经启动环境交给风（plugins/dispatch/server/plan-start.mjs），风原样认八档。
+    thinking: MEMBER_THINKING_NATIVE,
     launch: () => buildFengLaunch(resolve()),
   });
   return registry;

@@ -188,12 +188,31 @@
   overflow: hidden;
 }
 
-.cv-flow .react-flow__attribution {
-  color: var(--c-fg-subtle);
+/* 画布顶上一条：左边工具条（放不下就折行），右边保存状态；整条横跨画布但只有里面的东西接鼠标，空处照样拖画布。 */
+.react-flow__panel.cv-topbar {
+  right: 0;
+  pointer-events: none;
+}
+
+.cv-topbar-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.cv-topbar-row > *,
+.cv-topbar .cv-toolbar-note {
+  pointer-events: auto;
+}
+
+.cv-topbar-row .cv-save {
+  flex: none;
+  margin-left: auto;
 }
 
 .cv-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2);
@@ -422,6 +441,8 @@
 /* 图片块：框里只露裁剪框那一块；原图按比例放大、错位摆，框外被 overflow 遮掉。 */
 .cv-image .cv-image-frame {
   position: relative;
+  /* 图上的字按框高的比例定字号（cqh），块缩放时字跟着缩。 */
+  container-type: size;
   flex: 1 1 auto;
   min-height: 0;
   border-radius: var(--radius-md);
@@ -638,7 +659,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--c-info);
+  color: var(--c-accent-fg);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -649,4 +670,183 @@
 .cv-exported-actions {
   display: inline-flex;
   gap: var(--space-2);
+}
+
+/* 清单每行：名字占满，行尾「更多」平时收起，指上去、键盘停在这行、菜单开着时出来。 */
+.cv-list-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.cv-list-row .cv-list-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cv-list-more {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-fg-muted);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cv-list-row:hover .cv-list-more,
+.cv-list-row:focus-within .cv-list-more,
+.cv-list-more[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.cv-list-more:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-fg);
+}
+
+.cv-list-more:focus-visible {
+  opacity: 1;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 图上的字：中心落在记下的位置，字号由行内的 cqh 定。 */
+.cv-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  max-width: 100%;
+  color: var(--c-fg);
+  line-height: var(--leading-none);
+  white-space: pre;
+  pointer-events: none;
+}
+
+.cv-label-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  transform: translate(50%, -50%);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-pill);
+  background: var(--c-surface-raised);
+  color: var(--c-fg-muted);
+  font-size: var(--text-label);
+  line-height: var(--leading-none);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.cv-node[data-selected='true'] .cv-label-remove {
+  display: inline-flex;
+}
+
+.cv-label-remove:focus-visible {
+  display: inline-flex;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 标星和时间条：块标题栏右边的小标签。 */
+.cv-star,
+.cv-trim {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.cv-star {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-fg);
+}
+
+.cv-trim {
+  background: var(--c-surface-sunken);
+  color: var(--c-fg-muted);
+}
+
+.cv-node[data-starred='true'] {
+  border-color: var(--c-warning-fg);
+}
+
+/* 矢量块：整张图按比例放进框里，不裁。 */
+.cv-vector-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+/* 视频块：播放器占满标题栏以下，带系统自己的播放条。 */
+.cv-video-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+  background: var(--c-surface-sunken);
+  overflow: hidden;
+}
+
+.cv-video-player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* 改颜色、加字：取色框和旁边的说明排一行。 */
+.cv-swatches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 360px;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.cv-swatch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cv-swatch-name {
+  color: var(--c-fg);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+}
+
+.cv-color {
+  width: 40px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+  cursor: pointer;
+}
+
+.cv-color:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }

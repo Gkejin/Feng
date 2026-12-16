@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import apply from '../server/index.mjs';
 import { COMMAND_EVENT, STATE_EVENT, STREAM_EVENT } from '../src/feng/protocol.ts';
-import { servicesFrom } from '../src/feng/server.ts';
+import { fengGateway, servicesFrom, type FengCtx } from '../src/feng/server.ts';
 import {
   createFakeCtx,
   devModelServices,
@@ -222,6 +222,69 @@ describe('风的接入层', () => {
 });
 
 describe('认风的模型服务清单', () => {
+  it('可选服务没 inject、直接取会抛时，借 reflect 取到清单（走查 46、75）', async () => {
+    const models = devModelServices(SERVICE);
+    // 照基座 cordis 的上下文：清单 optional 里的服务不 inject，直接读属性就抛。
+    const target: Record<string, unknown> = {
+      on: () => undefined,
+      emit: () => undefined,
+      reflect: { get: (name: string) => (name === 'model-services:service' ? models : undefined) },
+    };
+    const strict = new Proxy(target, {
+      get(own, prop) {
+        if (typeof prop === 'symbol' || prop in own) return own[prop as string];
+        throw new Error(`cannot get property "${prop}" without inject`);
+      },
+    });
+    const gateway = fengGateway(
+      strict as unknown as FengCtx,
+      {},
+      {
+        askHost: () => Promise.resolve(null),
+      },
+    );
+    expect((await gateway.services()).map((item) => item.id)).toEqual(['ds']);
+  });
+
+  it('模型服务插件不在：退回读设置里的 models.services', async () => {
+    const target: Record<string, unknown> = {
+      on: () => undefined,
+      emit: () => undefined,
+      reflect: { get: () => undefined },
+    };
+    const strict = new Proxy(target, {
+      get(own, prop) {
+        if (typeof prop === 'symbol' || prop in own) return own[prop as string];
+        throw new Error(`cannot get property "${prop}" without inject`);
+      },
+    });
+    const settings = {
+      all: () =>
+        Promise.resolve({
+          values: {
+            'models.services': JSON.stringify([
+              {
+                id: 'local',
+                name: '本机',
+                type: 'openai-compatible',
+                baseUrl: 'http://127.0.0.1:11434/v1',
+                models: ['q'],
+                secretRef: 0,
+              },
+            ]),
+          },
+        }),
+    };
+    const gateway = fengGateway(
+      strict as unknown as FengCtx,
+      { settingsService: settings },
+      {
+        askHost: () => Promise.resolve(null),
+      },
+    );
+    expect((await gateway.services()).map((item) => item.id)).toEqual(['local']);
+  });
+
   it('model-services 的 list() 回包：免密、密钥状态、坏条目', () => {
     const list = servicesFrom({
       services: [

@@ -11,14 +11,15 @@ import { fixHintFor, settingTitleOf, type RejectedSetting } from '../SettingsFor
 import { modifiedSettingKeys } from './settings-changes';
 import { SettingsForm, type SettingsDeclarationLike } from '../SettingsForm';
 import { DispatchMembers } from './DispatchMembers';
-import { FengMagpie } from './FengMagpie';
 import { ModelServices } from './ModelServices';
+import { THINKING_LEVEL_SETTING_KEY, ThinkingLevelRow } from './ThinkingLevelRow';
 import { DispatchRules } from './DispatchRules';
 import { ThemeSettings } from './ThemeSettings';
 import { requestOpenUsage } from '../status/UsageCard';
 import { UpdateRows } from '../update/UpdateRows';
 import { LoginItemRow } from './LoginItemRow';
 import { SettingsNav } from './SettingsNav';
+import { PLUGIN_DETAIL_SETTINGS } from '../plugin-center/model';
 import { Slot, useRuntime } from '../../host/react';
 import {
   PLUGIN_SETTING_OPEN_COMMANDS,
@@ -31,6 +32,7 @@ import {
 // 插件页里的「设置」分区（记忆页、资料库）和这页用同一份表单：装载时交给宿主。
 providePluginSettingsForm(SettingsForm);
 import { useFocusFence, useOpenerFocus } from '../preview/overlay';
+import { PageHead } from '../../host/kit/PageFrame';
 import { attachTruncationTitles } from '../../layout';
 import './settings-page.css';
 
@@ -40,8 +42,11 @@ function middleEllipsis(path: string): string {
   return path.slice(0, 22) + '…' + path.slice(-15);
 }
 
-/** 建议词只从现有设置项里挑；挑不出就不显示。 */
-const PREFERRED_SUGGESTIONS = ['字号', '主题', '免打扰'] as const;
+/**
+ * 搜不到时给的建议词：写设置页上看得到的那几项的名字（字号那项现在叫「界面缩放」）。
+ * 只从现有设置项里挑，挑不出就不显示；单测查每个词都还是某一项的名字，改名时跟着改。
+ */
+export const PREFERRED_SUGGESTIONS = ['界面缩放', '主题', '免打扰'] as const;
 const THEME_KEYS = new Set(['theme', 'theme.package', 'theme.custom']);
 const FLASH_MS = 1500;
 
@@ -171,14 +176,20 @@ export const DISPATCH_INDEX = [
   {
     key: 'butler.model',
     groupName: '模型服务',
-    name: '管家用的模型',
-    aliases: ['管家模型', '管家服务商'],
+    name: '主会话用的模型',
+    aliases: ['管家模型', '管家服务商', '主会话模型'],
   },
   {
     key: 'feng.model',
     groupName: '模型服务',
     name: '风用的模型',
     aliases: ['风的模型', '风成员模型', '路由组'],
+  },
+  {
+    key: 'feng.thinkingLevel',
+    groupName: '模型服务',
+    name: '思考程度',
+    aliases: ['思考深度', '推理强度', '思考档', '想多深'],
   },
   {
     key: 'knowledge.chatModel',
@@ -218,8 +229,15 @@ export interface IndexItem {
   readonly inPluginCenter?: true;
 }
 
-/** 整张搬进插件中心的设置项：设置页不再渲染，搜到时指向插件中心。 */
-const PLUGIN_CENTER_KEYS: readonly string[] = ['plugins.disabled', 'plugins.userApproved'];
+/**
+ * 整张搬进插件中心的设置项：设置页不再渲染，搜到时指向插件中心。
+ * Magpie 换模型那一项跟着插件搬进插件中心的详情（走查 60）。
+ */
+const PLUGIN_CENTER_KEYS: readonly string[] = [
+  'plugins.disabled',
+  'plugins.userApproved',
+  'dispatch.feng.magpie',
+];
 
 /** 声明里去掉搬进插件中心的项；去掉以后空了的组也不留。 */
 function withoutPluginCenterKeys(
@@ -271,11 +289,6 @@ export function settingsIndex(
 /** 不在这页上的项：搬进了插件自己的页，或搬进了插件中心。 */
 function isMoved(item: IndexItem): boolean {
   return item.pluginId !== undefined || item.inPluginCenter === true;
-}
-
-/** 插件带来的节，标题右边那行小字：让人知道这节跟着插件开关一起出现、消失。 */
-export function PluginSectionNote() {
-  return <span className="settings-plugin-note">插件 · 在插件中心可以关掉</span>;
 }
 
 /** 设置值里停用的插件编号。 */
@@ -406,7 +419,8 @@ export function SettingsPage({
 
   // 一打开焦点进搜索框，关上还给打开前的地方；开着时 Tab 不往背后跑，标题栏的窗口按钮照常能到。
   useOpenerFocus(searchRef);
-  useFocusFence(rootRef, searchRef, '.titlebar');
+  // 左栏常驻：焦点可以去左栏（点对话回到对话），只拦漏到中栏背后的。
+  useFocusFence(rootRef, searchRef, '.titlebar, .col-left');
 
   // 窗口窄了成员名、左侧目录会被截断：指针移上去时截断了才补悬停全名。
   useEffect(() => {
@@ -803,21 +817,11 @@ export function SettingsPage({
     );
 
   return (
-    <div className="settings-page" role="dialog" aria-modal="true" aria-label="设置" ref={rootRef}>
-      {/* 顶栏与搜索合成一个吸顶区；标题、搜索框、内容列共用同一条 760px 中列。 */}
+    <div className="settings-page" role="dialog" aria-label="设置" ref={rootRef}>
+      {/* 页头（和别的整页同一套）与搜索合成一个吸顶区；搜索框和内容列共用同一条内容宽度。 */}
       <div className="settings-sticky">
+        <PageHead title="设置" onClose={onClose} closeLabel="关闭设置" />
         <div className="settings-inner">
-          <header className="settings-topbar">
-            <span className="settings-page-title">设置</span>
-            <button
-              type="button"
-              className="settings-close"
-              aria-label="关闭设置"
-              onClick={onClose}
-            >
-              ×
-            </button>
-          </header>
           <div className="settings-searchbar">
             <div className="settings-search-wrap">
               <svg className="settings-search-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -1004,7 +1008,18 @@ export function SettingsPage({
               ) : null}
               {sectionShown(shownKeys, dispatchKeysOf('分工规则')) ? <DispatchRules /> : null}
               {sectionShown(shownKeys, dispatchKeysOf('模型服务', ['usage.quota'])) ? (
-                <ModelServices />
+                <ModelServices
+                  thinking={
+                    <ThinkingLevelRow
+                      value={values[THINKING_LEVEL_SETTING_KEY]}
+                      modified={modified.has(THINKING_LEVEL_SETTING_KEY)}
+                      onChange={(level) => onChange({ [THINKING_LEVEL_SETTING_KEY]: level })}
+                      onRestore={() => {
+                        void runRestore({ scope: 'key', key: THINKING_LEVEL_SETTING_KEY });
+                      }}
+                    />
+                  }
+                />
               ) : null}
               {sectionShown(shownKeys, ['usage.quota']) ? (
                 <button
@@ -1049,40 +1064,10 @@ export function SettingsPage({
                 {renderSettingsForm(appearanceReadingDeclarations)}
               </div>
               {renderSettingsForm(trailingDeclarations)}
-              {/* 「Magpie 换模型」是可选插件带来的一节：插件中心里关掉它，这一节就不出现；目录里归「插件」。 */}
-              {disabledPlugins(values).includes('magpie-agent') ||
-              !sectionShown(shownKeys, ['dispatch.feng.magpie']) ? null : (
-                <section
-                  className="settings-group"
-                  data-group="Magpie 换模型"
-                  data-testid="settings-magpie-section"
-                >
-                  <h2 className="settings-group-title">
-                    <span>Magpie 换模型</span>
-                    <PluginSectionNote />
-                  </h2>
-                  <FengMagpie highlighted={deepLinkId === 'dispatch.feng.magpie'} />
-                </section>
-              )}
               {shownKeys === null ? (
                 <>
-                  <Slot name="settings.section" />
-                  <section className="settings-danger" data-testid="settings-danger-zone">
-                    <h2 className="settings-danger-title">恢复全部默认</h2>
-                    <p className="settings-danger-note">
-                      恢复前会先把现在的设置另存一份，不满意能一键还原
-                    </p>
-                    <button
-                      type="button"
-                      className="settings-danger-button"
-                      data-testid="settings-restore-all"
-                      onClick={() => {
-                        void runRestore({ scope: 'all' }, true);
-                      }}
-                    >
-                      恢复全部默认
-                    </button>
-                  </section>
+                  {/* 插件自己的设置（Magpie 换模型、清理帮手对话）在插件中心各插件详情里，这里不画（走查 60）。 */}
+                  <Slot name="settings.section" except={PLUGIN_DETAIL_SETTINGS} />
                   <section className="settings-about" data-testid="settings-about">
                     <h2 className="settings-about-title">关于与更新</h2>
                     <dl className="settings-about-list">
@@ -1150,7 +1135,29 @@ export function SettingsPage({
                           </dd>
                         </div>
                       ))}
+                      {/* 画布去掉了 React Flow 画面角上的署名，按它的要求在这里致谢。 */}
+                      <div className="settings-about-row" data-testid="settings-about-credits">
+                        <dt>致谢</dt>
+                        <dd>画布用的是 React Flow（xyflow 团队，MIT 许可）</dd>
+                      </div>
                     </dl>
+                  </section>
+                  {/* 恢复全部默认放在整页最后、不用红框：要用时找得到，平时不抢眼（走查 61）。 */}
+                  <section className="settings-danger" data-testid="settings-danger-zone">
+                    <h2 className="settings-danger-title">恢复全部默认</h2>
+                    <p className="settings-danger-note">
+                      恢复前会先把现在的设置另存一份，不满意能一键还原
+                    </p>
+                    <button
+                      type="button"
+                      className="settings-danger-button"
+                      data-testid="settings-restore-all"
+                      onClick={() => {
+                        void runRestore({ scope: 'all' }, true);
+                      }}
+                    >
+                      恢复全部默认
+                    </button>
                   </section>
                 </>
               ) : null}

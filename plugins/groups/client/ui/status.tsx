@@ -1,4 +1,4 @@
-import { ACTIVITY_JUMP, startActivity, useHost, type ActivityItem } from '@host';
+import { ACTIVITY_JUMP, setViewingSession, startActivity, useHost, type ActivityItem } from '@host';
 import { useEffect, useRef } from 'react';
 import { jumpToSession, useWorkspace } from './session';
 
@@ -34,6 +34,13 @@ export function LiveStatus() {
       seen.current = false;
     };
   }, [host]);
+
+  // 通知里「看过的自动清」：正打开的对话告诉通知那边，它的新回复和进展就算看过了。
+  const viewing = useWorkspace((data) => data.activeSessionId);
+  useEffect(() => {
+    setViewingSession(viewing);
+    return () => setViewingSession('');
+  }, [viewing]);
 
   // 都空着时不说：成员旁边已经写着各自有没有空。
   return live > 0 ? <span>{live} 个成员在回话</span> : null;

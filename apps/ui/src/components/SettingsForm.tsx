@@ -1,12 +1,43 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { IChangeEvent } from '@rjsf/core';
 import Form from '@rjsf/shadcn';
 import type { FieldTemplateProps, ObjectFieldTemplateProps, RJSFSchema } from '@rjsf/utils';
 import validator from '@rjsf/validator-ajv8';
-import { definitionOf, validateSettingValue, type SettingProblem } from '@feng/contracts';
-import { measureHint } from './reading/measure';
-import { messageOf } from '@host';
+import {
+  DEFAULT_SESSION_MEMBER_SETTING_KEY,
+  definitionOf,
+  PERMISSION_TIER_LABELS,
+  QUICK_ASK_SETTING_KEY,
+  QUICK_MEMO_SETTING_KEY,
+  THINKING_LEVEL_LABELS,
+  validateSettingValue,
+  type SettingProblem,
+} from '@feng/contracts';
+import {
+  isReadingRangeKey,
+  rangeFill,
+  rangeSpecOf,
+  rangeValueOf,
+  snapRange,
+} from './reading/range';
+import { FoldLabel, messageOf } from '@host';
 import { PluginSwitches } from './settings/PluginSwitches';
+import { DefaultMemberPicker } from './settings/DefaultMemberPicker';
+import {
+  externalChanges,
+  recordEmitted,
+  withExternalValues,
+  type PendingEchoes,
+} from './settings/form-sync';
+import { ShortcutInput } from './quick-ask/ShortcutInput';
 import '../styles/settings-form.css';
 
 /** 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 */
@@ -15,28 +46,21 @@ export const SETTINGS_ID_PREFIX = 'settings';
 /** 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 */
 export const OPTION_LABELS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   theme: { light: '浅色', dark: '深色', system: '跟随系统' },
-  'reading.lineFocus': { off: '关', '1': '1 行', '3': '3 行', '5': '5 行' },
+  'reading.lineFocus': { off: '不聚焦', '1': '1 行', '3': '3 行', '5': '5 行' },
   'notify.mode': { never: '从不', background: '在后台时', always: '总是' },
   'update.mode': { auto: '自动', manual: '手动' },
   'backup.schedule': { hourly: '每小时', daily: '每天', weekly: '每周' },
   'memory.autoRecord': {
-    off: '关',
+    off: '不自动记',
     '15m': '每 15 分钟',
     '30m': '每 30 分钟',
     '1h': '每小时',
     '3h': '每 3 小时',
     '1d': '每天一次',
   },
-  'feng.thinkingLevel': {
-    auto: '自动',
-    none: '关思考',
-    minimal: '极低',
-    low: '低',
-    medium: '中',
-    high: '高',
-    xhigh: '极高',
-    max: '最高',
-  },
+  // 八档和三档的名字在契约里一处定义，这里直接引，不另写一份；输入框底栏的权限档也用这份。
+  'feng.thinkingLevel': THINKING_LEVEL_LABELS,
+  'security.defaultPermissionTier': PERMISSION_TIER_LABELS,
 };
 
 /**
@@ -52,9 +76,13 @@ const TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   'security.mode': '危险动作先拦下',
   'notify.mode': '什么时候提醒',
   'plugins.disabled': '插件',
+  'reading.fontSize': '界面缩放',
 };
 const DESCRIPTION_OVERRIDES: Readonly<Record<string, string>> = {
   'plugins.disabled': '',
+  'reading.fontSize': '字号和间距一起按阶梯放大',
+  'reading.lineHeight': '正文行与行之间的距离',
+  'reading.maxWidth': '记忆这类整页正文约是它的三分之二；窗口窄时跟着收窄',
   'security.mode': '删文件、改系统这类动作先问你',
   'notify.mode': '在后台时：窗口不在最前面才弹',
   'notify.sound': '提醒时响一声',
@@ -91,7 +119,8 @@ export function fixHintFor(key: string, message: string): string {
 
 export function settingValueText(value: unknown): string {
   if (typeof value === 'string') return value;
-  if (typeof value === 'boolean') return value ? '开' : '关';
+  // 只给搜索结果、改动记录这类没有开关可看的地方用。
+  if (typeof value === 'boolean') return value ? '开' : '关'; // 文案检查：放行
   if (Array.isArray(value)) return value.map((item) => settingValueText(item)).join('、');
   if (value === null || value === undefined) return '';
   if (typeof value === 'object') return JSON.stringify(value);
@@ -251,7 +280,17 @@ export function acceptValidSettings(values: Readonly<Record<string, unknown>>): 
 }
 
 type ControlKind =
-  'switch' | 'number' | 'select' | 'segmented' | 'text' | 'textarea' | 'file' | 'quietHours';
+  | 'switch'
+  | 'number'
+  | 'range'
+  | 'select'
+  | 'segmented'
+  | 'text'
+  | 'textarea'
+  | 'file'
+  | 'quietHours'
+  | 'shortcut'
+  | 'member';
 
 /** 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 */
 export function fileNameOf(path: string): string {
@@ -263,8 +302,13 @@ function controlKind(key: string, schema: RJSFSchema): ControlKind {
   const definition = definitionOf(key);
   if (key === 'memory.rulesPath') return 'file';
   if (key === 'notify.quietHours') return 'quietHours';
+  // 快捷键按按键帽显示、点一下录键（走查第 59 条），存回去仍是原来的写法。
+  if (key === QUICK_ASK_SETTING_KEY || key === QUICK_MEMO_SETTING_KEY) return 'shortcut';
   if (key === 'security.mode') return 'switch';
+  // 新会话默认成员存成员编号：画成一排头像加名字，只列装好的成员（走查 16）。
+  if (key === DEFAULT_SESSION_MEMBER_SETTING_KEY) return 'member';
   if (key === 'notify.mode') return 'segmented';
+  if (isReadingRangeKey(key)) return 'range';
   if (definition?.kind === 'boolean') return 'switch';
   if (definition?.kind === 'enum') return 'select';
   if (definition?.kind === 'stringArray' || schema.type === 'array') return 'textarea';
@@ -383,9 +427,7 @@ function QuietHoursControl({
             ) : null}
           </label>
         </>
-      ) : (
-        <span className="settings-quiet-off">关</span>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -463,6 +505,56 @@ function SettingsControl({
         ariaInvalid={invalid}
         onChange={onChange}
       />
+    );
+  }
+  if (kind === 'shortcut') {
+    return (
+      <ShortcutInput
+        id={id}
+        value={typeof value === 'string' ? value : ''}
+        disabled={disabled}
+        invalid={invalid}
+        labelId={labelId}
+        descriptionId={descriptionId}
+        allowClear={settingKey === QUICK_MEMO_SETTING_KEY}
+        onChange={(next) => onChange(next, [])}
+      />
+    );
+  }
+  if (kind === 'member') {
+    return (
+      <DefaultMemberPicker
+        id={id}
+        labelId={labelId}
+        descriptionId={descriptionId}
+        value={value}
+        disabled={disabled}
+        onChange={(next) => onChange(next, [])}
+      />
+    );
+  }
+  if (kind === 'range' && isReadingRangeKey(settingKey)) {
+    const spec = rangeSpecOf(settingKey);
+    const current = rangeValueOf(settingKey, value);
+    return (
+      <span className="settings-range-row">
+        <input
+          {...common}
+          type="range"
+          className="settings-range"
+          min={spec.min}
+          max={spec.max}
+          step={spec.step}
+          value={current}
+          style={{ '--range-fill': rangeFill(settingKey, current) } as CSSProperties}
+          onChange={(event) =>
+            onChange(snapRange(settingKey, current, Number(event.target.value)), [])
+          }
+        />
+        <output className="settings-range-value" htmlFor={id}>
+          {spec.show(current)}
+        </output>
+      </span>
     );
   }
   if (kind === 'number') {
@@ -595,8 +687,7 @@ export function SettingsFieldTemplate({
   const error = ui.fieldErrors.get(key);
   const startup = ui.focusedProblemKey === key ? ui.startupProblems.get(key) : undefined;
   const labelId = id + '-label';
-  // 行宽那一项的说明跟着滑杆的数换算成字数，其余照声明。
-  const shownDescription = key === 'reading.maxWidth' ? measureHint(formData) : rawDescription;
+  const shownDescription = rawDescription;
   const descriptionId = shownDescription ? id + '-desc' : undefined;
   return (
     <div
@@ -610,7 +701,13 @@ export function SettingsFieldTemplate({
       onBlur={() => ui.onFieldBlur?.(key, formData)}
     >
       <div className="settings-field-text">
-        <label className="settings-field-label" id={labelId} htmlFor={id}>
+        {/* 说明不再在名字下面挂一行灰色小字（走查第 81 条）：鼠标停在名字上看，读屏照旧经 aria-describedby 念。 */}
+        <label
+          className="settings-field-label"
+          id={labelId}
+          htmlFor={id}
+          title={shownDescription ? String(shownDescription) : undefined}
+        >
           {label}
           {required ? ' *' : null}
           {ui.modified.has(key) ? (
@@ -620,9 +717,9 @@ export function SettingsFieldTemplate({
           ) : null}
         </label>
         {shownDescription ? (
-          <p className="settings-field-description" id={descriptionId}>
+          <span className="sr-only" id={descriptionId}>
             {shownDescription}
-          </p>
+          </span>
         ) : null}
         {definition?.requiresRestart === true ? (
           <p className="settings-restart-note">
@@ -759,10 +856,16 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
         {group === '通用' && ui.onToggleShortcut ? (
           <div className="settings-group-row settings-shortcut-row">
             <div className="settings-field-text">
-              <label className="settings-field-label" id="settings-shortcut-label">
+              <label
+                className="settings-field-label"
+                id="settings-shortcut-label"
+                title="放着才能弹系统通知"
+              >
                 开始菜单入口
               </label>
-              <p className="settings-field-description">放着才能弹系统通知</p>
+              <span className="sr-only" id="settings-shortcut-desc">
+                放着才能弹系统通知
+              </span>
             </div>
             <div className="settings-field-control">
               <button
@@ -771,6 +874,7 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 role="switch"
                 aria-checked={ui.startMenuPresent}
                 aria-labelledby="settings-shortcut-label"
+                aria-describedby="settings-shortcut-desc"
                 data-testid="settings-shortcut"
                 className={'settings-switch' + (ui.startMenuPresent ? ' is-on' : '')}
                 onClick={ui.onToggleShortcut}
@@ -787,6 +891,7 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 type="button"
                 className="btn"
                 data-testid="settings-notify-try"
+                title="看看提醒长什么样"
                 onClick={ui.onTryNotify}
               >
                 发一条试试
@@ -795,12 +900,13 @@ export function SettingsObjectFieldTemplate({ title, properties }: ObjectFieldTe
                 {ui.notifyResult}
               </span>
             </div>
-            <p className="settings-field-description">看看提醒长什么样</p>
           </div>
         ) : null}
         {advanced.length > 0 ? (
           <details className="settings-advanced" open={advancedOpen || undefined}>
-            <summary className="settings-advanced-summary">高级（{advanced.length} 项）</summary>
+            <summary className="settings-advanced-summary">
+              <FoldLabel label="高级" count={advanced.length} unit="项" />
+            </summary>
             {advanced.map((property) => (
               <div className="settings-group-row" key={property.name}>
                 {property.content}
@@ -872,11 +978,13 @@ export function SettingsForm({
   const schema = useMemo(() => schemaFromDeclarations(declarations), [declarations]);
   const initialFormData = useMemo(
     () => toFormData(declarations, values),
-    // 只在首次挂载取当前值；后续坏值留在表单里显示错误，好值由 onChange 逐项生效。
+    // 挂载时取当前值；之后坏值留在表单里显示错误，好值由 onChange 生效，别处改的值由下面按项写进来。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
   const [currentFormData, setCurrentFormData] = useState(initialFormData);
+  const formRef = useRef(currentFormData);
+  formRef.current = currentFormData;
   const groupKeys = useMemo(
     () =>
       new Map(
@@ -933,12 +1041,23 @@ export function SettingsForm({
       onToggleShortcut,
     ],
   );
-  // 恢复改的是外部状态；只在恢复后同步，普通改动由 RJSF 自己持有，避免打字被打断。
+  // 恢复后整份重取；普通改动表单自己持有，后端推回来的回声不写回，避免打字被打断。
   const latestRef = useRef({ declarations, values });
   latestRef.current = { declarations, values };
   useEffect(() => {
     setCurrentFormData(toFormData(latestRef.current.declarations, latestRef.current.values));
   }, [resetToken]);
+  // 别处改的值（外观面板、另一个窗口、快捷键）推回来时写进表单；表单自己改的回声不写，打字不被打断。
+  const pendingRef = useRef<PendingEchoes>(new Map());
+  const seenValuesRef = useRef(values);
+  useEffect(() => {
+    const previous = seenValuesRef.current;
+    seenValuesRef.current = values;
+    if (previous === values) return;
+    const changes = externalChanges(previous, values, pendingRef.current);
+    if (Object.keys(changes).length === 0) return;
+    setCurrentFormData((form) => withExternalValues(form, changes));
+  }, [values]);
   // 依赖设置：加载记忆规则关着时规则文本路径禁用；取自表单当前值，切换即生效。
   const rulesEnabled =
     (currentFormData['memory']?.['memory.loadRules'] ?? values['memory.loadRules']) === true;
@@ -953,9 +1072,12 @@ export function SettingsForm({
       typeof raw === 'object' && raw !== null && !Array.isArray(raw)
         ? (raw as Readonly<Record<string, unknown>>)
         : {};
-    setCurrentFormData(formData as Record<string, Record<string, unknown>>);
+    const before = fromFormData(declarations, formRef.current);
+    formRef.current = formData as Record<string, Record<string, unknown>>;
+    setCurrentFormData(formRef.current);
     const flat = fromFormData(declarations, formData);
     const { accepted, rejected } = acceptValidSettings(flat);
+    recordEmitted(pendingRef.current, before, accepted);
     onChange?.(accepted);
     onRejected?.(rejected);
   };
@@ -967,7 +1089,7 @@ export function SettingsForm({
         schema={schema}
         validator={validator}
         uiSchema={uiSchema}
-        initialFormData={initialFormData}
+        formData={currentFormData}
         templates={{
           FieldTemplate: SettingsFieldTemplate,
           ObjectFieldTemplate: SettingsObjectFieldTemplate,

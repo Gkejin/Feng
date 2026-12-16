@@ -25,11 +25,13 @@ export function permissionText(mode: string): string {
   return mode === '' ? '' : (PERMISSION_TEXT[mode] ?? '自定义');
 }
 
+/** 一行「文件夹 / 模型 / 权限」：还没报上来的那项整行不写，不用一句话说「还没拿到」。 */
 function EnvRow({ label, value, title }: { label: string; value: string; title?: string }) {
+  if (value === '') return null;
   return (
     <div className="side-env-row">
       <dt>{label}</dt>
-      <dd title={title ?? value}>{value === '' ? '还没拿到' : value}</dd>
+      <dd title={title ?? value}>{value}</dd>
     </div>
   );
 }
@@ -38,34 +40,31 @@ function EnvRow({ label, value, title }: { label: string; value: string; title?:
  * 右栏第一组「工作环境」：这次对话里每个在回话的成员一块，写它在哪个文件夹干活、用的哪个模型、权限是什么档。
  * 数据来自群后端转进 groups/state 的 envBySession（acp-driver 的 session/env，按成员会话号记），
  * 只取中栏正在看的那段对话；状态栏照旧看每个成员最新的一份。
+ * 还没有成员报上来时整组不画（走查第 43、93 条：没内容的块不显示，不写「为什么空」）。
  * 规格见记忆仓库 项目/风/调研/界面参考/右侧面板/右侧面板.md「定下的做法」。
  */
 export function EnvSection() {
   const env = useConversationEnv(useShownConversation());
   const look = useMemberLook(useService(WORKSPACE));
   const members = Object.entries(env).sort(([, a], [, b]) => b.at - a.at);
+  if (members.length === 0) return null;
   return (
     <section className="side-group" aria-label="工作环境" data-kind="side-env">
       <h3 className="side-head">
         <span>工作环境</span>
-        {members.length > 0 && <span>{members.length}</span>}
       </h3>
-      {members.length === 0 ? (
-        <p className="side-empty">这次对话还没有成员报告在哪个文件夹干活</p>
-      ) : (
-        <div className="side-cards">
-          {members.map(([memberId, item]) => (
-            <div key={memberId} className="side-env" data-member={memberId}>
-              <p className="side-env-name">{memberDisplayName(look(memberId).label, memberId)}</p>
-              <dl className="side-env-list">
-                <EnvRow label="文件夹" value={shortPath(item.cwd)} title={item.cwd} />
-                <EnvRow label="模型" value={item.model} />
-                <EnvRow label="权限" value={permissionText(item.permissionMode)} />
-              </dl>
-            </div>
-          ))}
-        </div>
-      )}
+      <div className="side-cards">
+        {members.map(([memberId, item]) => (
+          <div key={memberId} className="side-env" data-member={memberId}>
+            <p className="side-env-name">{memberDisplayName(look(memberId).label, memberId)}</p>
+            <dl className="side-env-list">
+              <EnvRow label="文件夹" value={shortPath(item.cwd)} title={item.cwd} />
+              <EnvRow label="模型" value={item.model} />
+              <EnvRow label="权限" value={permissionText(item.permissionMode)} />
+            </dl>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

@@ -19,6 +19,20 @@ import {
 } from '@host';
 import { AppRow, AskRow, FoldRow, TurnRow, UserRow } from './Entries';
 import { FirstChat, MAIN_CHAT_GROUP_NAME } from './FirstChat';
+import {
+  FOLLOW_DISTANCE,
+  followAgain,
+  keyIntent,
+  onIntent,
+  onScroll as followOnScroll,
+  shouldFollow,
+  showJumpToLatest,
+  showOlderHint,
+  START_FOLLOW,
+  wheelIntent,
+  type FollowIntent,
+  type FollowState,
+} from './follow-bottom';
 import { buildEntries, findRow, foldRows, laterCounts, turnsOf, type Entry } from './grouping';
 import { useWorkspace, useWorkspaceService } from './workspace';
 
@@ -36,8 +50,6 @@ const PROGRESS_NEWS = serviceRef<{ readonly store: StoreApi<ProgressNews> }>(
   'task-board.progress-news',
 );
 const NO_PROGRESS_NEWS = createStore<ProgressNews>(() => ({ seq: 0, sessionId: '' }));
-/** 离底部这么近就算「贴着底」：新回复进来、正在回的那条变长时跟着到底；往上翻过就不打扰。 */
-const PIN_DISTANCE = 80;
 /** 离顶部这么近就去要更早的一页。 */
 const LOAD_DISTANCE = 240;
 
@@ -55,8 +67,11 @@ function matchesEntry(entry: Entry, itemId: string): boolean {
   if (entry.kind === 'user' || entry.kind === 'app') return entry.item.id === itemId;
   return turnsOf(entry).some(
     (turn) =>
-      turn.blocks.some((block) => 'item' in block && block.item.id === itemId) ||
-      turn.usage?.id === itemId,
+      turn.blocks.some(
+        (block) =>
+          ('item' in block && block.item.id === itemId) ||
+          (block.kind === 'thought' && block.items.some((item) => item.id === itemId)),
+      ) || turn.usage?.id === itemId,
   );
 }
 
@@ -83,8 +98,9 @@ function hasApproval(entry: Entry, approvalId: string): boolean {
 
 /**
  * 群聊时间线：最近 30 条先到，往上翻按游标再要 30 条；只渲染看得见的几行（虚拟滚动），
- * 长对话也不卡。贴着底时新回复跟着滚，翻到上面时不抢位置；往前补的消息进来后，眼前那一行不跳。
- * 后两条用虚拟列表自带的聊天读法（anchorTo: 'end'），它在同一帧里改位置和量高度，不会互相抢。
+ * 长对话也不卡。停在底部时新回复跟着滚；往上翻过就停在原处、给「回到最新」（判断在 follow-bottom.ts）；
+ * 往前补的消息进来后，眼前那一行不跳。后两条用虚拟列表自带的聊天读法（anchorTo: 'end'），
+ * 它在同一帧里改位置和量高度，不会互相抢；跟不跟随由我们按人的动作开关，不只看离底多远。
  */
 export function Timeline({
   sessionId,
@@ -110,9 +126,14 @@ export function Timeline({
   const [testFocus, setTestFocus] = useState('');
   const [forced, setForced] = useState('');
   const [olderError, setOlderError] = useState('');
-  // 「已经到最早的了」只在真往前翻过一页之后才说；刚打开对话、还没有更早消息可翻时不说。
-  const [loadedOlderOnce, setLoadedOlderOnce] = useState(false);
   const [hasNew, setHasNew] = useState(false);
+  // 跟不跟着到底：判断用 ref（滚动事件里随时读），要重画的只有「跟 / 不跟」这一位。
+  const follow = useRef<FollowState>(START_FOLLOW);
+  const [following, setFollowing] = useState(true);
+  const applyFollow = useCallback((next: FollowState): void => {
+    follow.current = next;
+    setFollowing(next.following);
+  }, []);
   const createdAt = useWorkspace(
     (store) => store.sessions.find((session) => session.id === sessionId)?.createdAt ?? 0,
   );
@@ -155,7 +176,8 @@ export function Timeline({
   const scrollRef = useRef<HTMLDivElement>(null);
   const itemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
   // 顶上那条提示单独占一块位置，别压住第一条消息：有提示时把列表起始留够。
-  const showOlder = timeline.hasMore || (loadedOlderOnce && timeline.loaded && entries.length > 0);
+  // 翻到头不再挂「已经到最早的消息了」（走查第 8 条）：第一条消息就在顶上，用不着再说。
+  const showOlder = showOlderHint(timeline.hasMore);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -165,33 +187,54 @@ export function Timeline({
     paddingStart: showOlder ? 48 : 16,
     paddingEnd: 16,
     anchorTo: 'end',
-    followOnAppend: true,
-    scrollEndThreshold: PIN_DISTANCE,
+    // 往上翻着时新内容进来不跟、量行高也不往底部贴（走查第 68 条）。
+    followOnAppend: following,
+    scrollEndThreshold: following ? FOLLOW_DISTANCE : 0,
   });
 
   const onStop = useCallback(() => {
     void ws.stop(sessionId);
   }, [ws, sessionId]);
 
-  const pinned = useRef(true);
   const loadOlder = useCallback((): void => {
     if (!timeline.hasMore) return;
     setOlderError('');
     void ws
       .loadOlder(sessionId)
-      .then(() => setLoadedOlderOnce(true))
       .catch((failure: unknown) => setOlderError('没能加载更早的消息：' + messageOf(failure)));
   }, [ws, sessionId, timeline.hasMore]);
   const onScroll = (): void => {
     const element = scrollRef.current;
     if (element === null) return;
-    pinned.current =
-      element.scrollHeight - element.scrollTop - element.clientHeight <= PIN_DISTANCE;
-    if (pinned.current) setHasNew(false);
+    const next = followOnScroll(follow.current, element);
+    if (next !== follow.current) applyFollow(next);
+    if (next.following) setHasNew(false);
     if (element.scrollTop < LOAD_DISTANCE && timeline.hasMore && !timeline.loadingOlder) {
       loadOlder();
     }
   };
+  // 滚轮、按键往上：马上不跟，并收掉还在对位的「滚到底」，免得几秒后又被拉回底部（走查第 68 条）。
+  const intend = (intent: FollowIntent): void => {
+    if (intent !== 'up') return;
+    virtualizer.cancelScroll();
+    const next = onIntent(follow.current, intent);
+    if (next !== follow.current) applyFollow(next);
+  };
+  // 回到底部并接着跟：打开对话、自己刚发一句、点「回到最新」。
+  const toLatest = useCallback((): void => {
+    virtualizer.scrollToEnd();
+    const element = scrollRef.current;
+    applyFollow(
+      element === null
+        ? START_FOLLOW
+        : followAgain({
+            scrollHeight: element.scrollHeight,
+            clientHeight: element.clientHeight,
+            scrollTop: Math.max(0, element.scrollHeight - element.clientHeight),
+          }),
+    );
+    setHasNew(false);
+  }, [virtualizer, applyFollow]);
 
   // 打开对话从最新的看起；自己刚发出一句（含拒绝时写的理由），不管翻到哪都回到底部看它和接下来的回复。
   // 每个对话一个时间线（ChatSheet 按对话给 key），换对话会重新挂载，这两件事各自从头算。
@@ -206,9 +249,9 @@ export function Timeline({
     lastKey.current = last.key;
     if (!started.current || sentByMe) {
       started.current = true;
-      virtualizer.scrollToEnd();
+      toLatest();
     }
-  }, [entries, virtualizer]);
+  }, [entries, toLatest]);
 
   // 最近这一页填不满一屏时没法往上翻，也就触发不了往前补：直接再要一页，直到填满或没有更早的。
   // 要失败过就停：不然翻页状态一放开又自动再要，没连上时一直重发。
@@ -225,10 +268,19 @@ export function Timeline({
     }
   }, [ws, sessionId, timeline.hasMore, timeline.loadingOlder, totalSize, loadOlder, olderError]);
 
-  // 新回复进来但人已经往上翻过：只出胶囊，不抢滚动位置。
+  // 跟着到底时内容变了（新消息、正在回的那条变长、执行条展开）还没贴着底：补一下滚到底。
+  // 往上翻着时不动；虚拟列表自己贴底的那几种情况这里量到已经在底，不重复滚。
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element !== null && shouldFollow(follow.current, element)) {
+      virtualizer.scrollToEnd();
+    }
+  }, [totalSize, entries, virtualizer]);
+
+  // 新回复进来但人已经往上翻过：只在「回到最新」上标一下有新内容，不抢滚动位置。
   const countRef = useRef(entries.length);
   useEffect(() => {
-    if (entries.length > countRef.current && !pinned.current) setHasNew(true);
+    if (entries.length > countRef.current && !follow.current.following) setHasNew(true);
     countRef.current = entries.length;
   }, [entries.length]);
 
@@ -238,7 +290,9 @@ export function Timeline({
   const newsRef = useRef({ store: progressNews, seq: newsSeq });
   useEffect(() => {
     const last = newsRef.current;
-    if (last.store === progressNews && newsSeq > last.seq && !pinned.current) setHasNew(true);
+    if (last.store === progressNews && newsSeq > last.seq && !follow.current.following) {
+      setHasNew(true);
+    }
     newsRef.current = { store: progressNews, seq: newsSeq };
   }, [progressNews, newsSeq]);
 
@@ -251,7 +305,6 @@ export function Timeline({
         .detail;
       if (detail === undefined) return;
       if (detail.state === 'older-error') setOlderError('没能加载更早的消息：风没回应');
-      if (detail.state === 'older-end') setLoadedOlderOnce(true);
       if (detail.state === 'new-capsule') setHasNew(true);
       if (detail.state === 'message-missing') setMissing(true);
       if (detail.state === 'focus') setTestFocus(detail.sessionId + ':' + detail.itemId);
@@ -383,6 +436,13 @@ export function Timeline({
         aria-label="对话消息"
         aria-live="off"
         onScroll={onScroll}
+        onWheel={(event) => intend(wheelIntent(event.deltaY))}
+        onKeyDown={(event) => {
+          // 改这句的输入框里按上下键是挪光标，不算翻消息
+          const target = event.target as HTMLElement;
+          if (target.closest('textarea, input, [contenteditable="true"]') !== null) return;
+          intend(keyIntent(event.key, event.shiftKey));
+        }}
       >
         {olderError !== '' && (
           <div className="flow-banner" role="alert" data-kind="older-banner">
@@ -393,14 +453,8 @@ export function Timeline({
           </div>
         )}
         {showOlder && forced === '' && (
-          <div className={'flow-older' + (timeline.hasMore ? '' : ' is-end')} aria-live="polite">
-            <span>
-              {timeline.loadingOlder
-                ? '正在往前翻…'
-                : timeline.hasMore
-                  ? '往上翻，看更早的消息'
-                  : '已经到最早的消息了'}
-            </span>
+          <div className="flow-older" aria-live="polite">
+            <span>{timeline.loadingOlder ? '正在往前翻…' : '往上翻，看更早的消息'}</span>
           </div>
         )}
         {missing && (
@@ -411,7 +465,7 @@ export function Timeline({
               className="link-btn"
               onClick={() => {
                 setMissing(false);
-                virtualizer.scrollToEnd();
+                toLatest();
               }}
             >
               回到最新消息
@@ -427,7 +481,7 @@ export function Timeline({
         )}
         {forced === 'empty-primary' && (
           <div className="flow-empty">
-            <p className="flow-empty-title">这个帮手小组还没有消息</p>
+            <p className="flow-empty-title">这个会话还没有消息</p>
             <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
             <button
               type="button"
@@ -450,22 +504,22 @@ export function Timeline({
             </div>
           ) : entries.length === 0 && noMembers ? (
             <div className="sheet-empty">
-              <h2 className="sheet-empty-title">这个帮手小组还没有成员</h2>
-              <p className="flow-hint">把要一起干活的成员拉进来，就能在这里跟他们说话。</p>
+              <h2 className="sheet-empty-title">这个会话还没有能接话的成员</h2>
+              <p className="flow-hint">开一个新对话，按设置里定的默认成员接话。</p>
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => host.commands.run('groups.openSettings')}
+                onClick={() => host.commands.run('groups.newSession')}
               >
-                <Icon name="users" small />
-                去加成员
+                <Icon name="plus" small />
+                新对话
               </button>
             </div>
           ) : entries.length === 0 && mainChat ? (
             <FirstChat sessionId={sessionId} />
           ) : entries.length === 0 ? (
             <div className="flow-empty">
-              <p className="flow-empty-title">这个帮手小组还没有消息</p>
+              <p className="flow-empty-title">这个会话还没有消息</p>
               <p className="flow-hint">说一句要做什么，成员会在这里回话</p>
               <button
                 type="button"
@@ -525,7 +579,7 @@ export function Timeline({
                         onStop={onStop}
                       />
                     ) : entry.kind === 'app' ? (
-                      <AppRow entry={entry} />
+                      <AppRow entry={entry} lookOf={lookOf} />
                     ) : entry.kind === 'ask' ? (
                       <AskRow entry={entry} liveKeys={liveKeys} lookOf={lookOf} onStop={onStop} />
                     ) : (
@@ -542,17 +596,17 @@ export function Timeline({
               })}
             </div>
           ))}
-        {hasNew && (
+        {/* 往上翻着时给「回到最新」（走查第 68 条）；下面来了新内容就在按钮上点一个小点。 */}
+        {showJumpToLatest({ following, lastTop: 0 }, hasNew, entries.length > 0) && (
           <button
             type="button"
-            className="flow-new"
-            data-kind="new-capsule"
-            onClick={() => {
-              virtualizer.scrollToEnd();
-              setHasNew(false);
-            }}
+            className={'flow-new' + (hasNew ? ' has-new' : '')}
+            data-kind="jump-latest"
+            aria-label={hasNew ? '回到最新，下面有新内容' : '回到最新'}
+            onClick={toLatest}
           >
-            有新内容
+            {hasNew && <span className="flow-new-dot" aria-hidden="true" />}
+            回到最新
             <Icon name="arrowDown" small />
           </button>
         )}

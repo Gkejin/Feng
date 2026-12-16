@@ -10,6 +10,7 @@ import {
   list,
   text,
 } from '@host';
+import { parseQuestionFields } from './question-parse';
 
 const APPROVAL_STATUSES: readonly ApprovalStatus[] = [
   'pending',
@@ -63,8 +64,19 @@ export function parseCard(value: unknown, queueId: string): ApprovalCard | null 
     title: text(record['title']) || text(record['command']),
     reason: text(record['reason']),
     ...(count(record['merged'], 0) > 1 ? { merged: count(record['merged'], 0) } : {}),
+    ...questionPart(record),
     createdAt: count(record['createdAt']),
     updatedAt: count(record['updatedAt'], count(record['createdAt'])),
+  };
+}
+
+/** 问答卡的几栏和到点跳过的时刻；不是问答卡、或卡上没有的就不带。 */
+function questionPart(record: Dict): Pick<ApprovalCard, 'questionFields' | 'skipAt'> {
+  const fields = parseQuestionFields(record['questionFields']);
+  const skipAt = count(record['skipAt'], 0);
+  return {
+    ...(fields.length > 0 ? { questionFields: fields } : {}),
+    ...(skipAt > 0 ? { skipAt } : {}),
   };
 }
 
@@ -84,6 +96,7 @@ function parsePlan(value: unknown, queueId: string): PlanCardData | null {
     held: list(record['held']),
     approved: record['approved'] === true,
     revised: record['revised'] === true,
+    ...(record['dropped'] === true ? { dropped: true } : {}),
     ...(record['expired'] === true ? { expired: true } : {}),
     at: count(record['at']),
     approvedAt: count(record['approvedAt']),

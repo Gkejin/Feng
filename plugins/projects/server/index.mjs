@@ -3,9 +3,11 @@
  * 对外提供 projects:registry 服务（派活、工作副本这些插件按路径查分类和门禁），
  * 界面经外壳发 projects/command，回执和清单变化走 projects/state。
  * 读用户的项目目录只用 ctx.fs({ readonlyAllow: [项目根] })，只读，不写不删不搬。
+ * 自动发现（projects.discover）在几个常放代码的文件夹里只读地找版本库，交回候选，登记仍由用户点定分类。
+ * 右栏「文件」「审阅」看会话工作区的四条命令（projects.files.*）交 workspace-files.mjs，回执走 projects/files。
  */
 import { join } from 'node:path';
-import { askHost } from '@feng/contracts';
+import { askHost, isWorkspaceFilesOp } from '@feng/contracts';
 import {
   defaultPrivateWordsFile,
   fengDataRootOf,
@@ -16,9 +18,20 @@ import {
   normalizeRoot,
   pathKey,
 } from './paths.mjs';
+import {
+  DISCOVER_BUDGET_MS,
+  VISIBILITY_REASON_TEXT,
+  discoveryRoots,
+  guessVisibility,
+  hasLicenseFile,
+  readGitInfo,
+  scanForRepos,
+  shapeDiscovered,
+} from './discover.mjs';
 import { gateSummaryOf, parsePrivateWords, runGateScan } from './gate.mjs';
 import { findProjectByPath, rulesOf } from './rules.mjs';
 import { createProjectStore } from './store.mjs';
+import { createWorkspaceFiles } from './workspace-files.mjs';
 
 const PLUGIN_ID = 'projects';
 const COMMAND_EVENT = 'projects/command';
@@ -79,10 +92,31 @@ export default function apply(ctx, resources) {
       ? normalizeRoot(resources['memoryProjectsRoot'])
       : undefined;
 
+  /** 可选的设置服务：先直接取，没 inject 抛了就走 reflect；都取不到给 null（同 health 插件的做法）。 */
+  function optionalSettingsService() {
+    try {
+      const direct = ctx?.['settings:service'];
+      if (isRecord(direct)) return direct;
+    } catch {
+      // 没 inject 时直接取会抛，继续走 reflect。
+    }
+    try {
+      const reflect = ctx?.['reflect'];
+      const value =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get']('settings:service', false)
+          : null;
+      return isRecord(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** 从 ctx 取设置服务；单元测试可经 resources.settingsService 注入。 */
   function settingsValues() {
     const injected = isRecord(resources) ? resources['settingsService'] : undefined;
-    const service = isRecord(injected) ? injected : ctx?.['settings:service'];
+    // settings:service 在清单的 optional 里，基座不 inject：直接读 ctx 的属性会抛，借 reflect 现取。
+    const service = isRecord(injected) ? injected : optionalSettingsService();
     if (!isRecord(service) || typeof service['all'] !== 'function') return {};
     try {
       const view = service['all']();
@@ -150,7 +184,21 @@ export default function apply(ctx, resources) {
     }
   }
 
-  /** 登记前看一眼：建议名、是不是 Git 仓库、有没有说明文件、记忆仓库里有没有同名资料目录。 */
+  /** 版本库信息：每次现开只读作用域，只放行要看的那一个路径。 */
+  const gitFsFor = (path) => readFsOf(path);
+
+  /** 记忆仓库里有没有和项目同名的资料目录。 */
+  async function matchMemoryProject(name) {
+    for (const memoryRoot of memoryRoots()) {
+      if (await existsIn(memoryRoot, join(memoryRoot, name))) return name;
+    }
+    return null;
+  }
+
+  /**
+   * 登记前看一眼：建议名、是不是 Git 仓库、远程地址、有没有说明文件和许可证、
+   * 猜的分类和依据、记忆仓库里有没有同名资料目录。
+   */
   async function inspectFolder(root) {
     const status = await folderStatus(root);
     const name = folderName(root);
@@ -159,25 +207,123 @@ export default function apply(ctx, resources) {
       status,
       suggestedName: name,
       isGit: false,
+      gitKind: 'none',
+      remoteUrl: null,
       hasReadme: false,
       hasAgents: false,
+      hasLicense: false,
+      suggestedVisibility: 'private',
+      visibilityReason: 'no-remote',
+      visibilityReasonText: VISIBILITY_REASON_TEXT['no-remote'],
       memoryProject: null,
     };
     if (status === 'ok') {
-      const [isGit, hasReadme, hasAgents] = await Promise.all([
-        existsIn(root, join(root, '.git')),
+      const [git, hasReadme, hasAgents, hasLicense] = await Promise.all([
+        readGitInfo(gitFsFor, root),
         existsIn(root, join(root, 'README.md')),
         existsIn(root, join(root, 'AGENTS.md')),
+        hasLicenseFile(readFsOf(root), root),
       ]);
-      Object.assign(info, { isGit, hasReadme, hasAgents });
+      const guess = guessVisibility({ remoteUrl: git.remoteUrl, hasLicense });
+      Object.assign(info, {
+        isGit: git.kind !== 'none',
+        gitKind: git.kind,
+        remoteUrl: git.remoteUrl,
+        hasReadme,
+        hasAgents,
+        hasLicense,
+        suggestedVisibility: guess.visibility,
+        visibilityReason: guess.reason,
+        visibilityReasonText: VISIBILITY_REASON_TEXT[guess.reason] ?? '',
+      });
     }
-    for (const memoryRoot of memoryRoots()) {
-      if (await existsIn(memoryRoot, join(memoryRoot, name))) {
-        info.memoryProject = name;
-        break;
-      }
-    }
+    info.memoryProject = await matchMemoryProject(name);
     return info;
+  }
+
+  /** 同一时刻只跑一趟自动发现；再点一次等同一份结果。 */
+  let runningDiscovery = null;
+  /** 自动发现的时钟和时限：单测经 resources.now、resources.discoverBudgetMs 换成假的。 */
+  const clock =
+    isRecord(resources) && typeof resources['now'] === 'function' ? resources['now'] : Date.now;
+  const discoverBudgetMs =
+    isRecord(resources) &&
+    typeof resources['discoverBudgetMs'] === 'number' &&
+    resources['discoverBudgetMs'] >= 0
+      ? resources['discoverBudgetMs']
+      : DISCOVER_BUDGET_MS;
+
+  /**
+   * 自动发现电脑上的项目仓库：在已登记项目旁边、风的文件夹旁边、家目录和几个常放代码的位置往下找两层，
+   * extra 是用户另指的文件夹。风自己的数据文件夹里的不算（项目源码不放那里）；工作副本、子模块不算。
+   * 已登记的标出编号，界面据此只把没登记的列成「发现的仓库」。
+   */
+  async function discover(extra = []) {
+    if (store === null) return { ok: false, error: '项目清单不可用' };
+    if (runningDiscovery !== null) return runningDiscovery;
+    const task = (async () => {
+      const projects = await store.list();
+      const injectedHome =
+        isRecord(resources) && typeof resources['homeDir'] === 'string'
+          ? resources['homeDir']
+          : undefined;
+      const roots = discoveryRoots({
+        registeredRoots: projects.map((item) => item.rootPath),
+        dataRoot,
+        extra,
+        ...(injectedHome === undefined ? {} : { home: injectedHome }),
+      });
+      // 翻和看都算在同一份时限里：到点交回已经看过的那些，标「没找完」，界面照常出结果和那句提示。
+      const deadline = clock() + discoverBudgetMs;
+      const outOfTime = () => clock() >= deadline;
+      const scan = await scanForRepos(gitFsFor, roots, {
+        skipRoots: dataRoot === null ? [] : [dataRoot],
+        shouldStop: () => disposed,
+        outOfTime,
+      });
+      if (disposed) return { ok: false, error: '项目插件已关掉，这次查找停下了' };
+      const found = [];
+      let truncated = scan.truncated;
+      for (const repo of scan.repos) {
+        if (disposed) break;
+        if (outOfTime()) {
+          truncated = true;
+          break;
+        }
+        const checked = checkRoot(repo.path);
+        if (!checked.ok) continue;
+        const info = await inspectFolder(checked.root);
+        const registered = findExact(projects, checked.root);
+        found.push({
+          path: info.path,
+          name: info.suggestedName,
+          remoteUrl: info.remoteUrl,
+          hasReadme: info.hasReadme,
+          hasAgents: info.hasAgents,
+          hasLicense: info.hasLicense,
+          suggestedVisibility: info.suggestedVisibility,
+          visibilityReason: info.visibilityReason,
+          visibilityReasonText: info.visibilityReasonText,
+          memoryProject: info.memoryProject,
+          registeredId: registered?.id ?? null,
+        });
+      }
+      log(
+        ctx,
+        'info',
+        `自动发现：看了 ${scan.scanned} 个文件夹，找到 ${found.length} 个仓库${truncated ? '（没找完）' : ''}`,
+      );
+      return {
+        ok: true,
+        discovered: shapeDiscovered(found),
+        scanned: scan.scanned,
+        truncated,
+      };
+    })();
+    runningDiscovery = task.finally(() => {
+      runningDiscovery = null;
+    });
+    return runningDiscovery;
   }
 
   /** 登记或重新定位前的路径检查；不能用回 { ok: false, error }。 */
@@ -191,8 +337,19 @@ export default function apply(ctx, resources) {
     return { ok: true, root };
   }
 
+  /**
+   * 交给界面的一条：带上文件夹现在能不能用、现在的远程地址。
+   * 远程地址和清单里记的不一样（用户改过 origin，或旧清单还没记）就顺手记新的。
+   */
   async function withStatus(project) {
-    return { ...project, status: await folderStatus(project.rootPath) };
+    const status = await folderStatus(project.rootPath);
+    if (status !== 'ok') return { ...project, status };
+    const git = await readGitInfo(gitFsFor, project.rootPath);
+    const remoteUrl = git.remoteUrl;
+    if ((project.remoteUrl ?? null) !== remoteUrl && store !== null && !disposed) {
+      await store.setRemote(project.id, remoteUrl).catch(() => undefined);
+    }
+    return { ...project, status, isGit: git.kind !== 'none', remoteUrl };
   }
 
   /** 读私人词表：测试注入 > 环境变量 FENG_PRIVATE_WORDS > 数据/设置/私人词.txt；读不到当没有。 */
@@ -319,9 +476,11 @@ export default function apply(ctx, resources) {
         if (!checked.ok) return checked;
         const status = await folderStatus(checked.root);
         if (status !== 'ok') return { ok: false, error: statusError(status), code: status };
+        const git = await readGitInfo(gitFsFor, checked.root);
         const added = await store.add({
           name: record['name'],
           rootPath: checked.root,
+          remoteUrl: git.remoteUrl,
           visibility: record['visibility'],
           note: record['note'],
           memoryProject: record['memoryProject'],
@@ -337,8 +496,9 @@ export default function apply(ctx, resources) {
         if (typeof record['id'] !== 'string' || !isRecord(record['patch']))
           return { ok: false, error: '参数不对' };
         const patch = { ...record['patch'] };
-        // 换文件夹走「重新定位」，这里不收路径。
+        // 换文件夹走「重新定位」，这里不收路径；远程地址由后端读版本库配置，也不收界面给的。
         delete patch.rootPath;
+        delete patch.remoteUrl;
         const updated = await store.update(record['id'], patch);
         if (!updated.ok) return updated;
         notifyChanged();
@@ -358,7 +518,11 @@ export default function apply(ctx, resources) {
         if (!checked.ok) return checked;
         const status = await folderStatus(checked.root);
         if (status !== 'ok') return { ok: false, error: statusError(status), code: status };
-        const updated = await store.update(current.id, { rootPath: checked.root });
+        const git = await readGitInfo(gitFsFor, checked.root);
+        const updated = await store.update(current.id, {
+          rootPath: checked.root,
+          remoteUrl: git.remoteUrl,
+        });
         if (!updated.ok) return updated;
         log(ctx, 'info', `重新定位项目 ${current.id}`);
         notifyChanged();
@@ -372,6 +536,20 @@ export default function apply(ctx, resources) {
         log(ctx, 'info', `移出项目 ${record['id']}`);
         notifyChanged();
         return { ok: true, id: record['id'] };
+      }
+      case 'projects.discover': {
+        // 用户另指一个文件夹（选或给路径）时也从那里往下找；不指就只找默认的几处。
+        const extra = [];
+        if (record['pick'] === true) {
+          const picked = await pickFolder('选一个放项目的文件夹，风在里面找');
+          if (picked.canceled === true) return { ok: true, canceled: true };
+          extra.push(picked.path);
+        } else if (typeof record['path'] === 'string' && record['path'].trim() !== '') {
+          const root = normalizeRoot(record['path']);
+          if (root === null) return { ok: false, error: '文件夹路径不对，要用完整的路径' };
+          extra.push(root);
+        }
+        return discover(extra);
       }
       case 'projects.check': {
         if (typeof record['id'] !== 'string') return { ok: false, error: '参数不对' };
@@ -413,9 +591,16 @@ export default function apply(ctx, resources) {
     return '这个文件夹读不了，可能没有权限';
   }
 
+  // 右栏看工作区：不依赖项目清单，回执单走 projects/files。
+  const workspaceFiles = createWorkspaceFiles(ctx, resources);
+
   const onCommand = (payload) => {
     const record = isRecord(payload) ? payload : {};
     const op = typeof record['op'] === 'string' ? record['op'] : '';
+    if (isWorkspaceFilesOp(op)) {
+      if (!disposed) workspaceFiles.handle(op, record);
+      return;
+    }
     const requestId = typeof record['requestId'] === 'string' ? record['requestId'] : '';
     Promise.resolve()
       .then(() => execute(op, record))
@@ -460,6 +645,16 @@ export default function apply(ctx, resources) {
       if (store === null) return null;
       return rulesOf(findProjectByPath(await store.list(), path));
     },
+    /** 自动发现电脑上的项目仓库（只读）；extra 是另指的文件夹。 */
+    async discover(extra) {
+      try {
+        return await discover(
+          Array.isArray(extra) ? extra.filter((item) => typeof item === 'string') : [],
+        );
+      } catch (error) {
+        return { ok: false, error: errorText(error) };
+      }
+    },
     async runGate(projectId, files) {
       try {
         return await runGate(projectId, Array.isArray(files) ? files : undefined);
@@ -476,7 +671,9 @@ export default function apply(ctx, resources) {
 
   return () => {
     disposed = true;
+    workspaceFiles.dispose();
     runningAudits.clear();
+    runningDiscovery = null;
     if (isRecord(stopProvide) && typeof stopProvide.dispose === 'function') stopProvide.dispose();
   };
 }

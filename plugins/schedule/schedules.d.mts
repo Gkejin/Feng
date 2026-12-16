@@ -8,6 +8,8 @@ export type CatchUpPolicy = 'skip' | 'latest';
 
 export interface ScheduleEntryInput {
   id?: string;
+  /** 任务名字；空串、全空白按没起名存成 null。 */
+  name?: string | null;
   cron: string;
   timezone: string;
   text: string;
@@ -27,6 +29,8 @@ export interface ScheduleEntryInput {
 
 export interface ScheduleEntry {
   id: string;
+  /** 任务名字；老存档没有，按 null。 */
+  name: string | null;
   cron: string;
   timezone: string;
   text: string;
@@ -42,6 +46,20 @@ export interface ScheduleEntry {
   createdAt: string;
   resumedAt: string | null;
   anchorAt: string | null;
+}
+
+/** 改任务能改的字段；不给的字段不动。 */
+export interface ScheduleEntryPatch {
+  name?: string | null;
+  text?: string;
+  cron?: string;
+  timezone?: string;
+  memberId?: string;
+  catchUp?: CatchUpPolicy;
+  resultSessionId?: string | null;
+  worktree?: string | null;
+  sessionMode?: SessionMode;
+  sessionId?: string | null;
 }
 
 export interface ScheduleEntryView extends ScheduleEntry {
@@ -74,6 +92,11 @@ export interface ScheduleTable {
   resume(id: string, at?: Date | string): ScheduleEntryView;
   /** 改一条的错过补跑档位；只认 skip、latest，其他档位抛错。 */
   setCatchUp(id: string, catchUp: CatchUpPolicy): ScheduleEntryView;
+  /**
+   * 改一条已有的任务，id、建的时刻、上次真跑过的时刻和暂停状态不变；
+   * 改了 cron 或时区时锚点挪到 at，下一次从 at 往后按新时间算。不合法的改动整条拒绝。
+   */
+  update(id: string, patch: ScheduleEntryPatch, at?: Date | string): ScheduleEntryView;
   remove(id: string): boolean;
   list(): ScheduleEntryView[];
   /**

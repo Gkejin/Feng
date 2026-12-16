@@ -41,6 +41,8 @@ export interface ApprovalCard {
   readonly merged?: number;
   /** 成员问你问题时要填的几栏；没有就是只问同不同意。 */
   readonly questionFields?: readonly QuestionField[];
+  /** 问答卡到点静默跳过的时刻；设置里秒数为 0（一直等）时没有。 */
+  readonly skipAt?: number;
   readonly createdAt: number;
   readonly updatedAt: number;
 }
@@ -56,6 +58,8 @@ export interface PlanCardData {
   readonly held: readonly unknown[];
   readonly approved: boolean;
   readonly revised: boolean;
+  /** 「不做了」：计划整个不要了，不再让成员重拆（也记 revised，不算待批）。 */
+  readonly dropped?: boolean;
   /** 风重启时还没点头的计划：提它的成员那一轮断了，不能再批。 */
   readonly expired?: boolean;
   readonly at: number;
@@ -84,6 +88,27 @@ export const EMPTY_APPROVALS_STORE: ReadonlyStore<ApprovalData> = createStore(
 
 export function allCards(data: ApprovalData): readonly ApprovalCard[] {
   return Object.values(data.approvals).flat();
+}
+
+/** 成员问你问题的卡（问答卡）：和危险动作同一张签条，类别是 question。 */
+export function isQuestionCard(card: Pick<ApprovalCard, 'category'>): boolean {
+  return card.category === 'question';
+}
+
+/** 会话等你回答问答卡时，左栏行和对话头旁写的状态。 */
+export const AWAITING_INPUT_LABEL = '需要您的输入';
+
+/**
+ * 有问答卡等你回答的群会话号（卡上的 conversationId）。左栏行、对话头据此标「需要您的输入」；
+ * 审批插件没装时数据是空的，一个都没有。
+ */
+export function sessionsAwaitingInput(data: ApprovalData): ReadonlySet<string> {
+  return new Set(
+    allCards(data)
+      .filter((card) => card.status === 'pending' && isQuestionCard(card))
+      .map((card) => card.conversationId)
+      .filter((id) => id !== ''),
+  );
 }
 
 /** 等你批准的卡：新来的在上面。 */

@@ -119,11 +119,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 收起的组（待验收、已结束）：整条组头是按钮，前面的三角说明点得开。 */
+/* 收起的组（待验收、已结束）：整条组头是宿主的折叠行（名字 · 条数 ›），箭头由 fold.css 画。 */
 .tc-fold {
   display: flex;
   flex: 1;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
   min-height: 24px;
@@ -131,17 +131,6 @@
   font: inherit;
   color: inherit;
   text-align: left;
-}
-
-.tc-fold::before {
-  content: '▸';
-  flex: none;
-  width: 1em;
-  color: var(--c-fg-subtle);
-}
-
-.tc-fold[aria-expanded='true']::before {
-  content: '▾';
 }
 
 .tc-list {
@@ -259,26 +248,6 @@
   background: none;
   color: var(--c-fg-disabled);
   cursor: default;
-}
-
-/* 已结束翻页：上一页、第几页、下一页排一行，窄了折行。 */
-.tc-pager {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-
-.tc-pager .tc-more {
-  margin-top: 0;
-}
-
-.tc-pager-at {
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-  color: var(--c-fg-muted);
-  font-variant-numeric: tabular-nums;
 }
 
 /* 进行中一个成员一组：印章、名字、在做几件。 */

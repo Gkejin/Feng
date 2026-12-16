@@ -34,3 +34,14 @@ export function dispatchPaletteItems(actions: DispatchPauseActions): readonly Pa
     },
   ];
 }
+
+/**
+ * 状态栏上要不要出「禁止改文件」那一组（走查 79）：总开关平时只在命令面板里开，
+ * 状态栏只在它开着或排着队时出现，写明状态并给「允许改文件」；关着时不常驻一个看不出状态的字。
+ * 一个会话自己不准改文件用输入框旁的「仅可查看」档。
+ */
+export function readOnlyControlShown(
+  actions: Pick<DispatchPauseActions, 'readOnly' | 'readOnlyPending'>,
+): boolean {
+  return actions.readOnly || actions.readOnlyPending;
+}

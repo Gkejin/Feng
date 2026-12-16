@@ -1,21 +1,24 @@
+/*
+ * 定时任务页：中栏整页，内容列用宿主的 .page-content（和任务中心、资料库同一条宽度）。
+ * 一行一条：状态点、做什么、几点、头像、立即跑一次、开关、更多；点开那一条才露下一次、补跑和历次结果。
+ * 字一律正文大小（走查 81：不挂小号灰字）；状态不只靠颜色，每种一个形状的图标。
+ */
+.schedule-page {
+  height: 100%;
+  overflow-y: auto;
+}
+
 .schedule-center {
   display: grid;
+  align-content: start;
   gap: var(--space-4);
 }
 
-.schedule-toolbar {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.schedule-toolbar p,
 .schedule-empty {
+  display: grid;
+  gap: var(--space-2);
   margin: 0;
   color: var(--c-fg-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
 }
 
 .schedule-empty p {
@@ -26,23 +29,207 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  margin-top: var(--space-2);
 }
 
-.schedule-toolbar .btn {
-  flex-shrink: 0;
-}
-
-.schedule-form {
+.schedule-list {
   display: grid;
-  gap: var(--space-4);
-  padding: var(--space-4);
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-row {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-md);
   background: var(--c-surface);
 }
 
+/* 一行：标题占满剩下的宽，其余各项不缩、不折行。 */
+.schedule-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.schedule-row-line > * {
+  flex: none;
+}
+
+.schedule-row .schedule-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-1) 0;
+  color: var(--c-fg);
+}
+
+.schedule-row .schedule-title .fold-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.schedule-row.is-paused .schedule-title,
+.schedule-row.is-paused .schedule-when-text {
+  color: var(--c-fg-muted);
+}
+
+.schedule-row .schedule-title:focus-visible,
+.schedule-run-toggle:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.schedule-when-text {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-member {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 头像旁「派给谁」只给读屏念：头像本身是 aria-hidden 的图。 */
+.schedule-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.schedule-run-now {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+/* 状态点：形状分得开（空心圈、三角、勾、叉、横杠），颜色只是加一层。 */
+.schedule-status {
+  display: inline-grid;
+  place-items: center;
+  color: var(--c-fg-muted);
+}
+
+.schedule-status[data-kind='running'] {
+  color: var(--c-accent-fg);
+}
+
+.schedule-status[data-kind='done'] {
+  color: var(--c-success-fg);
+}
+
+.schedule-status[data-kind='failed'] {
+  color: var(--c-danger-fg);
+}
+
+.schedule-row-note-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.schedule-row-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+/* 点开那一块：下一次、补跑、历次结果。 */
+.schedule-detail {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-2) 0 var(--space-1) var(--space-6);
+  border-top: 1px solid var(--c-line);
+}
+
+.schedule-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+}
+
+.schedule-facts dt {
+  color: var(--c-fg-muted);
+}
+
+.schedule-facts dd {
+  margin: 0;
+}
+
+/* 「做什么」全文：很长时折行、保留换行，不撑破一行。 */
+.schedule-full-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.schedule-runs {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.schedule-runs-empty {
+  margin: 0;
+  color: var(--c-fg-muted);
+}
+
+.schedule-run-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.schedule-run-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.schedule-run-toggle {
+  min-width: 0;
+  color: var(--c-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-run-body {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  max-height: 24rem;
+  margin: var(--space-1) 0 var(--space-2) var(--space-6);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-secondary);
+  overflow-wrap: anywhere;
+}
+
+.schedule-runs-more {
+  justify-self: start;
+}
+
+/* 新建、改的弹窗：表单一栏往下排。 */
+.schedule-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
 .schedule-form fieldset {
+  margin: 0;
+  padding: 0;
   border: 0;
 }
 
@@ -80,10 +267,7 @@
 }
 
 .schedule-advanced > summary {
-  cursor: pointer;
   color: var(--c-fg-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
 }
 
 .schedule-advanced > summary:focus-visible {
@@ -108,8 +292,6 @@
   border-radius: var(--radius-sm);
   background: var(--c-surface);
   color: var(--c-fg-muted);
-  font-size: var(--text-label);
-  line-height: var(--leading-label);
 }
 
 /* 选中只换底色、字加粗，和设置页的分段选择一样；朱红只给主按钮和审批。 */
@@ -124,59 +306,9 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.schedule-list {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.schedule-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-md);
-  background: var(--c-surface);
-}
-
-.schedule-list li.is-paused .schedule-title {
-  color: var(--c-fg-muted);
-}
-
-.schedule-main {
-  display: grid;
-  min-width: 0;
-  gap: var(--space-1);
-}
-
-.schedule-title {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.schedule-meta,
-.schedule-confirm {
-  color: var(--c-fg-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-
-/* 「上次跑」后面的「看这次结果」：字跟这一行一样大，仍是能点的链接。 */
-.schedule-meta .link-btn {
-  padding: 0;
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-}
-
-.schedule-actions {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: var(--space-2);
+/* 窄窗口：「立即跑一次」只留图标，读屏名照旧是整句。 */
+@media (width < 760px) {
+  .schedule-run-now .schedule-run-now-text {
+    display: none;
+  }
 }

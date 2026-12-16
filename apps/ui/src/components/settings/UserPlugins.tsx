@@ -27,10 +27,13 @@ function stringList(value: unknown): string[] {
 /** 数据文件夹里的插件清单：定时问一次，设置一变也马上问。 */
 export function useUserPlugins(): {
   plugins: readonly UserPluginView[];
+  /** 第一次读回来之前是 false：这时显示「正在读」，不说「还没有」（走查第 49 条）。 */
+  loaded: boolean;
   readError: string;
   refresh: () => void;
 } {
   const [plugins, setPlugins] = useState<readonly UserPluginView[]>([]);
+  const [loaded, setLoaded] = useState(false);
   // 读失败要和「真没有」分开说，不然人以为插件丢了。
   const [readError, setReadError] = useState('');
   const refresh = useCallback(() => {
@@ -38,6 +41,7 @@ export function useUserPlugins(): {
       .listUserPlugins()
       .then((list) => {
         setPlugins(list);
+        setLoaded(true);
         setReadError('');
       })
       .catch((error: unknown) => setReadError(`没能读到插件清单：${messageOf(error)}`));
@@ -51,7 +55,7 @@ export function useUserPlugins(): {
       off();
     };
   }, [refresh]);
-  return { plugins, readError, refresh };
+  return { plugins, loaded, readError, refresh };
 }
 
 /**
@@ -59,7 +63,7 @@ export function useUserPlugins(): {
  * 打开就装上；关掉就卸下。装不了的写清原因，开关点不动。
  */
 export function UserPluginList() {
-  const { plugins, readError, refresh } = useUserPlugins();
+  const { plugins, loaded, readError, refresh } = useUserPlugins();
   const [busy, setBusy] = useState('');
   const [problem, setProblem] = useState('');
 
@@ -117,6 +121,10 @@ export function UserPluginList() {
       {readError !== '' ? (
         <p className="field-error" role="alert">
           {readError}
+        </p>
+      ) : !loaded ? (
+        <p className="settings-field-description" role="status" aria-busy="true">
+          正在读插件文件夹…
         </p>
       ) : plugins.length === 0 ? (
         <p className="settings-field-description" data-testid="settings-user-plugins-empty">

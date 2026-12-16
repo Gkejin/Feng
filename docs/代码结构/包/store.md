@@ -45,9 +45,11 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `Store` | 接口 | 9 |  |
-| `OpenStoreOptions` | 接口 | 17 |  |
-| `latestMigrationVersion(migrationsDir)` | 函数 | 146 | 迁移目录里最新一份迁移的编号：跑完迁移，库的 user_version 就是它。测试拿它核对，不在各处写死编号。 |
-| `openStore(path, migrationsDir, options)` | 函数 | 366 |  |
+| `WalCheckpointResult` | 接口 | 18 | 一次 WAL 检查点的结果：busy 为真时有别的连接正在读写，日志没能全部并回。 |
+| `checkpointWal(db)` | 函数 | 32 | 把 WAL 日志并回数据库文件并截短日志（走查 104：数据仓库提交前做一次，库文件本身就是最新的）。别的进程正占着库时 SQLite 回 busy，不抛错：调用方照旧提交，库文件停在上一个完整的时刻。 |
+| `OpenStoreOptions` | 接口 | 54 |  |
+| `latestMigrationVersion(migrationsDir)` | 函数 | 183 | 迁移目录里最新一份迁移的编号：跑完迁移，库的 user_version 就是它。测试拿它核对，不在各处写死编号。 |
+| `openStore(path, migrationsDir, options)` | 函数 | 403 |  |
 
 ### `src/dispatch-rules.ts`
 
@@ -72,18 +74,18 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `openStore、OpenStoreOptions、Store` | 转出 | 1 | 从 ./db |
-| `createWriteGuard、diskFaultCode、STORE_HALTED_CODE、DiskFault、WriteGuard` | 转出 | 2 | 从 ./write-guard |
-| `createSettingsService、SettingsService、SettingsServiceOptions、SettingResult、SetManyResult、StartupReport` | 转出 | 9 | 从 ./settings |
-| `createWorktreeStore、WORKTREES_STORE_SERVICE、WorktreeStore、WorktreeMergeUpdate、WorktreeUndoRecord、WorktreeUndoStateUpdate` | 转出 | 17 | 从 ./worktrees |
-| `createMemoryStore、MEMORY_STORE_SERVICE、DEFAULT_MEMORY_LIMIT_BYTES、DEFAULT_MEMORY_LIMIT_LINES、MemoryStore、MemoryStoreDependencies、MemoryRedactor、MemorySecretFinder` | 转出 | 25 | 从 ./memory |
-| `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、SchedulesStore` | 转出 | 35 | 从 ./schedules |
-| `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 41 | 从 ./dispatch-rules |
-| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterStore` | 转出 | 47 | 从 ./task-center |
-| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 55 | 从 ./backup |
-| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 66 | 从 ./restore |
-| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 67 | 从 ./groups |
-| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 77 | 从 ./approvals |
+| `checkpointWal、openStore、OpenStoreOptions、Store、WalCheckpointResult` | 转出 | 1 | 从 ./db |
+| `createWriteGuard、diskFaultCode、STORE_HALTED_CODE、DiskFault、WriteGuard` | 转出 | 8 | 从 ./write-guard |
+| `createSettingsService、SettingsService、SettingsServiceOptions、SettingResult、SetManyResult、StartupReport` | 转出 | 15 | 从 ./settings |
+| `createWorktreeStore、WORKTREES_STORE_SERVICE、WorktreeStore、WorktreeMergeUpdate、WorktreeUndoRecord、WorktreeUndoStateUpdate` | 转出 | 23 | 从 ./worktrees |
+| `createMemoryStore、MEMORY_STORE_SERVICE、DEFAULT_MEMORY_LIMIT_BYTES、DEFAULT_MEMORY_LIMIT_LINES、MemoryStore、MemoryStoreDependencies、MemoryRedactor、MemorySecretFinder` | 转出 | 31 | 从 ./memory |
+| `createSchedulesStore、SCHEDULES_STORE_SERVICE、ScheduleRecord、ScheduleRunRecord、SchedulesStore` | 转出 | 41 | 从 ./schedules |
+| `createDispatchRulesStore、DISPATCH_RULES_STORE_SERVICE、DispatchRulesRecord、DispatchRulesStore` | 转出 | 48 | 从 ./dispatch-rules |
+| `createTaskCenterStore、TASK_CENTER_STORE_SERVICE、TaskCenterEventRecord、TaskCenterLoaded、TaskCenterProbeStamp、TaskCenterStore` | 转出 | 54 | 从 ./task-center |
+| `backupDatabase、maybeBackup、BACKUP_INTERVALS、BACKUP_INTERVAL_MS、DEFAULT_BACKUP_KEEP、DEFAULT_BACKUP_SCHEDULE、BackupResult、BackupSchedule、MaybeBackupResult` | 转出 | 62 | 从 ./backup |
+| `listBackups、pickLatestGood、restoreFromBackup、RestoreResult` | 转出 | 73 | 从 ./restore |
+| `createGroupsStore、GROUPS_STORE_SERVICE、GroupExtraRecord、GroupRecord、GroupSessionRecord、GroupMessageRecord、GroupsSnapshot、GroupsStore` | 转出 | 74 | 从 ./groups |
+| `APPROVALS_STORE_SERVICE、createApprovalsStore、ApprovalsLoadOptions、ApprovalsSnapshot、ApprovalsStore、StoredApprovalCard、StoredApprovalPlan` | 转出 | 84 | 从 ./approvals |
 
 ### `src/memory.ts`
 
@@ -95,8 +97,8 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `MemoryRedactor` | 类型 | 43 |  |
 | `MemorySecretFinder` | 类型 | 44 |  |
 | `MemoryStore` | 接口 | 46 |  |
-| `MemoryStoreDependencies` | 接口 | 117 |  |
-| `createMemoryStore(store, dependencies)` | 函数 | 123 |  |
+| `MemoryStoreDependencies` | 接口 | 122 |  |
+| `createMemoryStore(store, dependencies)` | 函数 | 128 |  |
 
 ### `src/restore.ts`
 
@@ -113,7 +115,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createSchedulesStore(store)` | 函数 | 55 |  |
+| `createSchedulesStore(store)` | 函数 | 109 |  |
 
 ### `src/settings.ts`
 
@@ -126,7 +128,7 @@ SQLite 存档和迁移：群、审批、设置、记忆、派活规则、工作�
 | `StartupReport` | 接口 | 34 |  |
 | `SettingsService` | 接口 | 39 |  |
 | `SettingsServiceOptions` | 接口 | 54 |  |
-| `createSettingsService(store, options)` | 函数 | 73 |  |
+| `createSettingsService(store, options)` | 函数 | 79 |  |
 
 ### `src/task-center.ts`
 

@@ -1,4 +1,10 @@
-export { openStore, type OpenStoreOptions, type Store } from './db';
+export {
+  checkpointWal,
+  openStore,
+  type OpenStoreOptions,
+  type Store,
+  type WalCheckpointResult,
+} from './db';
 export {
   createWriteGuard,
   diskFaultCode,
@@ -36,6 +42,7 @@ export {
   createSchedulesStore,
   SCHEDULES_STORE_SERVICE,
   type ScheduleRecord,
+  type ScheduleRunRecord,
   type SchedulesStore,
 } from './schedules';
 export {

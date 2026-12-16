@@ -1,0 +1,170 @@
+{
+  "apps/ui/src/components/health/health.css": {
+    "count": 8,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/inbox/activity.css": {
+    "count": 22,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/plugin-center/plugin-center.css": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/preview/preview.css": {
+    "count": 4,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/recovery/recovery.css": {
+    "count": 11,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/settings/design-panel.css": {
+    "count": 3,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/settings/dispatch-rules.css": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/settings/feng-rules.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/settings/model-services.css": {
+    "count": 3,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/settings/settings-page.css": {
+    "count": 30,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/side-panel/side-panel.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/status/command-palette.css": {
+    "count": 5,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/status/dispatch-pause.css": {
+    "count": 2,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/status/error-next-steps.css": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/status/quota-card.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/components/update/update.css": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/styles/layout.css": {
+    "count": 5,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/styles/settings-form.css": {
+    "count": 7,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/styles/states.css": {
+    "count": 3,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/styles/tailwind.css": {
+    "count": 3,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "apps/ui/src/styles/workspace.css": {
+    "count": 18,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/approvals/client/ui/approvals.css": {
+    "count": 21,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/canvas/client/ui/canvas.css": {
+    "count": 8,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/chat/client/ui/chat.css": {
+    "count": 29,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/gemini-bridge/client/ui/gemini-bridge.css": {
+    "count": 9,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/groups/client/ui/groups.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/knowledge/client/ui/knowledge-center.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/memory/client/ui/memory-page.css": {
+    "count": 28,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/my-resources/client/ui/my-resources.css": {
+    "count": 8,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/novel/client/ui/NovelApp.tsx": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/projects/client/ui/projects.css": {
+    "count": 7,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/quick-memo/client/ui/quick-memo.css": {
+    "count": 7,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/render-run/client/ui/render-run.css": {
+    "count": 26,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/session-cleanup/client/ui/session-cleanup.css": {
+    "count": 4,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/center-detail.css": {
+    "count": 8,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/decision-card.css": {
+    "count": 5,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/task-board.css": {
+    "count": 14,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/task-progress.css": {
+    "count": 4,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/tc-compose.css": {
+    "count": 1,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/task-board/client/ui/tc-page.css": {
+    "count": 3,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/ui-frame/client/ui/ui-frame.css": {
+    "count": 6,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  },
+  "plugins/undo-center/client/ui/undo-center.css": {
+    "count": 11,
+    "why": "存量（2026-12-16 立检查时已有），逐步删"
+  }
+}

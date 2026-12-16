@@ -38,7 +38,7 @@ test('S19a2 执行条文案与详略开关', async () => {
 
     await expect(page.getByText('工作模式：普通')).toBeVisible();
     await expect(page.getByText('工作模式：normal')).toHaveCount(0);
-    await expect(page.getByText(/想了 0 秒/)).toHaveCount(0);
+    await expect(page.getByText(/已思考 0 秒/)).toHaveCount(0);
 
     const switcher = page.getByRole('group', { name: '成员干活的步骤怎么显示' });
     await expect(switcher).toBeVisible();
@@ -56,8 +56,9 @@ test('S19a2 执行条文案与详略开关', async () => {
     );
     await expect(work.locator('.work-detail')).toBeVisible();
     await expect(work.locator('.plan-state').first()).toHaveText('没做');
-    // m6-kinds 剧本只发七类更新、没有 execute 步：做完那句仍是「没动文件，不用撤回」
-    await expect(work.locator('.work-summary')).toContainText('不用撤回');
+    // 做完收成一行「跑了 N 步，没动文件 · 用时」（走查第 66 条）；m6-kinds 剧本没动文件
+    await expect(work.locator('.work-summary')).toContainText(/跑了 \d+ 步，没动文件 · /);
+    await expect(work.locator('.work-summary')).not.toContainText('动了');
 
     await switcher.getByRole('button', { name: '收起', exact: true }).click();
     await expect(switcher.getByRole('button', { name: '收起', exact: true })).toHaveAttribute(

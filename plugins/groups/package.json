@@ -6,8 +6,8 @@
   "type": "module",
   "fengApp": {
     "id": "groups",
-    "title": "帮手小组",
-    "summary": "建帮手小组、@成员发话、分新对话、搜历史、导出聊天记录。",
+    "title": "会话",
+    "summary": "新建会话、@成员发话、分新对话、归档、搜历史、导出聊天记录。",
     "server": "server/index.mjs",
     "client": "client/index.mjs",
     "provides": [],
@@ -16,7 +16,11 @@
     ],
     "slots": [],
     "permissions": [
-      "host:saveFile"
+      "host:saveFile",
+      "host:modelServicesCall"
+    ],
+    "optional": [
+      "settings:service"
     ]
   },
   "dependencies": {

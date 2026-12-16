@@ -138,6 +138,8 @@ describe('风成员的 ACP 端', () => {
       title: '执行命令',
       status: 'failed',
       content: [{ content: { text: '命令失败' } }],
+      // 子调用自己量的耗时随 _meta 带给执行条（走查第 3 条）
+      _meta: { durationMs: 3 },
     });
     // 同一轮第二段正文前空一行，时间线上不会和上一段粘在一起。
     expect(agent.updates[6]).toMatchObject({
@@ -276,6 +278,31 @@ describe('风的事件翻成会话更新', () => {
     expect(modelUpdates('gpt-5.4')).toEqual([]);
     expect(modelUpdates('claude-x')).toHaveLength(1);
     expect(modelUpdates('')).toEqual([]);
+  });
+
+  it('经路由回话：报上游实际答话的模型，不报路由组名；回话途中的 model 行先报（走查 11、63）', () => {
+    const turn = createTurnState();
+    // 回话途中风打的 model 行：右栏当场换成实际模型。
+    expect(translateFengEvent({ type: 'model', model: 'deepseek-v4' }, turn).updates).toEqual([
+      { sessionUpdate: 'config_option_update', model: 'deepseek-v4' },
+    ]);
+    expect(translateFengEvent({ type: 'model', model: 'deepseek-v4' }, turn).updates).toEqual([]);
+    expect(translateFengEvent({ type: 'model', model: ' ' }, turn).updates).toEqual([]);
+    // 这条回完：model 是设置里的路由组名，responseModel 才是实际模型，已经报过不重报。
+    const end = translateFengEvent(
+      {
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          model: 'group',
+          responseModel: 'deepseek-v4',
+          content: [{ type: 'text', text: '好' }],
+        },
+      },
+      turn,
+    ).updates;
+    expect(end.some((item) => item['sessionUpdate'] === 'config_option_update')).toBe(false);
+    expect(JSON.stringify(end)).not.toContain('group');
   });
 
   it('用户消息、空正文不出更新；接进来的 MCP 工具去掉前缀', () => {

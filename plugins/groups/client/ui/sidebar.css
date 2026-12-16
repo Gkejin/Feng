@@ -1,0 +1,256 @@
+/* 左栏会话列表（界面架构重整）：没有小组框，会话一行一个，行首执行者头像。
+   分组（派出会话、已归档、已接入的产品）都是同一种折叠行：名字 · 条数加箭头（host/kit/fold.css）。
+   这里不用小于正文的字：说明放悬停提示，状态词和正文同一档。 */
+
+.side-group {
+  margin-top: var(--space-2);
+}
+
+.side-fold,
+.side-more {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--c-fg-muted);
+  text-align: left;
+}
+
+.side-fold:hover,
+.side-more:hover {
+  color: var(--c-fg);
+  background: var(--c-surface-hover);
+}
+
+.side-loading {
+  padding-top: var(--space-4);
+}
+
+.session-row.is-nested .session-item {
+  padding-left: var(--space-8);
+}
+
+.session-avatar {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+
+.session-avatar.is-empty {
+  display: inline-block;
+}
+
+.session-status {
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  white-space: nowrap;
+}
+
+.session-status.is-live,
+.session-status.is-hot,
+.session-status.is-ask {
+  color: var(--c-accent-fg);
+}
+
+.session-status.is-hot,
+.session-status.is-ask {
+  font-weight: var(--font-weight-semibold);
+}
+
+/* 悬停或焦点在行上时，行尾的状态词让位给「⋯」。 */
+.session-row:hover .session-status,
+.session-row:focus-within .session-status {
+  visibility: hidden;
+}
+
+.session-pick .session-status {
+  visibility: visible;
+}
+
+/* 派出会话：分组头下面一排执行者头像，按下的那位加深边框（不用蓝色）。 */
+.executor-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-2);
+}
+
+.executor-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.executor-chip:hover {
+  background: var(--c-surface-hover);
+}
+
+.executor-chip[aria-pressed='true'] {
+  border-color: var(--c-fg);
+  background: var(--c-surface-selected);
+}
+
+/* 勾选模式的那一条工具：已选几个、全选、批量动作、取消。 */
+.side-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--space-3);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+}
+
+.side-tools .link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.side-tools-count {
+  margin-right: auto;
+}
+
+/* 永久删除前原地问一句：不弹系统框。 */
+.archive-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-1) var(--space-3) var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--c-danger-fg);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface);
+}
+
+.archive-confirm-text {
+  margin: 0;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+}
+
+.archive-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* 已接入的产品：整行是「开新会话」按钮，行尾留暂停。 */
+.person.product {
+  padding: 0 var(--space-3) 0 0;
+}
+
+.product-start {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--c-fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.product-start:hover {
+  background: var(--c-surface-hover);
+}
+
+.product-start[aria-disabled='true'] {
+  cursor: default;
+}
+
+/* 消息命中：上面一行是命中句（命中词加粗），下面一行是在哪个会话、第几条。 */
+.session-item.message-match {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.message-match-text {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.message-match-text .hit {
+  color: var(--c-fg);
+  font-weight: var(--font-weight-semibold);
+}
+
+.message-match-where {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg-subtle);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 悬停提示：和浮层同一套底色、描边、阴影；按元素位置 fixed 摆，不被左栏滚动区裁掉。 */
+.hover-tip {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: flex;
+  flex-direction: column;
+  max-width: 300px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--c-line);
+  border-radius: var(--radius-sm);
+  background: var(--c-surface-raised);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-label);
+  line-height: var(--leading-label);
+  color: var(--c-fg);
+  pointer-events: none;
+}
+
+.hover-tip[hidden] {
+  display: none;
+}
+
+.hover-tip-line + .hover-tip-line {
+  color: var(--c-fg-muted);
+}
+
+.session-member .person {
+  gap: var(--space-2);
+}
+
+.session-member .link-btn {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-fold,
+  .side-more,
+  .product-start,
+  .executor-chip {
+    transition: none;
+  }
+}

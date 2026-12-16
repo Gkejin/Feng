@@ -1,5 +1,10 @@
 import { Dialog, messageOf } from '@host';
-import { parseDispatchRulesStateEvent } from '@feng/contracts';
+import {
+  normalizeEffort,
+  parseDispatchRulesStateEvent,
+  THINKING_LEVEL_LABELS,
+  THINKING_LEVELS,
+} from '@feng/contracts';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { draftAfterRulesChange } from './dispatch-draft';
 import { REGISTRY_MEMBERS } from './member-registry';
@@ -125,7 +130,7 @@ const BUTLER = 'butler';
 /** 没点名时默认交给风（成员编号 feng），和派活规则插件 plan.mjs 的默认一致。 */
 const FENG = 'feng';
 const TIERS: readonly (readonly [MemberTier, string, string])[] = [
-  ['main', '主力成员', '三家主力按职责接活，也能当主助手'],
+  ['main', '主力成员', '三家主力按职责接活，也能主持主会话'],
   ['swarm', '帮手', '只接调研、查资料、局部的杂活；活要拆小，一轮做完验过再派下一轮'],
 ];
 
@@ -341,7 +346,7 @@ function ChatDefaultTargetRow({ state }: { readonly state: ReturnType<typeof use
           没点名时发给
         </label>
         <p className="settings-field-description" id="dispatch-chat-default-desc">
-          在帮手小组里说话没 @ 谁，就交给它；@ 了谁就只发给谁
+          在会话里说话没 @ 谁，就交给它；@ 了谁就只发给谁
         </p>
         {off ? (
           <p className="settings-field-error" role="status">
@@ -514,16 +519,16 @@ export function DispatchRules() {
             <Dialog.Content className="dialog dispatch-rules-dialog" aria-describedby={undefined}>
               <Dialog.Title className="dialog-title">分工规则</Dialog.Title>
               <details open>
-                <summary>谁当主助手</summary>
+                <summary>谁主持主会话</summary>
                 <label>
-                  当前主助手
+                  主持主会话的成员
                   <select
                     value={draft.mainSession}
                     onChange={(event) =>
                       setDraft((current) => ({ ...current, mainSession: event.target.value }))
                     }
                   >
-                    <option value={BUTLER}>风的管家</option>
+                    <option value={BUTLER}>风</option>
                     {mainMembers.map((member) => (
                       <option key={member} value={member}>
                         {memberName(member)}
@@ -532,7 +537,7 @@ export function DispatchRules() {
                   </select>
                 </label>
                 <p className="settings-field-description">
-                  主助手负责定方向、派活和检查，也能直接处理；哪家主力的命令行没装，它那摊活归主助手。
+                  主持主会话的成员负责定方向、派活和检查，也能直接处理；哪家主力的命令行没装，它那摊活归它。
                 </p>
               </details>
               <details open>
@@ -602,10 +607,9 @@ export function DispatchRules() {
                               />
                             </label>
                             <label>
-                              默认思考深度
-                              <input
-                                value={member.defaultEffort}
-                                placeholder="不指定"
+                              默认思考程度
+                              <select
+                                value={normalizeEffort(member.defaultEffort)}
                                 onChange={(event) =>
                                   setDraft((current) => ({
                                     ...current,
@@ -616,7 +620,14 @@ export function DispatchRules() {
                                     ),
                                   }))
                                 }
-                              />
+                              >
+                                <option value="">不指定</option>
+                                {THINKING_LEVELS.map((level) => (
+                                  <option key={level} value={level}>
+                                    {THINKING_LEVEL_LABELS[level]}
+                                  </option>
+                                ))}
+                              </select>
                             </label>
                           </div>
                           <div>
@@ -1010,10 +1021,11 @@ export function DispatchRules() {
                           }
                         />
                       </label>
+                      {/* 思考程度和设置页「模型服务」那一项同一套八档名字；空着跟设置里定的走，后端照旧按成员认的档换。 */}
                       <label>
-                        思考深度
-                        <input
-                          value={route.effort}
+                        思考程度
+                        <select
+                          value={normalizeEffort(route.effort)}
                           onChange={(event) =>
                             setDraft((current) => ({
                               ...current,
@@ -1022,7 +1034,14 @@ export function DispatchRules() {
                               ),
                             }))
                           }
-                        />
+                        >
+                          <option value="">不指定</option>
+                          {THINKING_LEVELS.map((level) => (
+                            <option key={level} value={level}>
+                              {THINKING_LEVEL_LABELS[level]}
+                            </option>
+                          ))}
+                        </select>
                       </label>
                     </div>
                     <fieldset>

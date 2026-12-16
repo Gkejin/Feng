@@ -24,6 +24,12 @@ export type ScheduleNoticeKind = (typeof SCHEDULE_NOTICE_KINDS)[number];
 export interface ScheduleStateView {
   /** 定时派活的全部条目，和 scheduleTable.list() 一一对应。 */
   readonly schedules: readonly ScheduleView[];
+  /**
+   * 命令回执里命令没办成时才有：ok 为 false，error 是一句中文原因（比如「立即跑一次」没跑成为什么）。
+   * 办成了和主动播报的状态都不带这两项。界面靠它就地说原因，壳解析时不能丢。
+   */
+  readonly ok?: false;
+  readonly error?: string;
 }
 
 export interface ScheduleStateEvent {
@@ -61,10 +67,17 @@ export function parseScheduleEvent(
     if (!Array.isArray(schedules)) {
       return null;
     }
+    // 命令没办成的回执：带上 ok:false 和原因；原因不是字符串时只留 ok:false，界面写通用的话。
+    const failed = (state as Record<string, unknown>)['ok'] === false;
+    const error = (state as Record<string, unknown>)['error'];
     return {
       type: SCHEDULE_STATE_EVENT,
       pluginId,
-      state: { schedules: schedules as readonly ScheduleView[] },
+      state: {
+        schedules: schedules as readonly ScheduleView[],
+        ...(failed ? { ok: false as const } : {}),
+        ...(failed && typeof error === 'string' ? { error } : {}),
+      },
     };
   }
   if (record['type'] === SCHEDULE_NOTICE_EVENT) {

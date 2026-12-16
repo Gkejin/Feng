@@ -12,8 +12,11 @@ describe('成员官方图标', () => {
     expect(memberIcon('antigravity-claude')).toBe(memberIcon('antigravity'));
   });
 
-  it('feng、codex 没有官方图标，给空串', () => {
-    expect(memberIcon('feng')).toBe('');
+  it('风用自己的应用图标', () => {
+    expect(memberIcon('feng')).not.toBe('');
+  });
+
+  it('codex 还没有官方图标，给空串，界面画字印', () => {
     expect(memberIcon('codex')).toBe('');
   });
 

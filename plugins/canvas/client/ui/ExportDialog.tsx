@@ -1,14 +1,20 @@
 /**
- * 导出台：选导哪些图（选中的或全部）、格式、倍率、文件名，一次导进一个文件夹。
- * 图在界面里按裁剪框和倍率画好，后端请外壳弹选文件夹并写盘；文字块这一版不导出。
+ * 导出台：导选中的图、全部图、整张画布拼成一张（只有文字也能导），或视频块的原文件；
+ * 选格式、倍率、文件名，一次导进一个文件夹。图在界面里画好，外壳弹选文件夹并写盘。
  */
 import { Dialog, messageOf, type PluginHost } from '@host';
 import { useEffect, useState } from 'react';
-import { ask } from './api';
-import { FORMATS, SCALES, fileNameFor, renderImage, safeStem, type ExportFormat } from './export';
-import type { ImageFlowNode } from './ImageNode';
+import type { ComposeLook } from './compose';
+import { FORMATS, SCALES, fileNameFor, safeStem } from './export';
+import { buildFiles, isPicture, sendFiles, type BoardFormat, type ExportScope } from './export-run';
+import type { BoardNode } from './flow-model';
 
-type Scope = 'selected' | 'all';
+/** 整张画布多一种 SVG。 */
+const BOARD_FORMATS: readonly {
+  readonly id: BoardFormat;
+  readonly label: string;
+  readonly ext: string;
+}[] = [...FORMATS, { id: 'svg', label: 'SVG（文字还是文字，能再改，放大不糊）', ext: 'svg' }];
 
 export interface ExportOutcome {
   readonly text: string;
@@ -84,23 +90,36 @@ async function copyPng(base64: string): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
 }
 
+/** 打开时默认导什么：选了图导选中的，有图导全部图，只有文字或视频时导整张画布。 */
+function firstScope(nodes: readonly BoardNode[]): ExportScope {
+  const pictures = nodes.filter(isPicture);
+  if (pictures.some((node) => node.selected === true)) return 'selected';
+  return pictures.length > 0 ? 'all' : 'board';
+}
+
 export function ExportDialog({
   host,
   name,
-  images,
+  nodes,
   readUrl,
+  look,
   onClose,
 }: {
   readonly host: PluginHost;
   readonly name: string;
-  readonly images: readonly ImageFlowNode[];
-  /** 取一张素材的 data URL；读不到抛错。 */
+  /** 画布上全部的块。 */
+  readonly nodes: readonly BoardNode[];
+  /** 取一份素材的 data URL；读不到抛错。 */
   readonly readUrl: (src: string) => Promise<string>;
+  /** 画板现在的配色，整张画布出图照着画。 */
+  readonly look: () => ComposeLook;
   readonly onClose: (outcome: ExportOutcome | null) => void;
 }) {
-  const selected = images.filter((node) => node.selected === true);
-  const [scope, setScope] = useState<Scope>(selected.length > 0 ? 'selected' : 'all');
-  const [format, setFormat] = useState<ExportFormat>('png');
+  const pictures = nodes.filter(isPicture);
+  const selected = pictures.filter((node) => node.selected === true);
+  const videos = nodes.filter((node) => node.type === 'video');
+  const [scope, setScope] = useState<ExportScope>(() => firstScope(nodes));
+  const [format, setFormat] = useState<BoardFormat>('png');
   const [scale, setScale] = useState(2);
   const [stem, setStem] = useState(name);
   const [busy, setBusy] = useState(false);
@@ -113,21 +132,38 @@ export function ExportDialog({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const picked = scope === 'selected' ? selected : images;
-  const ext = FORMATS.find((item) => item.id === format)?.ext ?? 'png';
-  const first = picked.length === 0 ? '' : fileNameFor(stem, 0, picked.length, ext);
-  const last = picked.length < 2 ? '' : fileNameFor(stem, picked.length - 1, picked.length, ext);
+  const picked = scope === 'selected' ? selected : scope === 'videos' ? videos : pictures;
+  const count = scope === 'board' ? 1 : picked.length;
+  const formats = scope === 'board' ? BOARD_FORMATS : FORMATS;
+  // SVG 只有整张画布能选；换到别的范围按 PNG 导。
+  const shown: BoardFormat = scope !== 'board' && format === 'svg' ? 'png' : format;
+  const videoExt = (node: BoardNode | undefined): string => {
+    const src = typeof node?.data.src === 'string' ? node.data.src : '';
+    return src.slice(src.lastIndexOf('.') + 1).toLowerCase() || 'mp4';
+  };
+  const ext =
+    scope === 'videos'
+      ? videoExt(picked[0])
+      : (formats.find((item) => item.id === shown)?.ext ?? 'png');
+  const first = count === 0 ? '' : fileNameFor(stem, 0, count, ext);
+  const last =
+    count < 2
+      ? ''
+      : fileNameFor(stem, count - 1, count, scope === 'videos' ? videoExt(picked.at(-1)) : ext);
 
-  // 只导一张时：照当前倍率画好，以 PNG 放进剪贴板（剪贴板只认 PNG，选了 JPG、WebP 也按 PNG 放）。
+  const draw = (asFormat: BoardFormat) =>
+    buildFiles({ scope, nodes, picked, format: asFormat, scale, stem, look: look(), readUrl });
+
+  // 只导一张图时：照当前倍率画好，以 PNG 放进剪贴板（剪贴板只认 PNG）。
   const copy = async (): Promise<void> => {
-    const node = picked[0];
-    if (picked.length !== 1 || node === undefined || busy) return;
+    if (count !== 1 || scope === 'videos' || busy) return;
     setBusy(true);
     setError('');
     try {
-      const url = await readUrl(node.data.src);
-      const drawn = await renderImage(url, node.data.crop, scale, 'png');
-      await copyPng(drawn.base64);
+      const drawn = await draw('png');
+      const file = drawn.files[0];
+      if (file === undefined) throw new Error('没画出来');
+      await copyPng(file.base64);
       setCopied(true);
     } catch (caught: unknown) {
       host.log.error('复制图片没成', caught);
@@ -136,64 +172,72 @@ export function ExportDialog({
       setBusy(false);
     }
   };
-  const copyable = copyState(picked.length);
+  const copyable = scope === 'videos' ? { enabled: false } : copyState(count);
 
   const run = async (): Promise<void> => {
-    if (picked.length === 0 || busy) return;
+    if (count === 0 || busy) return;
     setBusy(true);
     setError('');
     try {
-      let clamped = 0;
-      const files: { fileName: string; base64: string }[] = [];
-      for (const [index, node] of picked.entries()) {
-        const url = await readUrl(node.data.src);
-        const drawn = await renderImage(url, node.data.crop, scale, format);
-        if (drawn.clamped) clamped += 1;
-        files.push({
-          fileName: fileNameFor(stem, index, picked.length, ext),
-          base64: drawn.base64,
-        });
-      }
-      const reply = await ask(host, 'canvas.export', { name, files });
-      if (!reply.ok) {
-        setError(reply.error);
+      const { files, clamped } = await draw(shown);
+      const result = await sendFiles(host, name, files);
+      if (result.kind === 'canceled') return;
+      if (result.kind === 'error') {
+        setError(result.error);
         return;
       }
-      if (reply.fields['canceled'] === true) return;
-      const folder = typeof reply.fields['folder'] === 'string' ? reply.fields['folder'] : '';
-      const failed = Array.isArray(reply.fields['failed']) ? reply.fields['failed'].length : 0;
+      const unit = scope === 'videos' ? '段' : '张';
       const notes = [
-        failed > 0
-          ? `没能导出其中 ${failed} 张：可能是文件夹不让保存，或者磁盘空间不够。换个文件夹或腾出空间再导出`
+        result.failed > 0
+          ? `没能导出其中 ${result.failed} ${unit}：可能是文件夹不让保存，或者磁盘空间不够。换个文件夹或腾出空间再导出`
           : '',
         clamped > 0 ? `${clamped} 张太大，导出时自动缩小了，原图没动` : '',
       ].filter((item) => item !== '');
-      const written = Array.isArray(reply.fields['written'])
-        ? reply.fields['written']
-            .filter((item): item is string => typeof item === 'string')
-            .map((item) => exportedPath(folder, item))
-        : [];
-      const count = files.length - failed;
+      const written = result.written.map((item) => exportedPath(result.folder, item));
+      const done = files.length - result.failed;
       const rest = notes.join('，');
       onClose({
-        text: `已导出 ${count} 张到 ${folder}${rest === '' ? '' : `；${rest}`}`,
+        text: `已导出 ${done} ${unit}到 ${result.folder}${rest === '' ? '' : `；${rest}`}`,
         tone: notes.length > 0 ? 'warn' : 'ok',
-        ...(count > 0 && folder !== '' ? { exported: { count, folder, written, rest } } : {}),
+        ...(done > 0 && result.folder !== ''
+          ? { exported: { count: done, folder: result.folder, written, rest } }
+          : {}),
       });
     } catch (caught: unknown) {
-      host.log.error('导出图片没成', caught);
+      host.log.error('导出没成', caught);
       setError(messageOf(caught));
     } finally {
       setBusy(false);
     }
   };
 
+  const scopes: readonly { id: ExportScope; label: string; disabled: boolean; hidden?: boolean }[] =
+    [
+      {
+        id: 'selected',
+        label: `选中的图片（${selected.length} 张）`,
+        disabled: selected.length === 0,
+      },
+      {
+        id: 'all',
+        label: `画布上全部图片（${pictures.length} 张）`,
+        disabled: pictures.length === 0,
+      },
+      { id: 'board', label: '整张画布拼成一张图', disabled: nodes.length === 0 },
+      {
+        id: 'videos',
+        label: `视频块的原文件（${videos.length} 段）`,
+        disabled: videos.length === 0,
+        hidden: videos.length === 0,
+      },
+    ];
+
   return (
     <Dialog.Root open onOpenChange={(next) => (next || busy ? undefined : onClose(null))}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog cv-export" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">导出图片</Dialog.Title>
+          <Dialog.Title className="dialog-title">导出</Dialog.Title>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -203,60 +247,65 @@ export function ExportDialog({
             <fieldset className="field">
               <legend className="field-label">导出范围</legend>
               <div className="cv-choices">
-                <label className="check">
-                  <input
-                    type="radio"
-                    name="cv-export-scope"
-                    checked={scope === 'selected'}
-                    disabled={selected.length === 0}
-                    onChange={() => setScope('selected')}
-                  />
-                  选中的图片（{selected.length} 张）
-                </label>
-                <label className="check">
-                  <input
-                    type="radio"
-                    name="cv-export-scope"
-                    checked={scope === 'all'}
-                    onChange={() => setScope('all')}
-                  />
-                  画布上全部图片（{images.length} 张）
-                </label>
+                {scopes
+                  .filter((item) => item.hidden !== true)
+                  .map((item) => (
+                    <label key={item.id} className="check">
+                      <input
+                        type="radio"
+                        name="cv-export-scope"
+                        checked={scope === item.id}
+                        disabled={item.disabled}
+                        onChange={() => setScope(item.id)}
+                      />
+                      {item.label}
+                    </label>
+                  ))}
               </div>
             </fieldset>
-            <fieldset className="field">
-              <legend className="field-label">格式</legend>
-              <div className="cv-choices">
-                {FORMATS.map((item) => (
-                  <label key={item.id} className="check">
-                    <input
-                      type="radio"
-                      name="cv-export-format"
-                      checked={format === item.id}
-                      onChange={() => setFormat(item.id)}
-                    />
-                    {item.label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset className="field">
-              <legend className="field-label">倍率</legend>
-              <div className="cv-segment" role="radiogroup" aria-label="倍率">
-                {SCALES.map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={scale === value}
-                    className="cv-segment-item"
-                    onClick={() => setScale(value)}
-                  >
-                    {value}x
-                  </button>
-                ))}
-              </div>
-            </fieldset>
+            {scope === 'videos' ? (
+              <p className="field-hint">
+                原样复制视频文件，时间条不剪；要剪好的一段，用工具条上的「接成一段视频」
+              </p>
+            ) : (
+              <>
+                <fieldset className="field">
+                  <legend className="field-label">格式</legend>
+                  <div className="cv-choices">
+                    {formats.map((item) => (
+                      <label key={item.id} className="check">
+                        <input
+                          type="radio"
+                          name="cv-export-format"
+                          checked={shown === item.id}
+                          onChange={() => setFormat(item.id)}
+                        />
+                        {item.label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+                {shown === 'svg' ? null : (
+                  <fieldset className="field">
+                    <legend className="field-label">倍率</legend>
+                    <div className="cv-segment" role="radiogroup" aria-label="倍率">
+                      {SCALES.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          role="radio"
+                          aria-checked={scale === value}
+                          className="cv-segment-item"
+                          onClick={() => setScale(value)}
+                        >
+                          {value}x
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+              </>
+            )}
             <label className="field">
               <span className="field-label">文件名</span>
               <input
@@ -289,11 +338,7 @@ export function ExportDialog({
               >
                 {copied ? '已复制' : '复制到剪贴板'}
               </button>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={busy || picked.length === 0}
-              >
+              <button type="submit" className="btn btn-primary" disabled={busy || count === 0}>
                 {busy ? '正在导出…' : '选文件夹并导出'}
               </button>
             </div>

@@ -17,14 +17,18 @@ export function SlipSlot({
   title,
   status = '',
   expiredBy = '',
+  kind = '',
 }: {
   readonly approvalId: string;
   readonly title: string;
   readonly status?: string;
   readonly expiredBy?: string;
+  readonly kind?: string;
 }) {
   const card = cardFor(useQueue(), approvalId);
-  return <ApprovalSlip card={card} title={title} status={status} expiredBy={expiredBy} />;
+  return (
+    <ApprovalSlip card={card} title={title} status={status} expiredBy={expiredBy} kind={kind} />
+  );
 }
 
 /**

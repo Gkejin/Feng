@@ -84,19 +84,19 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `src/canvas-export.ts`
 
-画布导出的宿主底座：外壳弹选文件夹、把图片按安全文件名写进去、写完打开那个文件夹。插件只给文件名和 base64；路径穿越、非法文件名、超量超大都在这一层挡掉。
+画布导出的宿主底座：外壳弹选文件夹、把图片、矢量图、视频按安全文件名写进去、写完打开那个文件夹。界面只给文件名和 base64（经 canvas:exportFiles 直传，不走 64 KB 上限的命令通道）；路径穿越、非法文件名、超量超大都在这一层挡掉。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MAX_CANVAS_EXPORT_FILES` | 常量 | 16 | 一次最多写 200 张；单张解码后上限 100 MiB。 |
-| `MAX_CANVAS_EXPORT_BYTES` | 常量 | 17 |  |
-| `canvasExportFileNameError(name)` | 函数 | 49 | 文件名不合法时给原因，合法回 null。只认 文件名.png/.jpg/.jpeg/.webp。 |
-| `CanvasExportDialogOpenResult` | 接口 | 66 |  |
-| `CanvasExportDialog` | 接口 | 71 |  |
-| `CanvasExportFs` | 接口 | 78 |  |
-| `CanvasExportHostDeps` | 接口 | 84 |  |
-| `CanvasExportHost` | 接口 | 90 |  |
-| `createCanvasExportHost(deps)` | 函数 | 132 |  |
+| `MAX_CANVAS_EXPORT_FILES` | 常量 | 17 | 一次最多写 200 张；单张解码后上限 100 MiB。 |
+| `MAX_CANVAS_EXPORT_BYTES` | 常量 | 18 |  |
+| `canvasExportFileNameError(name)` | 函数 | 50 | 文件名不合法时给原因，合法回 null。只认 png、jpg、jpeg、webp、svg、mp4、webm。 |
+| `CanvasExportDialogOpenResult` | 接口 | 67 |  |
+| `CanvasExportDialog` | 接口 | 72 |  |
+| `CanvasExportFs` | 接口 | 79 |  |
+| `CanvasExportHostDeps` | 接口 | 85 |  |
+| `CanvasExportHost` | 接口 | 91 |  |
+| `createCanvasExportHost(deps)` | 函数 | 133 |  |
 
 ### `src/canvas-import.ts`
 
@@ -106,22 +106,22 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 | --- | --- | --- | --- |
 | `MAX_CANVAS_IMPORT_FILES` | 常量 | 17 | 一次最多拷 20 张；单张上限 50 MiB。 |
 | `MAX_CANVAS_IMPORT_BYTES` | 常量 | 18 |  |
-| `canvasNameError(name)` | 函数 | 52 | 不合法时给原因（照 store.mjs 的 canvasNameValid 那套），合法回 null。 |
-| `canvasNameValid(name)` | 函数 | 64 |  |
-| `safeAssetName(name)` | 函数 | 69 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
-| `CanvasImportOpenResult` | 接口 | 80 |  |
-| `CanvasImportDialog` | 接口 | 85 |  |
-| `CanvasImportFs` | 接口 | 95 |  |
-| `CanvasImportNativeImage` | 接口 | 106 |  |
-| `CanvasImportHostDeps` | 接口 | 112 |  |
-| `CanvasPutAssetFile` | 接口 | 122 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
-| `CanvasPutAssetResult` | 接口 | 129 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
-| `CanvasImportHost` | 接口 | 134 |  |
-| `PICK_MEMORY_FILE` | 常量 | 148 | 选图窗起始目录记在画布根目录旁边这份文件里：picked 是上次选图的文件夹，placed 是上次放进画布那张图的文件夹。 |
-| `PICK_DIALOG_TITLE` | 常量 | 151 | 选图窗标题：说清只收图片，网页和文档要先导出。 |
-| `isCanvasImagePath(path)` | 函数 | 154 | 扩展名是不是画布认的图片。 |
-| `pickStartDir(memory)` | 函数 | 168 | 选图窗起始目录：上次选过图的文件夹 → 最近一次放进画布那张图的文件夹 → 不给（系统默认）。 |
-| `createCanvasImportHost(deps)` | 函数 | 221 |  |
+| `canvasNameError(name)` | 函数 | 55 | 不合法时给原因（照 store.mjs 的 canvasNameValid 那套），合法回 null。 |
+| `canvasNameValid(name)` | 函数 | 67 |  |
+| `safeAssetName(name)` | 函数 | 72 | Windows 文件名不认的字符换成 -；只取路径最后一段，结尾的空格和点也去掉。 |
+| `CanvasImportOpenResult` | 接口 | 83 |  |
+| `CanvasImportDialog` | 接口 | 88 |  |
+| `CanvasImportFs` | 接口 | 98 |  |
+| `CanvasImportNativeImage` | 接口 | 109 |  |
+| `CanvasImportHostDeps` | 接口 | 115 |  |
+| `CanvasPutAssetFile` | 接口 | 125 | putAssets 放进画布的那一份：原文件名 + 相对路径 + 宽高（svg 往往读不到宽高就不给）。 |
+| `CanvasPutAssetResult` | 接口 | 132 | putAssets 的返回：放进去的逐张列出，没放的带原因，和 canvas.import 的路数一致。 |
+| `CanvasImportHost` | 接口 | 137 |  |
+| `PICK_MEMORY_FILE` | 常量 | 151 | 选图窗起始目录记在画布根目录旁边这份文件里：picked 是上次选图的文件夹，placed 是上次放进画布那张图的文件夹。 |
+| `PICK_DIALOG_TITLE` | 常量 | 154 | 选图窗标题：说清只收图片，网页和文档要先导出。 |
+| `isCanvasImagePath(path)` | 函数 | 157 | 扩展名是不是画布认的图片。 |
+| `pickStartDir(memory)` | 函数 | 171 | 选图窗起始目录：上次选过图的文件夹 → 最近一次放进画布那张图的文件夹 → 不给（系统默认）。 |
+| `createCanvasImportHost(deps)` | 函数 | 224 |  |
 
 ### `src/daemon.ts`
 
@@ -246,23 +246,24 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 ### `src/first-run.ts`
 
-第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：这份数据一个群都没有时先建「管家」群（成员只有风）；同一台电脑再打开什么都不说。只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
+第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：这份数据一个群都没有时先建「主助手」群（成员只有风）；同一台电脑再打开什么都不说。只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `BUTLER_GROUP_NAME` | 常量 | 10 |  |
-| `MAIN_GROUP_NAME` | 常量 | 12 | 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 |
-| `BUTLER_MEMBER` | 常量 | 13 |  |
-| `APP_SPEAKER` | 常量 | 15 | 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 |
-| `APP_HEALTH_MESSAGE_PREFIX` | 常量 | 17 | 编号以这个开头的应用消息下面贴体检卡（界面取最近一次体检结果）。 |
-| `welcomeText(kind)` | 函数 | 19 |  |
-| `GroupsSnapshot` | 接口 | 24 |  |
-| `readGroupsSnapshot(state)` | 函数 | 44 | 从 groups/state 事件的 state 里取这里要用的几样；格式不对给 null。 |
-| `StateWaiter` | 接口 | 65 | 等下一份群状态：壳收到 groups/state 就交给 notify，first-run 拿 next 等。 |
-| `createStateWaiter()` | 函数 | 70 |  |
-| `FirstRunDeps` | 接口 | 96 |  |
-| `FirstRunResult` | 接口 | 106 |  |
-| `runFirstOpen(kind, welcomed, deps)` | 函数 | 161 | 这次打开该说什么就说什么： - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」； - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
+| `LEGACY_BUTLER_GROUP_NAME` | 常量 | 12 | 老版本首启建的群名（G3 起数据里不再用这个名字）：换电脑时照样认得，群插件读库时会改成新名。 |
+| `MAIN_GROUP_NAME` | 常量 | 14 | 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 |
+| `BUTLER_MEMBER` | 常量 | 15 |  |
+| `APP_SPEAKER` | 常量 | 17 | 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 |
+| `APP_HEALTH_MESSAGE_PREFIX` | 常量 | 19 | 编号以这个开头的应用消息下面贴体检卡（界面取最近一次体检结果）。 |
+| `welcomeText(kind)` | 函数 | 21 |  |
+| `GroupsSnapshot` | 接口 | 26 |  |
+| `readGroupsSnapshot(state)` | 函数 | 46 | 从 groups/state 事件的 state 里取这里要用的几样；格式不对给 null。 |
+| `StateWaiter` | 接口 | 67 | 等下一份群状态：壳收到 groups/state 就交给 notify，first-run 拿 next 等。 |
+| `createStateWaiter()` | 函数 | 72 |  |
+| `FirstRunDeps` | 接口 | 98 |  |
+| `FirstRunResult` | 接口 | 108 |  |
+| `runFirstOpen(kind, welcomed, deps)` | 函数 | 165 | 这次打开该说什么就说什么： - 还没欢迎过、群插件已经自动建好「主对话」：欢迎和体检发进「主对话」； - 还没欢迎过且一个群都没有：建管家群，说「第一次打开」，跑体检； - 还没欢迎过但只有用户自己的群（老数据）：不建群不说话，只记作欢迎过； - 换了电脑：在管家群说「换了一台电脑」，跑体检； - 同一台电脑：什么都不做。是不是第一次打开只看落盘的欢迎标记（便携状态.json 的 welcomed），不看有没有群：群插件在名单第一次到达时就建好了「主对话」，那时候库里已经有群了。拿不到群状态（群插件没装好）就什么都不做，下次打开再试。 |
 
 ### `src/foreground-window.ts`
 
@@ -420,18 +421,18 @@ Electron 主进程：开窗口和托盘、拉起基座，把界面发来的命�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `MEMORY_HOME_DIR_NAME` | 常量 | 17 | 每个用户一份自己的 Ai-Memory。「我的」里本来就有东西，第一次打开直接接上；不存在或是空的，先问用户：选一个自己已有的记忆文件夹，或用这份空白模板在「我的」生成一份。模板里只有骨架和说明，不含任何人的私人内容；生成以后程序不再往「我的」里写。 |
-| `MEMORY_TEMPLATE_FILES` | 常量 | 104 | 模板里的全部文件：相对「我的」的路径 → 内容。 |
-| `MemoryTemplateDeps` | 接口 | 113 |  |
-| `MemoryTemplateResult` | 类型 | 122 |  |
-| `ensureMemoryHome(dir, deps)` | 函数 | 138 | 「我的」里已经有东西就一个字都不动；不存在或是空的才生成，再试着建历史记录。 |
-| `MemoryHomeProbe` | 类型 | 166 | 「我的」现在的样子：existing 里面有用户自己的东西，empty 不存在或是空的。 |
-| `probeMemoryHome(dir, readdir)` | 函数 | 168 |  |
-| `memoryHomeNeedsChoice(probe, rulesPath)` | 函数 | 180 | 第一次打开要不要问用户怎么接上记忆：「我的」是空的，规则路径也还没设过。用户选过（接了别处的文件夹，或建了空白的）以后这两样总有一样不空，就不再问。 |
-| `memoryFolderProblem(entries)` | 函数 | 188 | 选来当记忆的文件夹里至少要有一份 .md（核心记忆在「记忆/通用记忆.md」或最外层的 通用记忆.md）；一份都没有多半是选错了。null 是能用。 |
-| `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 203 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、又有核心记忆（记忆/通用记忆.md 或最外层的通用记忆.md，比如从 GitHub 下风、带着自己记忆的新用户）的再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有核心记忆的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
-| `memoryHomeSwitchSettings(values, autoCreated, dir)` | 函数 | 223 | 「换用已有文件夹」：这两项正指着自动建的那份（autoCreated，自动建时记下的目录）时改成新选的目录。只认值完全等于那份目录的项：用户手动改过的不覆盖。 |
-| `hasCoreMemoryFile(entries)` | 函数 | 240 | 记忆文件夹里有没有核心记忆（按名字比，不分大小写）：先认新位置「记忆/通用记忆.md」，再认最外层的通用记忆.md。entries 是记忆文件夹最外层的名字，只到这一层看不到「记忆」里面，所以看见「记忆」这一格就当有——新模板一定把核心记忆放在里面，挪过位置的老用户的也在里面。 |
+| `MEMORY_HOME_DIR_NAME` | 常量 | 18 | 每个用户一份自己的 Ai-Memory。「我的」里本来就有东西，第一次打开直接接上；不存在或是空的，先问用户：选一个自己已有的记忆文件夹，或用这份空白模板在「我的」生成一份。模板里只有骨架和说明，不含任何人的私人内容；生成以后程序不再往「我的」里写。 |
+| `MEMORY_TEMPLATE_FILES` | 常量 | 105 | 模板里的全部文件：相对「我的」的路径 → 内容。 |
+| `MemoryTemplateDeps` | 接口 | 114 |  |
+| `MemoryTemplateResult` | 类型 | 123 |  |
+| `ensureMemoryHome(dir, deps)` | 函数 | 145 | 「我的」里已经有东西就一个字都不动；不存在或是空的才生成，再试着建历史记录。历史记录建在「数据」这一层（走查 104）：一个仓库同时装「我的」和「设置」，根上的 .gitignore 把缓存、运行、密钥、数据库临时文件、旧备份挡在外面。这里第一次提交只放 .gitignore 和「我的」；「设置」等记忆插件第一次上传时，先把数据库日志并回库文件再提交。数据这一层已经是仓库的（比如用户自己克隆来的数据仓库），只把新生成的「我的」提交进去，不碰别的改动。 |
+| `MemoryHomeProbe` | 类型 | 188 | 「我的」现在的样子：existing 里面有用户自己的东西，empty 不存在或是空的。 |
+| `probeMemoryHome(dir, readdir)` | 函数 | 190 |  |
+| `memoryHomeNeedsChoice(probe, rulesPath)` | 函数 | 202 | 第一次打开要不要问用户怎么接上记忆：「我的」是空的，规则路径也还没设过。用户选过（接了别处的文件夹，或建了空白的）以后这两样总有一样不空，就不再问。 |
+| `memoryFolderProblem(entries)` | 函数 | 210 | 选来当记忆的文件夹里至少要有一份 .md（核心记忆在「记忆/通用记忆.md」或最外层的 通用记忆.md）；一份都没有多半是选错了。null 是能用。 |
+| `memoryHomeSettings(values, dir, kind, hasCoreMemory)` | 函数 | 225 | 记忆文件夹接进设置：记忆规则和知识目录指过去，记忆页、知识问答、派活读的都是这一份。只填还空着的项，用户自己设过的不动。本来就有内容、又有核心记忆（记忆/通用记忆.md 或最外层的通用记忆.md，比如从 GitHub 下风、带着自己记忆的新用户）的再打开「新对话带上规则」，派活时成员读到的就是这里的规则；空白模板只有骨架，没有核心记忆的文件夹也说不准是不是规则，都不替用户打开，记忆页里随时能勾。 |
+| `memoryHomeSwitchSettings(values, autoCreated, dir)` | 函数 | 245 | 「换用已有文件夹」：这两项正指着自动建的那份（autoCreated，自动建时记下的目录）时改成新选的目录。只认值完全等于那份目录的项：用户手动改过的不覆盖。 |
+| `hasCoreMemoryFile(entries)` | 函数 | 262 | 记忆文件夹里有没有核心记忆（按名字比，不分大小写）：先认新位置「记忆/通用记忆.md」，再认最外层的通用记忆.md。entries 是记忆文件夹最外层的名字，只到这一层看不到「记忆」里面，所以看见「记忆」这一格就当有——新模板一定把核心记忆放在里面，挪过位置的老用户的也在里面。 |
 
 ### `src/model-secret.ts`
 

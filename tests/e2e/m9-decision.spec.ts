@@ -262,8 +262,10 @@ test('S27c 整板全空只出居中空态和去群里说', async () => {
   try {
     await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 800 });
-    // 第一次打开就有「主对话」：输入框在，空态给「去群里说」
-    await expect(page.getByRole('heading', { name: '主对话', level: 2 })).toBeVisible();
+    // 第一次打开就有一条会话（页头写它的名字「新对话」）：输入框在，空态给「去群里说」
+    await expect(
+      page.getByRole('heading', { name: '新对话', exact: true, level: 2 }),
+    ).toBeVisible();
     await expect(page.getByRole('textbox', { name: '消息输入框' })).toBeVisible();
     await openTaskCenter(page);
     await expect(page.locator('.tc-blank')).toContainText('还没有任务');
@@ -291,7 +293,7 @@ test('S27c 临时新对话不借用群里上一张旧决策卡', async () => {
     await seedSession(page);
     await queueDecision(page, 't-pending', 'd-pending', 2000, [SESSION_ID]);
     await expect(page.locator('.flow [data-decision="d-pending"]')).toBeVisible();
-    await page.getByRole('button', { name: '新对话', exact: true }).click();
+    await page.getByLabel('新对话', { exact: true }).click();
     await expect(page.getByText('新对话', { exact: true }).first()).toBeVisible();
     await expect(page.locator('.flow [data-decision="d-pending"]')).toHaveCount(0);
   } finally {

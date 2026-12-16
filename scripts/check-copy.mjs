@@ -93,7 +93,7 @@ export const RETIRED_NAMES = Object.freeze({
   网页版助手: '网页帮手',
   '接进 Magpie': 'Magpie 换模型',
   让管家看看: '问风怎么处理',
-  顺便问一句: '分出新对话',
+  顺便问一句: '开侧边会话',
   导出这个对话: '导出对话',
   这个群的成员: '群成员',
   已用容量: '已用篇幅',
@@ -109,8 +109,8 @@ export const RETIRED_NAMES = Object.freeze({
   交接包: '打包导出这项任务的资料',
   看差异: '查看修改内容',
   新生成的产物: '新生成的文件',
-  主会话: '主助手',
-  主脑: '主助手',
+  // 2026-12-16 界面架构重整：用户亲自对话的那个会话叫「主会话」，「主助手」「主脑」这类叫法退掉（见 UI_RETIRED_NAMES）。
+  主脑: '主会话',
   待接手: '排队中',
   遇到问题: '卡住',
   待重新安排: '待重排',
@@ -122,7 +122,7 @@ export const RETIRED_NAMES = Object.freeze({
   'ACP 成员驱动': '成员连接',
   审批队列后端: '审批',
   派活规则后端: '分工规则',
-  群与消息时间线后端: '帮手小组',
+  群与消息时间线后端: '会话',
   统一危险动作闸门: '危险动作拦截',
   卸载验收探针: '卸载检查（开发用）',
   'Claude 专用成员': 'Claude Code 成员',
@@ -153,9 +153,87 @@ export const RETIRED_NAMES = Object.freeze({
   再出一次: '再做一次',
   出新版: '做新版',
   对话信息: '对话概览',
+  // 2026-12-16 界面架构重整：随手记的「已归档」「回收站」统一叫「归档」，删除先归档、彻底删除只在归档里做。
+  移入回收站: '归档',
+  // 2026-12-16 界面架构重整（设置收尾）：后端报给界面的体检行、报错、确认卡、派活理由里的「管家」「主助手」改叫主会话；
+  // 提示词和数据里的旧叫法还在，整词仍只在界面源码查（UI_RETIRED_NAMES），这里登记已在全仓换掉的说法。
+  管家的模型: '主会话的模型',
+  管家用的模型: '主会话用的模型',
+  管家群不能删: '主会话所在的小组不能删',
+  管家已就绪: '主会话已就绪',
+  管家要修一处: '风要在主会话里修一处',
+  归主助手: '归主会话里的',
 });
 
 const ALIAS_LIST = /(aliases|keywords)\s*:\s*\[/;
+
+/**
+ * 只在界面源码（apps/ui/src、plugins/*\/client）和插件清单里查的退役叫法：后端提示词、数据键还在用的，
+ * 等后端组改完再挪进 RETIRED_NAMES。来由是界面架构重整「设计约束」第 4、5 条：
+ * 用户聊天里的口头说法（「和风一样」「主助手」）不做成界面文字，下拉直接显示实际在用的模型或成员。
+ */
+export const UI_RETIRED_NAMES = Object.freeze({
+  和风一样: '直接写实际在用的模型',
+  风自己的设置: '直接写实际在用的模型',
+  主助手: '主会话',
+  管家: '主会话',
+  在想: '思考',
+  // 2026-12-16 界面架构重整：去掉小组这一层，左栏直接列会话。后端提示、数据还叫群和小组，只拦界面。
+  帮手小组: '会话',
+  小组设置: '会话成员',
+  小组成员: '已接入的产品',
+});
+
+/**
+ * 界面上复述控件意思的字（界面架构重整「设计约束」第 1 条）：开关旁的「开 / 关」、自己消息上的「你」、
+ * 开关旁的「在岗」、每步的「成功」、勾选框旁的「已安装 · 未勾选」。整段字面量或整段 JSX 文字等于它们才报；
+ * 读数据的 ['在岗'] 键、写在对象键位置的不算。搜索结果、改动记录这种没有控件可看的地方，那一行写「文案检查：放行」。
+ */
+export const ECHO_LABELS = Object.freeze(['开', '关', '你', '在岗', '成功', '已安装 · 未勾选']);
+
+/** Electron 快捷键原文：界面上一律用按键帽显示（shortcut-label.ts 换成 Ctrl、Shift…），原文不进界面。 */
+const RAW_ACCELERATOR = /CommandOrControl|CommandOrCtrl|CmdOrCtrl/;
+
+const ECHO_WORDS = ECHO_LABELS.join('|');
+// 引号里正好是这几个字（前面不是 [ 或字母数字、后面不跟 : 或 ]，排除数据键）；或 JSX 标签之间正好是这几个字。
+const ECHO_PATTERN = new RegExp(
+  `(?<![\\[\\w])(['"\`])(${ECHO_WORDS})\\1(?!\\s*[:\\]])|>\\s*(${ECHO_WORDS})\\s*<`,
+  'g',
+);
+
+/** 一份界面源码里的口头说法、复述字和快捷键原文，每处一句「行号: 说明」。注释和写了放行的行不看。 */
+export function uiCopyIssues(text) {
+  const issues = [];
+  let inAliases = false;
+  text.split(/\r?\n/).forEach((line, index) => {
+    const trimmed = line.trim();
+    if (ALIAS_LIST.test(line)) {
+      inAliases = !line.slice(line.indexOf('[')).includes(']');
+      return;
+    }
+    if (inAliases) {
+      if (line.includes(']')) inAliases = false;
+      return;
+    }
+    if (trimmed.startsWith('*') || trimmed.startsWith('/*') || trimmed.startsWith('{/*')) return;
+    if (line.includes(PASS) || line.includes(OLD_KEY_READ)) return;
+    const code = codePart(line);
+    for (const [old, current] of Object.entries(UI_RETIRED_NAMES)) {
+      if (code.includes(old)) issues.push(`${index + 1}: 「${old}」界面上不用，改成「${current}」`);
+    }
+    for (const match of code.matchAll(ECHO_PATTERN)) {
+      const word = match[2] ?? match[3];
+      issues.push(`${index + 1}: 「${word}」复述了控件已经表达的意思，删掉（设计约束第 1 条）`);
+    }
+    if (ECHO_LABELS.includes(trimmed)) {
+      issues.push(`${index + 1}: 「${trimmed}」复述了控件已经表达的意思，删掉（设计约束第 1 条）`);
+    }
+    if (RAW_ACCELERATOR.test(code)) {
+      issues.push(`${index + 1}: 快捷键原文不进界面，用 shortcutLabel 换成按键帽`);
+    }
+  });
+  return issues;
+}
 
 /** 一份源码里还在用的旧叫法，每处一句「行号: 说明」。 */
 export function retiredNameIssues(text) {
@@ -189,6 +267,9 @@ function manifestValueIssues(value) {
   const issues = [];
   for (const [old, current] of Object.entries(RETIRED_NAMES)) {
     if (value.includes(old)) issues.push(`「${old}」已改名「${current}」`);
+  }
+  for (const [old, current] of Object.entries(UI_RETIRED_NAMES)) {
+    if (value.includes(old)) issues.push(`「${old}」界面上不用，改成「${current}」`);
   }
   issues.push(...copySpacingIssues(value));
   return issues;
@@ -270,6 +351,12 @@ const SCAN_ROOTS = [
 ];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'coverage', '.git', 'release']);
 
+/** 会画到界面上的源码：宿主界面和各插件的 client 目录。 */
+export function isUiSource(name) {
+  const path = name.split(sep).join('/');
+  return path.startsWith('apps/ui/src/') || /^plugins\/[^/]+\/client\//.test(path);
+}
+
 function walk(dir, found) {
   let entries;
   try {
@@ -296,6 +383,8 @@ export function copySpacingProblems(repoRoot) {
       const text = readFileSync(file, 'utf8');
       const name = relative(repoRoot, file).split(sep).join('/');
       for (const issue of retiredNameIssues(text)) problems.push(`${name}:${issue}`);
+      if (isUiSource(name))
+        for (const issue of uiCopyIssues(text)) problems.push(`${name}:${issue}`);
       const lines = text.split(/\r?\n/);
       lines.forEach((line, index) => {
         for (const issue of copySpacingIssues(line)) {
@@ -331,6 +420,9 @@ export function copySpacingProblemsInFiles(repoRoot, files) {
     }
     const name = isAbsolute(file) ? file : relative(repoRoot, absolute).split(sep).join('/');
     for (const issue of retiredNameIssues(text)) problems.push(`${name}:${issue}`);
+    if (isUiSource(relative(repoRoot, absolute))) {
+      for (const issue of uiCopyIssues(text)) problems.push(`${name}:${issue}`);
+    }
     text.split(/\r?\n/).forEach((line, index) => {
       for (const issue of copySpacingIssues(line)) {
         problems.push(`${name}:${index + 1}: ${issue}`);
@@ -351,7 +443,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   if (problems.length > 0) {
     console.error(problems.join('\n'));
     console.error(
-      `文案检查没过：${problems.length} 处（数字和汉字紧挨着见规格 05 第 375 行；旧叫法见本脚本 RETIRED_NAMES；插件客户端标题要和清单名字一致）`,
+      `文案检查没过：${problems.length} 处（数字和汉字紧挨着见规格 05 第 375 行；旧叫法见本脚本 RETIRED_NAMES、UI_RETIRED_NAMES；复述字和快捷键原文见 ECHO_LABELS；插件客户端标题要和清单名字一致）`,
     );
     process.exit(1);
   }

@@ -252,4 +252,38 @@ describe('stylelint 令牌规则', () => {
     expect(tokens.results.flatMap((entry) => entry.warnings)).toEqual([]);
     expect(await lintCss('a { color: #ff0000; }')).toContain('color-no-hex');
   });
+
+  it('业务样式用 --c-info 要报：蓝色只给键盘焦点框', () => {
+    const root = fixture({
+      'apps/ui/src/styles/tokens.css': GOOD_TOKENS,
+      'apps/ui/src/styles/base.css': 'a { color: var(--c-info); }\n',
+    });
+    const result = runChecker(root);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('--c-info');
+  });
+
+  it('小字只许减不许加：没登记的文件新用小字要报，登记数对得上就过', () => {
+    const css = 'p { font-size: var(--text-caption); }\n';
+    const tokens = GOOD_TOKENS.replace(
+      '--text-base: 0.875rem;',
+      '--text-caption: 0.75rem;\n  --text-base: 0.875rem;',
+    );
+    const fresh = fixture({
+      'apps/ui/src/styles/tokens.css': tokens,
+      'apps/ui/src/styles/base.css': css,
+    });
+    const added = runChecker(fresh);
+    expect(added.code).toBe(1);
+    expect(added.output).toContain('小于正文的字号');
+
+    const registered = fixture({
+      'apps/ui/src/styles/tokens.css': tokens,
+      'apps/ui/src/styles/base.css': css,
+      'scripts/small-text-registry.json': JSON.stringify({
+        'apps/ui/src/styles/base.css': { count: 1, why: '样例' },
+      }),
+    });
+    expect(runChecker(registered).code).toBe(0);
+  });
 });

@@ -1,139 +1,79 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Dialog, sealText } from '@host';
-import { GroupSettingsDialog } from './GroupSettingsDialog';
-import { createGroup, useLookOf, useUi, useWorkspace } from './session';
-import { failureReason } from './send-failure';
+/**
+ * 会话成员对话框（命令面板「会话成员」、对话页头的成员按钮）：没有小组这一层之后，
+ * 原来「小组设置」里还有用的只剩成员名单和换头像，挪到这里，对着中栏正看着的会话。
+ * 改小组名、小组头像、移出成员、删小组随小组一起没了：删会话走左栏归档。
+ */
+import { Dialog, MemberAvatar, shownSessionId } from '@host';
+import { AvatarButton, AvatarFace } from './AvatarButton';
+import { avatarKindOf } from './avatar-upload';
+import { useLookOf, useUi, useWorkspace } from './session';
+import { executorOf } from './sidebar-model';
 
-function NewGroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const members = useWorkspace((store) => store.availableMembers);
+/** 正看着的会话里能接话的成员：会话自己的名单，老数据没有就退到它原来所在小组的名单。 */
+function useShownMembers(): { readonly title: string; readonly members: readonly string[] } {
+  const data = useWorkspace();
+  const id = shownSessionId(data);
+  const session = data.sessions.find((item) => item.id === id);
+  if (session === undefined) return { title: '', members: [] };
+  const own = session.members ?? [];
+  if (own.length > 0) return { title: session.title, members: own };
+  const roster = data.groups.find((group) => group.id === session.groupId)?.members ?? [];
+  if (roster.length > 0) return { title: session.title, members: roster.map((m) => m.id) };
+  const who = executorOf(session, data.groups);
+  return { title: session.title, members: who === '' ? [] : [who] };
+}
+
+function SessionMembersDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const lookOf = useLookOf();
-  const [name, setName] = useState('');
-  const [picked, setPicked] = useState<readonly string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (open) {
-      setName('');
-      setPicked([]);
-      setError('');
-    }
-  }, [open]);
-
-  const blocked =
-    name.trim() === '' ? '先给帮手小组起个名字' : picked.length === 0 ? '至少拉一个成员进来' : '';
-
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    if (blocked !== '' || busy) {
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      await createGroup(
-        name,
-        members.filter((member) => picked.includes(member.id)),
-      );
-      onClose();
-    } catch (failure: unknown) {
-      setError(`没能新建帮手小组：${failureReason(failure).text}。再点一次「新建小组」试试`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+  const { title, members } = useShownMembers();
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" />
         <Dialog.Content className="dialog" aria-describedby={undefined}>
-          <Dialog.Title className="dialog-title">新建帮手小组</Dialog.Title>
-          <form onSubmit={(event) => void submit(event)}>
-            <label className="field">
-              <span className="field-label">小组名称</span>
-              <input
-                className="field-input"
-                value={name}
-                placeholder="比如：网店上新"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </label>
-            <fieldset className="field">
-              <legend className="field-label">拉谁进来</legend>
-              {members.length === 0 ? (
-                <p className="field-hint">成员名单还没读到，过几秒再打开一次</p>
-              ) : (
-                <ul className="check-list">
-                  {members.map((member) => (
-                    <li key={member.id}>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={picked.includes(member.id)}
-                          onChange={(event) =>
-                            setPicked((current) =>
-                              event.target.checked
-                                ? [...current, member.id]
-                                : current.filter((id) => id !== member.id),
-                            )
-                          }
-                        />
-                        <span
-                          className="seal"
-                          style={{ background: lookOf(member.id).color }}
-                          aria-hidden="true"
-                        >
-                          {sealText(member.label)}
-                        </span>
-                        {member.label}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </fieldset>
-            {error !== '' && (
-              <p className="field-error" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="dialog-actions">
-              {blocked !== '' && (
-                <p id="new-group-blocked" className="field-hint">
-                  {blocked}
-                </p>
-              )}
-              <Dialog.Close asChild>
-                <button type="button" className="btn">
-                  先不建
-                </button>
-              </Dialog.Close>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                aria-disabled={blocked !== '' || busy}
-                aria-describedby={blocked === '' ? undefined : 'new-group-blocked'}
-              >
-                {busy ? '正在新建…' : '新建小组'}
+          <Dialog.Title className="dialog-title">
+            {title === '' ? '会话成员' : `会话成员 · ${title}`}
+          </Dialog.Title>
+          {members.length === 0 ? (
+            <p className="field-hint">新对话发出第一句后，接话的成员列在这里</p>
+          ) : (
+            <ul className="person-list" aria-label="会话成员">
+              {members.map((memberId) => {
+                const look = lookOf(memberId);
+                return (
+                  <li key={memberId} className="session-member">
+                    <div className="person">
+                      <AvatarFace
+                        kind={avatarKindOf(memberId)}
+                        id={memberId}
+                        fallback={
+                          <MemberAvatar memberId={memberId} label={look.label} color={look.color} />
+                        }
+                      />
+                      <span className="person-name">{look.label}</span>
+                      <AvatarButton kind={avatarKindOf(memberId)} id={memberId} name={look.label} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="dialog-actions">
+            <Dialog.Close asChild>
+              <button type="button" className="btn">
+                关上
               </button>
-            </div>
-          </form>
+            </Dialog.Close>
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
 }
 
-/** 新建群和群设置两个对话框：开关由界面临时状态管，哪儿都能叫出来。 */
+/** 群插件叫得出来的对话框：开关由界面临时状态管，哪儿都能叫出来。 */
 export function GroupDialogs() {
   const dialog = useUi((store) => store.dialog);
   const openDialog = useUi((store) => store.openDialog);
-  const close = (): void => openDialog(null);
-  return (
-    <>
-      <NewGroupDialog open={dialog === 'new'} onClose={close} />
-      <GroupSettingsDialog open={dialog === 'settings'} onClose={close} />
-    </>
-  );
+  return <SessionMembersDialog open={dialog === 'members'} onClose={() => openDialog(null)} />;
 }

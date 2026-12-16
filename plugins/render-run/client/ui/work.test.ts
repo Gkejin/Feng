@@ -4,10 +4,12 @@ import {
   DETERMINACY_WORDS,
   describeWork,
   groupSteps,
+  LONG_STEP_MS,
   orderSteps,
   PLAN_STATE_WORDS,
   planOf,
   planStateText,
+  showStepTime,
   stepOf,
   stepStateText,
   summaryWithDeterminacy,
@@ -78,7 +80,7 @@ describe('执行条摘要', () => {
     });
   });
 
-  it('没成的一步标出来，并要求执行条展开', () => {
+  it('这一轮停在没成的一步上：标出来，并要求执行条展开', () => {
     const failed = item({
       id: 't3',
       role: 'tool_call',
@@ -89,6 +91,7 @@ describe('执行条摘要', () => {
       status: 'failed',
       summary: '第 1 步没成：跑测试',
       hasFailure: true,
+      failedId: 't3',
     });
   });
 
@@ -150,7 +153,7 @@ describe('执行条摘要', () => {
       },
     });
     const view = describeWork(work([edited], plan), false);
-    expect(view.summary).toBe('做完了，动了 1 个文件');
+    expect(view.summary).toBe('跑了 1 步，动了 1 个文件');
     expect([view.done, view.total]).toEqual([2, 3]);
   });
 
@@ -161,16 +164,14 @@ describe('执行条摘要', () => {
       text: 'pnpm build',
       detail: { kind: 'execute', status: 'completed' },
     });
-    expect(describeWork(work([ran]), false).summary).toBe('做完了，共 1 步，跑了 1 条命令');
+    expect(describeWork(work([ran]), false).summary).toBe('跑了 1 步，没动文件');
     const edited = item({
       id: 'c2',
       role: 'tool_call',
       text: '改文件',
       detail: { kind: 'edit', status: 'completed', locations: [{ path: 'docs/a.md' }] },
     });
-    expect(describeWork(work([edited, ran]), false).summary).toBe(
-      '做完了，动了 1 个文件，跑了 1 条命令',
-    );
+    expect(describeWork(work([edited, ran]), false).summary).toBe('跑了 2 步，动了 1 个文件');
   });
 });
 
@@ -202,7 +203,8 @@ describe('S18 三档确定性标记', () => {
   );
 
   it('三档都只有字，不加颜色、底色、边框', () => {
-    expect(DETERMINACY_WORDS).toEqual({ certain: '确定', likely: '可能', uncertain: '拿不准' });
+    // 确定的不标字：「确定」挨着摘要像一颗确认按钮（走查第 67 条）
+    expect(DETERMINACY_WORDS).toEqual({ certain: '', likely: '可能', uncertain: '拿不准' });
   });
 
   it('后端没给就不出标记，拿不准的摘要才换成口语说法', () => {
@@ -227,23 +229,33 @@ describe('S18 三档确定性标记', () => {
       output: '',
       at: 0,
       updatedAt: 0,
+      durationMs: 0,
     } as const;
     expect(stepStateText({ ...base, status: 'pending' })).toBe('排队');
     expect(stepStateText({ ...base, status: 'in_progress' })).toBe('执行中');
-    expect(stepStateText({ ...base, status: 'completed' })).toBe('成功');
+    expect(stepStateText({ ...base, status: 'completed' })).toBe('');
     expect(stepStateText({ ...base, status: 'failed' })).toBe('失败');
     expect(stepStateText({ ...base, status: 'pending', approval: 'pending' })).toBe('等批准');
     expect(
       stepStateText({ ...base, status: 'pending', kind: 'question', approval: 'rejected' }),
     ).toBe('你没同意');
     expect(PLAN_STATE_WORDS).toMatchObject({
-      completed: '成功',
+      completed: '',
       in_progress: '执行中',
       pending: '排队',
     });
     expect(planStateText('pending', false)).toBe('排队');
     expect(planStateText('pending', true)).toBe('没做');
-    expect(planStateText('completed', true)).toBe('成功');
+    expect(planStateText('completed', true)).toBe('');
+    const timed = { at: 0, updatedAt: 0, durationMs: 0 };
+    expect(showStepTime({ ...timed, status: 'completed', updatedAt: 2_000 }, 0, false)).toBe(false);
+    expect(showStepTime({ ...timed, status: 'completed', updatedAt: LONG_STEP_MS }, 0, false)).toBe(
+      true,
+    );
+    // 没成的一步「失败」两个字已经标了，短的不再挂「0 秒」
+    expect(showStepTime({ ...timed, status: 'failed' }, 0, false)).toBe(false);
+    expect(showStepTime({ ...timed, status: 'in_progress' }, 5_000, true)).toBe(true);
+    expect(showStepTime({ ...timed, status: 'pending' }, 5_000, true)).toBe(false);
     expect(planStateText('failed', false)).toBe('失败');
     expect(planStateText('cancelled', false)).toBe('已取消');
     expect(planStateText('weird', false)).toBe('状态没取到');
@@ -266,9 +278,9 @@ describe('S19 执行条整理', () => {
       }),
     );
 
-  it('失败的那一步排到最上面，其余保持先后', () => {
+  it('步骤按先后排，没成的也不挪到最上面：摘要的「第 N 步」跟展开后数的对得上', () => {
     const rows = orderSteps([step('s1', 'read'), step('s9', 'execute'), step('s2', 'read')]);
-    expect(rows.map((entry) => entry.id)).toEqual(['s9', 's1', 's2']);
+    expect(rows.map((entry) => entry.id)).toEqual(['s1', 's2', 's9']);
   });
 
   it('连着读同一个目录至少三步才并成一组', () => {
@@ -287,7 +299,7 @@ describe('S19 执行条整理', () => {
     ).toHaveLength(2);
   });
 
-  it('做完的摘要写明能不能撤', () => {
+  it('做完的摘要只说跑了几步、动没动文件，不替会话打包票能撤', () => {
     const changed = describeWork(
       work([
         item({
@@ -299,7 +311,7 @@ describe('S19 执行条整理', () => {
       ]),
       false,
     );
-    expect(changed.summary).toBe('做完了，动了 1 个文件');
+    expect(changed.summary).toBe('跑了 1 步，动了 1 个文件');
     expect(changed.summary).not.toContain('撤回');
     const clean = describeWork(
       work([
@@ -312,7 +324,7 @@ describe('S19 执行条整理', () => {
       ]),
       false,
     );
-    expect(clean.summary).toContain('不用撤回');
+    expect(clean.summary).toBe('跑了 1 步，没动文件');
   });
 });
 

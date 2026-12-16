@@ -1,50 +1,81 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+} from 'react';
+import {
+  attachmentKind,
+  attachmentsOf,
   CHAT_COMPOSER,
   createStore,
   draftKeyOf,
   EMPTY_CHAT_COMPOSER,
   fileSizeText,
+  folderAttachment,
   Icon,
+  messageOf,
   onChatDefaultTarget,
   onRuleEnabled,
-  pathForFile,
+  pastedAttachments,
+  pickFolder,
   Popover,
+  transferItems,
   useHost,
   usePortableState,
   useService,
   useStore,
   withAttachments,
   type Attachment,
+  type AttachmentKind,
   type ChatComposerData,
   type ComposerDraft,
   type GroupView,
   type MemberLook,
+  type SessionView,
 } from '@host';
 import { composerValue, DRAFT_SAVE_DELAY_MS, failedSendPlacement } from './composer-draft';
-import { MentionMenu, useMentionPicker } from './MentionList';
+import { CHAT_MODE_LABELS, chooseMode, scopeOf } from './composer-scope';
+import { GoalProgress } from './GoalProgress';
+import { useMentionPicker } from './MentionList';
 import { MENTION_ALL, mentionToken } from './mention-token';
+import { ModeSwitch } from './ModeSwitch';
+import { PermissionTierPicker } from './PermissionTierPicker';
 import { QueueBar } from './QueueBar';
+import { quoteExcerpt, splitQuotes, withQuotes, type Quote } from './quote';
+import {
+  pendingAttachments,
+  pendingQuotes,
+  quoteBus,
+  takeAttachments,
+  takeQuotes,
+} from './quote-bus';
+import { useScopeSettings } from './scope-settings';
+import { fetchSessionMarkdown, sessionQuote } from './session-quote';
 import { useSlashPicker } from './SlashPicker';
 import { addresseeOf, useMentionList } from './useMentionList';
 import { useWorkspace, useWorkspaceService } from './workspace';
+import { WorkspaceRow } from './WorkspaceRow';
 
 const EMPTY_COMPOSER_STORE = createStore<ChatComposerData>(() => EMPTY_CHAT_COMPOSER);
 const NO_CHIPS: readonly Attachment[] = [];
+const NO_SESSIONS: readonly SessionView[] = [];
 
-/** 选的、拖进来的文件记成芯片：名字、本机位置、大小；位置拿不到的芯片标红，发之前要移除。 */
-function chipsOf(files: FileList | null | undefined): readonly Attachment[] {
-  return Array.from(files ?? []).map((file) => ({
-    name: file.name,
-    path: pathForFile(file),
-    size: file.size,
-  }));
-}
+/** 芯片前的图标：文件夹、图片、别的文件各一种。 */
+const CHIP_ICON: Readonly<Record<AttachmentKind, 'folder' | 'photo' | 'file'>> = {
+  folder: 'folder',
+  image: 'photo',
+  file: 'file',
+};
 
 /**
  * 输入框：成员回话时回车排队、Ctrl+回车下一步就发。附件不上传，把它在本机的位置跟着这句话一起发给成员；
- * 点回形针选，或者把文件拖到中栏任意处（规格 01 第 88–90 行）。
- * 没发的字和附件按对话各留一份草稿：切走再切回来、重启以后都还在，发出去才清掉。
+ * 点回形针选、@ 菜单里选文件或文件夹、Ctrl+V 粘贴复制的文件，或者把文件、文件夹拖到中栏任意处（规格 01 第 88–90 行）。
+ * 回答里划选的段落挂成引用块（「添加到会话」「回复」），和正文一起发。
+ * 没发的字、引用块和附件按对话各留一份草稿：切走再切回来、重启以后都还在，发出去才清掉。
  */
 export function Composer({
   group,
@@ -72,7 +103,9 @@ export function Composer({
   const sendError = useWorkspace((store) => store.sendError);
   const allPaused = useWorkspace((store) => store.allPaused);
   const memberPauses = useWorkspace((store) => store.memberPauses);
-  const noMembers = group !== null && group.members.length === 0;
+  // 新对话发第一句时按设置「新会话默认接谁」建会话、拉进那位成员：临时新对话不算没成员。
+  const pendingNew = useWorkspace((store) => store.newSessionPending);
+  const noMembers = group !== null && group.members.length === 0 && !pendingNew;
   const hasMessages = useWorkspace(
     (store) => sessionId !== '' && (store.timelines[sessionId]?.items.length ?? 0) > 0,
   );
@@ -86,8 +119,23 @@ export function Composer({
   );
   const draftKey = draftKeyOf(sessionId, group?.id ?? '');
   const saved = useWorkspace((store) => (draftKey === '' ? undefined : store.drafts[draftKey]));
-  const value = composerValue(localValue, pushed, saved);
+  // 草稿里存的是引用块加正文的整段字：拆开，框上画引用块，框里只放正文。
+  const raw = composerValue(localValue, pushed, saved);
+  const { quotes, body: value } = splitQuotes(raw);
   const chips = localChips ?? saved?.attachments ?? NO_CHIPS;
+  const sessions = useWorkspace((store) => store.sessions ?? NO_SESSIONS);
+  // 底栏的权限档、模式和下方一行的工作区：会话自己的那份，还没发第一句时是临时新对话上先选的。
+  const session = useWorkspace((store) =>
+    sessionId === '' ? undefined : store.sessions.find((item) => item.id === sessionId),
+  );
+  const pendingScope = useWorkspace((store) => store.pendingScope);
+  const scope = useMemo(
+    () => scopeOf(sessionId, session, pendingScope),
+    [sessionId, session, pendingScope],
+  );
+  const { settings: scopeSettings, reload: reloadScopeSettings } = useScopeSettings();
+  // 斜杠菜单里切模式没切成：浮层已经关了，原因写在框下。
+  const [scopeError, setScopeError] = useState('');
   const host = useHost();
   const portable = usePortableState();
   const storageBlocked = portable?.storageFault !== null && portable?.storageFault !== undefined;
@@ -127,18 +175,30 @@ export function Composer({
     },
     [archived, draftKey, flushSave],
   );
-  // 拖放的监听、塞进来的话要用此刻的正文和附件：经这个引用取，不必跟着每个字重挂。
-  const latest = useRef({ value, chips });
+  // 拖放的监听、塞进来的话要用此刻的正文、引用和附件：经这个引用取，不必跟着每个字重挂。
+  const latest = useRef({ raw, value, quotes, chips });
   // 此刻是哪个对话的输入框：发出去等回话时切走了，没发成的话不能落进新对话的框。
   const currentKey = useRef(draftKey);
   useEffect(() => {
-    latest.current = { value, chips };
+    latest.current = { raw, value, quotes, chips };
     currentKey.current = draftKey;
   });
+  /** 换正文：引用块原样留着。 */
   const setText = (next: string): void => {
-    setLocalValue(next);
-    remember(next, chips);
+    const whole = withQuotes(next, latest.current.quotes);
+    setLocalValue(whole);
+    remember(whole, latest.current.chips);
   };
+  /** 换引用块：正文原样留着。 */
+  const setQuotes = useCallback(
+    (next: readonly Quote[]): void => {
+      const whole = withQuotes(latest.current.value, next);
+      latest.current = { ...latest.current, raw: whole, quotes: next };
+      setLocalValue(whole);
+      remember(whole, latest.current.chips);
+    },
+    [remember],
+  );
   /** 字换好后把光标放回框里 caretAt 处。 */
   const placeCaret = (caretAt: number): void => {
     setCaret(caretAt);
@@ -147,11 +207,6 @@ export function Composer({
       field.current?.setSelectionRange(caretAt, caretAt);
     });
   };
-  // 框里只打了「/…」时弹出提示词模板；挑中的正文换掉「/…」。
-  const slash = useSlashPicker(value, archived, (body) => {
-    setText(body);
-    field.current?.focus();
-  });
   // 光标前打了「@…」时弹出点名名单；和 @ 按钮列的是同一份，挑中的换掉「@…」。
   // 分工规则里各成员允不允许接活：没点名时那句说清默认接收人会不会接。
   const [ruleEnabled, setRuleEnabled] = useState<Readonly<Record<string, boolean>>>({});
@@ -160,30 +215,104 @@ export function Composer({
   // 没 @ 谁时这句交给谁：设置「分工规则」里的「没点名时发给」，默认风。
   const [defaultTarget, setDefaultTarget] = useState('feng');
   useEffect(() => onChatDefaultTarget(setDefaultTarget), []);
+  const setAttachments = useCallback(
+    (next: readonly Attachment[]): void => {
+      latest.current = { ...latest.current, chips: next };
+      setLocalChips(next);
+      remember(latest.current.raw, next);
+    },
+    [remember],
+  );
+  const addAttachments = useCallback(
+    (picked: readonly Attachment[]): void => {
+      if (picked.length === 0) return;
+      setAttachments([...latest.current.chips, ...picked]);
+    },
+    [setAttachments],
+  );
+  // 光标前打了「/…」时弹出斜杠菜单：模板换掉「/…」，模式切过去，技能写上并挂上它的说明，命令去掉「/…」直接做。
+  const slash = useSlashPicker({
+    value,
+    caret,
+    enabled: focused && !archived,
+    put: (next, caretAt) => {
+      setText(next);
+      placeCaret(caretAt);
+    },
+    mode: scope.mode,
+    onMode: (mode) => {
+      setScopeError('');
+      chooseMode(ws, sessionId, mode).catch((error: unknown) => {
+        setScopeError(`没切到「${CHAT_MODE_LABELS[mode]}」模式：${messageOf(error)}。再选一次试试`);
+      });
+    },
+    onSkill: (file) => addAttachments([file]),
+  });
+  // @ 一个会话：那段记录取回来挂成引用块；没取到写在框下。
+  const [quoteError, setQuoteError] = useState('');
   const mentions = useMentionPicker({
     value,
     caret,
     enabled: focused && !archived,
     choices,
     lookOf,
+    sessions,
+    currentSessionId: sessionId,
     put: (next, caretAt) => {
       setText(next);
       placeCaret(caretAt);
     },
-  });
-  const setAttachments = useCallback(
-    (next: readonly Attachment[]): void => {
-      setLocalChips(next);
-      remember(latest.current.value, next);
+    onSession: (session) => {
+      setQuoteError('');
+      fetchSessionMarkdown(session.id)
+        .then((markdown) => {
+          if (markdown.trim() === '') {
+            setQuoteError(`「${session.title}」里还没有能引用的内容`);
+            return;
+          }
+          setQuotes([...latest.current.quotes, sessionQuote(session.title, markdown)]);
+        })
+        .catch((error: unknown) => {
+          setQuoteError(
+            `没能引用「${session.title}」：${error instanceof Error ? error.message : String(error)}`,
+          );
+        });
     },
-    [remember],
-  );
+    onFile: () => file.current?.click(),
+    onFolder: () => {
+      void pickFolder('选一个文件夹附上').then((path) => {
+        if (path !== '') addAttachments([folderAttachment(path)]);
+        field.current?.focus();
+      });
+    },
+  });
+
+  // 时间线上划选后点「添加到会话」「回复」：收走这个对话的那几段，挂成引用块，光标进框接着写。
+  const incoming = useStore(quoteBus, (data) => pendingQuotes(data, sessionId));
+  useEffect(() => {
+    if (incoming.length === 0 || archived) return;
+    const taken = takeQuotes(sessionId);
+    if (taken.length === 0) return;
+    setQuotes([...latest.current.quotes, ...taken]);
+    window.requestAnimationFrame(() => field.current?.focus());
+  }, [incoming, sessionId, archived, setQuotes]);
+  // 右栏文件树「添加到会话」送来的文件：和拖进来的一样挂成附件。
+  const incomingFiles = useStore(quoteBus, (data) => pendingAttachments(data, sessionId));
+  useEffect(() => {
+    if (incomingFiles.length === 0 || archived) return;
+    const taken = takeAttachments(sessionId);
+    if (taken.length === 0) return;
+    addAttachments(taken);
+    window.requestAnimationFrame(() => field.current?.focus());
+  }, [incomingFiles, sessionId, archived, addAttachments]);
 
   // 换对话：上一个对话没交的草稿当场交，框里换成这个对话的。
   useEffect(() => {
     setLocalValue(null);
     setLocalChips(null);
     setCaret(0);
+    setQuoteError('');
+    setScopeError('');
     return flushSave;
   }, [draftKey, flushSave]);
 
@@ -209,6 +338,7 @@ export function Composer({
       return undefined;
     }
     let depth = 0;
+    // 文件和文件夹拖进来都带「Files」：文件夹也按位置挂上，路径末尾带分隔符。
     const carriesFiles = (event: DragEvent): boolean =>
       event.dataTransfer?.types.includes('Files') === true;
     const enter = (event: DragEvent): void => {
@@ -230,8 +360,7 @@ export function Composer({
       event.preventDefault();
       depth = 0;
       setDropping(false);
-      const picked = chipsOf(event.dataTransfer?.files);
-      setAttachments([...latest.current.chips, ...picked]);
+      addAttachments(attachmentsOf(transferItems(event.dataTransfer)));
       field.current?.focus();
     };
     const target = area as HTMLElement;
@@ -245,12 +374,12 @@ export function Composer({
       target.removeEventListener('dragleave', leave);
       target.removeEventListener('drop', drop);
     };
-  }, [archived, setAttachments]);
+  }, [archived, addAttachments]);
 
   const blocked = storageBlocked
     ? '移动硬盘断开了，暂时发不出去'
     : noMembers
-      ? '这个帮手小组还没有成员，发了也没人接'
+      ? '这个会话还没有能接话的成员，发了也没人接'
       : '';
   // 位置拿不到的附件发出去成员也读不到：先移除它再发
   const unreadable = chips.filter((chip) => chip.path === '');
@@ -260,14 +389,15 @@ export function Composer({
     !storageBlocked &&
     blocked === '' &&
     unreadable.length === 0 &&
-    (value.trim() !== '' || chips.length > 0);
+    (value.trim() !== '' || chips.length > 0 || quotes.length > 0);
 
   /** 有成员在回话时回车先排队，成员都回完了按顺序自动发；Ctrl+回车不排队，下一步就交给成员。 */
   async function send(now: boolean): Promise<void> {
     if (!canSend) {
       return;
     }
-    const typed = value;
+    // 原样留着引用块和正文的整段字：没发成要放回去。
+    const typed = raw;
     const files = chips;
     const sentKey = draftKey;
     const body = withAttachments(typed, files);
@@ -301,14 +431,23 @@ export function Composer({
     void send(event.ctrlKey);
   }
 
-  /** @ 按钮点中一个：插在光标处，前后补空格。 */
-  function mention(token: string): void {
+  /** @ 按钮、/ 按钮：在光标处打一个「@」或「/」（前面不是空白就先补空格），弹出同一份菜单。 */
+  function openMenu(mark: '@' | '/'): void {
     const at = field.current?.selectionStart ?? value.length;
     const before = value.slice(0, at);
-    const spacer = before === '' || /\s$/.test(before) ? '' : ' ';
-    const inserted = spacer + '@' + token + ' ';
+    const spacer = before === '' || /\s$/u.test(before) ? '' : ' ';
+    const inserted = spacer + mark;
     setText(before + inserted + value.slice(at));
+    setFocused(true);
     placeCaret(at + inserted.length);
+  }
+
+  /** Ctrl+V：剪贴板里有文件、文件夹、图片就按本机位置挂上；只有字就照常贴字。 */
+  function onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void {
+    const pasted = pastedAttachments(event.clipboardData);
+    if (!pasted.handled) return;
+    event.preventDefault();
+    addAttachments(pasted.attachments);
   }
 
   const hintId = 'composer-hint';
@@ -334,22 +473,27 @@ export function Composer({
       ? blocked
       : sendError !== ''
         ? sendError
-        : unreadable.length > 0
-          ? '有附件没附上，先移除它再发'
-          : nobodyComes
-            ? `@${mentionedChoices.map((choice) => choice.label).join('、@')} 不在岗，发出去没人接`
-            : liveRunning > 0
-              ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
-              : '';
+        : scopeError !== ''
+          ? scopeError
+          : unreadable.length > 0
+            ? '有附件没附上，先移除它再发'
+            : quoteError !== ''
+              ? quoteError
+              : nobodyComes
+                ? `@${mentionedChoices.map((choice) => choice.label).join('、@')} 不在岗，发出去没人接`
+                : liveRunning > 0
+                  ? '成员还在回话：回车排队，Ctrl+回车下一步就发'
+                  : '';
   const hintAction =
     !allPaused && !storageBlocked && noMembers && !emptyNoMembers
-      ? { label: '去加成员', run: () => host.commands.run('groups.openSettings') }
+      ? { label: '开新对话', run: () => host.commands.run('groups.newSession') }
       : nobodyComes
         ? {
             label: '去分工规则',
             run: () => host.navigation.request('settings', { targetId: 'dispatch.rules' }),
           }
         : null;
+  const hintIsError = hint !== '' && (hint === sendError || hint === scopeError);
   const addressee =
     hint === '' && !archived && !mentions.open && value.trim() !== '' && !mentioned
       ? addresseeOf(choices, defaultTarget)
@@ -357,6 +501,7 @@ export function Composer({
   return (
     <div ref={root} className="composer">
       <QueueBar sessionId={sessionId} />
+      <GoalProgress sessionId={sessionId} scope={scope} lookOf={lookOf} />
       <Popover.Root
         open={slash.open || mentions.open}
         onOpenChange={(next) => {
@@ -367,6 +512,33 @@ export function Composer({
         <Popover.Anchor asChild>
           <div className={dropping ? 'composer-box is-drop' : 'composer-box'}>
             {dropping && <p className="composer-drop">松手就放进这条消息</p>}
+            {quotes.length > 0 && (
+              <ul className="composer-quotes" aria-label="引用" data-kind="composer-quotes">
+                {quotes.map((quote, index) => (
+                  <li
+                    key={String(index) + quote.from}
+                    className="composer-quote"
+                    data-kind={quote.kind === 'reply' ? 'quote-reply' : 'quote-add'}
+                    title={quote.text}
+                  >
+                    <Icon name={quote.kind === 'reply' ? 'reply' : 'quote'} small />
+                    <span className="composer-quote-from">
+                      {quote.kind === 'reply' ? '回复 ' : ''}
+                      {quote.from}
+                    </span>
+                    <span className="composer-quote-text">{quoteExcerpt(quote.text)}</span>
+                    <button
+                      type="button"
+                      className="attachment-remove"
+                      aria-label={'移除这段引用'}
+                      onClick={() => setQuotes(quotes.filter((_, at) => at !== index))}
+                    >
+                      <Icon name="x" small />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             {chips.length > 0 && (
               <div className="attachment-chips" data-kind="attachment-chips">
                 {chips.map((chip, index) => (
@@ -374,8 +546,9 @@ export function Composer({
                     key={chip.path + chip.name + String(index)}
                     className={chip.path === '' ? 'attachment-chip is-bad' : 'attachment-chip'}
                     title={chip.path === '' ? chip.name : chip.path}
+                    data-kind={attachmentKind(chip)}
                   >
-                    <Icon name="file" small />
+                    <Icon name={CHIP_ICON[attachmentKind(chip)]} small />
                     <span className="attachment-name">{chip.name}</span>
                     {chip.size !== undefined && (
                       <span className="attachment-size">{fileSizeText(chip.size)}</span>
@@ -393,7 +566,7 @@ export function Composer({
                 {unreadable.length > 0 && (
                   <p className="attachment-error">
                     没能附上「{unreadable.map((chip) => chip.name).join('、')}
-                    」：找不到它在电脑上的位置。移除它，再点「添加附件」从电脑里选
+                    」：它没存在电脑上（截图、网页里的图要先存成文件）。移除它，存好后拖进来或点「添加附件」
                   </p>
                 )}
               </div>
@@ -416,11 +589,13 @@ export function Composer({
                 if (sendError !== '') {
                   ws.clearSendError();
                 }
+                if (scopeError !== '') setScopeError('');
               }}
               onSelect={(event) => setCaret(event.currentTarget.selectionStart)}
               onFocus={() => setFocused(true)}
               onBlur={() => setFocused(false)}
               onKeyDown={onKeyDown}
+              onPaste={onPaste}
             />
             {/* 真正选文件的框藏起来、不进 Tab 和读屏：人只碰下面那个「添加附件」按钮，免得同一件事两个入口两个名字 */}
             <input
@@ -432,53 +607,87 @@ export function Composer({
               aria-hidden="true"
               aria-label="选择附件"
               onChange={(event) => {
-                const picked = chipsOf(event.target.files);
-                setAttachments([...chips, ...picked]);
+                addAttachments(attachmentsOf(transferItems(event.target)));
                 event.target.value = '';
+                field.current?.focus();
               }}
             />
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="添加附件"
-              title="添加附件"
-              disabled={archived}
-              onClick={() => file.current?.click()}
-            >
-              <Icon name="paperclip" small />
-            </button>
-            <MentionMenu
-              choices={choices}
-              lookOf={lookOf}
-              disabled={archived || choices.length === 0}
-              onPick={mention}
-            />
-            {running.length > 0 && (
+            {/* 底栏：左边附件、@、/、权限档、模式；右边停止、发送（界面架构重整「输入框体系」）。 */}
+            <div className="composer-bar">
               <button
                 type="button"
-                className="btn"
-                title="停下这个对话里所有成员这一轮，已改的文件不会撤回"
-                onClick={() => void ws.stop(sessionId)}
+                className="icon-btn"
+                aria-label="添加附件"
+                title="添加附件"
+                disabled={archived}
+                onClick={() => file.current?.click()}
               >
-                <Icon name="stop" small />
-                停止
+                <Icon name="paperclip" small />
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-primary"
-              aria-disabled={!canSend}
-              aria-describedby={hint === '' && addressee === null ? undefined : hintId}
-              onClick={() => void send(false)}
-            >
-              <Icon name="send" small />
-              发送
-            </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="@ 成员、会话、文件"
+                title="@ 成员、会话、文件"
+                disabled={archived}
+                onClick={() => openMenu('@')}
+              >
+                <Icon name="at" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="模板和命令"
+                title="模板和命令"
+                disabled={archived}
+                onClick={() => openMenu('/')}
+              >
+                <Icon name="slash" />
+              </button>
+              <PermissionTierPicker
+                sessionId={sessionId}
+                sessionTier={scope.tier}
+                settings={scopeSettings}
+                reloadSettings={reloadScopeSettings}
+                disabled={archived}
+              />
+              <ModeSwitch
+                sessionId={sessionId}
+                scope={scope}
+                settings={scopeSettings}
+                reloadSettings={reloadScopeSettings}
+                disabled={archived}
+              />
+              <span className="composer-bar-end">
+                {running.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn"
+                    title="停下这个对话里所有成员这一轮，已改的文件不会撤回"
+                    onClick={() => void ws.stop(sessionId)}
+                  >
+                    <Icon name="stop" small />
+                    停止
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  aria-disabled={!canSend}
+                  aria-describedby={hint === '' && addressee === null ? undefined : hintId}
+                  onClick={() => void send(false)}
+                >
+                  <Icon name="send" small />
+                  发送
+                </button>
+              </span>
+            </div>
           </div>
         </Popover.Anchor>
         {slash.content}
         {mentions.content}
       </Popover.Root>
+      <WorkspaceRow sessionId={sessionId} workspaces={scope.workspaces} disabled={archived} />
       {archived ? (
         <p id={hintId} className="composer-hint">
           这个对话已归档，恢复后才能接着说{' '}
@@ -508,13 +717,13 @@ export function Composer({
           <p
             id={hintId}
             className={
-              sendError !== ''
+              hintIsError
                 ? 'composer-hint is-error'
                 : notice || nobodyComes
                   ? 'composer-hint is-notice'
                   : 'composer-hint'
             }
-            role={sendError !== '' ? 'alert' : allPaused || nobodyComes ? 'status' : undefined}
+            role={hintIsError ? 'alert' : allPaused || nobodyComes ? 'status' : undefined}
           >
             {hint}
             {hintAction !== null && (

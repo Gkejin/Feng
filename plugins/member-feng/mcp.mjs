@@ -12,6 +12,17 @@ export const MCP_FILE = 'MCP服务器.json';
 
 const SECRET_KEY = /key|token|secret|password/i;
 
+/**
+ * 不再随包的服务器：风的联网改由请求自带 web_search_options、交模型或 Magpie 代搜，
+ * 「联网搜索（经 Magpie）」这台关着时设置页不再列出（免得以为关着就不能联网）；
+ * 用户自己打开过的照常列出，好让他关掉。文件里那一项原样留着，不删用户的东西。
+ */
+export const RETIRED_MCP_SERVERS = Object.freeze(['magpie-web-search']);
+
+function listed(servers) {
+  return servers.filter((server) => server.enabled || !RETIRED_MCP_SERVERS.includes(server.name));
+}
+
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -75,9 +86,9 @@ async function readConfig(openFs, home) {
   return { path, fs, parsed, servers };
 }
 
-/** 列出每台：名字、网址、开没开，照文件里的先后。 */
+/** 列出每台：名字、网址、开没开，照文件里的先后；不再随包且关着的那几台不列。 */
 export async function readMcpServers(openFs, home) {
-  return { servers: (await readConfig(openFs, home)).servers };
+  return { servers: listed((await readConfig(openFs, home)).servers) };
 }
 
 /**
@@ -90,10 +101,10 @@ export async function setMcpServerEnabled(openFs, home, name, enabled) {
   const { path, fs, parsed, servers } = await readConfig(openFs, home);
   const index = servers.findIndex((server) => server.name === name.trim());
   if (index < 0) throw new Error(`${MCP_FILE} 里没有「${name.trim()}」这一台`);
-  if (servers[index].enabled === enabled) return { servers };
+  if (servers[index].enabled === enabled) return { servers: listed(servers) };
   parsed['servers'][index] = { ...parsed['servers'][index], enabled };
   await fs.writeTextAtomic(path, `${JSON.stringify(parsed, null, 2)}\n`);
   return {
-    servers: servers.map((server, at) => (at === index ? { ...server, enabled } : server)),
+    servers: listed(servers.map((server, at) => (at === index ? { ...server, enabled } : server))),
   };
 }

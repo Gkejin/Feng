@@ -12,9 +12,13 @@ const SAMPLE = JSON.stringify({
   },
 });
 
-const INFO_RGB: Record<Theme, readonly [number, number, number]> = {
-  light: [47, 106, 163],
-  dark: [138, 182, 230],
+/**
+ * 高亮底板左边那 3px 竖条用 --c-border（默认护眼主题浅色 #857e6d、深色 #867d70）：
+ * 蓝色 --c-info 只留给焦点框（界面设计约束，C1），定位高亮不再用蓝。
+ */
+const BAR_RGB: Record<Theme, readonly [number, number, number]> = {
+  light: [133, 126, 109],
+  dark: [134, 125, 112],
 };
 
 async function runFlashCase(theme: Theme, label: string, width: number): Promise<void> {
@@ -96,7 +100,7 @@ async function runFlashCase(theme: Theme, label: string, width: number): Promise
       { base64: shot.toString('base64'), key: 'dispatch.feng.limit' },
     );
     expect(pixels.center, '截图里目标行中间不能是页面底色').not.toEqual(pixels.canvas);
-    expect(pixels.bar, '截图里目标行左侧竖条要是 --c-info').toEqual(INFO_RGB[theme]);
+    expect(pixels.bar, '截图里目标行左侧竖条要是 --c-border').toEqual(BAR_RGB[theme]);
     await expect(page.locator('#dispatch-limit-feng')).toBeFocused();
     const titleTop = await page
       .locator('[data-group="成员"] > .settings-group-title')

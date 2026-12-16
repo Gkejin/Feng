@@ -326,7 +326,7 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
           const text = typeof record['text'] === 'string' ? record['text'].trim() : '';
           // 带图的那条可以把字删光只留图；没图的删光就什么都不剩了。
           if (text === '' && entry.attachments.length === 0) {
-            return { ok: false, error: '正文不能为空；不要这条就移入回收站' };
+            return { ok: false, error: '正文不能为空；不要这条就归档' };
           }
           if (quickMemoTextLength(text) > MAX_TEXT_LENGTH) {
             return { ok: false, error: `一条最多 ${String(MAX_TEXT_LENGTH)} 个字` };
@@ -370,7 +370,7 @@ export function createMemoStore({ fs, root, now = Date.now, randomId, log = () =
           (entry) => ids.includes(entry.id) && entry.status === 'trashed',
         );
         if (removed.length === 0) {
-          return { ok: false, error: '只能彻底删除回收站里的条目，先移入回收站' };
+          return { ok: false, error: '只能彻底删除归档里的条目' };
         }
         const keep = current.filter((entry) => !removed.includes(entry));
         current.splice(0, current.length, ...keep);

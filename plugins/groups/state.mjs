@@ -17,21 +17,31 @@ import { sideForkSource } from './fork-context.mjs';
 export { createAvatarState, getAvatar, setAvatar, validateAvatarUpload };
 
 export const PAGE_SIZE = 30;
-export const ROLE_TABLE = Object.freeze(['管家', '主助手', '执行成员', '审阅成员', '观察成员']);
-/** 改名前存下的角色叫法：「主脑」现在叫「主助手」，老数据读到先换名，别被角色表过滤掉。 */
-const LEGACY_ROLES = new Map([['主脑', '主助手']]); // 文案检查：放行 迁移老存档里的旧角色名，必须保留
+export const ROLE_TABLE = Object.freeze(['主助手', '执行成员', '审阅成员', '观察成员']);
+/**
+ * 改名前存下的角色叫法：「主脑」现在叫「主助手」；「管家」这个角色也并进「主助手」（G3：数据里不再用这个名字）。
+ * 老数据读到先换名，别被角色表过滤掉。
+ */
+const LEGACY_ROLES = new Map([
+  ['主脑', '主助手'], // 文案检查：放行 迁移老存档里的旧角色名，必须保留
+  ['管家', '主助手'], // 文案检查：放行 迁移老存档里的旧角色名，必须保留
+]);
 
 /** 老叫法换成现在的名字；不认识的照旧返回，接着按 ROLE_TABLE 过滤。 */
 export function normalizeGroupRoles(roles) {
   if (!Array.isArray(roles)) return [];
-  return roles.map((item) => LEGACY_ROLES.get(str(item)) ?? str(item));
+  // 两个旧叫法都并进「主助手」时会重复：去重，顺序按第一次出现。
+  return [...new Set(roles.map((item) => LEGACY_ROLES.get(str(item)) ?? str(item)))];
 }
 /** 第一次打开自动建的那个群叫什么：界面以后可能改字，先在这里定。 */
 export const DEFAULT_GROUP_NAME = '主对话';
 
-/** 管家这个成员：注册表只报名号和显示名，没有角色字段，只能按编号或显示名认。 */
+/**
+ * 主会话里那位（风）：注册表只报名号和显示名，没有角色字段，只能按编号或显示名认。
+ * 角色名现在叫「主助手」；老注册表、老首启数据里写的旧叫法照样认得。
+ */
 const BUTLER_MEMBER_ID = 'feng';
-const BUTLER_LABEL = '管家';
+const BUTLER_LABELS = new Set(['主助手', '管家']); // 文案检查：放行 认老数据里的旧角色名，必须保留
 export const ACTIVITY_STATES = Object.freeze(['unread', 'running', 'waiting_reply', 'read']);
 export const MESSAGE_SORTS = Object.freeze(['time', 'reverse']);
 export const AVATAR_KINDS = Object.freeze(['guardian', 'official', 'custom-member', 'group']);
@@ -161,7 +171,7 @@ export function createGroup(state, input) {
     name: str(record['name'], '新群'),
     members: roster.map((member) => member.id),
     roster,
-    roles: roles.length > 0 ? [...new Set(roles)] : ['管家', '执行成员'],
+    roles: roles.length > 0 ? [...new Set(roles)] : ['主助手', '执行成员'],
     createdAt: number(record['createdAt'], Date.now()),
   };
   state.groups.push(group);
@@ -171,15 +181,15 @@ export function createGroup(state, input) {
   return group;
 }
 
-/** 名单里哪个是管家：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 */
+/** 名单里哪个是主会话那位：注册表带了角色就按角色认，其次按编号或显示名，都没有就取第一位。 */
 export function butlerMemberOf(members) {
   const list = (Array.isArray(members) ? members : []).filter(
     (item) => isRecord(item) && str(item['id']) !== '',
   );
   const butler = list.find(
     (item) =>
-      str(item['role']) === BUTLER_LABEL ||
-      str(item['label']) === BUTLER_LABEL ||
+      BUTLER_LABELS.has(str(item['role'])) ||
+      BUTLER_LABELS.has(str(item['label'])) ||
       str(item['id']) === BUTLER_MEMBER_ID,
   );
   return butler ?? list[0] ?? null;
@@ -346,7 +356,7 @@ export function setGroupRoles(state, groupId, roles) {
     return null;
   }
   const nextRoles = normalizeGroupRoles(roles).filter((item) => ROLE_TABLE.includes(item));
-  group.roles = nextRoles.length > 0 ? [...new Set(nextRoles)] : ['管家', '执行成员'];
+  group.roles = nextRoles.length > 0 ? [...new Set(nextRoles)] : ['主助手', '执行成员'];
   group.updatedAt = Date.now();
   return group;
 }
@@ -404,6 +414,40 @@ export function openDispatchSession(state, input) {
   });
   if (fullTitle !== title) session.fullTitle = fullTitle;
   return session;
+}
+
+/**
+ * 派活发给成员的那句话记进这段对话，当用户这边的一句：不然对话里只有成员的回答，
+ * 看不出当初派了什么（定时任务那段「定时：…」对话就是这样，走查第 80 条）。
+ * 记的是派活原话，不带派活卡和规则；同一句话紧挨着重发（起会话失败重试）不再记第二遍。
+ * 会话不在或话是空的回 null。
+ */
+export function appendDispatchPrompt(state, input) {
+  const record = isRecord(input) ? input : {};
+  const sessionId = str(record['sessionId']);
+  const text = str(record['prompt']).trim();
+  if (sessionId === '' || text === '') return null;
+  const session = state.sessions.find((item) => item.id === sessionId);
+  if (session === undefined) return null;
+  const last = findLastInSession(state, sessionId);
+  if (last !== null && isUserMessage(last) && last.text === clipMessageText(text)) return null;
+  return appendMessage(state, {
+    sessionId,
+    groupId: session.groupId,
+    text,
+    memberId: 'user',
+    role: 'user',
+    at: number(record['at'], Date.now()),
+    detail: { source: 'dispatch' },
+  });
+}
+
+/** 这段对话里最后一条消息（按表里的顺序），没有回 null。 */
+function findLastInSession(state, sessionId) {
+  for (let index = state.messages.length - 1; index >= 0; index -= 1) {
+    if (state.messages[index].sessionId === sessionId) return state.messages[index];
+  }
+  return null;
 }
 
 export function renameSession(state, sessionId, title) {

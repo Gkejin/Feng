@@ -4,7 +4,7 @@
 
 位置：`plugins/butler`（包名 `@feng/plugin-butler`）
 
-管家的修复工具和确认流程。管家就是用风：你在管家群里跟风说话，风用这里的 6 个工具诊断和修风，改设置、开关插件要你在确认卡上批。另保留一条自带的智能体循环（`ask`，用 `@feng/agent-core` 和 pi-ai），界面上没有入口。
+主会话的修复工具和确认流程。主会话里接话的就是风：你在主会话里跟风说话，风用这里的 6 个工具诊断和修风，改设置、开关插件要你在确认卡上批。另保留一条自带的智能体循环（`ask`，用 `@feng/agent-core` 和 pi-ai），界面上没有入口。
 
 ## 功能
 
@@ -12,8 +12,8 @@
 
 | 功能 | 入口 | 端到端 | 手测 |
 | --- | --- | --- | --- |
-| 管家群（主对话）与 ACP 收发流量记录：首次打开自动建立主对话并记录成员收发流水便于排错 | 左栏「主对话」 | `o6-portable.spec.ts`、`o6d-first-run.spec.ts`、`m19-traffic.spec.ts` | 无 |
-| 管家给 AI 的 MCP 诊断与确认改配工具：读最新运行日志、跑体检、看成员收发流水、读设置，以及经确认卡改设置和开关插件 | feng MCP 管家角色工具（butler_read_logs、butler_health_check、butler_acp_traffic、butler_read_setting、butler_change_setting、butler_toggle_plugin） | 无 | 无 |
+| 主会话与 ACP 收发流量记录：首次打开自动建立主对话并记录成员收发流水便于排错 | 左栏「主对话」 | `o6-portable.spec.ts`、`o6d-first-run.spec.ts`、`m19-traffic.spec.ts` | 无 |
+| 主会话给 AI 的 MCP 诊断与确认改配工具：读最新运行日志、跑体检、看成员收发流水、读设置，以及经确认卡改设置和开关插件 | feng MCP 主会话角色工具（butler_read_logs、butler_health_check、butler_acp_traffic、butler_read_setting、butler_change_setting、butler_toggle_plugin） | 无 | 无 |
 
 ## 要点
 
@@ -23,19 +23,19 @@
 - 智能体支持 OpenAI 兼容和 Anthropic 两类服务商；配置只保存接口、模型名和密钥编号。
 - 带密钥问话经外壳解密并推送基座，插件用一次性随机数领取明文，调用结束即清空；密钥不进入插件状态、日志或设置。未配置、解不开、随机数失效等情况会给出中文原因。
 - 提供 `butler:allowlist` 服务，以及 `butler/command` 的 `ask`、`confirm`、`cancel`、`tool`、`state` 和 `butler/state` 状态事件。
-- 管家群里的风经任务那条线的 MCP 调这 6 个工具（`butler_read_logs` 等，只有管家群里的风看得到）：只读的当场给结果；改设置、开关插件生成确认卡放进审批队列，卡出现在管家群那段会话里，批了才写入、不批就作废，结果在管家群里说一声。
-- 管家群里的风用模型服务里「管家用的模型」，没选就和风这个成员用同一个。
+- 主会话里的风经任务那条线的 MCP 调这 6 个工具（`butler_read_logs` 等，只有主会话里的风看得到）：只读的当场给结果；改设置、开关插件生成确认卡放进审批队列，卡出现在主会话里，批了才写入、不批就作废，结果在主会话里说一声。
+- 主会话里的风用模型服务里「主会话用的模型」，没选就和风这个成员用同一个。
 
 ## 计划开发
 
 - 用真实用户密钥完成模型调用与“诊断问题—确认—修复”验收。
-- 管家改设置、开关插件后记一条审计；恢复快照、重装或升级命令行这几类修复的工具还没有。
+- 主会话改设置、开关插件后记一条审计；恢复快照、重装或升级命令行这几类修复的工具还没有。
 
 ## 插件清单
 
 | 项 | 值 |
 | --- | --- |
-| 名称 | 管家 |
+| 名称 | 主会话工具 |
 | 后端入口 | `server/index.mjs` |
 | 前端入口 | `client/index.mjs` |
 | 提供的服务 | `allowlist` |

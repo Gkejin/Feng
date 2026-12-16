@@ -256,6 +256,25 @@ describe('成员交回后往派活方对话发通知', () => {
     });
   });
 
+  it('交回写着「状态：做完」和说法提醒：通知只放正文第一句，不混交回格式', async () => {
+    const h = await makeHarness();
+    await h.dispatch(task);
+    await h.emit(ATTENTION_EVENT, {
+      ...completed(task.sessionId),
+      lastReply: '状态：做完\n\n说法提醒：别写套话\n\n改好了，跑过单测\n细节在会话里',
+    });
+
+    expect(h.messages()[0]!.payload['text']).toBe('Marvis做完了「把文件导出来」：改好了，跑过单测');
+  });
+
+  it('交回只有状态行没有正文：只说做完了，不把状态行贴上去', async () => {
+    const h = await makeHarness();
+    await h.dispatch(task);
+    await h.emit(ATTENTION_EVENT, { ...completed(task.sessionId), lastReply: '**状态：做完**' });
+
+    expect(h.messages()[0]!.payload['text']).toBe('Marvis做完了「把文件导出来」');
+  });
+
   it('没带 requesterConversationId 的不发', async () => {
     const h = await makeHarness();
     const withoutRequester: Rpc = {

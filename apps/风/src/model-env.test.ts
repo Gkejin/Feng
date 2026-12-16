@@ -5,6 +5,7 @@ import {
   CUSTOM_MODEL_MAX_TOKENS,
   modelEnvironmentNotice,
   type FengModelConfig,
+  responseModelOf,
 } from './model-env.ts';
 
 const settings = {
@@ -107,5 +108,16 @@ describe('风的模型环境变量', () => {
     };
     const result = applyModelEnvironment(withoutWindow, env);
     expect(result.settings.模型.上下文窗口).toBeUndefined();
+  });
+});
+
+describe('responseModelOf', () => {
+  it('只取助手消息里上游实际答话的模型名', () => {
+    expect(
+      responseModelOf({ role: 'assistant', model: 'group', responseModel: ' deepseek-v4 ' }),
+    ).toBe('deepseek-v4');
+    expect(responseModelOf({ role: 'assistant', model: 'group' })).toBe('');
+    expect(responseModelOf({ role: 'user', responseModel: 'x' })).toBe('');
+    expect(responseModelOf(null)).toBe('');
   });
 });

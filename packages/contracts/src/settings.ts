@@ -2,6 +2,20 @@ import type { ResolvedExternalPath } from './portable.js';
 import { MEMORY_AUTO_RECORD_INTERVALS } from './memory.js';
 import { DEFAULT_THINKING_LEVEL, THINKING_LEVELS } from './thinking-level.js';
 import { THEME_CUSTOM_SETTING_KEY, USER_PLUGINS_APPROVED_SETTING_KEY } from './user-extensions.js';
+import {
+  DEFAULT_PERMISSION_TIER,
+  DEFAULT_PERMISSION_TIER_SETTING_KEY,
+  PERMISSION_TIERS,
+} from './session-scope.js';
+import { DEFAULT_SESSION_MEMBER, DEFAULT_SESSION_MEMBER_SETTING_KEY } from './session-model.js';
+import {
+  DEFAULT_GOAL_MAX_ROUNDS,
+  DEFAULT_QUESTION_SKIP_SECONDS,
+  GOAL_MAX_ROUNDS_LIMIT,
+  GOAL_MAX_ROUNDS_SETTING_KEY,
+  QUESTION_SKIP_SECONDS_MAX,
+  QUESTION_SKIP_SECONDS_SETTING_KEY,
+} from './chat-mode.js';
 
 export const SETTINGS_VERSION = 'v1';
 
@@ -400,7 +414,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     // 地址里带 user:token@ 的一律拒收：风不经手任何凭据，登录交给系统 Git 凭据管理器。
     pattern: '^(?![A-Za-z][A-Za-z0-9+.-]*://[^/]*@)\\S*$',
     aliases: ['记忆仓库地址', 'Git 仓库地址', '远程记忆仓库'],
-    description: '留空只在本机同步',
+    description: '我的和设置一起推到这个私有仓库',
   },
   {
     key: 'memory.gitAutoPush',
@@ -517,8 +531,9 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     group: '模型服务',
     kind: 'string',
     defaultValue: '',
-    aliases: ['管家模型', '管家用的模型', '管家服务商'],
-    description: '管家用的模型，空着用默认',
+    // 第一个别名是名字；后两个是旧叫法，留着让人照旧能搜到。
+    aliases: ['主会话用的模型', '主会话模型', '主助手模型', '主助手用的模型', '主助手服务商'],
+    description: '主会话用的模型，空着用风现在用的那个',
   },
   {
     key: 'feng.model',
@@ -580,6 +595,44 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] = [
     aliases: ['安全模式', '危险动作拦截', '保护', '危险确认'],
     description: '危险动作是否先拦截',
     cannotOverride: true,
+  },
+  {
+    key: DEFAULT_PERMISSION_TIER_SETTING_KEY,
+    group: '安全',
+    kind: 'enum',
+    defaultValue: DEFAULT_PERMISSION_TIER,
+    allowed: [...PERMISSION_TIERS],
+    aliases: ['默认权限档', '新会话权限', '权限档', '会话权限'],
+    description: '新会话先用这一档，每个会话还能单独换',
+  },
+  {
+    // 会话这一组（新会话接谁、目标几轮、问答卡等多久）由设置页的「会话」一节画；成员编号由成员选择写入。
+    key: DEFAULT_SESSION_MEMBER_SETTING_KEY,
+    group: '会话',
+    kind: 'string',
+    defaultValue: DEFAULT_SESSION_MEMBER,
+    aliases: ['新会话默认成员', '默认接话成员', '新会话接谁'],
+    description: '新对话先由它接话，只列已装好的成员',
+  },
+  {
+    key: GOAL_MAX_ROUNDS_SETTING_KEY,
+    group: '会话',
+    kind: 'number',
+    defaultValue: DEFAULT_GOAL_MAX_ROUNDS,
+    min: 1,
+    max: GOAL_MAX_ROUNDS_LIMIT,
+    aliases: ['目标最多几轮', '目标模式轮数', '自动推进轮数'],
+    description: '目标没达成时最多自动接着做几轮',
+  },
+  {
+    key: QUESTION_SKIP_SECONDS_SETTING_KEY,
+    group: '会话',
+    kind: 'number',
+    defaultValue: DEFAULT_QUESTION_SKIP_SECONDS,
+    min: 0,
+    max: QUESTION_SKIP_SECONDS_MAX,
+    aliases: ['问答卡没人答几秒后跳过', '问答卡超时', '问答卡静默跳过', '没人答多久跳过'],
+    description: '到点没人答就跳过；填 0 一直等',
   },
   {
     key: BACKUP_SCHEDULE_SETTING_KEY,

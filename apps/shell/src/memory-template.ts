@@ -1,6 +1,7 @@
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   CORE_MEMORY_FILE_NAME,
+  DATA_REPO_GITIGNORE,
   CORE_MEMORY_PATHS,
   MEMORY_MCP_DIR_NAME,
   MEMORY_PROJECTS_DIR_NAME,
@@ -134,7 +135,13 @@ const GIT_IDENTITY = [
   'commit.gpgsign=false',
 ];
 
-/** 「我的」里已经有东西就一个字都不动；不存在或是空的才生成，再试着建历史记录。 */
+/**
+ * 「我的」里已经有东西就一个字都不动；不存在或是空的才生成，再试着建历史记录。
+ * 历史记录建在「数据」这一层（走查 104）：一个仓库同时装「我的」和「设置」，根上的 .gitignore
+ * 把缓存、运行、密钥、数据库临时文件、旧备份挡在外面。这里第一次提交只放 .gitignore 和「我的」；
+ * 「设置」等记忆插件第一次上传时，先把数据库日志并回库文件再提交。数据这一层已经是仓库的（比如用户自己
+ * 克隆来的数据仓库），只把新生成的「我的」提交进去，不碰别的改动。
+ */
 export async function ensureMemoryHome(
   dir: string,
   deps: MemoryTemplateDeps,
@@ -147,13 +154,28 @@ export async function ensureMemoryHome(
     if (parts.length > 1) await deps.mkdir(join(dir, ...parts.slice(0, -1)));
     await deps.writeFile(join(dir, ...parts), text);
   }
-  const init = await deps.git(dir, ['init', '-q', '-b', 'main']).catch(() => null);
-  if (init === null) return { created: true, history: 'no-git' };
-  if (init !== 0) return { created: true, history: 'failed' };
-  const add = await deps.git(dir, ['add', '-A']).catch(() => 1);
+  const root = dirname(dir);
+  const home = basename(dir);
+  const rootEntries = (await deps.readdir(root).catch(() => null)) ?? [];
+  const hasRepo = rootEntries.includes('.git');
+  if (!hasRepo) {
+    const init = await deps.git(root, ['init', '-q', '-b', 'main']).catch(() => null);
+    if (init === null) return { created: true, history: 'no-git' };
+    if (init !== 0) return { created: true, history: 'failed' };
+  }
+  const paths = [home];
+  if (!rootEntries.includes('.gitignore')) {
+    await deps.writeFile(join(root, '.gitignore'), DATA_REPO_GITIGNORE);
+    paths.unshift('.gitignore');
+  } else if (!hasRepo) {
+    paths.unshift('.gitignore');
+  }
+  const add = await deps.git(root, ['add', '-A', '--', ...paths]).catch(() => 1);
   const commit =
     add === 0
-      ? await deps.git(dir, [...GIT_IDENTITY, 'commit', '-q', '-m', '开始记']).catch(() => 1)
+      ? await deps
+          .git(root, [...GIT_IDENTITY, 'commit', '-q', '-m', '开始记', '--', ...paths])
+          .catch(() => 1)
       : 1;
   return { created: true, history: commit === 0 ? 'started' : 'failed' };
 }

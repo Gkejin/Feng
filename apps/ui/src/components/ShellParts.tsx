@@ -94,7 +94,13 @@ export function TitleBar({
   useEffect(() => watchTitleBarColors(ref.current), []);
   return (
     <header className="titlebar" ref={ref}>
-      {narrow && <NarrowEntry region="left" label="对话列表" icon="list" />}
+      {/* 窄档只留一组栏按钮，排在最左：左栏、右栏图标各画在哪一边（走查第 83 条：左右各一个一样的「☰」分不清）。 */}
+      {narrow && (
+        <div className="tb-entries" role="group" aria-label="展开侧栏">
+          <NarrowEntry region="left" label="对话列表" icon="sidebarLeft" />
+          <NarrowEntry region="right" label={rightName} icon="sidebarRight" />
+        </div>
+      )}
       <h1 className="titlebar-name">风</h1>
       {notice !== '' && (
         <button type="button" className="titlebar-notice" onClick={onNotice}>
@@ -106,7 +112,6 @@ export function TitleBar({
         <Slot name="app.status" />
         {jump !== undefined && <ActivityInbox onJump={jump} />}
       </p>
-      {narrow && <NarrowEntry region="right" label={rightName} icon="list" />}
     </header>
   );
 }
@@ -121,6 +126,8 @@ export interface SideShortcut {
   readonly pageKey?: string;
   /** 插件报的「有问题」：有说法时入口右边出一个警示色小点，读屏念「<入口名>，<说法>」。 */
   readonly alert?: SideAlertSource;
+  /** 中栏正开着这一页：入口标成当前页（左栏常驻，看得出自己在哪）。 */
+  readonly current?: boolean;
   readonly onOpen: () => void;
 }
 
@@ -276,6 +283,7 @@ export function SideFootButton({
       className={'side-foot-item' + (phase === '' ? '' : ` is-${phase}`)}
       data-testid={leaving ? undefined : item.testId}
       aria-label={alert === '' ? undefined : `${item.label}，${alert}`}
+      aria-current={item.current === true ? 'page' : undefined}
       aria-hidden={leaving || undefined}
       disabled={leaving}
       tabIndex={leaving ? -1 : undefined}
@@ -449,14 +457,12 @@ export function Regions({ shortcuts = NO_SHORTCUTS }: { readonly shortcuts?: Sid
   );
 }
 
-/** 状态栏放不下的按钮收进「更多」：点开从「更多」上方弹出，再点一次或按 Esc 收起。 */
-function StatusMore({
-  changedCount,
-  dispatchPause,
-}: {
-  changedCount: number;
-  dispatchPause: DispatchPauseActions;
-}) {
+/**
+ * 状态栏放不下的按钮收进「更多」：点开从「更多」上方弹出，再点一次或按 Esc 收起。
+ * 走查 79：设置改过几项在设置页每项「已改」和「只看我改过的」里看，状态栏不再常驻一个「已改 N 项」；
+ * 「禁止改文件」只在总开关开着时出现（DispatchReadOnlyButton 自己判）。
+ */
+function StatusMore({ dispatchPause }: { dispatchPause: DispatchPauseActions }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   // 设置里点「订阅额度」要开用量浮层：「用量」收在「更多」里（「更多」看得见）时先展开，里面那个按钮再接走请求。
@@ -489,7 +495,6 @@ function StatusMore({
       </button>
       {open ? (
         <span className="statusbar-more" role="group">
-          {changedCount > 0 ? <span>已改 {changedCount} 项</span> : null}
           <UsageStatus />
           <DispatchReadOnlyButton actions={dispatchPause} compact />
           <DispatchPauseButton actions={dispatchPause} compact />
@@ -511,14 +516,12 @@ function ConnectionAlert({ connection }: { readonly connection: string }) {
 
 export function StatusBar({
   connection,
-  changedCount,
   compact,
   dispatchPause,
 }: {
   connection: string;
   version: string;
   status: string;
-  changedCount: number;
   compact: boolean;
   dispatchPause: DispatchPauseActions;
 }) {
@@ -531,7 +534,7 @@ export function StatusBar({
         <UpdateNotice />
         <DispatchReadOnlyState actions={dispatchPause} />
         <DispatchPauseState actions={dispatchPause} />
-        <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+        <StatusMore dispatchPause={dispatchPause} />
         {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
       </footer>
     );
@@ -540,16 +543,13 @@ export function StatusBar({
     <footer className="statusbar" data-connection={connection}>
       <ConnectionAlert connection={connection} />
       <Slot name="app.statusbar" />
-      {changedCount > 0 ? (
-        <span className="statusbar-secondary">已改 {changedCount} 项</span>
-      ) : null}
       <span className="statusbar-actions">
         <UpdateNotice />
         <UsageStatus />
         <DispatchReadOnlyButton actions={dispatchPause} />
         <DispatchPauseButton actions={dispatchPause} />
       </span>
-      <StatusMore changedCount={changedCount} dispatchPause={dispatchPause} />
+      <StatusMore dispatchPause={dispatchPause} />
       {view !== null && <SafeModeStatusChip view={view} compact={compact} />}
     </footer>
   );

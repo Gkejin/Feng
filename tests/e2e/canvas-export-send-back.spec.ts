@@ -86,7 +86,7 @@ test('导出后发回群聊：复制只认一张，结果行能点，发回去�
       .getByRole('toolbar', { name: '添加到画布' })
       .getByRole('button', { name: '导出' })
       .click();
-    const dialog = page.getByRole('dialog', { name: '导出图片' });
+    const dialog = page.getByRole('dialog', { name: '导出' });
     const copy = dialog.getByRole('button', { name: '复制到剪贴板' });
     // 全部两张：复制灰着，悬停说一次只能一张。
     await dialog.getByLabel('画布上全部图片（2 张）').check();

@@ -29,6 +29,17 @@ export function readPluginOrder(value: unknown): readonly string[] {
 }
 
 /**
+ * 一个入口在顺序里排第几：先认它自己的编号；插件的主整页（page:<插件>）还认旧编号 <插件>。
+ * 定时任务、资料库原先是命令入口，编号就是插件编号，改成整页后编号变了，存过的顺序照旧算数。
+ */
+function indexIn(order: readonly string[], id: string): number {
+  const own = order.indexOf(id);
+  if (own !== -1) return own;
+  const legacy = /^page:([^:]+)$/u.exec(id)?.[1];
+  return legacy === undefined ? -1 : order.indexOf(legacy);
+}
+
+/**
  * 把开着的插件入口按顺序排：顺序里有的按顺序（关过再开回原位置），没有的按默认顺序、
  * 再按出现的先后排在末尾。必备组的入口不进插件组。
  */
@@ -37,9 +48,9 @@ export function sortPluginEntries<T extends { readonly id: string }>(
   order: readonly string[],
 ): readonly T[] {
   const rank = (id: string): number => {
-    const own = order.indexOf(id);
+    const own = indexIn(order, id);
     if (own !== -1) return own;
-    const fallback = DEFAULT_PLUGIN_ORDER.indexOf(id);
+    const fallback = indexIn(DEFAULT_PLUGIN_ORDER, id);
     return order.length + (fallback === -1 ? DEFAULT_PLUGIN_ORDER.length : fallback);
   };
   return entries
@@ -92,7 +103,8 @@ function mergeHidden(shown: readonly string[], order: readonly string[]): readon
       anchor = result.indexOf(id);
       continue;
     }
-    if (isEssentialId(id) || result.includes(id)) continue;
+    // 旧编号（改成整页前的 <插件>）已经换成显示着的 page:<插件>，不再插回去。
+    if (isEssentialId(id) || result.includes(id) || result.includes(`page:${id}`)) continue;
     result.splice(anchor + 1, 0, id);
     anchor += 1;
   }

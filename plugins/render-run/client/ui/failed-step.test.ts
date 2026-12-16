@@ -14,6 +14,7 @@ const STEP: StepView = {
   output: '',
   at: 0,
   updatedAt: 0,
+  durationMs: 0,
 };
 
 describe('执行卡里没成那一步交给管家的摘要', () => {

@@ -407,4 +407,34 @@ describe('两个分叉 op 都认 mode: side', () => {
     expect(fork?.kind).toBeUndefined();
     expect(fork?.sourceSessionId).toBe('s-1');
   });
+
+  it('侧边会话共用原会话的档和文件夹；普通分叉不带', async () => {
+    const h = await startedSession();
+    h.ctx.emit('groups/command', {
+      op: 'setSessionPermission',
+      sessionId: 's-1',
+      permissionTier: 'read-only',
+    });
+    h.ctx.emit('groups/command', {
+      op: 'setSessionWorkspaces',
+      sessionId: 's-1',
+      workspaces: ['C:\\work\\repo'],
+    });
+    h.ctx.emit('groups/command', {
+      op: 'forkSession',
+      id: 's-side',
+      sessionId: 's-1',
+      fromMessageId: '',
+      mode: 'side',
+    });
+    const side = lastFork(h.emitted);
+    expect(side?.['permissionTier']).toBe('read-only');
+    expect(side?.['workspaces']).toEqual(['C:\\work\\repo']);
+
+    h.ctx.emit('groups/command', { op: 'forkSession', id: 's-fork', sessionId: 's-1' });
+    const plain = lastFork(h.emitted);
+    expect(plain?.id).toBe('s-fork');
+    expect(plain?.['permissionTier']).toBeUndefined();
+    expect(plain?.['workspaces']).toBeUndefined();
+  });
 });

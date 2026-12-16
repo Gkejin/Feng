@@ -120,11 +120,15 @@ async function seed(page: Page, pidFileA: string, pidFileB: string): Promise<voi
     memberIds: ['fake', 'fake-member'],
     text: 'o2-danger spawn 两位成员等确认',
   });
-  await expect(page.locator('[data-member-id="fake"]')).toContainText('等你批准');
-  await expect(page.locator('[data-member-id="fake-member"]')).toContainText('等你批准');
+  // 暂停入口在左栏「已接入的产品」（默认收起）。两位假成员显示名相同，名单按名字去重只列一行（fake）；
+  // 乙（fake-member）的那一轮由下面的审批状态和孙进程守着。
+  const products = page.getByRole('region', { name: '已接入的产品' });
+  const fold = products.locator('.side-fold');
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+  await expect(products.locator('[data-member-id="fake"]')).toContainText('等你批准');
 }
 
-test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带时长', async () => {
+test('S29c 左栏「已接入的产品」暂停一个假成员，另一个照常回话；恢复提示带时长', async () => {
   const { electronApp, page, dataDir } = await launchApp();
   const pidFileA = join(dataDir ?? '', 'member-pause-a-grand.pid');
   const pidFileB = join(dataDir ?? '', 'member-pause-b-grand.pid');
@@ -147,8 +151,9 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     expect(processState(grandA)).toBe('ALIVE');
     expect(processState(grandB)).toBe('ALIVE');
 
-    const memberA = page.locator('[data-member-id="fake"]');
-    const memberB = page.locator('[data-member-id="fake-member"]');
+    const memberA = page
+      .getByRole('region', { name: '已接入的产品' })
+      .locator('[data-member-id="fake"]');
     // 观感：平时一行只有印章、名字、状态词，暂停入口透明不占位；悬停才在原位显出图标按钮，
     // 且名字宽度、右端槽宽度都不变（复审指出的常显按钮挤名字这一条要被 e2e 锁住）。
     await page.mouse.move(-1, -1);
@@ -175,8 +180,7 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
     await memberA.getByRole('button', { name: '暂停 假成员（M5） 这一轮' }).click();
     await expect(memberA).toContainText('暂停中');
     await expect(memberA.getByRole('button', { name: '继续 假成员（M5）' })).toBeVisible();
-    await expect(memberB).not.toContainText('暂停中');
-    await expect(page.getByRole('list', { name: '「双成员暂停群」的成员' })).toBeVisible();
+    await expect(page.getByRole('list', { name: '已接入的产品' })).toBeVisible();
     const pausedContrast = await page.evaluate(() => {
       const channels = (value: string): number[] => {
         const trimmed = value.trim();
@@ -252,7 +256,8 @@ test('S29c 左栏暂停一个假成员，另一个照常回话；恢复提示带
 
     await memberA.getByRole('button', { name: '继续 假成员（M5）' }).click();
     await expect(page.getByText('收到第 1 轮：甲暂停期间排队的话', { exact: true })).toBeVisible();
-    await expect(memberA).toContainText('空闲');
+    // 恢复后不再标「暂停中」；空闲时行里不写状态词。
+    await expect(memberA).not.toContainText('暂停中');
     const resumeNotice = page.locator('.member-resume-notice').filter({ hasText: '停了' });
     const notice = resumeNotice;
     await expect(notice).toBeVisible();

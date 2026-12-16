@@ -1,4 +1,4 @@
-// 覆盖：plugins/session-cleanup
+// 覆盖：plugins/session-cleanup apps/ui/src/components/plugin-center
 import {
   existsSync,
   mkdirSync,
@@ -148,15 +148,15 @@ function makeFixture(): Fixture {
 
 type Launched = Awaited<ReturnType<typeof launchApp>>;
 
-/** 起应用、给插件指好清理脚本、开设置：停在「清理帮手对话」那一组，汇总里风和 Marvis 各一行。 */
+/** 起应用、给插件指好清理脚本、开插件中心「清理帮手对话」的详情（走查 60 搬出设置页），汇总里风和 Marvis 各一行。 */
 async function openCleanup(fixture: Fixture): Promise<Launched> {
   const launched = await launchApp({ env: fixture.env });
   const page = launched.page;
   const pluginData = join(launched.dataDir ?? fixture.root, 'session-cleanup');
   mkdirSync(pluginData, { recursive: true });
   writeFileSync(join(pluginData, '设置.json'), JSON.stringify({ script: CLEAN_SCRIPT }));
-  await page.keyboard.press('Control+Comma');
-  await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+  await page.getByTestId('open-plugin-center').click();
+  await page.getByTestId('plugin-center-open-session-cleanup').click();
   await expect(page.getByTestId('s04-session-cleanup')).toBeVisible();
   await expect(page.getByTestId('s04-summary-row')).toHaveCount(2);
   return launched;
@@ -346,8 +346,10 @@ test('S04：清理脚本跑不起来时，组底红字写原因，不只是没�
     },
   });
   try {
-    await page.keyboard.press('Control+Comma');
-    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
+    // 清理帮手对话的设置在插件中心它自己的详情里（走查 60 搬出设置页），和上面几条同一条路进去。
+    await page.getByTestId('open-plugin-center').click();
+    await page.getByTestId('plugin-center-open-session-cleanup').click();
+    await expect(page.getByTestId('s04-session-cleanup')).toBeVisible();
     const error = page.getByTestId('s04-error');
     await expect(error).toContainText(/^没能读到帮手对话列表：自动清理没能完成（原因：/);
     // 只写一行，不把整段堆栈放到设置页上

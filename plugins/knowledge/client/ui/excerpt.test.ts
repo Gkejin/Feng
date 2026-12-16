@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainExcerpt } from './excerpt';
+import { CARD_EXCERPT_CHARS, cardExcerpt, plainExcerpt } from './excerpt';
 
 describe('资料卡片摘要去掉 Markdown 记号', () => {
   it('表格去竖线、分隔行不要，格子用「 · 」连', () => {
@@ -20,5 +20,39 @@ describe('资料卡片摘要去掉 Markdown 记号', () => {
 
   it('普通段落原样留着，带竖线的句子不当表格', () => {
     expect(plainExcerpt('a | b 只是句话', 't')).toBe('a | b 只是句话');
+  });
+});
+
+describe('卡片上的摘要（走查第 50 条：正文不露内部格式）', () => {
+  it('表格不进摘要，正文压成一行、去掉 markdown 记号', () => {
+    const text = [
+      '# 判据清单',
+      '',
+      '| 编号 | 规则 | 判据 |',
+      '| --- | --- | --- |',
+      '| R1 | 不写死颜色 | 只用令牌 |',
+      '',
+      '先看**这一段**说明。',
+      '- 第二点',
+    ].join('\n');
+    const excerpt = cardExcerpt(text, '判据清单');
+    expect(excerpt).not.toContain('|');
+    expect(excerpt).not.toContain('编号 · 规则');
+    expect(excerpt).not.toContain('**');
+    expect(excerpt).not.toContain('\n');
+    expect(excerpt).toContain('这一段');
+  });
+
+  it('整篇只有表格：用数据行，不用表头', () => {
+    const text = ['| 编号 | 规则 |', '| --- | --- |', '| R1 | 不写死颜色 |'].join('\n');
+    const excerpt = cardExcerpt(text, '');
+    expect(excerpt).toContain('不写死颜色');
+    expect(excerpt).not.toContain('编号');
+  });
+
+  it('太长用省略号收住', () => {
+    const excerpt = cardExcerpt('字'.repeat(500), '');
+    expect([...excerpt]).toHaveLength(CARD_EXCERPT_CHARS + 1);
+    expect(excerpt.endsWith('…')).toBe(true);
   });
 });

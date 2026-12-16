@@ -24,9 +24,12 @@ export const PLUGIN_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/state': 'novel',
   'novel/event': 'novel',
   'projects/state': 'projects',
+  'projects/files': 'projects',
   'quick-memo/state': 'quick-memo',
   'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',
+  // 定时任务页要收插件的命令回执（没办成时带 ok:false 和原因）；清单照旧经派活状态并进来。
+  'schedule/state': 'schedule',
 };
 
 /**
@@ -63,7 +66,7 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'dispatch-rules/state': ['dispatch-rules'],
   'member-feng/state': ['member-feng'],
   'session-cleanup/state': ['session-cleanup'],
-  // 管家群里的风经 MCP 调管家的工具，结果在管家的状态里；MCP 连的是基座，所以基座得广播它。
+  // 主助手那个群里的风经 MCP 调主助手的工具，结果在主助手的状态里；MCP 连的是基座，所以基座得广播它。
   'butler/state': ['butler'],
   // 任务中心 MCP 的 Gemini 命令由外壳转给插件，回执状态经基座广播给外壳认领。
   'gemini-bridge/state': ['gemini-bridge'],
@@ -74,6 +77,8 @@ export const BASE_PLUGIN_EVENT_OWNERS: Readonly<Record<string, readonly string[]
   'novel/event': ['novel'],
   // 项目工作台命令由界面经外壳转给 projects 插件，回执和清单变化经基座广播给外壳认领。
   'projects/state': ['projects'],
+  // 右栏「文件」「审阅」看工作区：回执带文件内容，单走一个不以 /state 结尾的事件，不进 MCP 回包攒的状态。
+  'projects/files': ['projects'],
   // 随手记命令由界面和速记小窗经外壳转给 quick-memo 插件，回执经基座广播给外壳认领。
   'quick-memo/state': ['quick-memo'],
   // 我的资源命令由界面经外壳转给 my-resources 插件，回执和清单变化经基座广播给外壳认领。

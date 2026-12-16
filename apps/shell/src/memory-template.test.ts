@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
+import { DATA_REPO_GITIGNORE } from '@feng/contracts';
 import {
   ensureMemoryHome,
   hasCoreMemoryFile,
@@ -46,17 +47,54 @@ function realDeps(gitAvailable = true): MemoryTemplateDeps {
 }
 
 describe('空白记忆模板', () => {
-  it('「我的」不存在：生成骨架和说明，建好历史记录，第一次提交里就是这些文件', async () => {
-    const dir = join(tempRoot(), '我的');
+  it('「我的」不存在：生成骨架和说明，历史记录建在数据这一层，第一次提交里是 .gitignore 和这些文件', async () => {
+    const root = tempRoot();
+    const dir = join(root, '我的');
     const result = await ensureMemoryHome(dir, realDeps());
     expect(result).toEqual({ created: true, history: 'started' });
     for (const [relative, text] of Object.entries(MEMORY_TEMPLATE_FILES)) {
       expect(readFileSync(join(dir, ...relative.split('/')), 'utf8')).toBe(text);
     }
-    const tracked = execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' })
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(DATA_REPO_GITIGNORE);
+    expect(readdirSync(dir)).not.toContain('.git');
+    const tracked = execFileSync('git', ['-c', 'core.quotepath=false', 'ls-files'], {
+      cwd: root,
+      encoding: 'utf8',
+    })
       .split('\n')
       .filter(Boolean);
-    expect(tracked).toHaveLength(Object.keys(MEMORY_TEMPLATE_FILES).length);
+    expect(tracked.sort()).toEqual(
+      ['.gitignore', ...Object.keys(MEMORY_TEMPLATE_FILES).map((path) => `我的/${path}`)].sort(),
+    );
+  });
+
+  it('数据这一层已经是仓库：只把新生成的「我的」提交进去，别的改动和 .gitignore 不碰', async () => {
+    const root = tempRoot();
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    writeFileSync(join(root, '.gitignore'), '/缓存/\n');
+    writeFileSync(join(root, '别的.txt'), '用户自己的');
+    execFileSync('git', ['add', '别的.txt'], { cwd: root });
+    const result = await ensureMemoryHome(join(root, '我的'), realDeps());
+    expect(result).toEqual({ created: true, history: 'started' });
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe('/缓存/\n');
+    const committed = execFileSync(
+      'git',
+      ['-c', 'core.quotepath=false', 'show', '--name-only', '--format=', 'HEAD'],
+      { cwd: root, encoding: 'utf8' },
+    )
+      .split('\n')
+      .filter(Boolean);
+    expect(committed.every((path) => path.startsWith('我的/'))).toBe(true);
+    // 用户自己暂存的还在暂存区，没被一起提交。
+    const staged = execFileSync(
+      'git',
+      ['-c', 'core.quotepath=false', 'diff', '--cached', '--name-only'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      },
+    );
+    expect(staged.trim()).toBe('别的.txt');
   });
 
   it('「我的」里已经有东西：一个字都不动', async () => {

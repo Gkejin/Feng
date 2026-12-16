@@ -2,15 +2,17 @@ import { BUTLER_GROUP_ID, type PortableOpenKind } from '@feng/contracts';
 
 /**
  * 第一次打开、换了电脑时，应用以自己的名义在管家群里说一句、叫体检跑一遍：
- * 这份数据一个群都没有时先建「管家」群（成员只有风）；同一台电脑再打开什么都不说。
+ * 这份数据一个群都没有时先建「主助手」群（成员只有风）；同一台电脑再打开什么都不说。
  * 只经群插件和体检插件现有的命令做事，不碰它们的内部数据。
  */
 
 export { BUTLER_GROUP_ID };
-export const BUTLER_GROUP_NAME = '管家';
+export const BUTLER_GROUP_NAME = '主助手';
+/** 老版本首启建的群名（G3 起数据里不再用这个名字）：换电脑时照样认得，群插件读库时会改成新名。 */
+export const LEGACY_BUTLER_GROUP_NAME = '管家'; // 文案检查：放行 认老数据里的旧群名，必须保留
 /** 群插件第一次打开自动建的那个群叫什么（plugins/groups/state.mjs 的 DEFAULT_GROUP_NAME）。 */
 export const MAIN_GROUP_NAME = '主对话';
-export const BUTLER_MEMBER = { id: 'feng', name: '风', role: '管家' } as const;
+export const BUTLER_MEMBER = { id: 'feng', name: '风', role: '主助手' } as const;
 /** 应用自己说的话：role 和 memberId 都写 app，界面左列名字写「风」。 */
 export const APP_SPEAKER = 'app';
 /** 编号以这个开头的应用消息下面贴体检卡（界面取最近一次体检结果）。 */
@@ -110,10 +112,12 @@ export interface FirstRunResult {
   readonly spoke: boolean;
 }
 
-/** 管家群：先找固定编号，再找名叫「管家」的群，都没有就用当前群。 */
+/** 首启那个群：先找固定编号，再找按名字认（新名或老名），都没有就用当前群。 */
 function butlerGroupId(snapshot: GroupsSnapshot): string {
   const byId = snapshot.groups.find((group) => group.id === BUTLER_GROUP_ID);
-  const byName = snapshot.groups.find((group) => group.name === BUTLER_GROUP_NAME);
+  const byName = snapshot.groups.find(
+    (group) => group.name === BUTLER_GROUP_NAME || group.name === LEGACY_BUTLER_GROUP_NAME,
+  );
   return byId?.id ?? byName?.id ?? snapshot.activeGroupId;
 }
 

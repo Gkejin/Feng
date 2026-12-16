@@ -14,6 +14,11 @@ import {
   nextDisabled,
   openedNoticeText,
   openedPlace,
+  PLACEHOLDER_ICON,
+  PLUGIN_DETAIL_SETTINGS,
+  PLUGIN_ICONS,
+  pluginIconOf,
+  memberOfPlugin,
   switchFailureText,
   withCoreApp,
   type CatalogRow,
@@ -117,7 +122,7 @@ describe('打开以后那条提示', () => {
       '已打开「项目」，入口在左栏插件组最下面',
     );
     expect(openedNoticeText('清理帮手对话', openedPlace('session-cleanup'))).toBe(
-      '已打开「清理帮手对话」，设置在设置页「清理帮手对话」一节',
+      '已打开「清理帮手对话」，设置在它的详情里',
     );
     expect(openedNoticeText('Marvis 成员', openedPlace('member-marvis'))).toBe(
       '已打开「Marvis 成员」，在设置页「成员」里',
@@ -195,6 +200,51 @@ describe('关成员插件前看它手上的活', () => {
       // 契约里没有的（如 Marvis 自己经消息登记）照旧在源码里找编号。
       for (const memberId of members)
         expect(source, `${pluginId} 里找 ${memberId}`).toContain(`'${memberId}'`);
+    }
+  });
+});
+
+describe('插件自己的图标（走查 82）', () => {
+  const root = fileURLToPath(new URL('../../../../../', import.meta.url));
+
+  it('表里的图标和插件 app.page 里写的一样：插件关着时插件中心照样画得出它的图标', () => {
+    const plugins = join(root, 'plugins');
+    for (const pluginId of readdirSync(plugins)) {
+      let source: string;
+      try {
+        source = readFileSync(join(plugins, pluginId, 'client', 'ui', 'index.ts'), 'utf8');
+      } catch {
+        continue;
+      }
+      if (!source.includes("slot: 'app.page'")) continue;
+      const declared = /icon: '([^']+)'/u.exec(source)?.[1];
+      if (declared === undefined) continue;
+      expect(PLUGIN_ICONS[pluginId], `${pluginId} 的图标`).toBe(declared);
+    }
+  });
+
+  it('记忆那条入口在 App.tsx 里写图标，表里照抄；定时任务改成整页后由上一条核对', () => {
+    const app = readFileSync(join(root, 'apps/ui/src/App.tsx'), 'utf8');
+    expect(app).toMatch(
+      new RegExp(`label: '记忆管理',\\s*icon: '${PLUGIN_ICONS['memory'] ?? ''}'`, 'u'),
+    );
+    expect(app).not.toMatch(/label: '定时任务'/u);
+  });
+
+  it('没有自己图标的插件统一用占位符号，不编图标', () => {
+    expect(pluginIconOf('magpie-agent')).toBe(PLACEHOLDER_ICON);
+    expect(pluginIconOf('别人装的插件')).toBe(PLACEHOLDER_ICON);
+    expect(pluginIconOf('canvas')).toBe('board');
+  });
+
+  it('成员插件按它管的第一个成员找官方图标', () => {
+    expect(memberOfPlugin('member-antigravity')).toBe('antigravity');
+    expect(memberOfPlugin('canvas')).toBe('');
+  });
+
+  it('Magpie 换模型和清理帮手对话的设置在详情里，打开后去处是详情', () => {
+    for (const pluginId of PLUGIN_DETAIL_SETTINGS) {
+      expect(openedPlace(pluginId)).toEqual({ kind: 'detail', pluginId });
     }
   });
 });

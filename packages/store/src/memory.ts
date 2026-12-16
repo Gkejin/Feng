@@ -8,7 +8,7 @@ import type {
   MemoryWriteInput,
   MemoryWriteResult,
 } from '@feng/contracts';
-import type { Store } from './db.js';
+import { checkpointWal, type Store, type WalCheckpointResult } from './db.js';
 
 export const MEMORY_STORE_SERVICE = 'memory:store';
 export const DEFAULT_MEMORY_LIMIT_BYTES = 8192;
@@ -57,6 +57,11 @@ export interface MemoryStore {
   listDeleted(): readonly MemoryBlock[];
   capacity(blockId: string): MemoryCapacity | null;
   changes(blockId: string): readonly MemoryChange[];
+  /**
+   * 把记忆所在数据库（settings.db）的 WAL 日志并回库文件：数据仓库提交前调一次（走查 104）。
+   * 可选：只给记忆插件上传远程用，测试里的假存储可以不实现。
+   */
+  checkpoint?(): WalCheckpointResult;
 }
 
 function toBlock(row: BlockRow): MemoryBlock {
@@ -481,5 +486,6 @@ export function createMemoryStore(
     remove,
     capacity,
     changes: (blockId) => (selectChanges.all(blockId) as unknown as ChangeRow[]).map(toChange),
+    checkpoint: () => checkpointWal(db),
   };
 }

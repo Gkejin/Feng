@@ -2,6 +2,24 @@
 
 import { Cron } from 'croner';
 
+/** 时区写这个值表示按本机时区算（和契约 SCHEDULE_LOCAL_TIMEZONE 同值）。 */
+export const LOCAL_TIMEZONE = 'local';
+
+/** 本机现在的时区名；取不到按 UTC，不让一条任务因为取不到时区就算不出时间。 */
+export function machineTimezone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === 'string' && zone !== '' ? zone : 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** 'local' 换成本机现在的时区，其余原样返回；每次算时间现取，换了时区跟着换。 */
+export function resolveTimezone(timezone) {
+  return timezone === LOCAL_TIMEZONE ? machineTimezone() : timezone;
+}
+
 /**
  * 把 croner 抛出的英文错误翻成中文，指明出错的字段和原始原因。
  * croner 5/6/7 段都接受；按自动识别补齐后的字段顺序定位。
@@ -43,13 +61,15 @@ export function nextRuns(pattern, { timezone, from, count } = {}) {
   if (typeof timezone !== 'string' || timezone.trim() === '') {
     throw new TypeError('timezone 必须是非空的 IANA 时区字符串，例如 Asia/Shanghai');
   }
+  timezone = resolveTimezone(timezone);
   // croner 拿到不认识的时区要到算时刻才报英文错；这里先用 Intl 试一次，报中文、指明怎么填。
   try {
     Intl.DateTimeFormat('en-US', { timeZone: timezone });
   } catch (error) {
-    throw new RangeError(`时区「${timezone}」不认识，填 IANA 时区名，比如 Asia/Shanghai`, {
-      cause: error,
-    });
+    throw new RangeError(
+      `时区「${timezone}」不认识，填 IANA 时区名（比如 Asia/Shanghai）或 local（按本机时区）`,
+      { cause: error },
+    );
   }
   if (!(from instanceof Date) || Number.isNaN(from.getTime())) {
     throw new TypeError('from 必须是有效的 Date 对象');
@@ -92,6 +112,7 @@ export function missedRuns(pattern, { timezone, lastRun, now, policy } = {}) {
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) {
     throw new TypeError('now 必须是有效的 Date 对象');
   }
+  timezone = resolveTimezone(timezone);
   if (policy !== 'skip' && policy !== 'latest') {
     throw new TypeError(
       `policy 只认 'skip'（不补错过的执行）和 'latest'（只补最近一次错过的执行）两个值，收到的是 ${String(policy)}`,

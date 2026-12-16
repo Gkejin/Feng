@@ -5,6 +5,7 @@
 import type {
   AnyContribution,
   CanvasAssetPayload,
+  CanvasExportPayload,
   CommandDefinition,
   Disposer,
   PluginHost,
@@ -35,6 +36,8 @@ export interface HostBridge {
   myResourcesCommand(payload: Record<string, unknown>): Promise<unknown>;
   /** 粘贴、拖入的图片直交外壳落盘；旧外壳没有这条时画布只认按钮选图。 */
   canvasPutAsset?(payload: CanvasAssetPayload): Promise<unknown>;
+  /** 画布导出直交外壳写盘；旧外壳没有这条时画布照旧走命令通道。 */
+  canvasExportFiles?(payload: CanvasExportPayload): Promise<unknown>;
   knowledgeCommand(payload: Record<string, unknown>): Promise<unknown>;
   memoryCommand(payload: Record<string, unknown>): Promise<unknown>;
   scheduleCommand(payload: Record<string, unknown>): Promise<unknown>;
@@ -147,6 +150,9 @@ export interface RuntimeOptions {
 }
 
 /** 后端插件编号 → 预加载里给它发命令的那个口子。 */
+/** 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 */
+export const PAGE_OPENING_EVENT = 'feng-page-opening';
+
 const BACKEND_CHANNELS: Readonly<
   Record<
     string,
@@ -345,6 +351,15 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
           }
           return bridge.canvasPutAsset(payload);
         },
+        exportCanvasFiles: (payload) => {
+          if (plugin.backend !== 'canvas' || bridge.canvasExportFiles === undefined) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 不能导出画布文件`));
+          }
+          if (!alive()) {
+            return Promise.reject(new Error(`界面插件 ${pluginId} 已经卸下`));
+          }
+          return bridge.canvasExportFiles(payload);
+        },
       },
       dispatch: {
         command: (op, payload) => {
@@ -447,10 +462,12 @@ export function createHostRuntime(options: RuntimeOptions): HostRuntime {
         },
       },
       layout: {
-        // 插件要哪一栏露出来，多半是要跳去对话看：先收起盖在三栏上的整页，跳过去才看得见。
+        // 插件要哪一栏露出来，多半是要跳去对话看：先收起中栏的整页（插件页、设置、插件中心），
+        // 再请自己管页的（记忆页）让位，跳过去才看得见。
         show: (region) => {
           if (alive()) {
             store.setState({ page: '' });
+            if (typeof window !== 'undefined') window.dispatchEvent(new Event(PAGE_OPENING_EVENT));
           }
           show(region);
         },

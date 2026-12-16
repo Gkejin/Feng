@@ -33,10 +33,15 @@ test('S13：三段选择、说明与试发通道；总是不漏、从不不弹',
     const page = launched.page;
     const group = page.locator('[data-settings-key="notify.mode"]');
     await expect(group.getByRole('radio')).toHaveText(['从不', '在后台时', '总是']);
-    await expect(page.getByText('在后台时：窗口不在最前面才弹')).toBeVisible();
-    await expect(page.getByText('提醒时响一声')).toBeVisible();
-    await expect(page.getByText('成员做完一件事时提醒你')).toBeVisible();
-    await expect(page.getByText('这段时间里不弹也不响')).toBeVisible();
+    // 说明放在名字的悬停提示里，不再挂灰色小字（走查第 81 条）；读屏经 aria-describedby 照旧念。
+    const tip = (key: string) => page.locator(`[data-settings-key="${key}"] .settings-field-label`);
+    await expect(tip('notify.mode')).toHaveAttribute('title', '在后台时：窗口不在最前面才弹');
+    await expect(tip('notify.sound')).toHaveAttribute('title', '提醒时响一声');
+    await expect(tip('notify.taskCompletion')).toHaveAttribute('title', '成员做完一件事时提醒你');
+    await expect(tip('notify.quietHours')).toHaveAttribute('title', '这段时间里不弹也不响');
+    await expect(
+      page.locator('[data-settings-key="notify.mode"] .settings-field-description'),
+    ).toHaveCount(0);
     await expect(page.getByTestId('settings-notify-try')).toHaveText('发一条试试');
 
     await page.getByTestId('settings-segment-notify.mode-always').click();

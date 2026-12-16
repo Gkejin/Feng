@@ -35,9 +35,9 @@ function readRecord(exeDir: string): PortableRecordProbe | null {
   }
 }
 
-/** 第一次打开自动建好「主对话」，带着数据再开时当前群也可能是显式建的群：界面上总归有小组。 */
-async function groupCount(page: Page): Promise<number> {
-  return page.getByRole('list', { name: '帮手小组列表' }).locator('.group-item').count();
+/** 第一次打开自动建好一条会话，带着数据再开时是原来那些：左栏总归列着会话。 */
+async function sessionCount(page: Page): Promise<number> {
+  return page.getByRole('list', { name: '会话列表' }).locator('li[data-session-id]').count();
 }
 
 /** 应用关了以后基座和插件宿主还要一会儿才放开数据库文件，拷的时候碰上占用就等一等再拷。 */
@@ -67,7 +67,7 @@ async function openAndCheck(exeDir: string, exeName: string): Promise<void> {
       join(exeDir, '数据', '缓存', '应用').toLowerCase(),
     );
     await expect
-      .poll(() => groupCount(page), { message: '主对话或小组没出来', timeout: 60_000 })
+      .poll(() => sessionCount(page), { message: '左栏会话没出来', timeout: 60_000 })
       .toBeGreaterThan(0);
     // 打开记录写完才算这一次走完：首次启动建主对话、说第一句、跑体检之后写。
     await expect

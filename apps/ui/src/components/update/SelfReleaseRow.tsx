@@ -5,16 +5,11 @@
  */
 import { useEffect, useState } from 'react';
 import { isSelfReleaseView, type SelfReleaseView } from '@feng/contracts';
-import { messageOf } from '@host';
+import { messageOf, whenText } from '@host';
 
-/** 同一天只写几点几分，不是同一天再带上日期。 */
+/** 「什么时候」用全软件同一种写法：今天 09:05、昨天 23:59、3 月 1 日 08:00。 */
 function clock(ms: number | null, now = Date.now()): string {
-  if (ms === null) return '';
-  const at = new Date(ms);
-  const time = at.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  return at.toDateString() === new Date(now).toDateString()
-    ? time
-    : `${at.getMonth() + 1}月${at.getDate()}日 ${time}`;
+  return ms === null ? '' : whenText(ms, now);
 }
 
 /** 派活状态里最近一次做新版：风改了自己的源码、改动并回去以后，派活排队做的那一版。 */

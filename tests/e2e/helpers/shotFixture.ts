@@ -1,4 +1,5 @@
 import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { launchApp, prepareShot, shotFileName, type Theme } from './appWindow';
@@ -26,9 +27,19 @@ export const SHOT_SESSIONS = [
   { id: 's-shot-food', title: '餐厅怎么订' },
 ] as const;
 
-/** 假成员的回复由假代理的固定回复环境变量给出，不再用「收到第 N 轮」回声。 */
-export function launchShotApp() {
-  return launchApp({ env: { FAKE_AGENT_CITATION_REPLY: SHOT_MEMBER_REPLY } });
+/**
+ * 假成员的回复由假代理的固定回复环境变量给出，不再用「收到第 N 轮」回声。
+ * holdReplies：截图那句话的那一轮先不回完（假代理等一个不会出现的文件），好拍「正在回话时暂停」。
+ */
+export function launchShotApp(options: { readonly holdReplies?: boolean } = {}) {
+  const hold: Record<string, string> =
+    options.holdReplies === true
+      ? {
+          FAKE_AGENT_HOLD_TEXT: SHOT_MESSAGE,
+          FAKE_AGENT_HOLD_FILE: join(tmpdir(), `feng-shot-hold-${String(process.pid)}-never`),
+        }
+      : {};
+  return launchApp({ env: { FAKE_AGENT_CITATION_REPLY: SHOT_MEMBER_REPLY, ...hold } });
 }
 
 type ShotWindow = Window & {
@@ -99,7 +110,10 @@ export async function sendShotMessage(
   await expect(
     page.locator('[data-entry="turn"]').filter({ hasText: SHOT_MEMBER_REPLY }).last(),
   ).toBeVisible();
-  await expect(page.locator(`[data-member-id="${SHOT_MEMBERS[0].id}"]`)).toContainText('空闲');
+  // 成员答完：左栏这条会话不再标「在回话」（截图成员不在「已接入的产品」里，不看那块）。
+  await expect(page.locator(`[data-session-id="${sessionId}"] .session-item`)).not.toContainText(
+    '在回话',
+  );
 }
 
 /** 在截图对话里说一句真用的话，等它作为「你说的」落进时间线、成员答完。 */
@@ -107,9 +121,9 @@ export async function sayInShot(page: Page, sessionId: string): Promise<void> {
   await sendShotMessage(page, sessionId, true);
 }
 
-/** 左栏群行与对话行总数，用来断言浅深两色的内容条数一致。 */
+/** 左栏会话行总数，用来断言浅深两色的内容条数一致。 */
 export async function countShotLeftRows(page: Page): Promise<number> {
-  return page.locator('.group-item, .session-item').count();
+  return page.locator('.session-item').count();
 }
 
 /** 取景：切主题、定 CSS 宽、等字体、鼠标移开；浅深两色只有 theme 这一处不同。 */

@@ -14,7 +14,7 @@ test('写小说：「新建作品」是带遮罩、够宽的弹窗，作品页�
     await setWindowWidth(electronApp, 1440);
     await page.getByTestId('open-page-novel-main').click();
     const novel = page.getByTestId('plugin-page-novel-main');
-    await expect(novel.getByRole('heading', { name: '我的作品' })).toBeVisible();
+    await expect(novel.getByTestId('plugin-page-title')).toHaveText('写小说');
     // 作品页：说明文字不小于 14，不再是 12 的小字（2026-12-14 真机走查）。
     expect(await fontPx(novel.getByText('还没有作品', { exact: false }))).toBeGreaterThanOrEqual(
       14,
@@ -67,7 +67,7 @@ test('写小说：「新建作品」是带遮罩、够宽的弹窗，作品页�
     await notice.getByRole('button', { name: '关上' }).click();
     await expect(notice).toHaveCount(0);
     const trash = novel.getByTestId('novel-trash');
-    await trash.getByText('最近删除 1 部').click();
+    await trash.locator('summary', { hasText: '最近删除 · 1 部' }).click();
     const row = trash.getByRole('listitem').filter({ hasText: '测试长篇' });
     await expect(row).toContainText('7 天后彻底删除');
     await row.getByRole('button', { name: '恢复' }).click();

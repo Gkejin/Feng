@@ -1,4 +1,5 @@
 import { CORE_PLUGIN_IDS, PROTECTED_PLUGIN_IDS } from '@feng/contracts';
+import type { IconName } from '../../host/kit/icons';
 
 /**
  * 插件中心的纯函数：分类归属、搜索筛选、打开以后那条提示条怎么写、「去看看」去哪。
@@ -105,20 +106,52 @@ export function withCoreApp(rows: readonly CatalogRow[]): readonly CatalogRow[] 
   return rows.some((row) => row.pluginId === 'core') ? rows : [...rows, CORE_APP_ROW];
 }
 
-/** 打开以后去哪看：左栏入口、设置页某一节、设置页「成员」；开发用的不出入口。 */
+/**
+ * 每个插件自己的图标（走查 82）：和左栏入口同一套（各插件 app.page 里写的 icon、App.tsx 里记忆那一条）。
+ * 插件关着时左栏没有它的入口、读不到它写的图标，所以照抄在这里；model.test.ts 去插件源码里核对抄得对不对。
+ * 没有左栏入口的插件不编图标，统一用占位符号 PLACEHOLDER_ICON。
+ */
+export const PLUGIN_ICONS: Readonly<Record<string, IconName>> = {
+  memory: 'brain',
+  knowledge: 'books',
+  canvas: 'board',
+  'quick-memo': 'pencil',
+  schedule: 'clock',
+  projects: 'branch',
+  'my-resources': 'shieldCheck',
+  novel: 'pencil',
+  'gemini-bridge': 'globe',
+  'task-board': 'list',
+};
+
+/** 没有自己图标的插件统一用这个：一块拼图，就是「一个插件」的意思。 */
+export const PLACEHOLDER_ICON: IconName = 'puzzle';
+
+/** 成员插件管着的成员编号里取第一个，用来找这个成员的官方图标（kit/member-icons）。 */
+export function memberOfPlugin(pluginId: string): string {
+  return MEMBER_PLUGIN_MEMBERS[pluginId]?.[0] ?? '';
+}
+
+/** 一个插件在列表和详情里用哪个图标。 */
+export function pluginIconOf(pluginId: string): IconName {
+  return PLUGIN_ICONS[pluginId] ?? PLACEHOLDER_ICON;
+}
+
+/**
+ * 插件自己的设置不放设置页、放进插件中心它的详情里（走查 60）：
+ * Magpie 换模型的「插件文件夹位置」，清理帮手对话插件放进 settings.section 的那一节。
+ */
+export const PLUGIN_DETAIL_SETTINGS: readonly string[] = ['magpie-agent', 'session-cleanup'];
+
+/** 打开以后去哪看：左栏入口、插件中心里它的详情、设置页「成员」；开发用的不出入口。 */
 export type OpenedPlace =
   | { readonly kind: 'side'; readonly pluginId: string }
+  | { readonly kind: 'detail'; readonly pluginId: string }
   | { readonly kind: 'section'; readonly section: string; readonly settingKey: string }
   | { readonly kind: 'member' };
 
-/** 设置页里单独占一节的插件：节名和定位用的设置键（没有专门的键就按节标题找）。 */
-const SECTION_PLUGINS: Readonly<Record<string, { section: string; settingKey: string }>> = {
-  'magpie-agent': { section: 'Magpie 换模型', settingKey: 'dispatch.feng.magpie' },
-  'session-cleanup': { section: '清理帮手对话', settingKey: 'section:清理帮手对话' },
-};
-
 /** 开了以后在左栏插件组出入口的插件。 */
-const SIDE_PLUGINS: readonly string[] = [
+export const SIDE_PLUGINS: readonly string[] = [
   'memory',
   'knowledge',
   'canvas',
@@ -131,8 +164,7 @@ const SIDE_PLUGINS: readonly string[] = [
 
 export function openedPlace(pluginId: string): OpenedPlace | null {
   if (SIDE_PLUGINS.includes(pluginId)) return { kind: 'side', pluginId };
-  const section = SECTION_PLUGINS[pluginId];
-  if (section !== undefined) return { kind: 'section', ...section };
+  if (PLUGIN_DETAIL_SETTINGS.includes(pluginId)) return { kind: 'detail', pluginId };
   if (pluginId.startsWith('member-')) return { kind: 'member' };
   return null;
 }
@@ -141,6 +173,7 @@ export function openedPlace(pluginId: string): OpenedPlace | null {
 export function openedNoticeText(title: string, place: OpenedPlace | null): string {
   if (place === null) return '';
   if (place.kind === 'side') return `已打开「${title}」，入口在左栏插件组最下面`;
+  if (place.kind === 'detail') return `已打开「${title}」，设置在它的详情里`;
   if (place.kind === 'section') return `已打开「${title}」，设置在设置页「${place.section}」一节`;
   return `已打开「${title}」，在设置页「成员」里`;
 }

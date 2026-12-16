@@ -65,10 +65,16 @@ interface SnapshotRow {
   readonly payload: string;
 }
 
+/**
+ * 值和默认值版本都没变就不改这一行：存一遍原样的值不碰库文件。数据这一层整个进 Git（走查 104），
+ * 原样再存一次也改库的话，每点一次「立即上传」都多一个空改动的提交，永远到不了「已是最新」。
+ */
 const UPSERT_SQL =
   'INSERT INTO settings(key, value, default_value_at_version, updated_at) VALUES(?,?,?,?) ' +
   'ON CONFLICT(key) DO UPDATE SET value = excluded.value, ' +
-  'default_value_at_version = excluded.default_value_at_version, updated_at = excluded.updated_at';
+  'default_value_at_version = excluded.default_value_at_version, updated_at = excluded.updated_at ' +
+  'WHERE settings.value IS NOT excluded.value ' +
+  'OR settings.default_value_at_version IS NOT excluded.default_value_at_version';
 
 export function createSettingsService(
   store: Store,

@@ -24,7 +24,7 @@ for (const scenario of [
   test(`截图：S29c 成员恢复提示（${scenario.name}）· 浅深两色 · 1280 与 1024`, async () => {
     test.setTimeout(300_000);
     const shotDir = await shotOutputDir('成员暂停');
-    const { electronApp, page } = await launchShotApp();
+    const { electronApp, page } = await launchShotApp({ holdReplies: scenario.busy });
     try {
       await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
       const groupId = `g-pause-shot-${scenario.name}`;
@@ -37,37 +37,46 @@ for (const scenario of [
         });
       }, groupId);
       const [mainMember] = SHOT_MEMBERS;
-      const memberA = page.locator(`[data-member-id="${mainMember.id}"]`);
-      const pauseBtn = memberA.getByRole('button', { name: `暂停 ${mainMember.label} 这一轮` });
-      const resumeBtn = memberA.getByRole('button', { name: `继续 ${mainMember.label}` });
+      // 截图成员只在群名单里、不在成员注册表：左栏「已接入的产品」不列它们（只列接好了的），
+      // 暂停、继续走和左栏按钮同一条群命令，这里拍的是恢复提示本身。
+      const memberCommand = (op: 'pauseMember' | 'resumeMember'): Promise<void> =>
+        page.evaluate(
+          async ({ op: commandOp, memberId }) => {
+            await (window as unknown as ShotWindow).fengApp.groupsCommand({
+              op: commandOp,
+              memberId,
+            });
+          },
+          { op, memberId: mainMember.id },
+        );
       const noticeTextByTheme: Record<string, string> = {};
 
       for (const theme of THEMES) {
         for (const width of SHOT_WIDTHS) {
           const sessionId = `s-pause-${scenario.name}-${theme}-${width}`;
           await startShotSession(page, groupId, sessionId);
-          const sessionRow = page
-            .locator('.session-item')
-            .filter({ hasText: SHOT_SESSIONS[0].title })
-            .last();
+          // 四档的对话同名（都叫夹具里那条对话名），按标题取会取到上一档那条：按这一档的对话编号认行。
+          const sessionRow = page.locator(`[data-session-id="${sessionId}"] .session-item`);
+          await expect(sessionRow).toContainText(SHOT_SESSIONS[0].title);
           await expect(sessionRow).toBeVisible();
           await sessionRow.click();
           if (scenario.busy) {
-            // 发一句真用的话后不等回复，暂停时这一轮还在回话。
+            // 发一句真用的话；假成员这一轮先不回完（launchShotApp 的 holdReplies），暂停时它一定还在回话。
             await sendShotMessage(page, sessionId, false);
-            await expect(memberA).toContainText('在回话');
+            await expect(sessionRow).toContainText('在回话');
           } else {
             // 没发过话，成员空闲，暂停时没有正在回的那一轮。
-            await expect(memberA).toContainText('空闲');
+            await expect(sessionRow).not.toContainText('在回话');
           }
           await prepareShotFrame({ electronApp, page, theme, width });
 
-          await memberA.hover();
-          await expect(pauseBtn).toBeVisible();
-          await pauseBtn.click();
-          await expect(memberA).toContainText('暂停中');
-          await memberA.hover();
-          await resumeBtn.click();
+          await memberCommand('pauseMember');
+          if (scenario.busy) {
+            // 等驱动真把这一轮停下（左栏不再标「在回话」）再继续：停下的轮数是驱动停完才记的，
+            // 原来点左栏按钮时有「暂停中」可等，改走群命令后两条连着发，继续会赶在停下之前。
+            await expect(sessionRow).not.toContainText('在回话');
+          }
+          await memberCommand('resumeMember');
 
           const notice = page.locator('.member-resume-notice').filter({ hasText: '已恢复，停了' });
           await expect(notice).toBeVisible();

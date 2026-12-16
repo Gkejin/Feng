@@ -108,7 +108,7 @@ test('S27 任务中心六组接真实状态', async () => {
             progress: { text: '改到第二处', at: now - 60_000 },
             steps: ['改第一处', '改第二处', '改第三处'],
           }),
-          // 任务中心不自动派（12-14 起）：点名派过的那件写「等空位」，没派过的写「等主助手或你派」。
+          // 任务中心不自动派（12-14 起）：点名派过的那件写「等空位」，没派过的写「等主会话或你派」。
           centerTask('queue-1', '补文档', { dispatchRequested: true }),
           centerTask('queue-2', '修侧栏'),
           centerTask('stuck-1', '选改法', {
@@ -196,7 +196,7 @@ test('S27 任务中心六组接真实状态', async () => {
     ).toContainText('等空位');
     await expect(
       queued.locator('.tc-row', { hasText: '修侧栏' }).locator('.tc-row-meta'),
-    ).toContainText('等主助手或你派');
+    ).toContainText('等主会话或你派');
     await expect(queued).not.toContainText('选改法');
 
     // 拍审查截图前把状态再灌一次：整页被关过再开是重新挂上的，组和展开状态都会丢
@@ -213,7 +213,7 @@ test('S27 任务中心六组接真实状态', async () => {
       subject: 'S27-六组',
       arrange: showBoard,
     });
-    // 出错：存档读不出来、主助手不在，提示行用警告色写原因
+    // 出错：存档读不出来、主会话不在，提示行用警告色写原因
     await reviewShots({
       electronApp,
       page,
@@ -237,8 +237,8 @@ test('S27 任务中心六组接真实状态', async () => {
 
     // 待验收、已结束默认收着，点组头才露出来
     const review = group('待验收');
-    await expect(review.locator('.tc-head-name')).toHaveText('待验收');
-    await expect(review.locator('.tc-head .tc-count')).toHaveText('1');
+    await expect(review.locator('.fold-label')).toHaveText('待验收');
+    await expect(review.locator('.tc-head .fold-count')).toHaveText('· 1 件');
     await expect(review.locator('.tc-item')).toHaveCount(0);
     await review.locator('button.tc-fold').click();
     await expect(review.locator('button.tc-fold')).toHaveAttribute('aria-expanded', 'true');
@@ -247,7 +247,7 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(review.locator('.tc-row-meta')).toContainText('交回');
 
     const finished = group('已结束');
-    await expect(finished.locator('.tc-head .tc-count')).toHaveText('4');
+    await expect(finished.locator('.tc-head .fold-count')).toHaveText('· 4 件');
     await expect(finished.locator('.tc-item')).toHaveCount(0);
     await finished.locator('button.tc-fold').click();
     await expect(finished.locator('.tc-item')).toHaveCount(4);
@@ -262,13 +262,15 @@ test('S27 任务中心六组接真实状态', async () => {
     await expect(detail.locator('details.tc-extra > summary')).toHaveText('详细要求和改动');
     await expect(detail.getByRole('button', { name: '去对话看' })).toBeVisible();
 
-    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('当前群');
-    // 对话项只显示标题（U21c），两条对话都还叫「新对话」：按对话 id 认现在开着的是哪条
+    // 左栏没有小组这一层：对话项只显示标题（U21c），两条对话都还叫「新对话」，按对话 id 认现在开着的是哪条
+    await expect(page.locator('[data-session-id="s-current"] .session-item')).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
     await expect(page.locator('[data-entry="turn"]')).not.toContainText(
       '任务中心目标对话的最后一轮',
     );
     await detail.getByRole('button', { name: '去对话看' }).click();
-    await expect(page.locator('.group-item[aria-current="true"]')).toContainText('任务中心目标群');
     await expect(page.locator('[data-session-id="s-run-1"] .session-item')).toHaveAttribute(
       'aria-current',
       'true',
@@ -302,9 +304,11 @@ test('S27b 和成员聊着天时，任务中心进行中不把这条回话算成
         text: 'o2-danger 把旧的构建目录清掉',
       });
     });
-    // 它确实还在这一轮里：左栏写着等你批准，聊天面板副行写着「1 个在回话」。
+    // 它确实还在这一轮里：左栏这条会话写着等你批准（或在回话），聊天面板副行写着「1 个在回话」。
     // 旧版正是拿这条工作区状态往进行中里拼一行「在回话」，这里先确认它真在。
-    await expect(page.locator('[data-member-id="fake-member"]')).toContainText('等你批准');
+    await expect(page.locator('[data-session-id="s-chat"] .session-item')).toContainText(
+      /等你批准|在回话/u,
+    );
     await expect(page.locator('.sheet-meta .meta-status')).toHaveText('1 个在回话');
     // 先开页再灌状态：页一打开会向后端要一次真状态，晚灌的才不被盖掉。
     await openTaskCenter(page);

@@ -38,6 +38,12 @@ export const SETTING_GROUPS = [
     description: '定时复查会话',
   },
   {
+    id: 'sessions',
+    group: '会话',
+    aliases: ['对话', '新会话', '目标模式', '问答卡'],
+    description: '新会话和会话里的模式',
+  },
+  {
     id: 'appearance',
     group: '外观',
     aliases: ['界面', '主题', '看不清'],

@@ -82,7 +82,7 @@ describe('任务中心管道白名单：自领改码件备副本这条路', () =
     }
   });
 
-  it('管家工具走管道：butler/command 按六个指令放行，别的指令当场拒', () => {
+  it('主助手工具走管道：butler/command 按六个指令放行，别的指令当场拒', () => {
     const command = {
       type: 'plugin:event',
       pluginId: 'butler',

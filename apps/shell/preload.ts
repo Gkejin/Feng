@@ -191,9 +191,12 @@ const RENDERER_EVENT_OWNERS: Readonly<Record<string, string>> = {
   'novel/state': 'novel',
   'novel/event': 'novel',
   'projects/state': 'projects',
+  'projects/files': 'projects',
   'quick-memo/state': 'quick-memo',
   'my-resources/state': 'my-resources',
   'knowledge/state': 'knowledge',
+  // 定时任务页要收插件的命令回执（没办成时带 ok:false 和原因）；清单照旧经派活状态并进来。
+  'schedule/state': 'schedule',
 };
 
 interface PluginEventView {
@@ -530,6 +533,15 @@ contextBridge.exposeInMainWorld('fengApp', {
     }
     return ipcRenderer.invoke('host:my-resources-command', payload);
   },
+  /** 画布导出：文件字节直接交外壳弹选文件夹写盘，不经过基座 ws。 */
+  canvasExportFiles: (payload: {
+    readonly files: readonly { readonly fileName: string; readonly base64: string }[];
+  }): Promise<unknown> => {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      throw new Error('画布导出格式不合法');
+    }
+    return ipcRenderer.invoke('canvas:exportFiles', payload);
+  },
   /** 粘贴、拖入的图片字节直接交外壳落盘，不经过基座 ws。 */
   canvasPutAsset: (payload: {
     readonly canvas: string;
@@ -576,7 +588,7 @@ contextBridge.exposeInMainWorld('fengApp', {
   },
   butlerAsk: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('管家问话格式不合法');
+      throw new Error('主会话问话格式不合法');
     }
     return ipcRenderer.invoke('host:butler-ask', payload) as Promise<readonly PluginClientEntry[]>;
   },
@@ -612,7 +624,7 @@ contextBridge.exposeInMainWorld('fengApp', {
     >,
   butlerCommand: (payload: Record<string, unknown>): Promise<readonly PluginClientEntry[]> => {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      throw new Error('管家命令格式不合法');
+      throw new Error('主会话命令格式不合法');
     }
     return ipcRenderer.invoke('host:butler-command', payload) as Promise<
       readonly PluginClientEntry[]

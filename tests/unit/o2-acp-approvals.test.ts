@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QUESTION_SKIPPED_REASON } from '@feng/contracts';
 import { createAcpDriver } from '../../plugins/acp-driver/driver.mjs';
 import { createApprovalState, enqueueCard } from '../../plugins/approvals/state.mjs';
 import type { AcpDriverContext, AcpDriverResources } from '../../plugins/acp-driver/driver.mjs';
@@ -39,7 +40,10 @@ const DELETE_CALL = {
   locations: [{ path: 'C:\\work\\copy\\build' }],
 };
 
-function createHarness(agentSessionId = (requested: string | undefined) => requested ?? 'agent-1') {
+function createHarness(
+  agentSessionId = (requested: string | undefined) => requested ?? 'agent-1',
+  driverOptions: { questionSkipSeconds?: () => unknown } = {},
+) {
   const emitted: Emitted[] = [];
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const fromDriver: Frame[] = [];
@@ -163,6 +167,7 @@ function createHarness(agentSessionId = (requested: string | undefined) => reque
     resolveMember: (memberId: string) => ({
       label: memberId === 'claude' ? 'Claude Code' : memberId,
     }),
+    ...driverOptions,
   });
   driver.apply();
   return {
@@ -469,6 +474,10 @@ function askQuestion(results: Frame[]): PromptScript {
 }
 
 describe('O3 成员问你、进程退出、认不出的编号、自动放行', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('成员问你：不再替你答，进审批；同意按表单回 accept，执行条那一步标「同意」并收尾', async () => {
     const harness = createHarness();
     const results: Frame[] = [];
@@ -498,6 +507,49 @@ describe('O3 成员问你、进程退出、认不出的编号、自动放行', (
     const steps = stepUpdates(harness.emitted, String(card['toolCallId']));
     expect(steps.map((step) => step['approval'])).toEqual(['pending', 'approved']);
     expect(steps.at(-1)?.['status']).toBe('completed');
+  });
+
+  it('设了静默跳过：到点没人答回成员「取消」，卡记已失效并写明按设置跳过；答过的不再动', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const harness = createHarness(undefined, { questionSkipSeconds: () => 60 });
+    const results: Frame[] = [];
+    harness.script(askQuestion(results));
+    harness.command({ op: 'prompt', memberId: 'claude', sessionId: 's-skip', text: '跑' });
+    await until(() => enqueued(harness.emitted).length === 1, '问题进队');
+    const card = enqueued(harness.emitted)[0] ?? {};
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(results).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await until(() => results.length === 1, '成员收到跳过');
+    expect(results[0]?.result).toEqual({ action: 'cancel' });
+    const expire = harness.emitted.find(
+      (event) => event.type === 'approvals/command' && event.payload['op'] === 'expire',
+    );
+    expect(expire?.payload).toMatchObject({
+      approvalId: card['approvalId'],
+      reason: QUESTION_SKIPPED_REASON,
+    });
+    const steps = stepUpdates(harness.emitted, String(card['toolCallId']));
+    expect(steps.map((step) => step['approval'])).toEqual(['pending', 'expired']);
+    // 跳过之后再点同意：卡已经不在等了，成员不会再收到第二个答复。
+    harness.decide(String(card['approvalId']), true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(results).toHaveLength(1);
+  });
+
+  it('没设静默跳过（0）：问答卡一直等，不会到点自己跳', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const harness = createHarness(undefined, { questionSkipSeconds: () => 0 });
+    const results: Frame[] = [];
+    harness.script(askQuestion(results));
+    harness.command({ op: 'prompt', memberId: 'claude', sessionId: 's-wait', text: '跑' });
+    await until(() => enqueued(harness.emitted).length === 1, '问题进队');
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(results).toHaveLength(0);
+    const card = enqueued(harness.emitted)[0] ?? {};
+    harness.decide(String(card['approvalId']), true);
+    await until(() => results.length === 1, '成员收到答复');
+    expect(results[0]?.result?.['action']).toBe('accept');
   });
 
   it('签条上能照表单填：卡上带着几栏；你填的核过照交，核不过照旧交默认值', async () => {

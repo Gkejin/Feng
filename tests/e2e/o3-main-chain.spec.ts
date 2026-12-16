@@ -1,7 +1,15 @@
 // 覆盖：plugins/approvals apps/ui/src/components/status
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchApp, openTaskCenter, prepareShot } from './helpers/appWindow';
-import { approvals, say } from './helpers/chat';
+import {
+  approvals,
+  currentSessionRow,
+  expectFirstOpen,
+  newSessionWith,
+  say,
+  sessionList,
+  sessionRow,
+} from './helpers/chat';
 
 /**
  * O3 主链路收口：成员问你一个问题要你答、成员进程半路退出、规则自动放行、重启后群和对话还在。
@@ -10,18 +18,10 @@ import { approvals, say } from './helpers/chat';
 
 const FAKE = { id: 'fake-member', label: '假成员（M5）' };
 
-/** 左栏「帮手小组」里第一次打开自动建好的那项。 */
-function mainChatItem(page: Page) {
-  return page
-    .getByRole('list', { name: '帮手小组列表' })
-    .locator('.group-item')
-    .filter({ hasText: '主对话' });
-}
-
 /**
  * 等界面就绪。firstOpen 为真（默认）时顺带守第一次打开的样子：
- * 左栏有自动建的「主对话」，中栏是它的空态（6 条示例），不再出「还没有帮手小组」。
- * 同一个数据目录再开时当前群已经不是主对话，那时传 false。
+ * 左栏只有自动建的那一条会话，中栏是它的空态（6 条示例），不出「还没有会话」。
+ * 同一个数据目录再开时左栏已经不止一条，那时传 false，只等左栏列出会话。
  */
 async function ready(
   page: Page,
@@ -30,11 +30,8 @@ async function ready(
 ) {
   await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
   await prepareShot({ electronApp, page, theme: 'light', width: 1280 });
-  await expect(mainChatItem(page)).toBeVisible();
-  if (firstOpen) {
-    await expect(page.getByRole('heading', { name: '还没有帮手小组' })).toHaveCount(0);
-    await expect(page.locator('.first-chat-example')).toHaveCount(6);
-  }
+  if (firstOpen) await expectFirstOpen(page);
+  else await expect(sessionList(page).locator('li[data-session-id]').first()).toBeVisible();
 }
 
 /** 「等你处理」「已结束」收进了任务中心整页：打开整页，返回「等你处理」那一组。 */
@@ -54,34 +51,19 @@ async function finishedRegion(page: Page): Promise<Locator> {
 
 /** 从任务中心回到对话。 */
 async function backToChat(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '回到对话' }).click();
+  await page.getByTestId('plugin-page-back').click();
   await expect(page.getByRole('region', { name: '任务中心' })).toHaveCount(0);
 }
 
-async function newGroup(page: Page, name: string): Promise<void> {
-  // 第一次打开已经有「主对话」，新建小组走左栏分区标题「帮手小组」右侧的「新建」。
-  await page
-    .locator('.side-sec')
-    .filter({ hasText: '帮手小组' })
-    .getByRole('button', { name: '新建' })
-    .click();
-  const dialog = page.getByRole('dialog', { name: '新建帮手小组' });
-  await dialog.getByLabel('小组名称').fill(name);
-  await dialog.getByRole('checkbox', { name: FAKE.label, exact: true }).check();
-  await dialog.getByRole('button', { name: '新建小组' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
-}
-
-test('O3 成员问你：不替你答，签条说「同意」「不同意」；点同意后成员接着说完', async () => {
+test('O3 成员问你：不替你答，签条顶上写「需要您的输入」、按钮说「同意」「不同意」；点同意后成员接着说完', async () => {
   test.setTimeout(150_000);
   const { electronApp, page } = await launchApp();
   try {
     await ready(page, electronApp);
-    await newGroup(page, '问答');
+    await newSessionWith(page, FAKE.label);
     await say(page, 'o3-ask 跑一下');
     const slip = page.locator('section.slip[data-approval-id]');
-    await expect(slip).toContainText('成员问你');
+    await expect(slip.locator('.slip-head')).toContainText('需要您的输入');
     await expect(slip).toContainText('要不要接着跑全部测试？');
     await expect(slip.getByRole('textbox', { name: '不同意的理由' })).toBeVisible();
     await expect(await waitingRegion(page)).toContainText('问你');
@@ -104,7 +86,7 @@ test('O3 成员进程半路退出：挂着的审批卡标成「已失效」，�
   const { electronApp, page } = await launchApp();
   try {
     await ready(page, electronApp);
-    await newGroup(page, '退出');
+    await newSessionWith(page, FAKE.label);
     await say(page, 'o3-exit 清一下临时目录');
     const slip = page.locator('section.slip[data-approval-id]');
     await expect(slip).toContainText('rm -rf tmp');
@@ -158,14 +140,14 @@ test('O3 规则自动放行的也进「已结束」', async () => {
   }
 });
 
-test('O3 重启不丢：同一个数据目录再开，群和对话都还在', async () => {
+test('O3 重启不丢：同一个数据目录再开，会话和消息都还在', async () => {
   test.setTimeout(120_000);
   const first = await launchApp();
   const dataDir = first.dataDir ?? '';
   expect(dataDir).not.toBe('');
   try {
     await ready(first.page, first.electronApp);
-    await newGroup(first.page, '重启也在');
+    await newSessionWith(first.page, FAKE.label);
     await say(first.page, '记住这句');
     await expect(
       first.page.locator('[data-entry="turn"]').filter({ hasText: '：记住这句' }),
@@ -181,8 +163,9 @@ test('O3 重启不丢：同一个数据目录再开，群和对话都还在', as
   });
   try {
     await ready(second.page, second.electronApp, false);
-    await expect(second.page.getByRole('list', { name: '帮手小组列表' })).toContainText('重启也在');
-    await expect(second.page.getByRole('heading', { name: '重启也在', level: 2 })).toBeVisible();
+    // 会话标题按第一句起名；重开后左栏还在，正看着的还是它。
+    await expect(sessionRow(second.page, '记住这句')).toBeVisible();
+    await expect(currentSessionRow(second.page)).toContainText('记住这句');
     await expect(
       second.page.locator('[data-entry="user"]').filter({ hasText: '记住这句' }),
     ).toBeVisible();

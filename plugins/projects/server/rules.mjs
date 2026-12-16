@@ -50,6 +50,7 @@ export function rulesOf(project) {
     name: project.name,
     visibility: project.visibility,
     rootPath: project.rootPath,
+    remoteUrl: project.remoteUrl ?? null,
     memoryProject: project.memoryProject ?? null,
     readonlyGuard: project.readonlyGuard === true,
     gate: project.gateEnabled === true ? 'full' : 'secrets',

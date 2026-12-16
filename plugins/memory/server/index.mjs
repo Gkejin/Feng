@@ -2,7 +2,7 @@
  * M11 记忆插件服务端：write / undo / deleteNote / capacity / list / read / compose。
  * 数据和打码由 packages/store 与 packages/redact 提供；本文件只做事件接线与错误回包。
  */
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import {
@@ -43,13 +43,8 @@ import {
   ignoreConclusions,
   readIgnoredConclusions,
 } from '../ignored-conclusions.mjs';
-import {
-  REMOTE_WORKDIR_NAME,
-  parseRemoteUrl,
-  remoteProblem,
-  syncMemoryToRemote,
-} from '../remote-sync.mjs';
-import { buildSyncContent, detectClients, disabledSync, syncMemory } from '../local-sync.mjs';
+import { parseRemoteUrl, remoteProblem, syncMemoryToRemote } from '../remote-sync.mjs';
+import { detectClients, disabledSync, syncMemory } from '../local-sync.mjs';
 import { createAutoRecord } from './auto-record.mjs';
 
 const PLUGIN_ID = 'memory';
@@ -1262,10 +1257,30 @@ export default async function apply(ctx, resources) {
     return dataDir === '' ? '' : resolve(dataDir);
   }
 
-  /** 远程工作副本放在插件私有数据目录里：不碰用户的同步目录，也不写死任何本机路径。 */
-  function remoteDirectory() {
+  /**
+   * 数据仓库在哪、根上收哪几样（走查 104）。正式布局：插件数据在「数据/设置/插件数据/<插件>」，
+   * 根是「数据」这一层，收「我的」「设置」和私人词表。测试布局（FENG_DATA_DIR）把各层压进一个文件夹，
+   * 插件数据和 settings.db 并排：根是那个文件夹，只收 settings.db 和「我的」，别的插件数据和日志不进。
+   * 测试可经 resources.dataRoot 指定根。认不出时 dataRoot 是空的。
+   */
+  async function dataRepoLayout() {
+    const injected = str(resources?.dataRoot);
+    if (injected !== '') return { dataRoot: resolve(injected) };
     const dataDir = str(resources?.dataDir);
-    return dataDir === '' ? '' : resolve(dataDir, REMOTE_WORKDIR_NAME);
+    if (dataDir === '') return { dataRoot: '' };
+    const pluginData = dirname(resolve(dataDir));
+    const settings = dirname(pluginData);
+    if (basename(pluginData) === '插件数据' && basename(settings) === '设置') {
+      return { dataRoot: dirname(settings) };
+    }
+    const flatDb = join(pluginData, 'settings.db');
+    const flat = await ctx
+      .fs({ readonlyAllow: [pluginData] })
+      .exists(flatDb)
+      .catch(() => false);
+    return flat
+      ? { dataRoot: pluginData, trackedPaths: ['settings.db', '我的'] }
+      : { dataRoot: '' };
   }
 
   function remoteConfigured(settingsValues) {
@@ -1277,23 +1292,25 @@ export default async function apply(ctx, resources) {
   }
 
   async function runRemoteSync(memoryStore, settingsValues) {
-    const directory = remoteDirectory();
-    if (directory === '') {
-      return remoteProblem(
-        '扩展没找到自己的保存文件夹，请重启风试试',
-        '重启风或升级后再试；记忆本身已经保存，不受影响',
-        Date.now(),
-      );
-    }
-    const blocks = memoryStore.list();
+    // 认不出数据这一层时 dataRoot 是空的：没填地址照旧回「只在本机」，填了地址由同步说清找不到数据文件夹。
+    const { dataRoot, trackedPaths } = await dataRepoLayout();
     const stamp = new Date().toLocaleString('zh-CN', { hour12: false });
     return syncMemoryToRemote(
-      { exec: resources?.exec, fs: ctx.fs({ allow: [directory] }), redact },
+      {
+        exec: resources?.exec,
+        fs: dataRoot === '' ? ctx.fs() : ctx.fs({ allow: [dataRoot] }),
+        redact,
+        findSecrets,
+        checkpoint:
+          typeof memoryStore?.checkpoint === 'function'
+            ? () => memoryStore.checkpoint()
+            : undefined,
+      },
       {
         url: str(settingsValues['memory.gitRemoteUrl']),
-        directory,
-        content: buildSyncContent(blocks),
-        message: `记忆同步：${blocks.length} 块记忆，${stamp}`,
+        dataRoot,
+        ...(trackedPaths === undefined ? {} : { trackedPaths }),
+        message: `风数据同步：${stamp}`,
         now: Date.now(),
       },
     );

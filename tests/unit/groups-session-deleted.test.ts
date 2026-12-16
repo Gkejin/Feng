@@ -72,6 +72,8 @@ describe('删会话广播', () => {
     });
     finishTurn(ctx, prompt, conversationId);
 
+    // 永久删除只在归档里做（G3）：先归档再删。
+    ctx.emit('groups/command', { op: 'archiveSession', sessionId: conversationId });
     ctx.emit('groups/command', { op: 'purgeSession', sessionId: conversationId });
 
     const deleted = of(GROUPS_SESSION_DELETED_EVENT);
@@ -91,6 +93,8 @@ describe('删会话广播', () => {
 
   it('成员还在回话、删不成时不发事件，会话也还在', async () => {
     const { ctx, of, conversationId } = await conversation();
+    // 永久删除只在归档里做（G3）：先归档再删。
+    ctx.emit('groups/command', { op: 'archiveSession', sessionId: conversationId });
     ctx.emit('groups/command', { op: 'purgeSession', sessionId: conversationId });
     expect(of(GROUPS_SESSION_DELETED_EVENT)).toHaveLength(0);
 

@@ -148,7 +148,8 @@ describe('M18 单次模型与强度覆盖', () => {
       effort: 'high',
     });
     expect(result.unsupported).toBe(true);
-    expect(result.message).toBe('这个成员不支持单设模型');
+    // 模型和思考档都没法照办：两样一起说，不只说模型（G7 思考档按成员映射后分开报）。
+    expect(result.message).toBe('这个成员不支持单设模型，也没有思考档可选');
     expect(result.launch?.args).toEqual(['plain.mjs']);
     expect(result.launch?.args).not.toContain('-m');
     expect(result.launch?.args).not.toContain('--effort');

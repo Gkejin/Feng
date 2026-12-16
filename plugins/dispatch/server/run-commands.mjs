@@ -566,6 +566,11 @@ export function createRunCommands(shared) {
       writeScope: shared.centerWriteScope(record, record['readOnly'] === true),
       readOnly: record['readOnly'] === true,
       verify: str(record['verify']),
+      // 派活方的会话（G3）：派活在小组里开的那段对话记成它派出的，左栏归到它名下。
+      ...(typeof record['requesterConversationId'] === 'string' &&
+      record['requesterConversationId'] !== ''
+        ? { requesterConversationId: record['requesterConversationId'] }
+        : {}),
     };
     const prompt = `【任务卡】${str(record['title'], '未命名任务')}\n${text}`;
     if (rulePlan !== null) {

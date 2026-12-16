@@ -219,9 +219,12 @@ export function TemplatesPanel() {
 
   return (
     <section className="settings-group templates-panel" data-group="提示词模板">
-      <h2 className="settings-group-title">提示词模板</h2>
+      <h2 className="settings-group-title" title="在输入框里打「/」挑一条，正文放进框里还能再改。">
+        提示词模板
+      </h2>
       <div className="templates-head" data-settings-key="prompt-templates">
-        <p className="templates-intro">在输入框里打「/」挑一条，正文放进框里还能再改。</p>
+        {/* 用法说明不挂灰色小字（走查第 81 条）：读屏照念，眼睛看标题的悬停提示。 */}
+        <p className="sr-only">在输入框里打「/」挑一条，正文放进框里还能再改。</p>
         <button
           type="button"
           className="btn"

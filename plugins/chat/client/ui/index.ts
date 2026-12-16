@@ -8,6 +8,7 @@ import {
 } from '@host';
 import { ChatSheet } from './ChatSheet';
 import { createChatComposerService } from './composer-service';
+import { resetQuoteBus } from './quote-bus';
 import { exportCurrent, resetSessionTools, setAsideOpen } from './session-tools';
 import './chat.css';
 
@@ -16,8 +17,8 @@ export function startChat(host: PluginHost): Disposer {
   const stopComposer = host.services.provide(CHAT_COMPOSER, createChatComposerService(host));
   // 命令面板里的两件和对话头上的按钮同名、做同一件事。
   const stopAside = host.commands.register('chat.askAside', {
-    label: '分出新对话',
-    keywords: ['顺便问一句', '旁问', '顺便问', '分出'],
+    label: '开侧边会话',
+    keywords: ['顺便问一句', '旁问', '顺便问', '分出新对话', '侧边'],
     run: () => setAsideOpen(true),
   });
   const stopExport = host.commands.register('chat.exportSession', {
@@ -34,6 +35,7 @@ export function startChat(host: PluginHost): Disposer {
     stopAside();
     stopExport();
     resetSessionTools();
+    resetQuoteBus();
   };
 }
 

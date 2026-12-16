@@ -1,6 +1,7 @@
 /**
  * 图片块：放进来的图按原比例显示；裁剪不改原件，只记一个裁剪框，显示时把框外的遮掉。
- * 选中时上方出「裁剪」「撤销」；缩放锁定比例，免得图被拉变形。
+ * 选中时上方出「裁剪」「撤销」「加字」「九宫格」「标星」「多方案」；缩放锁定比例，免得图被拉变形。
+ * 图上的字不改原图，叠在上面显示，导出时画进去；九宫格切出九块裁剪框，原图不动。
  */
 import {
   Handle,
@@ -12,14 +13,22 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { useState, type CSSProperties } from 'react';
-import type { Crop } from './api';
+import type { Crop, Label } from './api';
 import { useAsset } from './assets';
+import { BlockTools } from './BlockTools';
+import { useBoardTools } from './board-context';
 import { CropDialog } from './CropDialog';
 import { FULL, isFull, sizeFor } from './crop';
+import { newId } from './flow-model';
+import { LabelDialog } from './LabelDialog';
+import { nineGrid } from './layout';
+import { hexOfCss } from './svg-colors';
 
 export interface ImageNodeData extends Record<string, unknown> {
   src: string;
   crop?: Crop;
+  labels?: readonly Label[];
+  starred?: boolean;
 }
 export type ImageFlowNode = Node<ImageNodeData, 'image'>;
 
@@ -41,9 +50,12 @@ function frameStyle(crop: Crop): CSSProperties {
   };
 }
 
-export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode>) {
+export function ImageNode({ id, data, selected, width, height }: NodeProps<ImageFlowNode>) {
   const flow = useReactFlow();
+  const tools = useBoardTools();
   const asset = useAsset(data.src);
+  const [labeling, setLabeling] = useState(false);
+  const labels = data.labels ?? [];
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [cropping, setCropping] = useState(false);
   const [steps, setSteps] = useState(() => history.get(id)?.length ?? 0);
@@ -75,8 +87,40 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
 
   const url = asset !== null && 'url' in asset ? asset.url : '';
 
+  const split = (): void => {
+    const ids = Array.from({ length: 9 }, () => newId('image'));
+    const blocks = nineGrid(
+      {
+        id,
+        type: 'image',
+        position: flow.getNode(id)?.position ?? { x: 0, y: 0 },
+        width: width ?? IMAGE_NODE_WIDTH,
+        height: height ?? IMAGE_NODE_WIDTH,
+        data,
+      },
+      crop,
+      ids,
+    );
+    tools.addBlocks(blocks);
+    tools.notify('切成了九块排在右边，原图没动', 'ok');
+  };
+
+  const removeLabel = (labelId: string): void => {
+    const rest = labels.filter((item) => item.id !== labelId);
+    flow.updateNode(id, (node) => {
+      const next: Record<string, unknown> = { ...node.data };
+      if (rest.length === 0) delete next['labels'];
+      else next['labels'] = rest;
+      return { data: next };
+    });
+  };
+
   return (
-    <div className="cv-node cv-image" data-selected={selected ? 'true' : 'false'}>
+    <div
+      className="cv-node cv-image"
+      data-selected={selected ? 'true' : 'false'}
+      data-starred={data.starred === true ? 'true' : undefined}
+    >
       <NodeToolbar isVisible={selected && url !== ''} position={Position.Top}>
         <div className="cv-node-tools" role="toolbar" aria-label="图片">
           <button type="button" className="btn" onClick={() => setCropping(true)}>
@@ -91,6 +135,13 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
           >
             撤销
           </button>
+          <button type="button" className="btn" onClick={() => setLabeling(true)}>
+            加字
+          </button>
+          <button type="button" className="btn" onClick={split}>
+            九宫格
+          </button>
+          <BlockTools id={id} starred={data.starred === true} />
         </div>
       </NodeToolbar>
       <NodeResizer
@@ -124,8 +175,43 @@ export function ImageNode({ id, data, selected, width }: NodeProps<ImageFlowNode
             }
           />
         )}
+        {labels.map((label) => (
+          <span
+            key={label.id}
+            className="cv-label"
+            style={{
+              left: `${label.x * 100}%`,
+              top: `${label.y * 100}%`,
+              fontSize: `${label.size * 100}cqh`,
+              ...(label.color === undefined ? {} : { color: label.color }),
+            }}
+          >
+            {label.text}
+            {selected ? (
+              <button
+                type="button"
+                className="cv-label-remove nodrag"
+                aria-label={`去掉图上的「${label.text}」`}
+                onClick={() => removeLabel(label.id)}
+              >
+                ×
+              </button>
+            ) : null}
+          </span>
+        ))}
       </div>
       <Handle type="source" position={Position.Right} className="cv-port" />
+      {labeling ? (
+        <LabelDialog
+          color={hexOfCss(getComputedStyle(document.body).color) ?? 'black'}
+          onCancel={() => setLabeling(false)}
+          onDone={(draft) => {
+            setLabeling(false);
+            const label: Label = { id: newId('label'), ...draft };
+            flow.updateNodeData(id, { labels: [...labels, label] });
+          }}
+        />
+      ) : null}
       {cropping && url !== '' ? (
         <CropDialog
           url={url}

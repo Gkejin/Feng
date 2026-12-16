@@ -165,6 +165,12 @@ function modelFor(task, plan) {
   return plan.fallbacks?.[crashes - 1] ?? '';
 }
 
+/** 任务带的目标仓库：有就交给起会话那一层查项目规矩，空着不带。 */
+function repoPathOf(task) {
+  const repoPath = typeof task?.repoPath === 'string' ? task.repoPath : '';
+  return repoPath === '' ? {} : { repoPath };
+}
+
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error);
 }
@@ -1009,6 +1015,8 @@ export function createCenterDispatcher(deps) {
           effort: normalizeEffort(plan.effort) || undefined,
           title: task.title,
           mcpRole: 'executor',
+          // 目标仓库带给起会话那一层：项目工作台登记过的，卡首按开源 / 私人附规矩（G9）。
+          ...repoPathOf(task),
         },
         executorPrompt(card),
       );
@@ -1182,6 +1190,8 @@ export function createCenterDispatcher(deps) {
               cwd: workspace.cwd,
               title: `${task.title}（${labelOf(entry.memberId)}出方案）`,
               mcpRole: 'executor',
+              // 目标仓库带给起会话那一层：项目工作台登记过的，卡首按开源 / 私人附规矩（G9）。
+              ...repoPathOf(task),
               draft: true,
             },
             draftPrompt(card),
@@ -1300,6 +1310,8 @@ export function createCenterDispatcher(deps) {
           cwd: workspace.cwd,
           title: proposal.title,
           mcpRole: 'executor',
+          // 目标仓库带给起会话那一层：项目工作台登记过的，卡首按开源 / 私人附规矩（G9）。
+          ...repoPathOf(task),
         },
         integratePrompt(
           center.card(proposal.taskId),

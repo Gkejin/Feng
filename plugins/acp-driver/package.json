@@ -15,7 +15,10 @@
       "member-registry:registry"
     ],
     "slots": [],
-    "permissions": []
+    "permissions": [],
+    "optional": [
+      "settings:service"
+    ]
   },
   "dependencies": {
     "@feng/contracts": "workspace:*"

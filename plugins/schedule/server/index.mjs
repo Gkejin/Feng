@@ -4,6 +4,8 @@
  */
 import {
   DISPATCH_SERVICE,
+  MEMBER_ATTENTION_EVENT,
+  SCHEDULE_LOCAL_TIMEZONE,
   SCHEDULES_STORE_SERVICE,
   SCHEDULE_COMMAND_EVENT,
   SCHEDULE_NOTICE_EVENT,
@@ -16,6 +18,7 @@ import {
   SCHEDULE_TICK_MAX_MS,
   SCHEDULE_TICK_RETRY_MS,
 } from '../schedules.mjs';
+import { createRunHistory } from './run-history.mjs';
 
 const PLUGIN_ID = 'schedule';
 // 定时/补跑派活后先记「已派未确认」，等任务清单回一帧含该任务的状态；
@@ -24,6 +27,19 @@ const BOARD_ACK_TIMEOUT_MS = 15_000;
 const BOARD_ACK_MAX_PENDING = 64;
 // 电脑连着醒来两次只补一次。
 const CATCH_UP_THROTTLE_MS = 30_000;
+/** 改任务能改的字段，从命令里原样挑出来交给调度表的 update。 */
+const UPDATE_FIELDS = [
+  'name',
+  'text',
+  'cron',
+  'timezone',
+  'memberId',
+  'catchUp',
+  'resultSessionId',
+  'worktree',
+  'sessionMode',
+  'sessionId',
+];
 
 function isRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -31,6 +47,14 @@ function isRecord(value) {
 
 function str(value, fallback = '') {
   return typeof value === 'string' && value !== '' ? value : fallback;
+}
+
+/** 提醒里怎么称呼一条任务：有名字用名字，没有用「做什么」那句的开头。 */
+function scheduleLabel(entry) {
+  const name = typeof entry?.name === 'string' ? entry.name.trim() : '';
+  if (name !== '') return name;
+  const text = typeof entry?.text === 'string' ? entry.text.trim() : '';
+  return text === '' ? String(entry?.id ?? '') : text.slice(0, 20);
 }
 
 function errorMessage(error) {
@@ -68,6 +92,15 @@ export default async function apply(ctx, resources) {
   /** 节拍试派过哪一次：条目 id → 计划时刻毫秒。只在内存里，进程重启即清空。 */
   const tickAttemptedAt = new Map();
   let scheduleTable;
+  const runHistory = createRunHistory({
+    store: () => storeService(),
+    onError: (message) => emitNotice('schedule_storage', message),
+  });
+
+  /** 状态里每条带上历次运行记录（最新的在前），界面按次打开。 */
+  function scheduleViews() {
+    return scheduleTable.list().map((view) => ({ ...view, runs: runHistory.runsOf(view.id) }));
+  }
 
   /** 服务都经基座现取：插件开关、热加载之后同一个 ctx 上的服务可能换过。 */
   function serviceOf(name) {
@@ -131,7 +164,7 @@ export default async function apply(ctx, resources) {
       type: SCHEDULE_STATE_EVENT,
       pluginId: PLUGIN_ID,
       state: {
-        schedules: scheduleTable.list(),
+        schedules: scheduleViews(),
         // 命令没成时把 ok:false 和原因随这次回执带回去；办成了不带这两项，回执照旧。
         ...(failure === null || failure === undefined ? {} : { ok: false, error: failure.error }),
       },
@@ -194,7 +227,8 @@ export default async function apply(ctx, resources) {
   function scheduleInput(record) {
     return {
       ...record,
-      timezone: str(record['timezone'], 'Asia/Shanghai'),
+      // 不填时区按本机时区算（存 local，每次算时间现取本机时区）。
+      timezone: str(record['timezone'], SCHEDULE_LOCAL_TIMEZONE),
       sessionMode: str(record['sessionMode'], 'new'),
       memberId: str(record['memberId'], 'fake-member'),
       text: str(record['text'], ''),
@@ -315,7 +349,7 @@ export default async function apply(ctx, resources) {
    * 派一条活。返回 'delivered'（已交给派活）、'rejected'（成员忙或额度不足）、
    * 'skipped'（另一路已派出、还在等确认）、'failed'（派活不可用或出错）。
    */
-  async function dispatchScheduledEntry(entry, at) {
+  async function dispatchScheduledEntry(entry, at, trigger = 'scheduled') {
     const service = dispatchService();
     if (service === null) {
       emitNotice('schedule_error', `调度条目「${entry.id}」没派成：派活插件没在跑，装好再派`);
@@ -352,6 +386,13 @@ export default async function apply(ctx, resources) {
       return 'rejected';
     }
     deferredNotices.delete(entry.id);
+    runHistory.start({
+      scheduleId: entry.id,
+      taskId: str(payload['taskId']),
+      sessionId: str(payload['sessionId']),
+      trigger,
+      plannedAt: at.toISOString(),
+    });
     return 'delivered';
   }
 
@@ -386,7 +427,11 @@ export default async function apply(ctx, resources) {
       const deferred = new Set();
       for (const missedRun of missed) {
         // 计划时刻决定 taskId 和记账时刻，不能用派活当时的 now。
-        const outcome = await dispatchScheduledEntry(missedRun.entry, new Date(missedRun.missedAt));
+        const outcome = await dispatchScheduledEntry(
+          missedRun.entry,
+          new Date(missedRun.missedAt),
+          'catch-up',
+        );
         if (outcome === 'rejected' || outcome === 'failed') {
           deferred.add(missedRun.entry.id);
           pendingMissed.set(missedRun.entry.id, missedRun.missedAt);
@@ -428,7 +473,7 @@ export default async function apply(ctx, resources) {
           pendingMissed.delete(entryId);
           continue;
         }
-        const outcome = await dispatchScheduledEntry(entry, new Date(missedAt));
+        const outcome = await dispatchScheduledEntry(entry, new Date(missedAt), 'catch-up');
         if (outcome === 'rejected' || outcome === 'failed') {
           continue;
         }
@@ -506,6 +551,29 @@ export default async function apply(ctx, resources) {
   /** 条目新建、暂停、恢复、删除和补跑之后都重排一次，免得新条目要等满 60 秒。 */
   function rescheduleScheduleTick() {
     armScheduleTick(nextScheduleTickDelay());
+  }
+
+  /**
+   * 当场跑一次（「立即跑一次」和暂停后「继续」）：按点下去的时刻派一件，下一次照时间表排。
+   * 返回没跑成的原因；跑成了回空串。成员忙、额度不够、派活整体暂停都不排队，原因直接回给界面。
+   */
+  async function runOnce(entry, trigger, at) {
+    if (dispatchPaused()) {
+      return '派活整体暂停着，这次没跑：先恢复派活再点';
+    }
+    // 同一条上一回还没等到任务中心确认：先别再派，免得同一件活起两条会话。
+    if (hasPendingAck(entry.id)) {
+      return '上一次刚派出去、还没确认收到，这次没跑：过一会儿再点';
+    }
+    const outcome = await dispatchScheduledEntry(entry, at, trigger);
+    if (outcome === 'rejected') {
+      return '派给的成员正忙或额度不够，这次没跑：等成员空了再点';
+    }
+    if (outcome === 'failed' || outcome === 'skipped') {
+      return '这次没派出去，原因见提醒';
+    }
+    rescheduleScheduleTick();
+    return '';
   }
 
   async function handleScheduleCommand(record) {
@@ -590,6 +658,45 @@ export default async function apply(ctx, resources) {
         if (result.ok) {
           scheduleTable.resume(id, at);
           rescheduleScheduleTick();
+          // 点「继续」当场跑一次，再按时间表排下一次；runNow:false 只恢复不跑。
+          // 继续本身已经办成：这次没跑成只发提醒，不把「继续」判成失败。
+          if (record['runNow'] !== false) {
+            const entry = scheduleTable.list().find((item) => item.id === id);
+            const problem = entry === undefined ? '' : await runOnce(entry, 'resume', at);
+            if (problem !== '') {
+              emitNotice('schedule_running', `「${scheduleLabel(entry)}」已继续，${problem}`);
+            }
+          }
+        } else {
+          fail(result.error);
+        }
+      } else if (op === 'schedule-run-now') {
+        const id = str(record['id']);
+        const entry = scheduleTable.list().find((item) => item.id === id);
+        if (entry === undefined) {
+          const message = `任务安排没能完成：找不到调度条目（${id}）`;
+          emitNotice('schedule_error', message);
+          fail(message);
+        } else {
+          const at = record['at'] === undefined ? new Date() : new Date(String(record['at']));
+          const problem = await runOnce(entry, 'manual', at);
+          if (problem !== '') {
+            fail(`「${scheduleLabel(entry)}」${problem}`);
+          }
+        }
+      } else if (op === 'schedule-update') {
+        const id = str(record['id']);
+        const at = record['at'] === undefined ? new Date() : new Date(String(record['at']));
+        const patch = {};
+        for (const field of UPDATE_FIELDS) {
+          if (Object.prototype.hasOwnProperty.call(record, field)) {
+            patch[field] = record[field];
+          }
+        }
+        const result = await writeMutatedSchedule(service, (table) => table.update(id, patch, at));
+        if (result.ok) {
+          scheduleTable.update(id, patch, at);
+          rescheduleScheduleTick();
         } else {
           fail(result.error);
         }
@@ -625,6 +732,7 @@ export default async function apply(ctx, resources) {
           deferredNotices.delete(id);
           tickAttemptedAt.delete(id);
           pendingMissed.delete(id);
+          runHistory.drop(id);
           rescheduleScheduleTick();
         }
       } else if (op !== 'schedule-list') {
@@ -659,6 +767,16 @@ export default async function apply(ctx, resources) {
     }
   }
   scheduleTable = createScheduleTable({ initial: storedSchedules });
+  if (startupService !== null && typeof startupService.listRuns === 'function') {
+    try {
+      runHistory.load(await startupService.listRuns());
+    } catch (error) {
+      emitNotice(
+        'schedule_storage',
+        `定时任务的历次运行记录读不出来，这次从空的记起：${errorMessage(error)}`,
+      );
+    }
+  }
   // 装载时就记住派活暂停状态：暂停中错过的、恢复后第一拍要补。
   lastDispatchPaused = dispatchPaused();
   for (const skipped of scheduleTable.skipped) {
@@ -682,8 +800,19 @@ export default async function apply(ctx, resources) {
       }
       const board = isRecord(record['state']) ? record['state'] : {};
       const tasks = Array.isArray(board['tasks']) ? board['tasks'] : [];
-      if (settleBoardAcks(tasks).recorded) {
+      const recorded = settleBoardAcks(tasks).recorded;
+      if (recorded) {
         void saveSchedules(storeService());
+      }
+      // 记了 lastRun 或运行记录有变：主动播一帧，界面上的「上次运行」「下次运行」跟着变。
+      if (runHistory.applyBoardTasks(tasks) || recorded) {
+        emitState();
+      }
+    });
+    // 成员交回：记这次的结果正文（去掉交回格式），界面按次打开。
+    const stopAttention = ctx.on(MEMBER_ATTENTION_EVENT, (payload) => {
+      if (runHistory.applyAttention(payload)) {
+        emitState();
       }
     });
     return () => {
@@ -692,6 +821,7 @@ export default async function apply(ctx, resources) {
       startupCatchUpFallback?.dispose();
       stopCommand?.();
       stopBoard?.();
+      stopAttention?.();
       pendingMissed.clear();
     };
   }, 'schedule:events');

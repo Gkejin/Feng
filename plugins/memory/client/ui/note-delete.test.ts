@@ -9,9 +9,8 @@ import {
 } from './note-delete';
 
 describe('记忆页删除便签', () => {
-  it('有没保存的改动时按钮写明会一起丢掉', () => {
-    expect(deleteButtonText(false)).toBe('删除便签');
-    expect(deleteButtonText(true)).toBe('删除便签（没保存的改动一起丢掉）');
+  it('按钮只写「删除便签」，有没有改动都一样（走查 84）', () => {
+    expect(deleteButtonText()).toBe('删除便签');
   });
 
   it('删后提示写便签名和去哪找回', () => {

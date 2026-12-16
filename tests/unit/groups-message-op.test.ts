@@ -76,6 +76,8 @@ describe('群 message 命令的会话校验', () => {
   it('彻底删掉的会话再来一条 message 时回失败，不写孤儿消息', async () => {
     const { ctx, of, prompt, conversationId } = await conversation();
     finishTurn(ctx, prompt, conversationId);
+    // 永久删除只在归档里做（G3）：先归档再删。
+    ctx.emit('groups/command', { op: 'archiveSession', sessionId: conversationId });
     ctx.emit('groups/command', { op: 'purgeSession', sessionId: conversationId });
     const timelineCount = of('groups/timeline').length;
 

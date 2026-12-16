@@ -14,6 +14,43 @@ export interface Store {
   close(): void;
 }
 
+/** 一次 WAL 检查点的结果：busy 为真时有别的连接正在读写，日志没能全部并回。 */
+export interface WalCheckpointResult {
+  readonly ok: boolean;
+  readonly busy: boolean;
+  /** 日志里的页数；-1 表示这个库不是 WAL 模式。 */
+  readonly logFrames: number;
+  /** 这次并回数据库文件的页数。 */
+  readonly checkpointedFrames: number;
+  readonly error?: string;
+}
+
+/**
+ * 把 WAL 日志并回数据库文件并截短日志（走查 104：数据仓库提交前做一次，库文件本身就是最新的）。
+ * 别的进程正占着库时 SQLite 回 busy，不抛错：调用方照旧提交，库文件停在上一个完整的时刻。
+ */
+export function checkpointWal(db: DatabaseSync): WalCheckpointResult {
+  try {
+    const row = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
+      { busy?: number; log?: number; checkpointed?: number } | undefined;
+    const busy = Number(row?.busy ?? 0) !== 0;
+    return {
+      ok: !busy,
+      busy,
+      logFrames: Number(row?.log ?? -1),
+      checkpointedFrames: Number(row?.checkpointed ?? -1),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      busy: false,
+      logFrames: -1,
+      checkpointedFrames: -1,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export interface OpenStoreOptions {
   /** 数据盘读写出错、停下写入时调一次；基座拿它告诉壳出横幅。 */
   readonly onDiskFault?: (fault: DiskFault) => void;

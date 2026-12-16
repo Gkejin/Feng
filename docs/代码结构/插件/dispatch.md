@@ -15,11 +15,11 @@
 | 全局「全部暂停」与「全部继续」：一键停下所有在跑成员、保留排队任务并在恢复后继续 | 底部状态栏「全部暂停/全部继续」、命令面板「全部暂停」「全部继续」 | `m9-global-pause.spec.ts`、`m9-global-pause-shots.spec.ts`、`m9-dispatch.spec.ts` | 无 |
 | 审计记录导出：导出文件删除等敏感操作的申请人、时间与批准人记录 | 派活审计导出接口与命令 | `m13-audit-export.spec.ts` | 无 |
 | 风改自己（源码模式自动出新版）：派风改源码并验收合并后自动排队跑检查并出新版，在「关于与更新」和任务中心看进度与失败重出 | 设置页「关于与更新」自更新行、任务中心 | 无 | M-出包目录出测试版 |
-| 主助手 MCP 派活、查任务与发群消息（dispatch_task、query_task、send_group_message） | feng MCP 工具（dispatch_task、query_task、send_group_message） | `m9-dispatch.spec.ts` | M-查已结束的件、M-任务中心调度常用工具 |
+| 主会话 MCP 派活、查任务与发群消息（dispatch_task、query_task、send_group_message） | feng MCP 工具（dispatch_task、query_task、send_group_message） | `m9-dispatch.spec.ts` | M-查已结束的件、M-任务中心调度常用工具 |
 
 ## 要点
 
-- 派给成员：只派点过名的活（主助手 dispatch_task、换人、发布时 dispatchNow，或用户在任务中心点「派出」），有空位的成员就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
+- 派给成员：只派点过名的活（主会话 dispatch_task、换人、发布时 dispatchNow，或用户在任务中心点「派出」），有空位的成员就替成员领一件、备好工作目录、起会话；会话说完自动把改动交上去等验收。只经任务清单的「任务中心」服务读写，起会话、建工作副本、跑 git 都由插件注入（`center-dispatch.mjs`、`server/index.mjs`）
 - 方案并行稿：命中方案规则的活，先由几家各出一份方案（只出方案不动手），稿齐了交给整合的那家合成一份，原稿跟着交付留着；没出成的那家写明原因照样整合，几家都没出成记失败换人（`center-dispatch.mjs` 出稿与整合话术、`concurrency.mjs` 双方案代价卡）
 - 按规矩挑成员：代码、脚本、测试类的活只派给风；本机没登记或只给测试用的假成员不进候选；点了名的照点名派；这件失败过的成员本轮不挑。只算内存里的表，不碰插件、不读盘（`center-wiring.mjs` 在岗表、`member-fit.mjs`）
 - 名额和停派原因：每个成员有并发上限，在休息的一个空位都不给，否则上限减去在跑的；名额满、在休息、没在岗都写清原因，界面里能顺着提示去改（`concurrency.mjs` 计数与提示、`center-wiring.mjs` 空位计算）
@@ -31,15 +31,20 @@
 - 停摆：连着三轮有件却一件没派出就算停摆，原因取这几轮跳过最多的那条；派出一件就解除；进出停摆补发一次状态（`center-dispatch.mjs` 停摆窗口、`server/index.mjs` 停摆补发）
 - 会话登记与重启认领：会话按编号收口，结束、超时、出错、作废都落 closed，不再算在跑；重启后照登记认领还活着的会话，认不出进程的问成员插件判活（`session-registry.mjs`、`state.mjs`）
 - 等交回：派完活调它等交回，按间隔查任务中心，交回、失败、久无动静、超时都回来；风没开、管道断了只当还没交回，下一拍重连再查；task_wait 一次最多等 25 分钟（赶在调用方客户端的空闲超时前回来），连续 3 分钟拿不到风的回话就带原因先回来，调用方给了进度号就每分钟推一条进度（`mcp/wait.mjs`、`mcp/core.mjs`）
-- 派活送不到就当场报：管道写出去等不到回话就作废这条连接、换新连接带同一个请求号补发一次（派活按请求号认同一笔，不会起两条会话）；同一条连接上连带被拒的命令只重发带请求号的和查资料库的，群消息这类不带请求号的照实报「可能已经生效」、不重发（`shouldResend`），还不通 dispatch_task 当场报失败带原因；送到了却 20 秒内没留下记录（没进任务中心、没排队、没起会话、没报失败）也报失败，先发布再带编号派的件本来就在任务中心，要在发出后动过（派出、被领）才算送到；派活在进任务中心前挡下的（风正在关、标题是占位词）照样按任务号记失败、写日志（`mcp/server.mjs`、`mcp/core.mjs`、`server/run-commands.mjs`）
+- 派活送不到就当场报：管道写出去等不到回话就作废这条连接、换新连接带同一个请求号补发一次（派活按请求号认同一笔，不会起两条会话）；同一条连接上连带被拒的命令只重发带请求号的和查资料库的，群消息这类不带请求号的照实报「可能已经生效」、不重发（`shouldResend`），还不通 dispatch_task 当场报失败带原因；送到了就等回报最多 20 秒：任务已在任务中心排着（这次新发布的、或已点名要派的待领件）就回「已派出、排队中」（`queued`，带上还在等什么），不判失败，调用方照常 task_wait 等交回、别再派一次；发出后被领走、在做的回 `dispatched`；20 秒里哪儿都没有记录（没进任务中心、没排队、没起会话、没报失败）才报失败，先发布再带编号派、发出后一点没动过的老件和被作废的件也报失败；派活在进任务中心前挡下的（风正在关、标题是占位词）照样按任务号记失败、写日志（`mcp/server.mjs`、`mcp/core.mjs`、`server/run-commands.mjs`）
 - 离线待写补写：风没开时，派活和改动作记进待写文件，风打开后按先后补写；查看走只读库；库不在、被占、读不出都退回记待写，不静默写坏（`mcp/offline.mjs`、`mcp/replay-journal-direct.mjs`、`mcp/direct.mjs`）
-- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）
+- MCP 工具：按角色发不同工具清单：主脑原有派活、查任务、发群消息；调度能发布、改、作废、验收、退回、换人、看全部、下达看门狗处置；辅助蜂群只看任务卡、报卡住、报进展、查知识库，看不到改任务的工具；谁都能查知识库，主会话还能把题交给 Gemini（`mcp/core.mjs`）；画布插件开着时，非执行者的成员会话另挂一个「画布」MCP 服务（`server/plan-start.mjs` 的 `canvasMcpServer`，启动参数由画布插件的 `canvas:service` 给），能列出、读、改画布
 - 项目规则提醒：不会自己读 AGENTS.md 的成员（Marvis），派活卡开头提醒先读仓库根那份；风、Claude Code、Codex、Antigravity 自己会读，不重复加（`server/index.mjs`）
+- 按项目分类附规矩：起成员会话时按这件活的仓库（任务带的仓库路径、工作副本登记的原仓库，最后才看工作目录）问项目插件的 `rulesForPath`，落在登记过的项目里就在派活卡最前面写明「这件活在登记的开源／私人项目里」和那一类的规矩；没登记、项目插件没开或查询出错就照旧不加（`server/plan-start.mjs`、`server/rules-card.mjs`）
 - 出新版：改 Feng 源码的活并回去后，排队出一次本机测试版（只跑受影响的检查、出差量包），跑腿程序用风自己带的 Node 起，记录里卡在哪一步用日常话说（`self-release.mjs`、`self-release/runner.mjs`）
 - 口吻检查：任务卡口吻检查脚本，有问题逐行列出（`tone-check.mjs`）
 - 事件驱动派活：不挂 30 秒主轮询：任务中心状态帧、会话起停、命令回执、交回收尾各推一拍（`tickCenter`），镜像续租在 ACP 回帧上按节流走，被挡下的待派件在队列变化和空位事件上重试；静默会话探测只还有会话在跑时按需挂一个单次定时器，会话全结束就清掉，空闲时零 `setInterval`（`server/index.mjs`）
 - 当场推派活方：成员交回、任务中心报失联／卡住／没进展／疑似卡死、空位补位补上了活，都当场推给派活方那个对话（镜像收了就照派活记录里的 `requesterConversationId`），查不到派活方的发一条通知，不再等下一拍轮询（`server/index.mjs`）
+- 认交回状态：成员自己写的「状态：做完」「状态：没做完：原因」才算这一轮的状态；写在「」引号里的（成员转述派活要求、引别人的交回）和代码块里的都当引文，不拿来判没做完、卡住（`delivery.mjs`）
 - 暂停与只读开关：两个全局开关和暂停事件；暂停时停下在干活的成员、排队的件不动（`state.mjs`）
+- 派出会话（G3）：派活开小组里的那段对话时，`openDispatchSession` 带上执行成员 `memberId` 和派活方会话号 `mainSessionId`（来自派活记录的 `requesterConversationId`），群服务据此把它记成派出会话，挂到主会话名下。
+- 派活开的对话看得到派了什么：没挂在群对话上的派活（定时任务、任务中心派出的）按任务标题开对话时，把派给成员的原话（不带派活卡和规则）记成用户这边的一句，紧挨着重发同一句不记两遍；之后成员的回答接在它下面（`server/plan-start.mjs` 的 `openRequesterConversation`、群聊插件 `appendDispatchPrompt`）
+- 思考程度跟着派活走：派活、路由和设置给的都是八档（`auto`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`），交给成员注册表按成员换成各自认的配置项和值，见成员注册表「思考程度按成员映射」；风自己读环境变量里的那档（`server/plan-start.mjs`）
 
 ## 计划开发
 
@@ -65,31 +70,31 @@
 发出的事件（`ctx.emit`）：
 
 - `acp/state`（`center-wiring.mjs:999`）
-- `task-board/command`（`server/index.mjs:599`）
-- `acp/command`（`server/index.mjs:603`）
-- `plugin/log`（`server/index.mjs:654`）
-- `groups/command`（`server/index.mjs:1138`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
+- `task-board/command`（`server/index.mjs:602`）
+- `acp/command`（`server/index.mjs:606`）
+- `plugin/log`（`server/index.mjs:657`）
+- `groups/command`（`server/index.mjs:1141`）：S28：接手提示先落进会话（在成员回话之前），界面照它画提示和提要；提要原文只有这里和任务清单有，不让界面自己再编一份摘要。
 
 订阅的事件（`ctx.on`）：
 
 - `dispatch/state`（`center-wiring.mjs:286`）
 - `health/report`（`center-wiring.mjs:304`）
 - `worktrees/state`（`center-wiring.mjs:807`）
-- `shutdown/prepare`（`server/index.mjs:744`）
-- `dispatch/command`（`server/index.mjs:749`）
-- `groups/session-deleted`（`server/index.mjs:762`）
-- `session/env`（`server/index.mjs:766`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
-- `approvals/read-only-exited`（`server/index.mjs:769`）
-- `approvals/state`（`server/index.mjs:788`）
-- `acp/read-only`（`server/index.mjs:804`）
-- `acp/pause`（`server/index.mjs:845`）
-- `acp/state`（`server/index.mjs:876`）
-- `groups/state`（`server/index.mjs:921`）
-- `task-board/state`（`server/index.mjs:950`）
-- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1126`）
-- `member/attention`（`server/index.mjs:1163`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
-- `member/update`（`server/index.mjs:1167`）
-- `member/quota`（`server/index.mjs:1171`）
+- `shutdown/prepare`（`server/index.mjs:747`）
+- `dispatch/command`（`server/index.mjs:752`）
+- `groups/session-deleted`（`server/index.mjs:765`）
+- `session/env`（`server/index.mjs:769`）：退回文件要按会话的工作目录找工作副本：acp-driver 一发 session/env 就记一份。
+- `approvals/read-only-exited`（`server/index.mjs:772`）
+- `approvals/state`（`server/index.mjs:791`）
+- `acp/read-only`（`server/index.mjs:807`）
+- `acp/pause`（`server/index.mjs:848`）
+- `acp/state`（`server/index.mjs:879`）
+- `groups/state`（`server/index.mjs:924`）
+- `task-board/state`（`server/index.mjs:953`）
+- `TASK_BOARD_HANDOFF_EVENT`（`server/index.mjs:1129`）
+- `member/attention`（`server/index.mjs:1166`）：成员会话没起来：先按失败收口（标已关、记派活失败、中心那件放回队里），下面那条 attention 处理再看时镜像已经删了，不会把同一件事当会话中断再作废一遍。
+- `member/update`（`server/index.mjs:1170`）
+- `member/quota`（`server/index.mjs:1174`）
 
 ## 文件
 
@@ -121,14 +126,14 @@
 | `integratePrompt(card, drafts)` | 函数 | 119 | 交给整合成员的话：几家的方案原样附上，先并排比各自的好处和代价，再取长补短合成一份。 drafts：[{ label, ok, text }]，没出成的那家写明原因，整合时知道少了谁。 |
 | `mergeConflictReturnReason(conflictFiles)` | 函数 | 139 | 并回撞冲突退回原人的说明：写清在副本里怎么对齐，冲突文件逐个列出。 |
 | `returnPrompt(reason, card)` | 函数 | 147 | 退回时连任务卡再给一遍：上下文压缩过的也知道原本要改什么。 |
-| `clashPathOf(own, other)` | 函数 | 317 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
-| `COMMIT_HOOK_FILES` | 常量 | 352 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
-| `touchesHookFile(task)` | 函数 | 364 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
-| `pick(task, runningModes)` | 函数 | 387 |  |
-| `waitMsSinceQueued(task, now)` | 函数 | 405 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
-| `isSafeTask(task)` | 函数 | 415 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
-| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 427 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
-| `createCenterDispatcher(deps)` | 函数 | 451 |  |
+| `clashPathOf(own, other)` | 函数 | 323 | 两份写范围里撞上的那条路径：整条相同或一头是另一头的上级都算，取占着那件写的那条原文。测过账本那两份不算撞（和任务中心 scopesOverlap 一个规矩），报出来的撞车文件不会是账本。 |
+| `COMMIT_HOOK_FILES` | 常量 | 358 | 提交钩子用的文件：写范围碰到这些路径的件按独占派。它们是提交钩子（lint-staged、eslint、prettier、私密路径检查、密钥扫描）读着的文件，改到一半会把在跑几件的提交一起拦了（2026-12-05 踩过：一件改 config/lint-staged.config.mjs 到一半，同时在跑的三件提交全被钩子拦住），所以和重活一条规矩：在跑的都交回再起它，它在跑时不派新件。只认根下的 package.json：清单里写的就是根目录那一份，plugins/task-board/package.json 这类不命中。 |
+| `touchesHookFile(task)` | 函数 | 370 | 任务写范围里有没有提交钩子用的文件：writeScope 逐项和清单比对（反斜杠先转正）。 |
+| `pick(task, runningModes)` | 函数 | 393 |  |
+| `waitMsSinceQueued(task, now)` | 函数 | 411 | 独占件回到队里到现在的等待毫秒数：按 updatedAt（最近一次回到队里的时刻）算，没写才退回 createdAt。时间缺失或不可信返回 0，不触发防饿死，免得误伤。 |
+| `isSafeTask(task)` | 函数 | 421 | 这件活会不会和独占件抢：只读件、副本/副本写件（在副本里改）、不在 Feng 仓库里的件都不抢，和派满风的 isSafe 同一套判法；其余（在 Feng 里改源码的轻活）会抢。 |
+| `drainDecision(drain, exclId, wantDrain, now)` | 函数 | 433 | 这一轮要不要为独占件停派轻活，纯函数（改 drain 进度）：等满 30 分钟才停；同一件连着停满 15 分钟还没起来，就歇 30 分钟照常派，歇完再停；换一件从头算。返回 { due, rest }：due 为真这一轮停派，rest 为真表示刚开始歇。 |
+| `createCenterDispatcher(deps)` | 函数 | 457 |  |
 
 ### `center-wiring.mjs`
 
@@ -170,9 +175,9 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `statusSummaryOf(text)` | 函数 | 88 | 成员最后一条回复里的交回摘要，和派满风一致：从后往前取最后一段带行首「状态：」的文字（全角半角冒号、列表／引用／加粗记号都认，代码块里的不算），段内句中又写了状态就从最后那处起截；没有行首状态行时认句中「状态：做完」「状态：没做完：原因」，从「状态」两字起截；都认不出才取最后一段正文前 500 字。超长裁中间并注明省了多少字。 |
-| `notDoneLineOf(text)` | 函数 | 151 | 成员交回里写明没做成（状态行是「状态：没做完：原因」「状态：卡住：……」）就回那一行，否则回空串。按会话结果收口时用：写着没做完的不能当做完验收（2026-12-15 风没有联网工具、写了「没做完」， mcp-3088-1797328580356 照样被记成已完成）。 |
-| `collectDelivery({…})` | 函数 | 176 | changedFiles：程序从 git 状态／起点差异收来的相对路径。 addedFiles：其中本次新生成的文件；root：这件实际工作目录。 reply：成员最后一条助手回复，交回摘要从它抽（statusSummaryOf）。 |
+| `statusSummaryOf(text)` | 函数 | 117 | 成员最后一条回复里的交回摘要，和派满风一致：从后往前取最后一段带行首「状态：」的文字（全角半角冒号、列表／引用／加粗记号都认，代码块里的不算），段内句中又写了状态就从最后那处起截；没有行首状态行时认句中「状态：做完」「状态：没做完：原因」，从「状态」两字起截；都认不出才取最后一段正文前 500 字。写在「」引号里的状态是引文（转述派活要求、引别人的交回），不当这一轮的状态。超长裁中间并注明省了多少字。 |
+| `notDoneLineOf(text)` | 函数 | 183 | 成员交回里写明没做成（状态行是「状态：没做完：原因」「状态：卡住：……」）就回那一行，否则回空串。按会话结果收口时用：写着没做完的不能当做完验收（2026-12-15 风没有联网工具、写了「没做完」， mcp-3088-1797328580356 照样被记成已完成）。 |
+| `collectDelivery({…})` | 函数 | 210 | changedFiles：程序从 git 状态／起点差异收来的相对路径。 addedFiles：其中本次新生成的文件；root：这件实际工作目录。 reply：成员最后一条助手回复，交回摘要从它抽（statusSummaryOf）。 |
 
 ### `heavy.mjs`
 
@@ -223,12 +228,13 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `KNOWLEDGE_TOOL_NAMES` | 常量 | 64 | 谁都能用的：在用户的知识库里搜笔记、读原文；只读设置里选的知识目录，返回前先打码。 |
 | `EXECUTOR_TOOL_NAMES` | 常量 | 69 | 任务中心里辅助蜂群能做的：再看一遍任务卡、报卡住、报一声还在做，加上查知识库；看不到改任务的工具。领和交由派活替它做：说完一轮自动交、改了哪些文件由程序收，不靠模型自己报，弱模型也不会漏交、报错文件。 |
 | `BUTLER_TOOL_NAMES` | 常量 | 89 |  |
-| `TOOL_NAMES` | 常量 | 122 | 不给角色时（主助手）列出的全部工具。 |
-| `TOOLS` | 常量 | 173 |  |
-| `isWriteCenterTool(name)` | 函数 | 771 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
-| `checkToolArgs(name, args)` | 函数 | 1049 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
-| `toolNamesFor(role, options)` | 函数 | 1089 |  |
-| `createMcpServer(options)` | 函数 | 1528 |  |
+| `TOOL_NAMES` | 常量 | 125 | 不给角色时（主助手）列出的全部工具。 |
+| `TOOLS` | 常量 | 176 |  |
+| `isWriteCenterTool(name)` | 函数 | 774 | 某个工具名是不是会改任务中心的写工具（单测和排障用，避免把名单抄第二份）。 |
+| `checkToolArgs(name, args)` | 函数 | 1052 | 校验一次 tools/call 的参数：有问题的字段逐条写清该怎么写；全都对得上回空串。离线桥（offline.mjs）复用它，离线也先拦不合法参数。 |
+| `toolNamesFor(role, options)` | 函数 | 1092 |  |
+| `DISPATCH_QUEUED_TEXT` | 常量 | 1338 | 派活确认看到这件已在任务中心排着时回的那句：派活方据此知道已经派出去了，别再派一次（走查第 100 条）。只在这里定义，回执的 note 和单测都引用它。 |
+| `createMcpServer(options)` | 函数 | 1571 |  |
 
 ### `mcp/direct.mjs`
 
@@ -358,15 +364,15 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createCenterFollowup(shared)` | 函数 | 13 | 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），会话没起来时当场按失败收口并把中心那件放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createCenterFollowup(shared)` | 函数 | 14 | 建中心提交跟踪这块：成员一轮的结果照镜像落到任务中心（交回等验收、验收、作废换人），会话没起来时当场按失败收口并把中心那件放回队里重派。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/index.mjs`
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
 | `MEMBERS_READ_PROJECT_RULES、cardWithRules、recycleIndexLockCommand、shouldRecycleIndexLock、withProjectRulesCard` | 转出 | 62 | 从 ./rules-card.mjs |
-| `taskMcpRoleOf(payload)` | 函数 | 125 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
-| `default(ctx, resources)` | 函数 | 133 |  |
+| `taskMcpRoleOf(payload)` | 函数 | 127 | 这台会话在任务中心认什么角色：执行件照派活交来的 mcpRole 认，只拿执行工具；主会话和管家群里的风（照现有的管家群主会话判定）是指挥，拿完整的调度工具。 |
+| `default(ctx, resources)` | 函数 | 135 |  |
 
 ### `server/member-quota.mjs`
 
@@ -398,7 +404,7 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `createPlanStart(shared)` | 函数 | 57 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
+| `createPlanStart(shared)` | 函数 | 62 | 建派活计划与启动这一块：调度名额、额度闸门、起会话和派活规则服务都在里面。 shared 是各块共用的东西（ctx、resources、state、跟着块走的可变数据、还没拆成块的公共动作），见 docs/模块/dispatch.md「服务端怎么拆块」。块之间互相调用一律在调用时经 shared 取。 |
 
 ### `server/rules-card.mjs`
 
@@ -408,7 +414,8 @@ M12 派活纯函数：并发计数、提示文案、双方案代价卡，全部�
 | `withProjectRulesCard(prompt, memberId, cwd, exists)` | 函数 | 21 | 拼卡片正文：不会自己读项目规则的成员（Marvis），仓库根有 AGENTS.md 时在卡开头加一句提醒。风、Claude Code、Codex、Antigravity 自己会读，不加；卡里已经写过 AGENTS.md 的不重复加。 exists(path) 由调用方注入：插件里走 ctx.fs，测试里换成假的。 |
 | `shouldRecycleIndexLock({…})` | 函数 | 44 | .git/index.lock 该不该清：没有任何 git 进程在跑，锁文件修改时间又超过 2 分钟，就是死掉的 git 留下的死锁，清掉再提交；有 git 进程在跑说明有人在正常提交，只能等。 gitProcessCount：本机在跑的 git 进程数；lockMtimeMs：锁文件修改时间；nowMs：现在（都是毫秒）。数不清有没有 git 进程时（传 undefined 或非数字）当作还在跑，不清锁。 |
 | `recycleIndexLockCommand(lockPath)` | 函数 | 54 | 清死锁那条命令：把 .git/index.lock 送回收站，不用 rm / del / Remove-Item 直接删。只给成员照着跑，风自己不执行；跑之前先按 shouldRecycleIndexLock 判定确实是死锁。 |
-| `cardWithRules(memberId, card, task)` | 函数 | 146 | 拼卡首规矩（口径照派满风 cardOf，对照表见 docs/诊断/内置派活收编派满风缺口.md「卡开头加的规矩」行）：所有成员的卡开头都加统一规矩：交回第一行写「状态：做完」或「状态：没做完：原因」、做完写提交号；有写范围（task.writeScope 非空且 task.readOnly 不是 true）的再加提交规矩——只用 git commit -m "<说明>" -- <文件> 提交、不 git add；碰到 .git/index.lock 被占，先看有没有 git 进程在跑，没有 git 进程且锁文件修改时间超过 2 分钟（死掉的 git 留下的死锁）就把锁送回收站再提交，有 git 进程在跑才照旧每 15 秒重试、最多等 10 分钟、不删锁；不启动、不操作浏览器（Marvis 换成「可以开 Edge…」那句）；删文件一律送回收站（附 Windows 自带 FileSystem + SendToRecycleBin 的写法，不写本机脚本路径），只有测试代码自己建的临时目录由测试收尾时自己删；单测只跑改动碰到的文件，不跑整个 tests/unit，不跑全量端到端。只读件（writeScope 空或 readOnly）不加提交那句，改带只读件规矩和判错前对规格那两句；有写范围的件加「有意行为先别改、停下交回」和「跑受影响单测」那两句；挂在任务中心上的件（center 为真）由任务中心验收后自己提交并回，卡首不加提交那句，受影响单测那句写成「交回前」；经 dispatch_task 直派、没挂中心的照旧加提交那句。所有件都带临时脚本清理和不放后台跑那句。Marvis 另加「先读 AGENTS.md」（现有那句）。 task：{ cwd?, exists?, writeScope?, readOnly?, center? }；cwd/exists 给 Marvis 那句用，缺了就不加。 |
+| `projectRulesLines(rules)` | 函数 | 151 | 项目工作台登记过的项目，派活时卡首先说清这是哪个项目、开源还是私人，再附那一类的规矩（开源项目的公开仓库红线、私人项目照 AGENTS.md 办、只读保护）。rules 是 projects:registry rulesForPath 交回的那份；没登记、项目插件没开都是 null，卡首不加。 |
+| `cardWithRules(memberId, card, task)` | 函数 | 166 |  |
 
 ### `server/run-commands.mjs`
 

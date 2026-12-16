@@ -9,6 +9,7 @@ import {
   clock,
   createStore,
   EMPTY_WORKSPACE_STORE,
+  FoldToggle,
   serviceRef,
   shownSessionId,
   useHost,
@@ -399,14 +400,14 @@ export function TaskProgressSlot() {
           </div>
         ))}
         {items.length > PROGRESS_PREVIEW ? (
-          <button
-            type="button"
-            className="link-btn tp-more"
-            aria-expanded={all}
-            onClick={() => setAll(!all)}
-          >
-            {all ? '收起' : `还有 ${String(items.length - PROGRESS_PREVIEW)} 件`}
-          </button>
+          <FoldToggle
+            className="tp-more"
+            open={all}
+            onToggle={() => setAll(!all)}
+            label={all ? '收起' : '其余'}
+            count={all ? undefined : items.length - PROGRESS_PREVIEW}
+            unit="件"
+          />
         ) : null}
       </div>
     </div>

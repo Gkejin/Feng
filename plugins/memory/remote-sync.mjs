@@ -1,25 +1,41 @@
 /**
- * 记忆远程 Git 同步：把记忆同步文件提交到用户自己的 Git 仓库并推送。
- * 这里只经受控 exec 调系统 git、经 ctx.fs 读写工作副本；不 import fs / child_process，
+ * 用户数据仓库的远程同步（走查 104）：Git 仓库的根在「数据」这一层，一个私有仓库同时装「我的」和「设置」，
+ * 缓存、运行、密钥、数据库临时文件、旧备份不进历史（规矩在 @feng/contracts 的 data-repo）。
+ * 每次上传：先把 settings.db 的日志并回库文件，再暂存、提交，最后核对远程能不能快进再推送；
+ * 远程有这台电脑没有的提交就停下说明，绝不把远程改动并进正在用的数据。
+ * 这里只经受控 exec 调系统 git、经 ctx.fs 读写数据文件夹；不 import fs / child_process，
  * 也不读、不存、不转交任何令牌或密码——登录一律交给系统现有 Git 凭据机制。
  */
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers';
+import { DATA_REPO_GITIGNORE, mergeDataRepoGitignore } from '@feng/contracts';
 
-/** 远程工作副本里只放这一个文件；文件名与本机同步文件一致，便于用户自己看。 */
-export const REMOTE_FILE_NAME = '风-记忆同步.md';
-/** 工作副本放在插件私有数据目录下，不碰用户的同步目录和真实仓库。 */
-export const REMOTE_WORKDIR_NAME = '远程记忆仓库';
+/** 数据仓库装的东西：根上的 .gitignore、「我的」「设置」，和放在根上的私人词表（属于设置）。 */
+export const DATA_REPO_TRACKED_PATHS = Object.freeze(['.gitignore', '我的', '设置', '私人词.txt']);
+/** 旧版把 Git 历史建在「我的」里：第一次上传时挪到数据这一层，历史跟着走。 */
+const MEMORY_HOME_NAME = '我的';
+/** 查密钥时只看这么大以内的文本文件；更大的多半是数据库或附件。 */
+const SECRET_SCAN_MAX_BYTES = 512 * 1024;
+/** 查出密钥时报给用户的文件最多列几个。 */
+const SECRET_LIST_MAX = 5;
 
-/** 每条 git 命令都带上的跨平台配置：长路径、不自动转换换行，免得同一份记忆每台机器都显示改动。 */
-const GIT_PREFIX = ['-c', 'core.longpaths=true', '-c', 'core.autocrlf=false'];
+/** 每条 git 命令都带上的跨平台配置：长路径、不自动转换换行、中文路径不转义。 */
+const GIT_PREFIX = [
+  '-c',
+  'core.longpaths=true',
+  '-c',
+  'core.autocrlf=false',
+  '-c',
+  'core.quotepath=false',
+];
 
-const STEP_ORDER = ['url', 'workspace', 'fetch', 'write', 'commit', 'push'];
+const STEP_ORDER = ['url', 'workspace', 'write', 'commit', 'fetch', 'push'];
 const STEP_LABELS = Object.freeze({
   url: '仓库地址',
-  workspace: '本地工作副本',
-  fetch: '拉取远程',
-  write: '写记忆文件',
+  workspace: '本地数据仓库',
+  write: '收拢改动',
   commit: '提交',
+  fetch: '核对远程',
   push: '推送',
 });
 
@@ -184,34 +200,44 @@ export function remoteProblem(message, hint, at = Date.now()) {
           }
         : { id, label: STEP_LABELS[id], status: 'skipped', message: '' },
     ),
-    error: `卡在第 2 步「本地工作副本」：${message}`,
+    error: `卡在第 2 步「${STEP_LABELS.workspace}」：${message}`,
     hint,
     at,
   };
 }
 
-/** 本地目录里已有不是本仓库的文件时先停下，别把用户的文件搅进提交。 */
-async function hasForeignFiles(fs, directory) {
-  try {
-    const names = await fs.list(directory);
-    return names.length > 0;
-  } catch {
-    return false;
-  }
+/** 根上收进仓库的几样：只认根上一层的名字，不收带斜杠、「..」的；.gitignore 总在。 */
+function trackedPathsOf(raw) {
+  if (!Array.isArray(raw)) return DATA_REPO_TRACKED_PATHS;
+  const names = raw.filter(
+    (name) =>
+      typeof name === 'string' &&
+      name !== '' &&
+      name !== '.' &&
+      name !== '..' &&
+      !/[\\/:]/u.test(name),
+  );
+  return ['.gitignore', ...names.filter((name) => name !== '.gitignore')];
 }
 
 /**
- * 跑一次远程同步。所有预期失败都收进 steps 里回包，不抛异常；
- * 调用方负责串行调用，避免同一工作副本上并发抢 .git/index.lock。
+ * 跑一次数据仓库的远程同步。所有预期失败都收进 steps 里回包，不抛异常；
+ * 调用方负责串行调用，避免同一仓库上并发抢 .git/index.lock。
+ *
+ * deps：exec（受控执行）、fs（作用域含数据文件夹）、redact（报错打码）、
+ *       findSecrets（查文本里的密钥）、checkpoint（把 settings.db 的日志并回库文件，可选）。
+ * options：url、dataRoot（「数据」这一层）、trackedPaths（根上收进仓库的几样，默认「我的」「设置」和私人词表；
+ *          测试布局把各层压在一个文件夹里时由插件改成 settings.db 和「我的」）、message（提交说明）、now、timeoutMs。
  */
 export async function syncMemoryToRemote(deps, options = {}) {
   const exec = deps?.exec;
   const fs = deps?.fs;
   const clean = typeof deps?.redact === 'function' ? deps.redact : (text) => text;
+  const findSecrets = typeof deps?.findSecrets === 'function' ? deps.findSecrets : () => [];
   const at = typeof options.now === 'number' ? options.now : Date.now();
-  const directory = str(options.directory);
-  const content = typeof options.content === 'string' ? options.content : '';
-  const message = str(options.message, '记忆同步：更新记忆文件');
+  const dataRoot = str(options.dataRoot);
+  const message = str(options.message, '风数据同步');
+  const tracked = trackedPathsOf(options.trackedPaths);
   const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : NETWORK_TIMEOUT_MS;
 
   const parsed = parseRemoteUrl(options.url);
@@ -228,18 +254,20 @@ export async function syncMemoryToRemote(deps, options = {}) {
   const finish = (status, extra = {}) => ({
     status,
     remote: parsed.ok ? parsed.url : '',
-    directory,
+    directory: dataRoot,
     steps: STEP_ORDER.map(
       (id) => steps.get(id) ?? { id, label: STEP_LABELS[id], status: 'skipped', message: '' },
     ),
     at,
     ...extra,
   });
-  const failed = (id, summary, hint) =>
-    finish('error', {
+  const failed = (id, summary, hint) => {
+    if (!steps.has(id)) record(id, 'failed', summary, hint);
+    return finish('error', {
       error: `卡在第 ${STEP_ORDER.indexOf(id) + 1} 步「${STEP_LABELS[id]}」：${summary}`,
       hint,
     });
+  };
 
   if (parsed.code === 'empty') {
     record('url', 'skipped', '没填仓库地址');
@@ -254,17 +282,17 @@ export async function syncMemoryToRemote(deps, options = {}) {
   }
   record('url', 'ok', '地址可用，登录交给系统 Git');
 
-  if (typeof exec?.run !== 'function' || fs === undefined || directory === '') {
+  if (typeof exec?.run !== 'function' || fs === undefined || dataRoot === '') {
     return remoteProblem(
-      '插件没拿到受控执行接口或自己的数据目录',
+      '插件没拿到受控执行接口或风的数据文件夹',
       '重启风或升级后再试；记忆本身已经保存，不受影响',
       at,
     );
   }
 
-  async function git(args, cwd = directory) {
+  async function git(args) {
     return exec.run('git', [...GIT_PREFIX, ...args], {
-      cwd,
+      cwd: dataRoot,
       timeoutMs,
       // 桌面应用没有可交互的终端：拿不到凭据就立刻失败，改由系统凭据管理器处理登录。
       env: { GIT_TERMINAL_PROMPT: '0' },
@@ -278,150 +306,192 @@ export async function syncMemoryToRemote(deps, options = {}) {
     }
     return text;
   };
+  const gitFailed = (id, summary, result) => {
+    const detail = describe(result);
+    record(id, 'failed', `${summary}：${detail}`, hintForGitFailure(detail));
+    return failed(id, summary, hintForGitFailure(detail));
+  };
 
-  // 第二步：准备本地工作副本。已有 .git 就复用，只核对 origin 地址。
-  const gitDir = join(directory, '.git');
-  let hasRepo;
+  // 第二步：数据这一层的仓库。已有就用；旧版建在「我的」里的挪上来；都没有就新建。
+  const rootGit = join(dataRoot, '.git');
+  const homeGit = join(dataRoot, MEMORY_HOME_NAME, '.git');
+  let note;
   try {
-    await fs.mkdir(directory, { recursive: true });
-    hasRepo = await fs.exists(gitDir);
-  } catch (error) {
-    record('workspace', 'failed', `建不了工作副本目录：${error?.message ?? String(error)}`);
-    return failed('workspace', '建不了本地工作副本目录', '检查风的数据目录是否可写、磁盘是否满了');
-  }
-  if (!hasRepo) {
-    if (await hasForeignFiles(fs, directory)) {
-      record('workspace', 'failed', '工作副本目录里已有不是本仓库的文件');
+    const hasRoot = await fs.exists(rootGit);
+    const hasHome = await fs.exists(homeGit);
+    if (hasRoot && hasHome) {
       return failed(
         'workspace',
-        '工作副本目录里已有别的文件',
-        '手动清空数据目录下的「远程记忆仓库」，或把风的数据目录换到空目录再试',
+        '「我的」里还有一个单独的 Git 仓库',
+        '数据仓库已经装着「我的」：把「我的」里的 .git 文件夹挪走（旧历史还在它里面），再点上传',
       );
     }
-    const cloned = await git(['clone', '--quiet', parsed.url, '.']);
-    if (cloned.code !== 0) {
-      const detail = describe(cloned);
-      record('workspace', 'failed', `克隆没成功：${detail}`);
-      return failed('workspace', '从仓库克隆到本地没成功', hintForGitFailure(detail));
+    if (hasRoot) {
+      note = '数据仓库就绪';
+    } else if (hasHome) {
+      await fs.rename(homeGit, rootGit);
+      note = '已把「我的」原来的 Git 历史挪到数据这一层，历史跟着走';
+    } else {
+      const init = await git(['init', '-q', '-b', 'main']);
+      if (init.code !== 0) return gitFailed('workspace', '建不了数据仓库', init);
+      note = '新建了数据仓库';
     }
-  } else {
-    const current = await git(['config', '--get', 'remote.origin.url']);
-    const currentUrl = String(current.stdout ?? '').trim();
-    const fixed =
-      current.code !== 0 || currentUrl === ''
-        ? await git(['remote', 'add', 'origin', parsed.url])
-        : currentUrl === parsed.url
-          ? current
-          : await git(['remote', 'set-url', 'origin', parsed.url]);
-    if (fixed.code !== 0) {
-      const detail = describe(fixed);
-      record('workspace', 'failed', `改不了 origin 地址：${detail}`);
-      return failed('workspace', '改不了工作副本的 origin 地址', hintForGitFailure(detail));
+    const ignorePath = join(dataRoot, '.gitignore');
+    if (await fs.exists(ignorePath)) {
+      const merged = mergeDataRepoGitignore(await fs.readText(ignorePath));
+      if (merged !== null) {
+        await fs.writeTextAtomic(ignorePath, merged);
+        note += '；.gitignore 补上了缺的几行';
+      }
+    } else {
+      await fs.writeTextAtomic(ignorePath, DATA_REPO_GITIGNORE);
     }
+  } catch (error) {
+    return failed(
+      'workspace',
+      `准备数据仓库没成功：${error?.message ?? String(error)}`,
+      '检查风的数据文件夹是否可写、有没有被别的程序占用',
+    );
   }
-  record('workspace', 'ok', `工作副本就绪：${directory}`);
-
-  // 第三步：先跟上远程。跟得上才写文件；分叉了就说清让用户先拉取，绝不悄悄覆盖。
   const branchResult = await git(['symbolic-ref', '--short', 'HEAD']);
   const branch = String(branchResult.stdout ?? '').trim();
   if (branchResult.code !== 0 || branch === '') {
-    record('fetch', 'failed', '工作副本停在游离提交上，认不出分支');
     return failed(
-      'fetch',
-      '工作副本没停在分支上',
-      '在数据目录的「远程记忆仓库」里切回主分支，再回来上传',
+      'workspace',
+      '数据仓库没停在分支上',
+      '在数据文件夹里用 Git 切回主分支，再回来上传',
     );
   }
-  const fetched = await git(['fetch', '--prune', 'origin']);
-  if (fetched.code !== 0) {
-    const detail = describe(fetched);
-    record('fetch', 'failed', `拉取远程没成功：${detail}`);
-    return failed('fetch', '拉取远程没成功', hintForGitFailure(detail));
+  record('workspace', 'ok', note);
+
+  // 第三步：收拢改动。先把数据库日志并回库文件，再暂存；嵌着的别的仓库、带密钥的文件不进提交。
+  const notes = [];
+  if (typeof deps?.checkpoint === 'function') {
+    let checked = await Promise.resolve()
+      .then(() => deps.checkpoint())
+      .catch((error) => ({ ok: false, busy: false, error: error?.message ?? String(error) }));
+    if (checked?.busy === true) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 200);
+        timer.unref?.();
+      });
+      checked = await Promise.resolve()
+        .then(() => deps.checkpoint())
+        .catch((error) => ({ ok: false, busy: false, error: error?.message ?? String(error) }));
+    }
+    notes.push(
+      checked?.ok === true
+        ? '数据库日志已并回'
+        : checked?.busy === true
+          ? '数据库正忙，提交的是上一次完整的样子'
+          : '数据库没能并回日志，提交的是上一次完整的样子',
+    );
   }
-  const remoteRef = `refs/remotes/origin/${branch}`;
-  const hasRemoteBranch = (await git(['rev-parse', '--verify', '--quiet', remoteRef])).code === 0;
-  if (hasRemoteBranch) {
-    const merged = await git(['merge', '--ff-only', `origin/${branch}`]);
-    if (merged.code !== 0) {
-      const detail = describe(merged);
-      record('fetch', 'failed', `本地和远程分叉了：${detail}`);
-      return failed(
-        'fetch',
-        '本地和远程都有新提交，不能快进',
-        '在本地 Git 里拉取并合并「远程记忆仓库」的改动，再点上传',
-      );
+  const present = [];
+  for (const path of tracked) {
+    if (await fs.exists(join(dataRoot, path)).catch(() => false)) present.push(path);
+  }
+  const added = await git(['add', '-A', '--', ...present]);
+  if (added.code !== 0) return gitFailed('write', '暂存没成功', added);
+  // 已经在历史里的文件挪走、删掉也要记下：旧版「我的」仓库挪上来后，原来在根上的路径都换成了「我的/…」。
+  const updated = await git(['add', '-u', '--', '.']);
+  if (updated.code !== 0) return gitFailed('write', '暂存没成功', updated);
+  const staged = await git(['ls-files', '--stage']);
+  if (staged.code !== 0) return gitFailed('write', '读不了暂存区', staged);
+  const gitlinks = String(staged.stdout ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('160000 '))
+    .map((line) => line.slice(line.indexOf('\t') + 1))
+    .filter((path) => path !== '');
+  if (gitlinks.length > 0) {
+    const removed = await git(['rm', '--cached', '-r', '-q', '--', ...gitlinks]);
+    if (removed.code !== 0) return gitFailed('write', '去不掉嵌着的仓库', removed);
+    notes.push(`跳过了 ${gitlinks.length} 个嵌在里面的仓库`);
+  }
+  const changed = await git(['diff', '--cached', '--name-only', '--diff-filter=AM', '-z']);
+  if (changed.code !== 0) return gitFailed('write', '读不了改动清单', changed);
+  const hits = [];
+  for (const relative of String(changed.stdout ?? '').split('\0')) {
+    if (relative === '') continue;
+    const absolute = join(dataRoot, ...relative.split('/'));
+    try {
+      if ((await fs.size(absolute)) > SECRET_SCAN_MAX_BYTES) continue;
+      const text = await fs.readText(absolute);
+      if (text.includes('\0')) continue;
+      if (findSecrets(text).length > 0) hits.push(relative);
+    } catch {
+      // 读不了的（刚被删、被占用）不拦：它也进不了这次的内容检查，下次再看。
     }
   }
-  record('fetch', 'ok', hasRemoteBranch ? '已跟上远程' : '远程还是空仓库');
-
-  // 第四步：写记忆同步文件。
-  try {
-    await fs.writeTextAtomic(join(directory, REMOTE_FILE_NAME), content);
-  } catch (error) {
-    record('write', 'failed', `写记忆文件没成功：${error?.message ?? String(error)}`);
+  if (hits.length > 0) {
+    await git(['reset', '-q', '--', ...hits]);
+    const listed = hits.slice(0, SECRET_LIST_MAX).join('、');
+    const more = hits.length > SECRET_LIST_MAX ? ` 等 ${hits.length} 份` : '';
     return failed(
       'write',
-      '写记忆文件没成功',
-      '检查风的数据目录是否可写、文件和目录有没有被别的程序占用',
+      `这几份文件里像有密钥或令牌，这次没上传：${listed}${more}`,
+      '把密钥挪进「设置」里的「密钥」文件夹（那里不进仓库），或删掉文件里的密钥，再点上传',
     );
   }
-  record('write', 'ok', '记忆文件已写好');
+  record('write', 'ok', notes.length === 0 ? '改动已收拢' : `改动已收拢；${notes.join('；')}`);
 
-  // 第五步：有改动就提交；没改动就不造空提交。
-  const added = await git(['add', '--', REMOTE_FILE_NAME]);
-  if (added.code !== 0) {
-    const detail = describe(added);
-    record('commit', 'failed', `暂存没成功：${detail}`);
-    return failed('commit', '把记忆文件加进提交没成功', hintForGitFailure(detail));
-  }
-  const status = await git(['status', '--porcelain', '--', REMOTE_FILE_NAME]);
-  if (status.code !== 0) {
-    const detail = describe(status);
-    record('commit', 'failed', `读不了改动状态：${detail}`);
-    return failed('commit', '读不了工作副本的改动状态', hintForGitFailure(detail));
-  }
-  if (String(status.stdout ?? '').trim() !== '') {
-    const committed = await git([
-      ...COMMIT_IDENTITY,
-      'commit',
-      '--quiet',
-      '-m',
-      message,
-      '--',
-      REMOTE_FILE_NAME,
-    ]);
+  // 第四步：有改动就提交；没改动就不造空提交。
+  const quiet = await git(['diff', '--cached', '--quiet']);
+  if (quiet.code !== 0 && quiet.code !== 1) return gitFailed('commit', '读不了改动状态', quiet);
+  if (quiet.code === 1) {
+    const committed = await git([...COMMIT_IDENTITY, 'commit', '--quiet', '-m', message]);
     if (committed.code !== 0) {
       const detail = describe(committed);
-      record('commit', 'failed', `提交没成功：${detail}`);
-      return failed(
-        'commit',
-        '提交没成功',
-        /gpg|signature/i.test(detail)
-          ? '这个仓库要求签名而自动提交没有签名：关掉仓库的 commit.gpgsign，或手动提交一次'
-          : hintForGitFailure(detail),
-      );
+      const hint = /gpg|signature/i.test(detail)
+        ? '这个仓库要求签名而自动提交没有签名：关掉仓库的 commit.gpgsign，或手动提交一次'
+        : hintForGitFailure(detail);
+      record('commit', 'failed', `提交没成功：${detail}`, hint);
+      return failed('commit', '提交没成功', hint);
     }
     record('commit', 'ok', '已提交');
   } else {
-    record('commit', 'skipped', '记忆没有变化，不用新提交');
+    record('commit', 'skipped', '数据没有变化，不用新提交');
+  }
+  const headResult = await git(['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const head = String(headResult.stdout ?? '').trim();
+  if (headResult.code !== 0 || head === '') {
+    record('fetch', 'skipped', '数据仓库里还没有提交');
+    record('push', 'skipped', '没有可推的提交');
+    return finish('up-to-date');
+  }
+  const short = head.slice(0, 7);
+
+  // 第五步：核对远程。只取远程这一支看看，能快进才推；远程有这台电脑没有的提交就停下。
+  const fetched = await git(['fetch', '--quiet', '--no-tags', parsed.url, `refs/heads/${branch}`]);
+  let remoteHead = '';
+  if (fetched.code !== 0) {
+    const detail = describe(fetched);
+    if (!/couldn't find remote ref|could not find remote ref/i.test(detail)) {
+      return gitFailed('fetch', '读远程没成功', fetched);
+    }
+    record('fetch', 'ok', '远程还没有这一支，直接推');
+  } else {
+    remoteHead = String((await git(['rev-parse', 'FETCH_HEAD'])).stdout ?? '').trim();
+    if (remoteHead !== '' && remoteHead !== head) {
+      const ancestor = await git(['merge-base', '--is-ancestor', remoteHead, 'HEAD']);
+      if (ancestor.code !== 0) {
+        return failed(
+          'fetch',
+          '远程有这台电脑没有的提交',
+          '风不会把远程的改动并进正在用的数据：别的电脑推过的，先在数据文件夹里用 Git 合并好再上传；远程如果是旧版风推的「风-记忆同步.md」，换一个新建的空私有仓库',
+        );
+      }
+    }
+    record('fetch', 'ok', remoteHead === head ? '远程已是最新' : '远程能直接快进');
   }
 
   // 第六步：本地和远程不一样才推；上次推失败留下的提交这次会补推。
-  const head = String((await git(['rev-parse', 'HEAD'])).stdout ?? '').trim();
-  const remoteHead = hasRemoteBranch
-    ? String((await git(['rev-parse', remoteRef])).stdout ?? '').trim()
-    : '';
-  const short = head.slice(0, 7);
-  if (head !== '' && head === remoteHead) {
+  if (remoteHead === head) {
     record('push', 'skipped', '远程已是最新');
     return finish('up-to-date', { commit: short });
   }
-  const pushed = await git(['push', '--quiet', '-u', 'origin', 'HEAD']);
-  if (pushed.code !== 0) {
-    const detail = describe(pushed);
-    record('push', 'failed', `推送没成功：${detail}`);
-    return failed('push', '推送到远程没成功', hintForGitFailure(detail));
-  }
+  const pushed = await git(['push', '--quiet', parsed.url, `HEAD:refs/heads/${branch}`]);
+  if (pushed.code !== 0) return gitFailed('push', '推送到远程没成功', pushed);
   record('push', 'ok', '已推送到远程');
   return finish('synced', { commit: short });
 }

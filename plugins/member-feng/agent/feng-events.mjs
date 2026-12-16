@@ -159,10 +159,18 @@ export function translateFengEvent(event, turn) {
           : [{ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: message } }],
     };
   }
+  if (type === 'model') {
+    // 风回话途中拿到上游实际答话的模型：先报给右栏，不等这条回完。
+    const model = text(record['model']).trim();
+    if (model === '' || model === turn.model) return { updates: [] };
+    turn.model = model;
+    return { updates: [{ sessionUpdate: 'config_option_update', model }] };
+  }
   if (type === 'message_end') {
     const message = isRecord(record['message']) ? record['message'] : {};
     if (message['role'] !== 'assistant') return { updates: [] };
-    const model = text(message['model']).trim();
+    // 报实际答话的模型（responseModel）；经路由时 model 只是设置里写的路由组名。
+    const model = text(message['responseModel']).trim() || text(message['model']).trim();
     const modelChanged = model !== '' && model !== turn.model;
     if (modelChanged) turn.model = model;
     return {
@@ -207,6 +215,8 @@ export function translateFengEvent(event, turn) {
     const input = paths.length > 0 ? { path: paths[0] } : {};
     const failed = record['ok'] !== true;
     const reason = text(record['error']).trim();
+    // 子调用跑完才报：首尾是同一刻，执行条只能靠它自己量的耗时标时间（走查第 3 条）。
+    const durationMs = count(record['durationMs']);
     return {
       updates: [
         {
@@ -218,6 +228,7 @@ export function translateFengEvent(event, turn) {
           rawInput: input,
           locations: toolLocations(input),
           ...(failed && reason !== '' ? { content: textContent(reason) } : {}),
+          ...(durationMs > 0 ? { _meta: { durationMs } } : {}),
         },
       ],
     };

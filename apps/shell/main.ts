@@ -63,6 +63,7 @@ import {
   WORKTREES_COMMAND_EVENT,
   WORKTREES_PATH_EVENT,
   WORKTREES_STATE_EVENT,
+  WORKSPACE_FILES_OPS,
   MEMBER_ACTIVITY_EVENT,
   MEMBER_ATTENTION_EVENT,
   MEMORY_COMMAND_EVENT,
@@ -153,7 +154,7 @@ import {
 } from './src/quick-memo-window';
 import { captureHtml, floatButtonHtml, pageDataUrl } from './src/quick-memo-pages';
 import { handleToDecimal, probeForegroundWindow } from './src/foreground-window';
-import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD } from '@feng/contracts';
+import { ACP_DRIVER_PLUGIN_ID, PLUGIN_TARGET_FIELD, type CanvasExportArgs } from '@feng/contracts';
 import { HOST_PLUGIN_EVENT_CHANNEL, isRendererEvent } from './src/renderer-events';
 import {
   connectBaseEvents,
@@ -367,6 +368,7 @@ const HOST_PROJECTS_COMMAND_CHANNEL = 'host:projects-command';
 const HOST_QUICK_MEMO_COMMAND_CHANNEL = 'host:quick-memo-command';
 const HOST_MY_RESOURCES_COMMAND_CHANNEL = 'host:my-resources-command';
 const CANVAS_PUT_ASSET_CHANNEL = 'canvas:putAsset';
+const CANVAS_EXPORT_FILES_CHANNEL = 'canvas:exportFiles';
 const HOST_HEALTH_COMMAND_CHANNEL = 'host:health-command';
 const HOST_TASK_BOARD_COMMAND_CHANNEL = 'host:task-board-command';
 const HOST_UI_FRAME_COMMAND_CHANNEL = 'host:ui-frame-command';
@@ -385,7 +387,10 @@ const HOST_BUTLER_COMMAND_CHANNEL = 'host:butler-command';
 const HOST_MEMORY_COMMAND_CHANNEL = 'host:memory-command';
 const HOST_SCHEDULE_COMMAND_CHANNEL = 'host:schedule-command';
 
-/** 定时任务插件的命令白名单：界面只能转这几条给它。 */
+/**
+ * 定时任务插件的命令白名单：界面只能转这几条给它。
+ * 和契约里的 SCHEDULE_COMMAND_OPS 一一对应，plugin-command-whitelist.test.ts 逐条对账。
+ */
 const SCHEDULE_COMMAND_OPS: readonly string[] = [
   'schedule-add',
   'schedule-pause',
@@ -393,6 +398,8 @@ const SCHEDULE_COMMAND_OPS: readonly string[] = [
   'schedule-remove',
   'schedule-list',
   'schedule-set-catchup',
+  'schedule-run-now',
+  'schedule-update',
 ];
 const HOST_KNOWLEDGE_COMMAND_CHANNEL = 'host:knowledge-command';
 const HOST_KNOWLEDGE_RECOMMEND_CHANNEL = 'host:knowledge-recommend-command';
@@ -2235,6 +2242,8 @@ ipcMain.handle(HOST_APPROVAL_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'executePlan',
     // 计划卡「接着改」：不放行计划，把理由回给成员重新规划。
     'revisePlan',
+    // 计划卡「不做了」：计划整个不要，不再叫成员重拆。
+    'dropPlan',
     'interrupt',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
@@ -2290,15 +2299,19 @@ ipcMain.handle(HOST_GEMINI_BRIDGE_COMMAND_CHANNEL, async (event, payload: unknow
   }
 });
 
-/** 画布界面能发的命令：列画布、新建、打开、保存，别的 op 一律不发。 */
+/** 画布界面能发的命令：列画布、新建、改名、删除、打开、保存、导入、导出、读素材，别的 op 一律不发。
+ * 成员用的 canvas.agentRead、canvas.agentEdit 不经界面发，走成员会话的画布工具。 */
 const CANVAS_COMMAND_OPS = [
   'canvas.list',
   'canvas.create',
+  'canvas.rename',
+  'canvas.delete',
   'canvas.load',
   'canvas.save',
   'canvas.import',
   'canvas.export',
   'canvas.asset',
+  'canvas.paths',
 ] as const;
 
 function isCanvasCommandOp(value: unknown): value is string {
@@ -2356,7 +2369,7 @@ ipcMain.handle(HOST_NOVEL_COMMAND_CHANNEL, async (event, payload: unknown) => {
   }
 });
 
-/** 项目工作台界面能发的命令：列清单、选文件夹看一眼、登记、改、重新定位、移出、查路径、公开体检、打开文件夹。 */
+/** 项目工作台界面能发的命令：列清单、选文件夹看一眼、登记、改、重新定位、移出、在这台电脑上找项目、查路径、公开体检、打开文件夹。 */
 const PROJECTS_COMMAND_OPS = [
   'projects.list',
   'projects.inspect',
@@ -2364,9 +2377,12 @@ const PROJECTS_COMMAND_OPS = [
   'projects.update',
   'projects.relocate',
   'projects.remove',
+  'projects.discover',
   'projects.check',
   'projects.gate',
   'projects.reveal',
+  // 右栏「文件」「审阅」：只读地列工作区目录、读文件、看改动（命令名在契约 workspace-files.ts）。
+  ...WORKSPACE_FILES_OPS,
 ] as const;
 
 function isProjectsCommandOp(value: unknown): value is string {
@@ -2478,6 +2494,23 @@ ipcMain.handle(CANVAS_PUT_ASSET_CHANNEL, async (event, payload: unknown) => {
     );
   } catch (error: unknown) {
     // 整体错误回 {error: 中文}，不让 Electron 的英文前缀露到渲染进程。
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+// 画布导出：界面画好的图、矢量图、视频直接交外壳弹选文件夹写盘，不经过基座 ws（那条有 64 KB 上限）。
+ipcMain.handle(CANVAS_EXPORT_FILES_CHANNEL, async (event, payload: unknown) => {
+  try {
+    if (!isAllowedOrigin(event.senderFrame?.origin ?? null)) {
+      throw new Error('页面来源不被允许');
+    }
+    if (!isRecord(payload) || !Array.isArray(payload['files'])) {
+      throw new Error('画布导出格式不对');
+    }
+    return await canvasExportHost.run({
+      files: payload['files'] as CanvasExportArgs['files'],
+    });
+  } catch (error: unknown) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
 });
@@ -2612,6 +2645,12 @@ ipcMain.handle(HOST_GROUPS_COMMAND_CHANNEL, async (event, payload: unknown) => {
     'untrashSessions',
     'purgeSession',
     'emptyTrash',
+    'newSession',
+    'archiveSessions',
+    'purgeArchived',
+    'setSessionPermission',
+    'setSessionWorkspaces',
+    'setSessionMode',
     'saveDraft',
     'restoreSession',
     'send',
@@ -3156,6 +3195,8 @@ ipcMain.handle(HOST_DISPATCH_COMMAND_CHANNEL, async (event, payload: unknown) =>
     'schedule-remove',
     'schedule-list',
     'schedule-set-catchup',
+    'schedule-run-now',
+    'schedule-update',
     'selfRelease',
   ];
   if (typeof op !== 'string' || !allowedOps.includes(op)) {
@@ -3534,12 +3575,12 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
   }
   const request = parseButlerSecretAskRequest(payload);
   if (request === null) {
-    throw new Error('管家问话参数格式不对');
+    throw new Error('主会话问话参数格式不对');
   }
   const handshake = currentHandshake;
   const controller = baseEvents;
   if (handshake === null || controller === null) {
-    throw new Error('风的后台服务还没连上，给管家的话暂时发不出去');
+    throw new Error('风的后台服务还没连上，主会话的话暂时发不出去');
   }
   const commandPayload: Record<string, unknown> = {
     op: 'ask',
@@ -3554,8 +3595,8 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
       state: revealed.state,
       message:
         revealed.state === 'unconfigured'
-          ? '管家密钥未配置，不能调用模型。'
-          : '管家密钥解不开，不能调用模型。',
+          ? '主会话的模型密钥未配置，不能调用模型。'
+          : '主会话的模型密钥解不开，不能调用模型。',
     };
   } else {
     const nonce = randomBytes(24).toString('hex');
@@ -3571,7 +3612,7 @@ ipcMain.handle(HOST_BUTLER_ASK_CHANNEL, async (event, payload: unknown) => {
     } else {
       commandPayload['secretError'] = {
         state: 'shell-unavailable',
-        message: '风的后台服务没有响应，暂时拿不到管家密钥。',
+        message: '风的后台服务没有响应，暂时拿不到主会话的模型密钥。',
       };
     }
   }
@@ -3599,11 +3640,11 @@ ipcMain.handle(HOST_BUTLER_COMMAND_CHANNEL, async (event, payload: unknown) => {
     throw new Error('页面来源不被允许');
   }
   if (!isRecord(payload)) {
-    throw new Error('管家命令格式不对');
+    throw new Error('主会话命令格式不对');
   }
   const op = payload['op'];
   if (!isButlerCommandOp(op)) {
-    throw new Error('管家命令不在白名单里');
+    throw new Error('主会话命令不在白名单里');
   }
   try {
     return await sendM7PluginCommand('butler', BUTLER_COMMAND_EVENT, { ...payload, op });

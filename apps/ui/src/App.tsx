@@ -22,11 +22,12 @@ import {
 import { readPluginOrder, sortPluginEntries } from './components/sidebar-order';
 import { SettingsPage } from './components/settings/SettingsPage';
 import { settingTitleOf } from './components/SettingsForm';
-import { modifiedSettingKeys } from './components/settings/settings-changes';
 import { useNewUserPluginNotice } from './components/settings/UserPlugins';
 import { useUserTheme } from './components/settings/UserThemes';
 import { Slot, usePages, useRuntime, useRuntimeState } from './host/react';
+import { PAGE_OPENING_EVENT } from './host/runtime';
 import { PluginPage } from './components/plugin-page/PluginPage';
+import { setConversationInView } from './host/kit/activity-store';
 import { PluginCenterPage } from './components/plugin-center/PluginCenterPage';
 import type { OpenedPlace } from './components/plugin-center/model';
 import { openPreviewUrl, startPreview } from './components/preview/store';
@@ -113,6 +114,13 @@ function sideAlertOf(value: unknown): SideAlertSource | undefined {
     : undefined;
 }
 
+/**
+ * 外壳自己的两张中栏页：和插件整页记在宿主运行时的同一处（state.page），一次只开一张；
+ * 点左栏的对话（插件走 layout.show）就一起收起，左栏一直在，不靠「回到对话」返回。
+ */
+export const SETTINGS_PAGE = 'shell:settings';
+export const PLUGIN_CENTER_PAGE = 'shell:plugin-center';
+
 /** 插件中心「去看看」：左栏入口是命令的那几个插件，打开它们的命令。 */
 const SIDE_OPEN_COMMANDS: Readonly<Record<string, string>> = {
   memory: 'memory.open',
@@ -141,13 +149,27 @@ export function App() {
   const undoNotice = useUndoResultNotice();
   useUserTheme(settings?.values[THEME_CUSTOM_SETTING_KEY]);
   const previousStartMode = useRef<HostStatus['startMode'] | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  // 插件中心整页：外壳自己的页，不归哪个插件；开插件页、去设置时收起。
-  const [pluginCenterOpen, setPluginCenterOpen] = useState(false);
-  // 插件整页工作区（画布、任务中心这类）开着哪一页：存贡献的 key，空串是都没开。
+  // 中栏开着哪一页：插件整页存贡献的 key，设置、插件中心存上面两个固定名，空串是在看对话。
   // 记在宿主运行时里：插件自己能开自己的页，跳去对话时宿主替它收起。
   const pageKey = useRuntimeState((state) => state.page);
   const setPageKey = runtime.openPage;
+  const settingsOpen = pageKey === SETTINGS_PAGE;
+  const pluginCenterOpen = pageKey === PLUGIN_CENTER_PAGE;
+  // 开就换成这一页；关只在还开着这一页时才回对话，别的页已经换上来就不动。
+  const setSettingsOpen = useCallback(
+    (open: boolean): void => {
+      if (open) runtime.openPage(SETTINGS_PAGE);
+      else if (runtime.store.getState().page === SETTINGS_PAGE) runtime.openPage('');
+    },
+    [runtime],
+  );
+  const setPluginCenterOpen = useCallback(
+    (open: boolean): void => {
+      if (open) runtime.openPage(PLUGIN_CENTER_PAGE);
+      else if (runtime.store.getState().page === PLUGIN_CENTER_PAGE) runtime.openPage('');
+    },
+    [runtime],
+  );
   const pages = usePages();
   // 命令面板和左栏共用宿主命令表；写了 sideShortcut 的命令在左栏底也有入口。
   const commandTable = useRuntimeState((state) => state.commands);
@@ -161,21 +183,18 @@ export function App() {
   const paletteFocusReturn = useRef<HTMLElement | null>(null);
   const [deepLinkId, setDeepLinkId] = useState<string | null>(null);
   // 打开设置并定位到某一项。同一项再点一次也要重新定位：先清掉、下一帧再写回，设置页的定位才会再跑。
-  const goToSetting = useCallback((key: string): void => {
-    setDeepLinkId(null);
-    window.requestAnimationFrame(() => setDeepLinkId(key));
-    setSettingsOpen(true);
-  }, []);
+  const goToSetting = useCallback(
+    (key: string): void => {
+      setDeepLinkId(null);
+      window.requestAnimationFrame(() => setDeepLinkId(key));
+      setSettingsOpen(true);
+    },
+    [setSettingsOpen],
+  );
   const openPluginCenter = useCallback((): void => {
-    setSettingsOpen(false);
     setDeepLinkId(null);
-    setPageKey('');
     setPluginCenterOpen(true);
-  }, [setPageKey]);
-  // 开了别的整页（画布、任务中心这类）就收起插件中心，回来不再压着。
-  useEffect(() => {
-    if (pageKey !== '') setPluginCenterOpen(false);
-  }, [pageKey]);
+  }, [setPluginCenterOpen]);
   /** 插件中心「去看看」：左栏那类打开它的页，设置页那类打开设置滚到那一节，成员去「成员」。 */
   const goFromPluginCenter = useCallback(
     (place: OpenedPlace): void => {
@@ -196,7 +215,7 @@ export function App() {
       const page = pages.find((entry) => entry.pluginId === place.pluginId);
       if (page !== undefined) setPageKey(page.key);
     },
-    [goToSetting, pages, runtime, setPageKey],
+    [goToSetting, pages, runtime, setPageKey, setPluginCenterOpen],
   );
   const themeRef = useRef<{ mode: unknown; packageId: unknown; overrides?: unknown }>({
     mode: 'system',
@@ -258,7 +277,12 @@ export function App() {
   // 设置页或插件整页一开，先请记忆页让位：它层级最高，不收起新开的页就落在它底下，看着点了没反应。
   // 从设置页里开记忆页时设置还开着、这里不再触发，记忆页照样盖在设置上，关了回到设置。
   useEffect(() => {
-    if (settingsOpen || pageKey !== '') window.dispatchEvent(new Event('feng-page-opening'));
+    if (pageKey !== '') window.dispatchEvent(new Event(PAGE_OPENING_EVENT));
+  }, [pageKey]);
+
+  // 通知「看过的自动清」只认对话真摆在眼前：设置页或插件整页盖着时不算看着。
+  useEffect(() => {
+    setConversationInView(!settingsOpen && pageKey === '');
   }, [settingsOpen, pageKey]);
 
   useEffect(() => {
@@ -430,17 +454,11 @@ export function App() {
         label: '记忆管理',
         icon: 'brain',
         testId: 'open-memory-page',
-        onOpen: () => runtime.runCommand('memory.open'),
-      });
-    }
-    // 定时任务那条要定时插件登记了 schedule.open 才有：插件关着时命令表里没有它，入口也一起没有。
-    if (commandTable['schedule.open'] !== undefined) {
-      entries.push({
-        id: 'schedule',
-        label: '定时任务',
-        icon: 'clock',
-        testId: 'open-schedule-center',
-        onOpen: () => runtime.runCommand('schedule.open'),
+        // 记忆页是记忆插件自己管的页：先收起中栏开着的页，一次只开一张。
+        onOpen: () => {
+          setPageKey('');
+          runtime.runCommand('memory.open');
+        },
       });
     }
     for (const command of Object.values(commandTable)) {
@@ -469,9 +487,9 @@ export function App() {
         icon: page.meta.icon,
         testId: `open-page-${page.pluginId}-${page.meta.id}`,
         pageKey: page.key,
+        current: page.key === pageKey,
         onOpen: () => {
-          // 开插件页先收起设置页：页头「← 回到对话」点了就回到对话，不落回设置页。
-          setSettingsOpen(false);
+          // 换成插件页：设置、插件中心和它记在同一处，一换就收起。
           setDeepLinkId(null);
           setPageKey(page.key);
         },
@@ -485,6 +503,7 @@ export function App() {
         label: '插件中心',
         icon: 'puzzle',
         testId: 'open-plugin-center',
+        current: pageKey === PLUGIN_CENTER_PAGE,
         onOpen: () => openPluginCenter(),
       },
       {
@@ -492,6 +511,7 @@ export function App() {
         label: '设置',
         icon: 'settings',
         testId: 'open-settings-page',
+        current: pageKey === SETTINGS_PAGE,
         onOpen: () => setSettingsOpen(true),
       },
     ];
@@ -505,8 +525,10 @@ export function App() {
   }, [
     commandTable,
     pages,
+    pageKey,
     runtime,
     setPageKey,
+    setSettingsOpen,
     openPluginCenter,
     pluginOrderKey,
     savePluginOrder,
@@ -514,31 +536,34 @@ export function App() {
   ]);
 
   // 边看边改：从设置页打开就先收起设置页，让出整个窗口；已经开着就接着这一次，不重记打开前的样子。
-  const openDesignPanel = useCallback((fromSettings: boolean): void => {
-    const values = settingsValues.current;
-    // 设置还没读到时没有能改的，也没有能退回的样子。
-    if (Object.keys(values).length === 0) return;
-    if (fromSettings) {
-      setSettingsOpen(false);
-      setDeepLinkId(null);
-      history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-    } else {
-      // 从命令面板打开的，记的是面板交过来的「打开面板前的焦点」，不是已经收起的面板输入框。
-      designFocusReturn.current = currentOpener();
-    }
-    setDesignPanel(
-      (current) =>
-        current ?? {
-          before: Object.fromEntries(
-            DESIGN_PANEL_KEYS.filter((key) => values[key] !== undefined).map((key) => [
-              key,
-              values[key],
-            ]),
-          ),
-          fromSettings,
-        },
-    );
-  }, []);
+  const openDesignPanel = useCallback(
+    (fromSettings: boolean): void => {
+      const values = settingsValues.current;
+      // 设置还没读到时没有能改的，也没有能退回的样子。
+      if (Object.keys(values).length === 0) return;
+      if (fromSettings) {
+        setSettingsOpen(false);
+        setDeepLinkId(null);
+        history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      } else {
+        // 从命令面板打开的，记的是面板交过来的「打开面板前的焦点」，不是已经收起的面板输入框。
+        designFocusReturn.current = currentOpener();
+      }
+      setDesignPanel(
+        (current) =>
+          current ?? {
+            before: Object.fromEntries(
+              DESIGN_PANEL_KEYS.filter((key) => values[key] !== undefined).map((key) => [
+                key,
+                values[key],
+              ]),
+            ),
+            fromSettings,
+          },
+      );
+    },
+    [setSettingsOpen],
+  );
 
   // 命令面板列的是宿主命令表加壳自己管的设置页；名字与菜单同名，键位真有才写。
   const paletteItems = useMemo<readonly PaletteItem[]>(() => {
@@ -572,7 +597,6 @@ export function App() {
           label: `打开${page.meta.label}`,
           keywords: page.meta.keywords ?? [],
           run: () => {
-            setSettingsOpen(false);
             setDeepLinkId(null);
             setPageKey(page.key);
           },
@@ -597,7 +621,16 @@ export function App() {
         run: () => openDesignPanel(false),
       },
     ];
-  }, [commandTable, runtime, dispatchPause, openDesignPanel, openPluginCenter, pages, setPageKey]);
+  }, [
+    commandTable,
+    runtime,
+    dispatchPause,
+    openDesignPanel,
+    openPluginCenter,
+    pages,
+    setPageKey,
+    setSettingsOpen,
+  ]);
 
   // Esc / 点外面关面板时把焦点还回打开前的地方；执行了命令就让命令自己落焦点。
   const closePalette = (restoreFocus: boolean): void => {
@@ -612,11 +645,11 @@ export function App() {
     handOffFocusReturn(target);
   };
 
-  const closeSettings = (): void => {
+  const closeSettings = useCallback((): void => {
     setSettingsOpen(false);
     setDeepLinkId(null);
     history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
-  };
+  }, [setSettingsOpen]);
 
   // 关面板：取消就把打开前的样子写回去；从设置页来的回到设置页那一项，别处来的把焦点还回去。
   const closeDesignPanel = (cancel: boolean): void => {
@@ -676,7 +709,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawerOpen, paletteOpen, settingsOpen, tab, runtime]);
+  }, [drawerOpen, paletteOpen, settingsOpen, tab, runtime, closeSettings, setSettingsOpen]);
 
   useEffect(() => {
     // 记忆页的 #/memory/… 由记忆插件自己认；这里只管设置页的深链。
@@ -706,10 +739,8 @@ export function App() {
       window.removeEventListener('feng-open-usage', openUsage);
       window.removeEventListener(OPEN_PLUGIN_CENTER_EVENT, openPluginCenter);
     };
-  }, [goToSetting, openPluginCenter]);
+  }, [goToSetting, openPluginCenter, setSettingsOpen]);
 
-  // 状态栏与设置页共用同一把尺：和出厂值不同才算「已改」，不是「本地存过」。
-  const changedCount = modifiedSettingKeys(settings?.values ?? {}).size;
   const startupProblems = settings?.problems ?? [];
   const locateStartupProblem = goToSetting;
   const recoveryViews = useRecoveryViews(host);
@@ -845,7 +876,6 @@ export function App() {
         connection={host?.connected === true ? '已连接' : '未连接'}
         version={host?.version ?? '加载中'}
         status={host === null ? '加载中' : STATUS_TEXT[host.status]}
-        changedCount={changedCount}
 
         compact={textScale > 1.25}
         dispatchPause={dispatchPause}
@@ -884,7 +914,7 @@ export function App() {
         />
       )}
       {openPage === null ? null : <PluginPage page={openPage} onBack={() => setPageKey('')} />}
-      {!pluginCenterOpen || openPage !== null ? null : (
+      {!pluginCenterOpen ? null : (
         <PluginCenterPage
           values={settings?.values ?? {}}
           onBack={() => setPluginCenterOpen(false)}

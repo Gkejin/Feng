@@ -8,6 +8,8 @@ import {
   installedState,
   memberDescription,
   REGISTRY_MEMBERS,
+  memberStatus,
+  missingText,
   showLoginButton,
 } from './member-registry';
 
@@ -110,35 +112,35 @@ describe('成员注册表视图', () => {
     const member = REGISTRY_MEMBERS[0]!;
     const row = healthRowOf(report('claude', '有问题'), member);
     expect(installedState(row)).toBe(false);
-    expect(memberDescription(member, row)).toBe('这台电脑上还没装 Claude Code，装完就能一起干活');
+    expect(memberDescription(member, row)).toBe('这台电脑上没装 Claude Code，装好后才能干活');
   });
 
   it('Antigravity 和别的主力一样：装了能干活，没装提示去装', () => {
     const antigravity = REGISTRY_MEMBERS.find((member) => member.id === 'antigravity')!;
     expect(
       memberDescription(antigravity, healthRowOf(report('antigravity', '正常'), antigravity)),
-    ).toBe(antigravity.duty + '；现在能干活');
+    ).toBe(antigravity.duty + '；能干活');
     expect(
       memberDescription(antigravity, healthRowOf(report('antigravity', '有问题'), antigravity)),
-    ).toBe('这台电脑上还没装 Antigravity 命令行（agy），装完就能一起干活');
+    ).toBe('这台电脑上没装 Antigravity 命令行（agy），装好后才能干活');
   });
 
-  it('没登录时保留职责并说明派不了活', () => {
+  it('没登录时保留职责并说明登录后才能干活', () => {
     const member = REGISTRY_MEMBERS[0]!;
     const row = healthRowOf(report('claude', '正常', '有问题'), member);
     expect(memberDescription(member, row)).toBe(
-      '擅长做设计、写界面、出方案和拆解任务；没登录时派不了活',
+      '擅长做设计、写界面、出方案和拆解任务；没登录，登录后才能干活',
     );
   });
 
-  it('登录查不了时不说「现在能干活」，说装好了、登录在哪看', () => {
+  it('登录查不了时不说「能干活」，说装好了、登录在哪看', () => {
     const antigravity = REGISTRY_MEMBERS.find((member) => member.id === 'antigravity')!;
     const row = healthRowOf(
       report('antigravity', '正常', '查不了', '没法查：登录在 Antigravity 自己的窗口里看'),
       antigravity,
     );
     expect(memberDescription(antigravity, row)).toBe(
-      antigravity.duty + '；已装好，这里查不到登录状态：登录在 Antigravity 自己的窗口里看',
+      antigravity.duty + '；已装好，登录在 Antigravity 自己的窗口里看',
     );
   });
 
@@ -148,10 +150,10 @@ describe('成员注册表视图', () => {
       report('claude', '正常', '查不了', '素材里没收录 Claude Code 的官方登录态查询办法，查不了'),
       claude,
     );
-    expect(memberDescription(claude, row)).toBe(claude.duty + '；已装好，这里查不到登录状态');
+    expect(memberDescription(claude, row)).toBe(claude.duty + '；已装好');
   });
 
-  it('本来就不用登录的帮手照旧说现在能干活', () => {
+  it('本来就不用登录的帮手照旧说能干活', () => {
     const feng = REGISTRY_MEMBERS.find((member) => member.id === 'feng')!;
     const marvis = REGISTRY_MEMBERS.find((member) => member.id === 'marvis')!;
     expect(
@@ -159,19 +161,19 @@ describe('成员注册表视图', () => {
         feng,
         healthRowOf(report('feng', '正常', '查不了', '风没有单独的登录态查询办法，查不了'), feng),
       ),
-    ).toBe(feng.duty + '；现在能干活');
+    ).toBe(feng.duty + '；能干活');
     expect(
       memberDescription(
         marvis,
         healthRowOf(report('marvis', '正常', '查不了', '按规格只查装没装，登录不查'), marvis),
       ),
-    ).toBe(marvis.duty + '；现在能干活');
+    ).toBe(marvis.duty + '；能干活');
   });
 
-  it('Claude Code 登录查不了时也给「去登录」，Codex 只在确实没登录时给', () => {
+  it('「去登录」只在确实查出没登录时给，Claude Code 和 Codex 一样（走查 27）', () => {
     const [claude, codex] = REGISTRY_MEMBERS;
     expect(showLoginButton(claude!, healthRowOf(report('claude', '正常', '查不了'), claude!))).toBe(
-      true,
+      false,
     );
     expect(showLoginButton(claude!, healthRowOf(report('claude', '正常', '有问题'), claude!))).toBe(
       true,
@@ -212,5 +214,16 @@ describe('成员注册表视图', () => {
       '这次体检没查到它，看不出能不能干活；重新打开风会再体检一次',
     );
     expect(memberDescription(feng, null, null)).toBe('正在查能不能干活…');
+  });
+
+  it('六种状态只用一套说法：没装的那句成员卡和记忆同步共用', () => {
+    const codex = REGISTRY_MEMBERS[1]!;
+    expect(memberStatus(null)).toBe('checking');
+    expect(memberStatus(null, { checkedAt: 1, rows: [] })).toBe('unchecked');
+    expect(memberStatus(healthRowOf(report('codex', '有问题'), codex))).toBe('missing');
+    expect(memberStatus(healthRowOf(report('codex', '正常', '有问题'), codex))).toBe('loggedOut');
+    expect(memberStatus(healthRowOf(report('codex', '正常', '查不了'), codex))).toBe('installed');
+    expect(memberStatus(healthRowOf(report('codex', '正常', '正常'), codex))).toBe('ready');
+    expect(missingText(codex)).toBe('这台电脑上没装 Codex 命令行（codex）');
   });
 });

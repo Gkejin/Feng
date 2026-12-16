@@ -168,7 +168,7 @@ export function toRecoveryView(status: HostStatus | null): RecoveryView | null {
   const reason = status.startModeReason.trim() === '' ? fallback : status.startModeReason;
   const baseReason =
     status.startMode === 'safe'
-      ? `只开了管家、体检和设置，别的插件这次没加载。原因：${reason}`
+      ? `只开了主会话、体检和设置，别的插件这次没加载。原因：${reason}`
       : lastGoodAtText === ''
         ? `这次用的是上次可用配置；原因：${reason}`
         : `这次用的是 ${lastGoodAtText} 那份能用的配置`;

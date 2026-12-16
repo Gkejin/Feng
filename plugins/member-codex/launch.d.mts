@@ -1,3 +1,4 @@
+import type { MemberThinkingSpec } from '@feng/contracts';
 export interface LaunchOptions {
   readonly sessionId?: string;
   readonly model?: string;
@@ -32,6 +33,8 @@ export interface QuotaView {
 }
 
 export const MEMBER_ID: string;
+/** 思考档：经 -c model_reasoning_effort 下发，取值 minimal 到 xhigh；关不掉思考。 */
+export const THINKING: MemberThinkingSpec;
 export function buildLaunchArgs(options?: LaunchOptions): string[];
 export function buildLaunchEnv(): Record<string, string>;
 export function buildAuthStatusArgs(): string[];

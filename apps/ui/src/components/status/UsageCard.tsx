@@ -15,6 +15,7 @@ import {
   useUsageRow,
 } from '../../host/kit/activity-store';
 import {
+  MemberAvatar,
   memberDisplayName,
   Popover,
   serviceRef,
@@ -25,7 +26,6 @@ import {
 } from '@host';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { QuotaSection, useMinuteNow } from './QuotaSection';
-import { memberSeal } from './member-seal';
 import { exhaustedCount, usageTriggerLabel } from './quota-view';
 
 interface UsageByGroupItem {
@@ -266,7 +266,7 @@ function UsageBoard({
   const grouped = useMemo(
     () =>
       aggregate(rows.filter((row) => inRange(row.day, range, now)))
-        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名小组' }))
+        .map((group) => ({ ...group, name: groups[group.groupId] ?? '未命名' }))
         .sort((left, right) => usageMetric(right).value - usageMetric(left).value),
     [groups, rows, range, now],
   );
@@ -323,17 +323,15 @@ function UsageBoard({
               {expanded === group.groupId && (
                 <div className="usage-members">
                   {group.members.map((member) => {
-                    const seal = memberSeal(look, member.memberId, nameOf(member.memberId));
                     return (
                       <div className="usage-member" key={member.memberId} data-kind="usage-member">
-                        <span
+                        <MemberAvatar
                           className="inbox-seal usage-member-seal"
                           data-kind="usage-member-seal"
-                          style={{ background: seal.background }}
-                          aria-hidden="true"
-                        >
-                          {seal.text}
-                        </span>
+                          memberId={member.memberId}
+                          label={nameOf(member.memberId)}
+                          color={look(member.memberId).color}
+                        />
                         <span className="usage-member-name" title={nameOf(member.memberId)}>
                           {nameOf(member.memberId)}
                         </span>
@@ -354,7 +352,7 @@ function UsageBoard({
         </div>
       )}
       <p className="usage-footnote">
-        按成员每轮上报的占用累加，只用来比各帮手小组轻重，不等于订阅额度用了多少
+        按成员每轮上报的占用累加，只用来比轻重，不等于订阅额度用了多少
         {byCost ? '；只有花费时按花费比' : ''}；估算的数标「估算」
       </p>
     </>

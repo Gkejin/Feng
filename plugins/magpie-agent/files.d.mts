@@ -10,3 +10,4 @@ export declare function ensureMagpieAgentPlugin(
   fs: MagpieAgentFs,
   fengHome: string,
 ): Promise<string>;
+export declare const MAGPIE_FENG_API: 'openai-completions';

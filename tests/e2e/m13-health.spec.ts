@@ -34,17 +34,17 @@ function butlerModelRow(connected: boolean) {
   return connected
     ? row(
         'model',
-        '管家的模型',
+        '主会话的模型',
         'optional',
         '正常',
-        '管家的模型连得上，连的是本机 Magpie（http://127.0.0.1:3425）',
+        '主会话的模型连得上，连的是本机 Magpie（http://127.0.0.1:3425）',
       )
     : row(
         'model',
-        '管家的模型',
+        '主会话的模型',
         'optional',
         '有问题',
-        '管家的模型连不上：模型服务「我的服务」连不上：密钥不对。修法：去设置 > 模型服务看看',
+        '主会话的模型连不上：模型服务「我的服务」连不上：密钥不对。修法：去设置 > 模型服务看看',
       );
 }
 
@@ -92,7 +92,7 @@ function problemReport() {
         return {
           ...entry,
           status: '有问题',
-          line: '这台电脑上还没装 Codex，装完就能一起干活',
+          line: '这台电脑上没装 Codex，装好后才能干活',
           fix: 'npm install -g @openai/codex，或按官方安装脚本装好后重开风：https://chatgpt.com/codex/install.sh',
           checks: [item('installed', '有问题', '没找到')],
         };
