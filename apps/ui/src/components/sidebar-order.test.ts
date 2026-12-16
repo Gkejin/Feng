@@ -47,6 +47,28 @@ describe('左栏插件组排序', () => {
     expect(ids(sortPluginEntries(of('schedule', 'memory', 'page:canvas'), order))).toEqual(order);
   });
 
+  it('定时任务、资料库改成整页后编号变成 page:<插件>：存过的旧编号和默认顺序照旧算数', () => {
+    const entries = of('page:knowledge', 'page:canvas', 'page:schedule', 'memory');
+    expect(ids(sortPluginEntries(entries, ['schedule', 'page:canvas', 'memory']))).toEqual([
+      'page:schedule',
+      'page:canvas',
+      'memory',
+      'page:knowledge',
+    ]);
+    expect(ids(sortPluginEntries(of('page:schedule', 'memory'), []))).toEqual([
+      'memory',
+      'page:schedule',
+    ]);
+  });
+
+  it('挪过一次以后旧编号不再插回去，只留新的', () => {
+    const shown = ['page:schedule', 'memory'];
+    expect(movePluginEntry(shown, ['schedule', 'memory'], 'memory', 'up')).toEqual([
+      'memory',
+      'page:schedule',
+    ]);
+  });
+
   it('必备组的入口不进插件组，顺序里写了也不认', () => {
     const entries = of('settings', 'page:task-board', 'memory', 'plugin-center');
     expect(ids(sortPluginEntries(entries, ['settings', 'memory']))).toEqual(['memory']);

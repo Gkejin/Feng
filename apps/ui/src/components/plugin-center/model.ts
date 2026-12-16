@@ -107,7 +107,7 @@ export function withCoreApp(rows: readonly CatalogRow[]): readonly CatalogRow[] 
 }
 
 /**
- * 每个插件自己的图标（走查 82）：和左栏入口同一套（各插件 app.page 里写的 icon、App.tsx 里记忆和定时那两条）。
+ * 每个插件自己的图标（走查 82）：和左栏入口同一套（各插件 app.page 里写的 icon、App.tsx 里记忆那一条）。
  * 插件关着时左栏没有它的入口、读不到它写的图标，所以照抄在这里；model.test.ts 去插件源码里核对抄得对不对。
  * 没有左栏入口的插件不编图标，统一用占位符号 PLACEHOLDER_ICON。
  */

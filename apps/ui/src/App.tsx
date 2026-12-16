@@ -462,16 +462,6 @@ export function App() {
         },
       });
     }
-    // 定时任务那条要定时插件登记了 schedule.open 才有：插件关着时命令表里没有它，入口也一起没有。
-    if (commandTable['schedule.open'] !== undefined) {
-      entries.push({
-        id: 'schedule',
-        label: '定时任务',
-        icon: 'clock',
-        testId: 'open-schedule-center',
-        onOpen: () => runtime.runCommand('schedule.open'),
-      });
-    }
     for (const command of Object.values(commandTable)) {
       const side = command.sideShortcut;
       if (side === undefined) continue;

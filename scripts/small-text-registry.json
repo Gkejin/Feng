@@ -131,10 +131,6 @@
     "count": 26,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
   },
-  "plugins/schedule/client/ui/schedule-center.css": {
-    "count": 4,
-    "why": "存量（2026-12-16 立检查时已有），逐步删"
-  },
   "plugins/session-cleanup/client/ui/session-cleanup.css": {
     "count": 4,
     "why": "存量（2026-12-16 立检查时已有），逐步删"
