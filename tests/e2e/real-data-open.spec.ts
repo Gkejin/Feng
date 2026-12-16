@@ -39,9 +39,12 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
   for (let index = 1; index <= 30; index += 1) {
     notes[`笔记${index}.md`] = `# 笔记 ${index}\n\n第 ${index} 篇。\n`;
   }
-  // 带表格和小标题的一篇：卡片摘要要是纯文字，竖线、分隔行、井号都不露（2026-12-14 真机走查）。
+  // 带表格和小标题的一篇：卡片摘要要是纯文字，竖线、分隔行、井号都不露（2026-12-14 真机走查）；
+  // 有正文句子时表格整块不上卡片，表头「编号 · 规则」这类内部格式不露（走查 50，73b026e）。
   notes['笔记1.md'] =
     '# 笔记 1\n\n## 派活规矩\n\n| 编号 | 规则 |\n|---|---|\n| 1 | **删东西**进回收站 |\n';
+  // 整篇只有表格的一篇：退回用表格的数据行，去竖线、格子用「 · 」连，表头不上卡片。
+  notes['笔记2.md'] = '# 笔记 2\n\n| 编号 | 规则 |\n|---|---|\n| 1 | **删东西**进回收站 |\n';
   const directory = fixedFixture('real-data-open-notes', notes);
   const { electronApp, page } = await launchApp();
   try {
@@ -62,10 +65,16 @@ test('资料文件夹早就设好：再打开资料库不点刷新，资料直�
     const again = await openKnowledge(page);
     await expect(again.locator('.knowledge-node')).toHaveCount(30);
     const card = again.getByRole('article', { name: '笔记 1', exact: true });
-    await expect(card).toContainText('编号 · 规则');
-    await expect(card).toContainText('1 · 删东西进回收站');
+    await expect(card.locator('.knowledge-excerpt')).toHaveText('派活规矩');
+    await expect(card).not.toContainText('编号 · 规则');
+    await expect(card).not.toContainText('删东西');
     await expect(card).not.toContainText('|');
     await expect(card).not.toContainText('##');
+    const tableOnly = again.getByRole('article', { name: '笔记 2', exact: true });
+    await expect(tableOnly.locator('.knowledge-excerpt')).toHaveText('1 · 删东西进回收站');
+    await expect(tableOnly).not.toContainText('编号');
+    await expect(tableOnly).not.toContainText('|');
+    await expect(tableOnly).not.toContainText('**');
     await expect(again).not.toContainText('已读进 0 份资料');
   } finally {
     await electronApp.close();
