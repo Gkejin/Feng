@@ -1,8 +1,8 @@
 {
   "模型": {
     "服务": "magpie",
-    "接口": "anthropic-messages",
-    "地址": "http://127.0.0.1:3425",
+    "接口": "openai-completions",
+    "地址": "http://127.0.0.1:3425/v1",
     "模型名": "group/group",
     "密钥": "local",
     "上下文窗口": 200000,

@@ -23,7 +23,7 @@
 - 服务与消息：`provides: ["registry"]` 供同进程插件取启动配置；`member-registry/command` 收 `list`、`register`、`unregister`（内置成员不许经消息登记覆盖或撤掉，结果经 `member-registry/command-result` 回），别的插件（如 Marvis）可经消息登记；服务另有 `withdraw`、`reinstate`，给成员插件关掉时撤下、再开时放回；`member-registry/state` 在装载、有人要名单、名单变化时各报一次
 - 正式名单：报出去的名单（建群时能勾的成员）只在端到端换假成员（`FENG_E2E_FAKE_MEMBERS=1`）时带上假成员，正式用的人看不到「假成员（M5）」；风由派活插件装好时登记，所以一开机就勾得到
 - 变化通知与卸载：经消息登记或直接调服务登记都触发 `onChange`；卸载时退订监听、摘掉命令订阅、释放 `registry` 服务
-- 关掉的成员插件：装载时读设置 `plugins.disabled`，按契约 `packages/contracts/src/member-registry.ts` 里 `MEMBER_PLUGINS` 的对照（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回
+- 关掉的成员插件：装载时读设置 `plugins.disabled`，按契约 `packages/contracts/src/member-registry.ts` 里 `MEMBER_PLUGINS` 的对照（member-claude 管 claude，member-codex 管 codex，member-antigravity 管两池，member-feng 管风）把关着的插件管的成员先撤出名单，重启后关掉的成员不会回到派活名单；插件再开时它自己 apply 放回 设置服务在清单的 optional 里、基座不 inject，先直接取、抛了就借 `ctx.reflect` 现取；以前一抛就当没关任何插件，关掉的成员重启后又回到名单。
 - 装载顺序：清单声明提供 `registry`，装载器把依赖它的插件排在其后，避免目录顺序排在前面的 `acp-driver`、`dispatch` 因缺服务被跳过
 - 成员增删：本插件没有界面：设置页成员组「+ 加一个执行成员」从体检认出的成员里挑，写进 `派活配置.json`，重启后还在；删一个成员时它有会话在跑，先确认、先停会话再移除，历史保留。名单存在派活配置里，注册表只管登记启动配置
 - 思考程度按成员映射：`effort` 收的是设置契约的八档（`packages/contracts` 的 `THINKING_LEVELS`，设置键 `feng.thinkingLevel`，默认 `auto`），成员定义里的 `thinking` 说明怎么换：写配置项名 `key`、成员认的档 `levels`、能关思考时的关闭值 `offValue`，按 `memberThinkingValue` 挑最接近的一档（一样近取低一档，`none` 没有关闭值就取最低档，`auto` 什么都不发、按成员默认）；写 `native`（风）表示成员自己读那档，不下发配置也不报不支持；没写 `thinking` 的成员选了具体档报「这个成员没有思考档可选」。现有映射：Claude → ACP `effort`，`low`～`max`；Codex → `model_reasoning_effort`，`minimal`～`xhigh`（`max` 落到 `xhigh`）；Antigravity 两池 → ACP `thought_level`，`low`、`medium`、`high`（`registry.mjs`、各成员的 `launch.mjs`）
@@ -50,12 +50,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `member-registry/state`（`server/index.mjs:86`）
-- `member-registry/command-result`（`server/index.mjs:93`）
+- `member-registry/state`（`server/index.mjs:106`）
+- `member-registry/command-result`（`server/index.mjs:113`）
 
 订阅的事件（`ctx.on`）：
 
-- `member-registry/command`（`server/index.mjs:116`）
+- `member-registry/command`（`server/index.mjs:136`）
 
 ## 文件
 
@@ -85,4 +85,4 @@
 | `validateRegistration(memberId, definition)` | 函数 | 11 | 校验经消息登记的自定义成员：编号、command、args 类型不对或想盖内置成员，都退回并写清原因。 |
 | `validateUnregistration(memberId)` | 函数 | 35 | 校验经消息撤销的成员：编号得是非空字符串，内置成员一律不许外部撤。 |
 | `visibleMembers(registry, env)` | 函数 | 59 | 报出去的名单：只给测试用的假成员只在端到端换假成员时才报，正式用的人建群时看不到。 |
-| `default(ctx, resources)` | 函数 | 78 |  |
+| `default(ctx, resources)` | 函数 | 98 |  |

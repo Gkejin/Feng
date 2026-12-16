@@ -79,10 +79,31 @@ export default function apply(ctx, resources) {
       ? normalizeRoot(resources['memoryProjectsRoot'])
       : undefined;
 
+  /** 可选的设置服务：先直接取，没 inject 抛了就走 reflect；都取不到给 null（同 health 插件的做法）。 */
+  function optionalSettingsService() {
+    try {
+      const direct = ctx?.['settings:service'];
+      if (isRecord(direct)) return direct;
+    } catch {
+      // 没 inject 时直接取会抛，继续走 reflect。
+    }
+    try {
+      const reflect = ctx?.['reflect'];
+      const value =
+        isRecord(reflect) && typeof reflect['get'] === 'function'
+          ? reflect['get']('settings:service', false)
+          : null;
+      return isRecord(value) ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** 从 ctx 取设置服务；单元测试可经 resources.settingsService 注入。 */
   function settingsValues() {
     const injected = isRecord(resources) ? resources['settingsService'] : undefined;
-    const service = isRecord(injected) ? injected : ctx?.['settings:service'];
+    // settings:service 在清单的 optional 里，基座不 inject：直接读 ctx 的属性会抛，借 reflect 现取。
+    const service = isRecord(injected) ? injected : optionalSettingsService();
     if (!isRecord(service) || typeof service['all'] !== 'function') return {};
     try {
       const view = service['all']();

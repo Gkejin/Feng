@@ -486,6 +486,34 @@ describe('风成员插件：开关 MCP 服务器', () => {
     });
   });
 
+  it('「联网搜索（经 Magpie）」不再随包：关着的不列、文件里那项不删；打开过的照列，关掉后不再列（走查 26）', async () => {
+    const retired = {
+      name: 'magpie-web-search',
+      说明: '联网搜索（经 Magpie）',
+      url: 'http://127.0.0.1:3425/mcp/magpie/web-search',
+      enabled: true,
+    };
+    const deepwiki = { name: 'deepwiki', url: 'https://mcp.deepwiki.com/mcp', enabled: false };
+    writeMcp([retired, deepwiki]);
+    const harness = await makeHarness(dataDir);
+    const names = (state: { mcp?: { servers: { name: string }[] } }) =>
+      state.mcp?.servers.map((server) => server.name);
+    expect(names(await harness.command({ op: 'mcpGet' }))).toEqual([
+      'magpie-web-search',
+      'deepwiki',
+    ]);
+    const off = await harness.command({
+      op: 'mcpSet',
+      server: 'magpie-web-search',
+      enabled: false,
+    });
+    expect(off.error).toBeUndefined();
+    expect(names(off)).toEqual(['deepwiki']);
+    expect(names(await harness.command({ op: 'mcpGet' }))).toEqual(['deepwiki']);
+    const saved = JSON.parse(readFileSync(mcpFile(), 'utf8')) as { servers: unknown[] };
+    expect(saved.servers).toEqual([{ ...retired, enabled: false }, deepwiki]);
+  });
+
   it('没有这一台、文件不在、写了密钥字段：都不写，交回人话错误', async () => {
     const harness = await makeHarness(dataDir);
     expect((await harness.command({ op: 'mcpGet' })).error).toContain('没有 MCP服务器.json');

@@ -11,6 +11,13 @@ import { FENG_ICON_DATA_URL } from './icon.mjs';
 /** 插件文件夹放在风的家里，跟着设置走；壳的受控来源「Magpie插件」按同一个名字找。 */
 export const MAGPIE_PLUGIN_DIR_NAME = 'Magpie插件';
 
+/**
+ * Magpie 给风选模型时写进风设置的接口：OpenAI 兼容格式，地址带 /v1。
+ * 风只在 OpenAI 兼容格式的请求里带 web_search_options（apps/风/src/cli.ts 的 withWebSearch），
+ * Magpie 认它、替不会自己搜的模型代搜；以前写死 Anthropic 格式、地址去掉 /v1，联网从没生效过。
+ */
+export const MAGPIE_FENG_API = 'openai-completions';
+
 /** 路径统一写正斜杠，Magpie 在 Windows 上也认，JSON.stringify 再负责转义。 */
 function slashed(path) {
   return path.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -41,16 +48,17 @@ export function magpieAgentPluginFiles(fengHome) {
     // connect 由 Magpie 在用户给风选模型时调用：把网关地址、密钥和模型名写进风的设置。
     'export function connect({ gateway, model } = {}) {',
     "  if (!model) throw new Error('connect 缺少 model：Magpie 选中的模型名');",
-    // 风按 Anthropic 接口发请求时会自己拼 /v1/messages，网关地址不能再带 /v1，否则会拼成 /v1/v1。
+    // 风按 OpenAI 兼容接口发请求：地址要带到 /v1，风在后面拼 /chat/completions；
+    // 只有 OpenAI 格式的请求会带 web_search_options，Magpie 才会代搜（见 MAGPIE_FENG_API 的说明）。
     "  let base = (gateway && (gateway.v1 || gateway.url)) || '';",
-    "  if (base.endsWith('/')) base = base.slice(0, -1);",
-    "  if (base.endsWith('/v1')) base = base.slice(0, -3);",
+    "  while (base.endsWith('/')) base = base.slice(0, -1);",
     "  if (!base) throw new Error('connect 缺少网关地址：gateway.v1 或 gateway.url');",
+    "  if (!base.endsWith('/v1')) base = base + '/v1';",
     "  if (!gateway || !gateway.key) throw new Error('connect 缺少 gateway.key：网关密钥');",
     '  return {',
     // 服务和接口也一起写：用户改过这两项时，Magpie 接管后风照样按 Magpie 网关发请求。
     '    "模型.服务": "magpie",',
-    '    "模型.接口": "anthropic-messages",',
+    `    "模型.接口": ${JSON.stringify(MAGPIE_FENG_API)},`,
     '    "模型.模型名": model,',
     '    "模型.地址": base,',
     '    "模型.密钥": gateway.key,',

@@ -62,7 +62,8 @@ describe('Magpie 换模型插件', () => {
     expect(agent).not.toContain('\\');
     // 服务和接口也一起写：用户改过这两项时，Magpie 接管后风照样按 Magpie 网关发请求。
     expect(agent).toContain('"模型.服务": "magpie"');
-    expect(agent).toContain('"模型.接口": "anthropic-messages"');
+    // 接口写 OpenAI 格式：风只在这种请求里带联网参数（格式细节见 magpie-connect-format.test.ts）。
+    expect(agent).toContain('"模型.接口": "openai-completions"');
   });
 
   it('id 不撞 Magpie 自带的智能体', () => {
@@ -78,27 +79,6 @@ describe('Magpie 换模型插件', () => {
     await ensureMagpieAgentPlugin(fs, 'D:/家/风');
     expect(fs.writes()).toBe(2);
     expect(fs.files.get(`${dir}/package.json`)).toContain('feng-magpie-agent');
-  });
-
-  it('用 gateway.v1 当模型地址，去掉风自己会补的 /v1，避免拼成 /v1/v1', () => {
-    const { connect } = loadAgentModule(magpieAgentPluginFiles('/x')['feng.agent.js'] ?? '');
-    const config = connect({
-      gateway: { url: 'http://127.0.0.1:3425', v1: 'http://127.0.0.1:3425/v1', key: 'sk-local' },
-      model: 'group/group',
-    });
-    // 风按 Anthropic 接口发请求时会自己拼 /v1/messages，地址里不能再留 /v1。
-    expect(config['模型.地址']).toBe('http://127.0.0.1:3425');
-    expect(config['模型.地址']).not.toContain('/v1');
-    expect(config['模型.模型名']).toBe('group/group');
-    expect(config['模型.密钥']).toBe('sk-local');
-    expect(config['模型.服务']).toBe('magpie');
-    expect(config['模型.接口']).toBe('anthropic-messages');
-    // 两项不一致时优先取 v1，证明读的是 gateway.v1 而不是 gateway.url。
-    const preferred = connect({
-      gateway: { url: 'http://a.invalid', v1: 'http://b.invalid/v1', key: 'k' },
-      model: 'm',
-    });
-    expect(preferred['模型.地址']).toBe('http://b.invalid');
   });
 
   it('缺 model、网关地址或 gateway.key 时抛错，不往设置里写 undefined', () => {

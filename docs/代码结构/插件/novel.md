@@ -21,7 +21,7 @@
 - 命令和回执：`client/ui/client.ts` 经 `host.backend.command` 发 `novel.call`（带 method、params、requestId），后端 `src/feng/server.ts` 收 `novel/command`，按 `src/service/channels.ts` 的白名单分发，结果经 `novel/state` 按 requestId 回。普通调用 60 秒不回算超时，写作、审稿这类长调用 30 分钟。
 - 64 KB 上限：基座 ws 单条消息不能超过 64 KB。请求和回执超过 32 KB 就切段（`novel.part` / `state.part`），`src/feng/protocol.ts` 按 requestId 拼回，切段不拆开汉字和表情；写作中的流式片段太大也切开发。
 - 流式出字：后端用 `ctx.emit('novel/event', …)` 推片段、保存、分段进度、完成和出错，界面 `host.events.on('novel/event')` 收。
-- 模型接入：`src/feng/server.ts` 读 `model-services` 服务的清单（读不到就读设置里的 `models.services`），只认 OpenAI 兼容和 Anthropic 两种；带密钥的服务经 `askHost('modelServicesCall')` 由外壳带上密钥发出；不要密钥的 OpenAI 兼容服务（比如本机跑的模型）插件直接连，能流式、不用分段。插件的数据、日志、界面里都没有密钥。设置里选一个模型服务和模型，就是一份配置；五个角色（执笔、策划、记录员、审稿、改写）可以各用一份。
+- 模型接入：`src/feng/server.ts` 读 `model-services` 服务的清单（读不到就读设置里的 `models.services`），只认 OpenAI 兼容和 Anthropic 两种；带密钥的服务经 `askHost('modelServicesCall')` 由外壳带上密钥发出；不要密钥的 OpenAI 兼容服务（比如本机跑的模型）插件直接连，能流式、不用分段。插件的数据、日志、界面里都没有密钥。设置里选一个模型服务和模型，就是一份配置；五个角色（执笔、策划、记录员、审稿、改写）可以各用一份。 模型服务在清单的 optional 里，基座不 inject：直接读 `ctx['model-services:service']` 会抛「without inject」，所以 `optionalService` 先直接取、抛了就借 `ctx.reflect.get(名字, false)` 现取，设置服务也一样。
 - 分段写长场景：经外壳的模型调用不流式、30 秒超时，一次写不了太长。`src/service/service.ts` 把超过「每段字数」的场景拆成几段接着写，每段都带上前文和场景卡，界面显示写到第几段。
 - 设定集与事实账本：人物（带说话方式）、地点、势力、物品、概念；每个条目的事实带章节边界，写第 N 章时只给模型看第 N 章开始前成立的事实，读者还不知道的秘密单独标出（`src/core/facts.ts`）。
 - 大纲与场景卡：卷、章、场景；策划可续写章纲、把一章拆成场景。场景卡写视角、地点、时间、目标、阻碍、结果、必须出现、此时不能揭示、出场人物、相关伏笔、目标字数。
@@ -394,12 +394,14 @@ token 估算。
 | `DATA_FOLDER` | 常量 | 92 | 数据文件夹名，放在风给插件的数据目录下。 |
 | `scopedFiles(fs, root)` | 函数 | 95 | 把 ScopedFs 包成存储要的四个方法。路径一律是数据文件夹下的相对路径。 |
 | `servicesFrom(listed)` | 函数 | 134 | 把 model-services 的 list() 回包（或设置里 models.services 的原始值）认成服务清单。只取需要的字段，坏条目跳过；secretRef 只用来判断是不是免密，不往外传。 |
-| `fengGateway(ctx, resources, opts)` | 函数 | 178 | 模型网关：清单问 model-services（没装就读设置），请求请本体代发。 |
-| `fengLogger(ctx)` | 函数 | 234 | 日志交基座：发 plugin/log。附带的对象只取 message，免得把请求体整段写进日志。 |
-| `emitReply(ctx, requestId, op, response)` | 函数 | 259 | 发回执；太大就切段发。 |
-| `emitStream(ctx, event)` | 函数 | 282 | 生成中的事件：正文片段本身也可能偏大，超了就拆成几条 delta。 |
-| `AttachedNovel` | 接口 | 330 |  |
-| `attachNovel(ctx, resources, opts)` | 函数 | 341 | 挂上后端。监听立刻挂上（风的 apply 是同步的），读数据在后台进行，读完之前到的命令先等着，读完再处理。 |
+| `MODEL_SERVICES_SERVICE` | 常量 | 178 | 模型服务插件提供的服务名；清单里写在 optional，没装、关了写小说照样能开。 |
+| `optionalService(ctx, name)` | 函数 | 185 | 取可选服务：清单 optional 里的服务基座不 inject，直接读 ctx 的属性会抛「cannot get property … without inject」（走查 46、75：写小说因此拿不到模型服务）。先试直接取，抛了或没有就借基座的 reflect 按全名现取；都取不到给 null。 |
+| `fengGateway(ctx, resources, opts)` | 函数 | 205 | 模型网关：清单问 model-services（没装就读设置），请求请本体代发。 |
+| `fengLogger(ctx)` | 函数 | 260 | 日志交基座：发 plugin/log。附带的对象只取 message，免得把请求体整段写进日志。 |
+| `emitReply(ctx, requestId, op, response)` | 函数 | 285 | 发回执；太大就切段发。 |
+| `emitStream(ctx, event)` | 函数 | 308 | 生成中的事件：正文片段本身也可能偏大，超了就拆成几条 delta。 |
+| `AttachedNovel` | 接口 | 356 |  |
+| `attachNovel(ctx, resources, opts)` | 函数 | 367 | 挂上后端。监听立刻挂上（风的 apply 是同步的），读数据在后台进行，读完之前到的命令先等着，读完再处理。 |
 
 ### `src/index.ts`
 

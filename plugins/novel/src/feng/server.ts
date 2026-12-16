@@ -174,6 +174,33 @@ export function servicesFrom(listed: unknown): ModelServiceInfo[] {
   return out;
 }
 
+/** 模型服务插件提供的服务名；清单里写在 optional，没装、关了写小说照样能开。 */
+export const MODEL_SERVICES_SERVICE = 'model-services:service';
+
+/**
+ * 取可选服务：清单 optional 里的服务基座不 inject，直接读 ctx 的属性会抛
+ * 「cannot get property … without inject」（走查 46、75：写小说因此拿不到模型服务）。
+ * 先试直接取，抛了或没有就借基座的 reflect 按全名现取；都取不到给 null。
+ */
+export function optionalService(ctx: FengCtx, name: string): Record<string, unknown> | null {
+  try {
+    const direct = ctx[name];
+    if (isRecord(direct)) return direct;
+  } catch {
+    // 没 inject 时直接取会抛，继续走 reflect。
+  }
+  try {
+    const reflect = (ctx as { reflect?: unknown }).reflect;
+    if (isRecord(reflect) && typeof reflect['get'] === 'function') {
+      const value = (reflect['get'] as (name: string, strict: boolean) => unknown)(name, false);
+      return isRecord(value) ? value : null;
+    }
+  } catch {
+    // 服务这会儿不在（插件关了、还没起来）：当没有。
+  }
+  return null;
+}
+
 /** 模型网关：清单问 model-services（没装就读设置），请求请本体代发。 */
 export function fengGateway(
   ctx: FengCtx,
@@ -182,13 +209,12 @@ export function fengGateway(
 ): ModelGateway {
   const settingsOf = () => {
     const injected = resources.settingsService;
-    const fromCtx = ctx['settings:service'];
-    return isRecord(injected) ? injected : isRecord(fromCtx) ? fromCtx : null;
+    return isRecord(injected) ? injected : optionalService(ctx, 'settings:service');
   };
   const gateway: ModelGateway = {
     async services() {
-      const models = ctx['model-services:service'];
-      if (isRecord(models) && typeof models['list'] === 'function') {
+      const models = optionalService(ctx, MODEL_SERVICES_SERVICE);
+      if (models !== null && typeof models['list'] === 'function') {
         return servicesFrom(await (models['list'] as () => Promise<unknown>)());
       }
       const settings = settingsOf();
