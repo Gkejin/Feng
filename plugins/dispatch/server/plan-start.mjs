@@ -43,6 +43,8 @@ const DEFAULT_MEMBER_ID = 'feng';
 
 /** 「我的资源」只读工具在会话里的 MCP 名字。 */
 const MY_RESOURCES_MCP_NAME = 'my-resources';
+/** 「画布」工具在会话里的 MCP 名字。 */
+const CANVAS_MCP_NAME = 'canvas';
 /** 卡里提到 DeepWiki 时按需挂的 MCP：和派满风的 mcpEnvFor 同一份地址与规则。 */
 const DEEPWIKI_SERVER = Object.freeze({
   name: 'deepwiki',
@@ -314,6 +316,21 @@ export function createPlanStart(shared) {
   }
 
   /**
+   * 画布插件的「画布」工具：成员能列、读、改画布。工具进程经基座的事件口连回画布插件，
+   * 所以和派活自己的工具一样补上基座地址和口令；插件关掉后回 null，新起的会话就不挂。
+   */
+  function canvasMcpServer(port, token) {
+    if (typeof shared.CANVAS_SERVICE !== 'string' || port === '' || token === '') return null;
+    const launch = serviceLaunch(shared.CANVAS_SERVICE, 'mcpLaunch');
+    if (launch === null) return null;
+    return {
+      name: CANVAS_MCP_NAME,
+      ...launch,
+      env: { ...launch.env, FENG_BASE_PORT: port, FENG_BASE_TOKEN: token },
+    };
+  }
+
+  /**
    * 连接器入口文件在不在：插件服务端不能直接碰 fs，走 shared.ctx.fs 异步查一次、按入口路径缓存结论。
    * 查不到（没服务、越界、文件不在）一律当没有。
    */
@@ -392,6 +409,9 @@ export function createPlanStart(shared) {
       // 派活前先查用户手上有哪些订阅和权益：只读工具，和 Gemini 一样不给辅助蜂群挂。
       const myResources = myResourcesMcpServer();
       if (myResources !== null) servers.push(myResources);
+      // 画布：用户在提示词里附了画布块，成员要能读那几块、按要求改；辅助蜂群不挂。
+      const canvas = canvasMcpServer(port, token);
+      if (canvas !== null) servers.push(canvas);
     }
     // 卡里写了 DeepWiki（标题、目标、步骤、补充都会进 prompt 或 text）的，起会话时接上；
     // 没写的不接，已有同名项不重复加。规则看的是这张卡本身，不是随包配置。

@@ -422,9 +422,9 @@ describe('canvas server 命令路由', () => {
 
   it('未知 op 回日常中文，不露英文错误码', async () => {
     const h = setup();
-    expect(await h.send('u1', 'canvas.delete')).toMatchObject({
+    expect(await h.send('u1', 'canvas.fly')).toMatchObject({
       requestId: 'u1',
-      op: 'canvas.delete',
+      op: 'canvas.fly',
       ok: false,
       error: '这个操作风暂时认不出来；关掉画布再打开，或点重试',
     });
