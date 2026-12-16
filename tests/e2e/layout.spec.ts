@@ -214,24 +214,6 @@ test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、
  * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
  * 左目录是贴在设置页左边的固定侧栏（走查 25）：从顶栏下沿一直到底，和吸顶页头并排、不压在页头上。
  */
-test('1440 宽档设置页：顶栏状态栏压在整页上面，风和通知、用量都点得到', async () => {
-  const { electronApp, page } = await launchApp();
-  try {
-    await expect(page.locator('.statusbar[data-connection="已连接"]')).toBeVisible();
-    await setWindowWidth(electronApp, WIDE_WIDTH);
-    await page.getByTestId('open-settings-page').click();
-    await expect(page.getByRole('dialog', { name: '设置' })).toBeVisible();
-    await expectPageCoversBars(page);
-  } finally {
-    await electronApp.close();
-  }
-});
-
-/**
- * 宽档设置页的吸顶：顶栏那 40 像素是整页的上边框、不在滚动区里，所以吸顶页头滚到哪都钉在 40；
- * 左目录的 top 从吸顶区下沿算起，不许压进页头。（2026-12-04 之前让位用内边距，吸顶页头滚上去会滑到 0，
- * 左目录少算这 40 像素顶进页头。）
- */
 test('1440 宽档设置页：吸顶页头钉在顶栏下沿，左目录贴左成侧栏、不压页头', async () => {
   const { electronApp, page } = await launchApp();
   try {
