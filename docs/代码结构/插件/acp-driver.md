@@ -54,29 +54,19 @@
 
 发出的事件（`ctx.emit`）：
 
-- `event`（`driver.mjs:546`）
-- `acp/read-only`（`driver.mjs:1471`）
-- `acp/pause`（`driver.mjs:1644`）
+- `event`（`driver.mjs:547`）
+- `acp/read-only`（`driver.mjs:1492`）
+- `acp/pause`（`driver.mjs:1665`）
 - `plugin/log`（`server/index.mjs:16`）
 - `acp/traffic`（`server/index.mjs:74`）
 - `acp-driver/traffic`（`server/index.mjs:87`）
 
 订阅的事件（`ctx.on`）：
 
-- `approvals/decision`（`driver.mjs:2644`）
-- `groups/session-deleted`（`driver.mjs:2646`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2649`）
+- `approvals/decision`（`driver.mjs:2665`）
+- `groups/session-deleted`（`driver.mjs:2667`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
+- `commandEvent`（`driver.mjs:2670`）
 - `member/attention`（`server/index.mjs:122`）
-- `event`（`driver.mjs:539`）
-- `acp/read-only`（`driver.mjs:1435`）
-- `acp/pause`（`driver.mjs:1566`）
-- `plugin/log`（`server/index.mjs:13`）
-- `acp/traffic`（`server/index.mjs:62`）
-- `acp-driver/traffic`（`server/index.mjs:75`）
-- `approvals/decision`（`driver.mjs:2565`）
-- `groups/session-deleted`（`driver.mjs:2567`）：会话彻底删掉：先停掉它下面在跑的成员（session/cancel 并结束进程），再删文件夹。
-- `commandEvent`（`driver.mjs:2570`）
-- `member/attention`（`server/index.mjs:110`）
 
 ## 文件
 
@@ -97,10 +87,10 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `defaultAgentArgs()` | 函数 | 91 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 99 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `isDispatchNewSessionId(sessionId)` | 函数 | 131 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 | 480 |  |
+| `defaultAgentArgs()` | 函数 | 92 |  |
+| `defaultSessionCwd(dataDir)` | 函数 | 100 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
+| `isDispatchNewSessionId(sessionId)` | 函数 | 132 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
+| `createAcpDriver(ctx, resources, options)` | 函数 | 481 |  |
 
 ### `scope.mjs`
 
@@ -110,10 +100,6 @@
 | `scopeNeedsAskMode(scope)` | 函数 | 25 | 要不要把成员切到「每次都问」：仅可查看、或绑了工作区，才需要成员把每一步都报上来由这里判；不然成员按自己的模式直接动手，工作区边界就拦不住。没绑工作区的另外两档不动成员的模式。 |
 | `scopeVerdictFor(scope, kind, paths, cwd)` | 函数 | 30 | 判一步：回 { decision, reason?, outside? }；没档位回 null。 |
 | `scopeCardFields(scope, verdict)` | 函数 | 36 | 要问时卡上多写的几项：理由编号、档位，和给人看的一句。 |
-| `defaultAgentArgs()` | 函数 | 89 |  |
-| `defaultSessionCwd(dataDir)` | 函数 | 97 | 没指定工作目录的会话站在哪：成员进程是外部程序，站在「程序」文件夹里会让启动器换版改名被挡，所以只认数据文件夹，拿不到就用系统临时目录，任何情况下都不回落到 process.cwd()。 |
-| `isDispatchNewSessionId(sessionId)` | 函数 | 129 | 派活编号直接进入 ACP 驱动时的前缀：`m9-mcp-…`（任务中心直派）、`center-<任务号>-<成员>-<时间>`（中心调度）。应用重启后驱动不认识这个编号，按老规矩会走 session/load、session/resume；这里认出它是派活新会话，不续接。群里成员会话走 ACP 驱动会话号或群会话号，不带这两种前缀，续接照旧。 |
-| `createAcpDriver(ctx, resources, options)` | 函数 | 478 |  |
 
 ### `server/index.mjs`
 

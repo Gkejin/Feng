@@ -147,9 +147,8 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `timezoneLabel(rawZone, locale)` | 函数 | 63 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
-| `timezoneLabel(zone, locale)` | 函数 | 65 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
-| `ScheduleCenter()` | 函数 | 138 |  |
+| `timezoneLabel(rawZone, locale)` | 函数 | 65 | 时区给人看的叫法：「Asia/Shanghai」这种编号普通用户看不懂，按界面语言取本地名（中国标准时间）；取不到本地名就写偏移（UTC+8），连偏移也取不到才退回编号。 |
+| `ScheduleCenter()` | 函数 | 140 |  |
 
 ### `client/ui/ScheduleDialog.tsx`
 

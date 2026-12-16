@@ -59,15 +59,12 @@
 
 发出的事件（`ctx.emit`）：
 
-- `plugin/log`（`server/index.mjs:36`）
-- `projects/state`（`server/index.mjs:303`）
+- `plugin/log`（`server/index.mjs:46`）
+- `projects/state`（`server/index.mjs:414`）
 
 订阅的事件（`ctx.on`）：
 
-- `projects/command`（`server/index.mjs:462`）
-- `plugin/log`（`server/index.mjs:46`）
-- `projects/state`（`server/index.mjs:393`）
-- `projects/command`（`server/index.mjs:573`）
+- `projects/command`（`server/index.mjs:594`）
 
 ## 文件
 

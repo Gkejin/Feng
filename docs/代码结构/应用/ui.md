@@ -645,40 +645,23 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `SETTINGS_ID_PREFIX` | 常量 | 13 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
-| `OPTION_LABELS` | 常量 | 16 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 51 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 74 |  |
-| `fixHintFor(key, message)` | 函数 | 79 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 97 |  |
-| `SettingsDeclarationLike` | 接口 | 159 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 170 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 202 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 218 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 235 |  |
-| `acceptValidSettings(values)` | 函数 | 241 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 262 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 575 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 713 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 821 |  |
-| `SettingsForm({…})` | 函数 | 853 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 | `SETTINGS_ID_PREFIX` | 常量 | 34 | 设置页所有 RJSF 表单共用的 id 前缀，避免和聊天区同 id 串台。 |
 | `OPTION_LABELS` | 常量 | 37 | 控件里只露中文，存进配置的原始取值不变。契约里新加 enum 设置要在这里配中文，单测会查。 |
-| `OPTION_LABELS_NOT_NEEDED` | 常量 | 67 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
-| `settingTitleOf(key)` | 函数 | 94 |  |
-| `fixHintFor(key, message)` | 函数 | 99 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
-| `settingValueText(value)` | 函数 | 117 |  |
-| `SettingsDeclarationLike` | 接口 | 180 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
-| `schemaFromDeclarations(declarations)` | 函数 | 191 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
-| `toFormData(declarations, values)` | 函数 | 223 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
-| `fromFormData(declarations, formData)` | 函数 | 239 | RJSF 的 formData 收回扁平设置值。 |
-| `RejectedSetting` | 接口 | 256 |  |
-| `acceptValidSettings(values)` | 函数 | 262 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
-| `fileNameOf(path)` | 函数 | 292 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
-| `SettingsFieldTemplate({…})` | 函数 | 644 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
-| `SettingsObjectFieldTemplate({…})` | 函数 | 787 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
-| `SettingsFormProps` | 接口 | 904 |  |
-| `SettingsForm({…})` | 函数 | 936 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
+| `OPTION_LABELS_NOT_NEEDED` | 常量 | 72 | 不经下拉露原值、不用在上面配中文的 enum 设置： security.mode 画成开关（on/off 只当开和关），theme.package 由主题设置按主题包的中文名单独画。 |
+| `settingTitleOf(key)` | 函数 | 99 |  |
+| `fixHintFor(key, message)` | 函数 | 104 | 后端校验消息说编号，界面按规格页翻成「怎么改」。 |
+| `settingValueText(value)` | 函数 | 122 |  |
+| `SettingsDeclarationLike` | 接口 | 185 | 后端 settings 插件给出的一组声明（只取渲染需要的字段，不另造 Schema）。 |
+| `schemaFromDeclarations(declarations)` | 函数 | 196 | 把后端已有的声明拼成一棵 RJSF Schema：字段、类型、枚举、范围全部照抄声明里的 schema，只补三段式需要的 title（别名首条）与精简后的说明句。 |
+| `toFormData(declarations, values)` | 函数 | 228 | 把扁平的设置值摊进按组分层的 formData，交给单个 RJSF 表单渲染。 |
+| `fromFormData(declarations, formData)` | 函数 | 244 | RJSF 的 formData 收回扁平设置值。 |
+| `RejectedSetting` | 接口 | 261 |  |
+| `acceptValidSettings(values)` | 函数 | 267 | 逐项过后端校验器：坏值只剔除自己，其余照常生效。 |
+| `fileNameOf(path)` | 函数 | 297 | 从完整路径里取文件名，兼容 Windows 与 POSIX 分隔符。 |
+| `SettingsFieldTemplate({…})` | 函数 | 649 | 单项布局：左侧名字与说明只出现一次；右侧控件按内容定宽；多行文字放名字下面占满整行。只有真设置项（路径恰为 [组, 键] 两层）才套这套外壳，根节点与分组由 ObjectFieldTemplate 排版。 |
+| `SettingsObjectFieldTemplate({…})` | 函数 | 792 | 分组容器：一组一段标题，组内一行一项；三段排版交给 FieldTemplate，这里只管分组。 |
+| `SettingsFormProps` | 接口 | 909 |  |
+| `SettingsForm({…})` | 函数 | 941 | 统一 Schema 渲染器：整份声明只用一个 RJSF 表单，所有设置项共用同一套三段式模板。 |
 
 ### `src/components/ShellParts.tsx`
 
@@ -1533,16 +1516,6 @@
 
 | 导出 | 种类 | 行号 | 说明 |
 | --- | --- | --- | --- |
-| `HostBridge` | 接口 | 22 | 宿主用到的预加载接口；单测里换成假的。 |
-| `PluginStatus` | 类型 | 51 |  |
-| `SlotEntry` | 类型 | 53 |  |
-| `ActiveEntry` | 类型 | 70 |  |
-| `RegionView` | 接口 | 72 |  |
-| `CommandView` | 接口 | 79 | 命令面板照这份清单列命令：编号、谁登记的、显示什么、右边写哪个键。 |
-| `RuntimeState` | 接口 | 91 |  |
-| `HostRuntime` | 接口 | 114 |  |
-| `RuntimeOptions` | 接口 | 139 |  |
-| `PAGE_OPENING_EVENT` | 常量 | 151 | 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 |
 | `HostBridge` | 接口 | 23 | 宿主用到的预加载接口；单测里换成假的。 |
 | `PluginStatus` | 类型 | 54 |  |
 | `SlotEntry` | 类型 | 56 |  |
@@ -1552,8 +1525,9 @@
 | `RuntimeState` | 接口 | 94 |  |
 | `HostRuntime` | 接口 | 117 |  |
 | `RuntimeOptions` | 接口 | 142 |  |
-| `fetchJson(url)` | 函数 | 224 | 取基座的一个只读地址，按 JSON 读回来。 |
-| `createHostRuntime(options)` | 函数 | 233 |  |
+| `PAGE_OPENING_EVENT` | 常量 | 154 | 中栏要换页（开设置、插件页，或跳回对话）时宿主发的窗口事件：自己管页的插件（记忆页）收到就让位。 |
+| `fetchJson(url)` | 函数 | 227 | 取基座的一个只读地址，按 JSON 读回来。 |
+| `createHostRuntime(options)` | 函数 | 236 |  |
 
 ### `src/layout.ts`
 
