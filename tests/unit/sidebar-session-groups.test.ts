@@ -14,7 +14,7 @@ import {
   sessionTipLines,
   titleMatches,
 } from '../../plugins/groups/client/ui/sidebar-model';
-import { connectedProducts } from '../../plugins/groups/client/ui/ProductList';
+import { connectedProducts } from '../../plugins/groups/client/ui/products';
 
 function session(id: string, updatedAt: number, extra: Partial<SessionView> = {}): SessionView {
   return { id, groupId: 'g', title: id, archived: false, updatedAt, ...extra };

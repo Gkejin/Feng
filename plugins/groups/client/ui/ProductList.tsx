@@ -4,21 +4,8 @@
  * 再去掉体检确定这台电脑上没装的（useMissingMembers，和新建、定时任务的可选项同一个口径）。
  * 官方图标，默认折叠。点一个开一个和它的新会话；行尾留着原来的「暂停这一轮」。
  */
-import { FoldToggle, Icon, MemberAvatar, type MemberOption } from '@host';
+import { FoldToggle, Icon, MemberAvatar } from '@host';
 import type { RowMember } from './SessionRow';
-
-/** 名单里哪些算已接入：在岗、而且不是确定没装的。成员编号带后缀的（antigravity-claude）按前缀认没装。 */
-export function connectedProducts(
-  members: readonly MemberOption[],
-  missing: ReadonlySet<string>,
-): readonly MemberOption[] {
-  return members.filter(
-    (member) =>
-      member.onDuty !== false &&
-      !missing.has(member.id) &&
-      !missing.has(member.id.split(/[-_:]/u)[0] ?? ''),
-  );
-}
 
 export interface ProductState {
   readonly paused: boolean;

@@ -18,7 +18,8 @@ import {
 import { ArchiveSection } from './ArchiveSection';
 import { DispatchedSection } from './DispatchedSection';
 import { useHoverTip } from './HoverTip';
-import { connectedProducts, ProductList } from './ProductList';
+import { ProductList } from './ProductList';
+import { connectedProducts } from './products';
 import { failureReason } from './send-failure';
 import {
   jumpToSession,
