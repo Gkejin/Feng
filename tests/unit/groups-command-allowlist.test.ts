@@ -83,16 +83,13 @@ describe('界面发的群命令都在外壳白名单里', () => {
     const allowed = new Set(shellAllowedOps());
     const sent = sentOps();
     for (const op of [
-      'trashSession',
+      // 左栏不再有「最近删除」和小组设置：删除改成归档，已归档里恢复、永久删除；新建直接开新会话。
+      'archiveSessions',
+      'restoreSession',
       'untrashSession',
       'purgeSession',
-      'emptyTrash',
-      'trashSessions',
-      // trashGroupSessions 界面不再发：「全部删除」改按确认框里那批编号走 trashSessions（复审第四节）；后台和白名单仍认它。
-      'untrashSessions',
-      'deleteGroup',
-      'updateGroup',
-      'removeMember',
+      'purgeArchived',
+      'newSession',
     ]) {
       expect(sent.has(op), `界面里没扫到 ${op}，正则可能失效了`).toBe(true);
       expect(allowed.has(op), `白名单里没有 ${op}`).toBe(true);

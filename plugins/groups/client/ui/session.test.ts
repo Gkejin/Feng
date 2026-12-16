@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { shownSessionId, WORKSPACE, type PluginHost, type WorkspaceService } from '@host';
+import { openSession, startGroups, switchGroup } from './session';
 import {
-  lastGroupError,
-  leaveDeletedGroup,
-  manageGroup,
-  openSession,
-  startGroups,
-  switchGroup,
-} from './session';
+  archiveSessions,
+  purgeArchivedSessions,
+  restoreSessions,
+  startSessionWith,
+} from './session-actions';
 
 type Listener = (event: Record<string, unknown>) => void;
 
@@ -16,6 +15,7 @@ function fakeHost() {
   const listeners = new Map<string, Listener[]>();
   const sent: Record<string, unknown>[] = [];
   const services = new Map<string, unknown>();
+  const commands = new Map<string, { label: string; keywords?: readonly string[] }>();
   const host = {
     pluginId: 'groups',
     events: {
@@ -38,14 +38,25 @@ function fakeHost() {
       },
       get: (ref: { id: string }) => services.get(ref.id),
     },
-    commands: { register: () => () => undefined },
+    commands: {
+      register: (id: string, command: { label: string; keywords?: readonly string[] }) => {
+        commands.set(id, command);
+        return () => commands.delete(id);
+      },
+    },
     navigation: { handle: () => () => undefined },
     log: { error: () => undefined, info: () => undefined, warn: () => undefined },
   } as unknown as PluginHost;
   const push = (type: string, event: Record<string, unknown>) => {
     for (const listener of listeners.get(type) ?? []) listener(event);
   };
-  return { host, sent, push, workspace: () => services.get(WORKSPACE.id) as WorkspaceService };
+  return {
+    host,
+    sent,
+    push,
+    commands,
+    workspace: () => services.get(WORKSPACE.id) as WorkspaceService,
+  };
 }
 
 const GROUPS = [
@@ -127,48 +138,86 @@ describe('群插件界面：切群时中栏看哪个对话', () => {
   });
 });
 
-describe('群插件界面：小组设置的三条命令', () => {
-  it('改名、移出、删小组照原样发给后端', async () => {
-    const { host, sent } = fakeHost();
+describe('群插件界面：会话的归档、恢复、永久删除、和产品开新会话', () => {
+  const sessions = [
+    { id: 's-old', groupId: 'g-a', title: '老的', updatedAt: 10 },
+    { id: 's-new', groupId: 'g-b', title: '新的', updatedAt: 30 },
+    { id: 's-run', groupId: 'g-a', title: '派出的', updatedAt: 40, origin: 'dispatched' },
+    { id: 's-arc', groupId: 'g-a', title: '归档的', updatedAt: 5, archived: true },
+    { id: 's-del', groupId: 'g-a', title: '老最近删除', updatedAt: 6, deletedAt: 7 },
+  ];
+  const ops = (sent: Record<string, unknown>[]) =>
+    sent.filter((payload) => payload['op'] !== 'state' && payload['op'] !== 'pageMessages');
+
+  it('命令面板：没有「新建帮手小组」；「小组设置」改叫「会话成员」，旧名留在 keywords 里', () => {
+    const { host, commands } = fakeHost();
     stop = startGroups(host);
-    await manageGroup({ op: 'updateGroup', groupId: 'g-a', name: '新名字' });
-    await manageGroup({ op: 'removeMember', groupId: 'g-a', memberId: 'm-1' });
-    await manageGroup({ op: 'deleteGroup', groupId: 'g-a' });
-    expect(sent.filter((payload) => payload['op'] !== 'state')).toEqual([
-      { op: 'updateGroup', groupId: 'g-a', name: '新名字' },
-      { op: 'removeMember', groupId: 'g-a', memberId: 'm-1' },
-      { op: 'deleteGroup', groupId: 'g-a' },
+    expect(commands.has('groups.newGroup')).toBe(false);
+    expect(commands.get('groups.openSettings')?.label).toBe('会话成员');
+    expect(commands.get('groups.openSettings')?.keywords).toContain('小组设置');
+    expect(commands.get('groups.newSession')?.keywords).toContain('新建帮手小组');
+  });
+
+  it('归档正看着的那条：发 archiveSessions，中栏换到剩下最近的主会话（派出会话不当落脚处，跨小组也行）', async () => {
+    const { host, sent, push, workspace } = fakeHost();
+    stop = startGroups(host);
+    push('groups/state', state('g-a', sessions));
+    openSession('s-old');
+    const reopen = await archiveSessions(['s-old']);
+    expect(reopen).toBe('s-old');
+    expect(ops(sent)[0]).toEqual({ op: 'archiveSessions', sessionIds: ['s-old'] });
+    // 换到乙群的那条要先切群
+    expect(ops(sent)[1]).toEqual({ op: 'switchGroup', groupId: 'g-b' });
+    await Promise.resolve();
+    expect(shownSessionId(workspace().store.getState())).toBe('s-new');
+  });
+
+  it('归档的不是正看着的：中栏不动，回空串', async () => {
+    const { host, push, workspace } = fakeHost();
+    stop = startGroups(host);
+    push('groups/state', state('g-a', sessions));
+    openSession('s-old');
+    expect(await archiveSessions(['s-new'])).toBe('');
+    expect(shownSessionId(workspace().store.getState())).toBe('s-old');
+  });
+
+  it('恢复：已归档的走 restoreSession，老「最近删除」里还没并进归档的走 untrashSession', async () => {
+    const { host, sent, push } = fakeHost();
+    stop = startGroups(host);
+    push('groups/state', state('g-a', sessions));
+    await restoreSessions(['s-arc', 's-del', 'nope']);
+    expect(ops(sent)).toEqual([
+      { op: 'restoreSession', sessionId: 's-arc' },
+      { op: 'untrashSession', sessionId: 's-del' },
     ]);
   });
 
-  it('后端拒了：原因原样记下，同一句话再拒一次编号也往上走；正常状态不清掉它', () => {
-    const { host, push } = fakeHost();
+  it('永久删除：已归档的一次走 purgeArchived，老「最近删除」的走 purgeSession', async () => {
+    const { host, sent, push } = fakeHost();
     stop = startGroups(host);
-    expect(lastGroupError()).toBeNull();
-    const busy = { ...state('g-a', []).state, groupError: '群里还有在跑的会话' };
-    push('groups/state', { type: 'groups/state', state: busy });
-    expect(lastGroupError()).toEqual({ seq: 1, text: '群里还有在跑的会话' });
-    push('groups/state', { type: 'groups/state', state: busy });
-    expect(lastGroupError()).toEqual({ seq: 2, text: '群里还有在跑的会话' });
-    push('groups/state', state('g-a', []));
-    expect(lastGroupError()).toEqual({ seq: 2, text: '群里还有在跑的会话' });
+    push('groups/state', state('g-a', sessions));
+    await purgeArchivedSessions(['s-arc', 's-del']);
+    expect(ops(sent)).toEqual([
+      { op: 'purgeSession', sessionId: 's-del' },
+      { op: 'purgeArchived', sessionIds: ['s-arc'] },
+    ]);
   });
 
-  it('删掉当前小组后中栏放下原来那条，回到后端挪好的当前小组最近的对话', () => {
-    const { host, push, workspace } = fakeHost();
+  it('点一个产品：newSession 带上 memberId，后端回了这个会话就停到它上面', async () => {
+    const { host, sent, push, workspace } = fakeHost();
     stop = startGroups(host);
-    const sessions = [
-      { id: 's-a', groupId: 'g-a', title: '甲的对话', updatedAt: 10 },
-      { id: 's-b', groupId: 'g-b', title: '乙的对话', updatedAt: 20 },
-    ];
-    push('groups/state', state('g-b', sessions));
-    openSession('s-b');
-    push('groups/state', {
-      type: 'groups/state',
-      state: { groups: [GROUPS[0]], activeGroupId: 'g-a', sessions: [sessions[0]] },
-    });
-    leaveDeletedGroup();
-    expect(shownSessionId(workspace().store.getState())).toBe('s-a');
+    push('groups/state', state('g-a', sessions));
+    const started = startSessionWith('claude');
+    const asked = ops(sent)[0] ?? {};
+    expect(asked['op']).toBe('newSession');
+    expect(asked['memberId']).toBe('claude');
+    const id = String(asked['id']);
+    push(
+      'groups/state',
+      state('g-a', [...sessions, { id, groupId: 'g-a', title: '新对话', updatedAt: 50 }]),
+    );
+    await started;
+    expect(shownSessionId(workspace().store.getState())).toBe(id);
   });
 });
 
